@@ -17,6 +17,8 @@ untitled-openai = { path = "../untitled-openai" }
 textlint-v8 = { version = "0.5.2", default-features = false, optional = true }
 crossterm = "0.29"
 gpui = "0.2.2"
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png"] }
 imara-diff = "0.2"
 async-channel = "2"
 rio-vt = { version = "0.5.32", default-features = false }

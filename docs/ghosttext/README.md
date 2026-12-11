@@ -54,7 +54,9 @@ Standard Firefox requires a [Mozilla-signed add-on](https://extensionworkshop.co
 
 ## Check the connection
 
-Disable the store copy or use a separate browser profile to avoid mixing the two versions. Start `guntitled`, focus a non-sensitive `textarea`, and click the GhostText toolbar icon. A dedicated `👻` tab should open in untitled. Try editing in both directions, moving the selection without typing, and clicking **Browser ↗** to return to the field.
+Disable the store copy or use a separate browser profile to avoid mixing the two versions. Start `guntitled`, focus a non-sensitive `textarea`, and click the GhostText toolbar icon. A dedicated GhostText tab should open in Untitled. Try editing in both directions, moving the selection without typing, and clicking **Browser ↗** to return to the field.
+
+Connected tabs show the site favicon when the extension can read it, or `👻` otherwise. For example, the extension skips favicons hosted on another origin. A disconnected tab shows a slashed ghost. Untitled does not fetch favicons or save them to the session database.
 
 In a connected tab, **`Ctrl-Enter` sends the current editor text and requests submission** without deliberately switching to the browser. By default it submits the associated HTML form with normal browser validation and does not guess between multiple submit buttons.
 

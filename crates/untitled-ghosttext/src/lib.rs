@@ -84,6 +84,8 @@ pub struct Update {
     resume: bool,
     #[serde(default, skip_serializing)]
     resume_attempt: Option<u8>,
+    #[serde(default, skip_serializing)]
+    tab_appearance: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     accepted: bool,
     #[serde(default, skip_serializing)]
@@ -136,6 +138,7 @@ pub struct Connection {
     pub field_id: Option<String>,
     pub resume: bool,
     pub resume_attempt: Option<u8>,
+    pub tab_appearance: Option<serde_json::Value>,
     pub can_focus: bool,
     pub can_submit: bool,
     pub incoming: Receiver<Update>,
@@ -182,8 +185,14 @@ async fn connect(
     let Ok(upgrade) = upgrade else {
         return (
             [("content-type", "application/json")],
-            json!({"ProtocolVersion": 1, "WebSocketPort": PORT, "SupportsPageUrl": true, "SupportsResume": true})
-                .to_string(),
+            json!({
+                "ProtocolVersion": 1,
+                "WebSocketPort": PORT,
+                "SupportsPageUrl": true,
+                "SupportsResume": true,
+                "SupportsTabAppearance": true,
+            })
+            .to_string(),
         )
             .into_response();
     };
@@ -208,7 +217,7 @@ async fn sync(mut socket: WebSocket, accepted: Sender<Connection>) {
     };
     let Ok(Update {
         text: Some(text), selections, url: host, page_url, field_id, resume, resume_attempt,
-        can_focus, can_submit, ..
+        tab_appearance, can_focus, can_submit, ..
     }) = serde_json::from_str::<Update>(&message)
     else {
         return;
@@ -233,6 +242,7 @@ async fn sync(mut socket: WebSocket, accepted: Sender<Connection>) {
             field_id,
             resume,
             resume_attempt: resume_attempt.filter(|n| (1..=MAX_RECONNECT_ATTEMPTS).contains(n)),
+            tab_appearance,
             can_focus,
             can_submit: can_submit.unwrap_or_default(),
             incoming,

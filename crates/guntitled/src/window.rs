@@ -24,6 +24,7 @@ use std::{
 };
 
 use async_channel::{Sender, TryRecvError, TrySendError, unbounded};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use crossterm::event::{KeyCode, KeyModifiers, ModifierKeyCode};
 #[cfg(target_os = "linux")]
 use dirs::cache_dir;
@@ -258,6 +259,27 @@ struct GhostField {
     outgoing: Sender<GhostUpdate>,
     can_focus: bool,
     can_submit: bool,
+    favicon: Option<Arc<RenderImage>>,
+}
+
+fn ghosttext_favicon(encoded: &str) -> Option<Arc<RenderImage>> {
+    if encoded.len() > 8192 {
+        return None;
+    }
+    let png = STANDARD.decode(encoded).ok()?;
+    let mut reader =
+        image::ImageReader::with_format(std::io::Cursor::new(png), image::ImageFormat::Png);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(32);
+    limits.max_image_height = Some(32);
+    limits.max_alloc = Some(1024 * 1024);
+    reader.limits(limits);
+    let mut rgba = reader.decode().ok()?.into_rgba8();
+    // GPUI expects BGRA pixels.
+    for pixel in rgba.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    Some(Arc::new(RenderImage::new([image::Frame::new(rgba)])))
 }
 
 struct Workspace {
@@ -664,6 +686,7 @@ impl Workspace {
             field_id,
             resume,
             resume_attempt,
+            tab_appearance,
             can_focus,
             can_submit,
             incoming,
@@ -726,9 +749,11 @@ impl Workspace {
         };
         let document = editor.buffer.document_id.clone();
         self.ghosttext_reconnect.remove(&Rc::as_ptr(&document));
+        let favicon =
+            tab_appearance.as_ref().and_then(|a| ghosttext_favicon(a.get("favicon")?.as_str()?));
         self.ghosttext_fields.insert(
             Rc::as_ptr(&document),
-            GhostField { outgoing: outgoing.clone(), can_focus, can_submit },
+            GhostField { outgoing: outgoing.clone(), can_focus, can_submit, favicon },
         );
         let mut last = editor.buffer.text.clone();
         let mut last_selection = editor.external_selection();
@@ -1479,14 +1504,22 @@ impl Render for Workspace {
             let title = e.title();
             let host = title.strip_prefix('👻').filter(|_| e.ghosttext_source.is_some());
             let fg = rgb(tab.fg.unwrap());
+            let favicon = e.ghosttext_connected.then(|| {
+                self.ghosttext_fields.get(&Rc::as_ptr(&e.buffer.document_id))?.favicon.clone()
+            }).flatten();
+            let has_favicon = favicon.is_some();
             bar = bar.child(
                 div()
+                    .id(("editor-tab", i))
                     .flex_none()
                     .whitespace_nowrap()
                     .px_3()
                     .bg(rgb(tab.bg.unwrap()))
                     .text_color(fg)
-                    .when(host.is_some(), |tab| {
+                    .when_some(favicon, |tab, icon| {
+                        tab.flex().items_center().child(img(icon).size(px(16.)).mr_1())
+                    })
+                    .when(host.is_some() && !has_favicon, |tab| {
                         tab.flex().child(
                             div()
                                 .relative()

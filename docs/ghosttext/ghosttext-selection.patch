@@ -1,28 +1,18 @@
 diff --git a/package.json b/package.json
+index 0c2985d..67546d5 100644
 --- a/package.json
 +++ b/package.json
-@@ -5,6 +5,4 @@
+@@ -4,8 +4,6 @@
+ 		"build": "parcel build source/manifest.json --dist-dir distribution --no-cache --no-source-maps",
  		"lint": "xo",
  		"pack:safari": "xcodebuild -project 'safari/GhostText.xcodeproj'",
 -		"pre:build": "rm -rf distribution && node pre-build.mjs",
 -		"pre:watch": "npm run pre:build",
  		"prepare:safari": "bash safari/prepare-release.sh",
  		"start:safari": "open 'safari/build/Release/GhostText.app'",
-diff --git a/source/ghost-text.css b/source/ghost-text.css
-index 6e289f7..90723ec 100644
---- a/source/ghost-text.css
-+++ b/source/ghost-text.css
-@@ -11,4 +11,7 @@
- }
- [data-gt-field='enabled'] {
--	box-shadow: #00acee 0 0 20px 5px inset !important;
-+	background-image: linear-gradient(90deg, transparent 40%, rgb(0 172 238 / 28%), rgb(113 107 218 / 37%)) !important;
-+	background-position: right bottom !important;
-+	background-size: 100% 3px !important;
-+	background-repeat: no-repeat !important;
- }
+ 		"test": "xo && npm run build",
 diff --git a/source/background.js b/source/background.js
-index c59c6c1..7a42e47 100644
+index c59c6c1..bd9374b 100644
 --- a/source/background.js
 +++ b/source/background.js
 @@ -70,6 +70,10 @@ function handlePortListenerErrors(listener) {
@@ -36,7 +26,7 @@ index c59c6c1..7a42e47 100644
  			let {message} = error;
  			console.log({message});
  			if ([
-@@ -88,37 +92,51 @@ function handlePortListenerErrors(listener) {
+@@ -88,37 +92,56 @@ function handlePortListenerErrors(listener) {
  
  chrome.runtime.onConnect.addListener(handlePortListenerErrors(async port => {
  	console.assert(port.name === 'new-field');
@@ -50,7 +40,7 @@ index c59c6c1..7a42e47 100644
 -	const response = await fetch(`http://localhost:${options.serverPort}`);
 -	const {ProtocolVersion, WebSocketPort} = await response.json();
 +	const response = await fetch(`http://localhost:${options.serverPort}`, {signal: abort.signal});
-+	const {ProtocolVersion, WebSocketPort, SupportsPageUrl, SupportsResume} = await response.json();
++	const {ProtocolVersion, WebSocketPort, SupportsPageUrl, SupportsResume, SupportsTabAppearance} = await response.json();
 +	if (abort.signal.aborted) {
 +		return;
 +	}
@@ -90,20 +80,24 @@ index c59c6c1..7a42e47 100644
  	port.onMessage.addListener(message => {
 -		console.log('got message from script', message);
 -		socket.send(message);
--	});
--	port.onDisconnect.addListener(() => {
--		socket.removeEventListener('close', onSocketClose);
--		socket.close();
 +		if (socket.readyState === WebSocket.OPEN) {
 +			socket.send(message);
 +		}
  	});
+-	port.onDisconnect.addListener(() => {
+-		socket.removeEventListener('close', onSocketClose);
+-		socket.close();
++	port.postMessage({
++		ready: true,
++		supportsPageUrl: SupportsPageUrl === true,
++		supportsResume: SupportsResume === true,
++		faviconUrl: SupportsTabAppearance === true ? port.sender?.tab?.favIconUrl : undefined,
+ 	});
 -	port.postMessage({ready: true});
-+	port.postMessage({ready: true, supportsPageUrl: SupportsPageUrl === true, supportsResume: SupportsResume === true});
  }));
  
  // https://github.com/fregante/GhostText/pull/324
-@@ -129,7 +147,7 @@ chrome.runtime.onMessage.addListener(() => {
+@@ -129,7 +152,7 @@ chrome.runtime.onMessage.addListener(() => {
  	// Yeah, welcome to the club, pal.
  });
  
@@ -112,7 +106,7 @@ index c59c6c1..7a42e47 100644
  	if (code === 'connection-count') {
  		let text = '';
  		if (count === 1) {
-@@ -143,8 +161,10 @@ function handleMessages({code, count}, {tab}) {
+@@ -143,8 +166,10 @@ function handleMessages({code, count}, {tab}) {
  			tabId: tab.id,
  		});
  	} else if (code === 'focus-tab') {
@@ -125,8 +119,22 @@ index c59c6c1..7a42e47 100644
  	}
  }
  
+diff --git a/source/ghost-text.css b/source/ghost-text.css
+index 6e289f7..90723ec 100644
+--- a/source/ghost-text.css
++++ b/source/ghost-text.css
+@@ -10,5 +10,8 @@
+ 	box-shadow: #ffb600 0 0 20px 5px inset;
+ }
+ [data-gt-field='enabled'] {
+-	box-shadow: #00acee 0 0 20px 5px inset !important;
++	background-image: linear-gradient(90deg, transparent 40%, rgb(0 172 238 / 28%), rgb(113 107 218 / 37%)) !important;
++	background-position: right bottom !important;
++	background-size: 100% 3px !important;
++	background-repeat: no-repeat !important;
+ }
 diff --git a/source/ghost-text.js b/source/ghost-text.js
-index f20770d..bad701b 100644
+index f20770d..33d435f 100644
 --- a/source/ghost-text.js
 +++ b/source/ghost-text.js
 @@ -4,12 +4,101 @@ import optionsStorage from './options-storage.js';
@@ -231,15 +239,52 @@ index f20770d..bad701b 100644
  class ContentEditableWrapper {
  	constructor(element) {
  		this.el = element;
-@@ -99,6 +188,7 @@ function wrapField(field) {
+@@ -97,8 +186,44 @@ function wrapField(field) {
+ 	return field;
+ }
  
++async function faviconPng(source) {
++	if (!source || source.length > 128 * 1024) {
++		return;
++	}
++
++	try {
++		const url = new URL(source);
++		// Never grant broader site access or fetch through the editor.
++		if (!source.startsWith('data:image/') && (
++			!['http:', 'https:'].includes(url.protocol) || url.origin !== location.origin
++		)) {
++			return;
++		}
++		const response = await fetch(url, {
++			mode: 'same-origin',
++			redirect: 'error',
++			signal: AbortSignal.timeout(750),
++		});
++		if (!response.ok) {
++			return;
++		}
++		const blob = await response.blob();
++		if (blob.size > 128 * 1024) {
++			return;
++		}
++		const bitmap = await createImageBitmap(blob, {resizeWidth: 32, resizeHeight: 32});
++		const canvas = new OffscreenCanvas(32, 32);
++		canvas.getContext('2d').drawImage(bitmap, 0, 0);
++		bitmap.close();
++		return btoa(String.fromCharCode(...new Uint8Array(await (await canvas.convertToBlob()).arrayBuffer())));
++	} catch {
++		// Missing or unreadable icons must not prevent text sync.
++	}
++}
++
  class GhostTextField {
  	constructor(field) {
 +		this.element = field;
  		this.field = wrapField(field);
  		this.field.dataset.gtField = '';
  		this.send = this.send.bind(this);
-@@ -115,40 +205,134 @@ class GhostTextField {
+@@ -115,40 +240,135 @@ class GhostTextField {
  		}
  
  		this.state = 'active';
@@ -326,7 +371,7 @@ index f20770d..bad701b 100644
  				const options = await optionsPromise;
 -				if (options.notifyOnConnect) {
 -					notify('log', 'Connected! You can switch to your editor');
-+				const saved = await this.savedSubmitButton();
++				const [saved, favicon] = await Promise.all([this.savedSubmitButton(), faviconPng(packet.faviconUrl)]);
 +				if (this.port !== port || !sameField()) {
 +					return;
  				}
@@ -346,6 +391,7 @@ index f20770d..bad701b 100644
 +					field_id: packet.supportsResume ? this.fieldId : undefined,
 +					resume: resume || undefined,
 +					resume_attempt: resume ? this.reconnectAttempts : undefined,
++					tab_appearance: favicon ? {favicon} : undefined,
 +				});
 +				if (!packet.supportsResume) {
 +					ready();
@@ -389,7 +435,7 @@ index f20770d..bad701b 100644
  
  		if (this.field.value === undefined) {
  			console.log('field value is undefined');
-@@ -156,10 +340,18 @@ class GhostTextField {
+@@ -156,10 +376,18 @@ class GhostTextField {
  			return;
  		}
  
@@ -409,7 +455,7 @@ index f20770d..bad701b 100644
  			syntax: '', // TODO: move to first fetch
  			text: this.field.value,
  			selections: [
-@@ -171,8 +363,28 @@ class GhostTextField {
+@@ -171,8 +399,28 @@ class GhostTextField {
  		}));
  	}
  
@@ -439,7 +485,7 @@ index f20770d..bad701b 100644
  
  		if ('text' in packet && this.field.value !== packet.text) {
  			this.field.value = packet.text;
-@@ -197,6 +409,213 @@ class GhostTextField {
+@@ -197,6 +445,213 @@ class GhostTextField {
  			this.field.selectionEnd = packet.selections[0].end;
  			// TODO: Pass the whole selections array instead and have the field deal with it, they could support multiple selections
  		}
@@ -653,7 +699,7 @@ index f20770d..bad701b 100644
  	}
  
  	async deactivate(wasSuccessful = true) {
-@@ -205,10 +624,20 @@ class GhostTextField {
+@@ -205,10 +660,20 @@ class GhostTextField {
  		}
  
  		this.state = 'inactive';
@@ -675,7 +721,7 @@ index f20770d..bad701b 100644
  		this.field.kill?.();
  		this.field.dataset.gtField = '';
  
-@@ -224,12 +653,12 @@ class GhostTextField {
+@@ -224,12 +689,12 @@ class GhostTextField {
  		}
  	}
  
@@ -691,7 +737,7 @@ index f20770d..bad701b 100644
  		}
  	}
  
-@@ -295,6 +724,8 @@ function notify(type, message, timeout = getMessageDisplayTime(message)) {
+@@ -295,6 +760,8 @@ function notify(type, message, timeout = getMessageDisplayTime(message)) {
  
  function startGT() {
  	clearTimeout(timeoutHandle);
@@ -700,7 +746,7 @@ index f20770d..bad701b 100644
  
  	registerElements();
  	console.info(knownElements.size + ' fields on the page');
-@@ -303,15 +734,10 @@ function startGT() {
+@@ -303,15 +770,10 @@ function startGT() {
  		return;
  	}
  
@@ -719,7 +765,7 @@ index f20770d..bad701b 100644
  		return;
  	}
  
-@@ -332,7 +758,10 @@ function startGT() {
+@@ -332,7 +794,10 @@ function startGT() {
  	}
  
  	clearTimeout(timeoutHandle);
@@ -731,7 +777,7 @@ index f20770d..bad701b 100644
  }
  
  function stopGT() {
-@@ -344,6 +773,23 @@ function stopGT() {
+@@ -344,6 +809,23 @@ function stopGT() {
  globalThis.startGT = startGT;
  globalThis.stopGT = stopGT;
  
