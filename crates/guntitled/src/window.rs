@@ -23,7 +23,7 @@ use std::{
     time::Duration,
 };
 
-use async_channel::{Sender, TrySendError, unbounded};
+use async_channel::{Sender, TryRecvError, TrySendError, unbounded};
 use crossterm::event::{KeyCode, KeyModifiers, ModifierKeyCode};
 #[cfg(target_os = "linux")]
 use dirs::cache_dir;
@@ -670,7 +670,8 @@ impl Workspace {
                         return false;
                     };
                     let editor = &mut v.session.tabs[index];
-                    if let Ok(update) = incoming.try_recv() {
+                    let update = incoming.try_recv();
+                    if let Ok(update) = update {
                         if let Some(can_submit) = update.can_submit
                             && let Some(field) = v.ghosttext_fields.get_mut(&Rc::as_ptr(&document))
                         {
@@ -705,9 +706,13 @@ impl Workspace {
                         } else {
                             cx.notify();
                         }
-                    } else if incoming.is_closed() {
+                    } else if let Err(TryRecvError::Closed) = update {
+                        editor.ghosttext_connected = false;
                         editor.msg = "GhostText disconnected".into();
-                        cx.notify();
+                        let visible = if v.session.split { 2 } else { 1 };
+                        if !v.session.panes[..visible].contains(&index) {
+                            v.session.active().msg = "GhostText disconnected".into();
+                        }
                         return false;
                     } else {
                         let selection = editor.external_selection();
@@ -1376,16 +1381,46 @@ impl Render for Workspace {
         bar.style().restrict_scroll_to_axis = Some(true);
         for (i, e) in s.tabs.iter().enumerate() {
             let tab = if i == index { active } else { inactive };
+            let title = e.title();
+            let host = title.strip_prefix('👻').filter(|_| e.ghosttext_source.is_some());
+            let fg = rgb(tab.fg.unwrap());
             bar = bar.child(
                 div()
                     .flex_none()
                     .whitespace_nowrap()
                     .px_3()
                     .bg(rgb(tab.bg.unwrap()))
-                    .text_color(rgb(tab.fg.unwrap()))
+                    .text_color(fg)
+                    .when(host.is_some(), |tab| {
+                        tab.flex().child(
+                            div()
+                                .relative()
+                                .child(div().when(!e.ghosttext_connected, |d| d.opacity(0.5)).child("👻"))
+                                .when(!e.ghosttext_connected, |icon| {
+                                    icon.child(
+                                        canvas(
+                                            |_, _, _| (),
+                                            move |b, (), w, _| {
+                                                let center = b.center();
+                                                let mut slash = PathBuilder::stroke(px(1.5));
+                                                slash.move_to(center + point(px(-6.), px(6.)));
+                                                slash.line_to(center + point(px(6.), px(-6.)));
+                                                if let Ok(path) = slash.build() {
+                                                    w.paint_path(path, fg);
+                                                }
+                                            },
+                                        )
+                                        .absolute()
+                                        .top_0()
+                                        .left_0()
+                                        .size_full(),
+                                    )
+                                }),
+                        )
+                    })
                     .child(format!(
                         "{}{}{}",
-                        e.title(),
+                        host.unwrap_or(&title),
                         if e.buffer.dirty { " •" } else { "" },
                         if e.disk_conflict { " [disk!]" } else { "" }
                     ))
