@@ -83,6 +83,28 @@ fn tab_height(line_height: f32) -> f32 {
     }
 }
 
+fn button_glyph(label: &'static str) -> impl IntoElement {
+    // GPUI applies hover text styles during paint, after plain text has been laid out.
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, cx| {
+            let style = window.text_style();
+            let rem = window.rem_size();
+            let font_size = style.font_size.to_pixels(rem);
+            let line_height = style.line_height.to_pixels(font_size.into(), rem);
+            let line = window.text_system().shape_line(
+                label.into(),
+                font_size,
+                &[style.to_run(label.len())],
+                None,
+            );
+            let origin = bounds.center() - point(line.width / 2., line_height / 2.);
+            let _ = line.paint(origin, line_height, window, cx);
+        },
+    )
+    .size_full()
+}
+
 fn drag_window(_: &MouseDownEvent, w: &mut Window, _: &mut App) {
     #[cfg(windows)]
     {
@@ -1539,7 +1561,7 @@ impl Render for Workspace {
                     .hover(move |s| {
                         s.bg(rgb(active.bg.unwrap())).text_color(rgb(active.fg.unwrap()))
                     })
-                    .child("+")
+                    .child(button_glyph("+"))
                     .on_click(cx.listener(|v, _, w, cx| {
                         v.marked = None;
                         v.cell_preedit = None;
@@ -2420,7 +2442,7 @@ impl Render for Workspace {
                                                 .text_color(rgb(active.fg.unwrap()))
                                         }
                                     })
-                                    .child(label)
+                                    .child(button_glyph(label))
                             }),
                         )
                         .into_any_element()
