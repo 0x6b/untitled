@@ -29,6 +29,7 @@ use tokio::{
 
 const PORT: u16 = 4001;
 const MAX_MESSAGE: usize = 1024 * 1024;
+pub const MAX_RECONNECT_ATTEMPTS: u8 = 5;
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq, Serialize)]
 pub struct Selection {
@@ -78,6 +79,14 @@ pub struct Update {
     #[serde(default, skip_serializing)]
     page_url: Option<String>,
     #[serde(default, skip_serializing)]
+    field_id: Option<String>,
+    #[serde(default, skip_serializing)]
+    resume: bool,
+    #[serde(default, skip_serializing)]
+    resume_attempt: Option<u8>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    accepted: bool,
+    #[serde(default, skip_serializing)]
     can_focus: bool,
     #[serde(default, skip_serializing)]
     pub can_submit: Option<bool>,
@@ -107,6 +116,10 @@ impl Update {
         Self { focus: true, ..Self::default() }
     }
 
+    pub fn accept_field() -> Self {
+        Self { accepted: true, ..Self::default() }
+    }
+
     pub fn submit_field(text: String, selection: Selection) -> Self {
         Self {
             submit: true,
@@ -120,6 +133,9 @@ pub struct Connection {
     pub selection: Option<Selection>,
     pub host: Option<String>,
     pub page_url: Option<String>,
+    pub field_id: Option<String>,
+    pub resume: bool,
+    pub resume_attempt: Option<u8>,
     pub can_focus: bool,
     pub can_submit: bool,
     pub incoming: Receiver<Update>,
@@ -166,7 +182,7 @@ async fn connect(
     let Ok(upgrade) = upgrade else {
         return (
             [("content-type", "application/json")],
-            json!({"ProtocolVersion": 1, "WebSocketPort": PORT, "SupportsPageUrl": true})
+            json!({"ProtocolVersion": 1, "WebSocketPort": PORT, "SupportsPageUrl": true, "SupportsResume": true})
                 .to_string(),
         )
             .into_response();
@@ -191,7 +207,8 @@ async fn sync(mut socket: WebSocket, accepted: Sender<Connection>) {
         return;
     };
     let Ok(Update {
-        text: Some(text), selections, url: host, page_url, can_focus, can_submit, ..
+        text: Some(text), selections, url: host, page_url, field_id, resume, resume_attempt,
+        can_focus, can_submit, ..
     }) = serde_json::from_str::<Update>(&message)
     else {
         return;
@@ -213,6 +230,9 @@ async fn sync(mut socket: WebSocket, accepted: Sender<Connection>) {
             selection,
             host,
             page_url: page.and(page_url),
+            field_id,
+            resume,
+            resume_attempt: resume_attempt.filter(|n| (1..=MAX_RECONNECT_ATTEMPTS).contains(n)),
             can_focus,
             can_submit: can_submit.unwrap_or_default(),
             incoming,

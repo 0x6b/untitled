@@ -410,10 +410,12 @@ fn closed_ghosttext_replays_the_saved_head_as_a_detached_scratch() -> Result<()>
     let e = s.active();
     let id = document_id(e).unwrap().to_owned();
     let page_url = "https://browser.example:8443/notes/%E7%8C%AB?draft=1&intent=edit#section";
+    let field_id = uuid::Uuid::new_v4();
     e.ghosttext_connected = true;
     e.ghosttext_source = Some(super::super::GhostTextSource {
         host: Some("browser.example".into()),
         page_url: Some(page_url.into()),
+        field_id: Some(field_id),
     });
     assert_eq!(e.title(), "👻browser.example");
     e.accept_disk_text("ブラウザー👩‍💻".into());
@@ -450,6 +452,7 @@ fn closed_ghosttext_replays_the_saved_head_as_a_detached_scratch() -> Result<()>
     assert!(!s.reopen_closed_tab()?);
     assert_eq!(s.active().title(), "👻browser.example");
     assert_eq!(s.active().ghosttext_source.as_ref().unwrap().page_url.as_deref(), Some(page_url));
+    assert_eq!(s.active().ghosttext_source.as_ref().unwrap().field_id, Some(field_id));
     Ok(())
 }
 

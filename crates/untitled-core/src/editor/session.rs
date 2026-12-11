@@ -1176,6 +1176,7 @@ fn ghosttext_checkpoints_restore_only_the_current_text_as_a_scratch() -> Result<
     e.ghosttext_source = Some(GhostTextSource {
         host: Some("browser.example".into()),
         page_url: Some("https://browser.example/path?mode=edit#draft".into()),
+        field_id: None,
     });
     e.accept_disk_text("previous browser text".into());
     let text = "日本語\n👩‍💻 latest browser text\n";

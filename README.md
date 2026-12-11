@@ -21,7 +21,7 @@ A minimal Markdown editor, just for my needs.
 - Local Markdown linting with `:lint` and optional OpenAI review of the selection with `:review` (requires `OPENAI_API_KEY`). Both use the same keyboard-driven panel to navigate findings, see character-level diffs, and accept or dismiss individual fixes.
 - An optional input-origin view distinguishes pasted text from accepted review edits and shows the share typed by hand.
 - `:reopen-closed-tab` reopens tabs in reverse close order, even after restarting. Named files reopen from disk. Scratch and GhostText drafts reopen with their text and available undo/redo at the time of closing.
-- [GhostText](docs/ghosttext/README.md) syncs browser fields with dedicated editor tabs. The patched Chrome and Firefox extension adds selection-only sync, return-to-field, and form submission with `Ctrl-Enter`. It can also remember a custom submit button on supported pages. GhostText drafts restored at startup or reopened after closing do not reconnect to the browser.
+- [GhostText](docs/ghosttext/README.md) syncs browser fields with dedicated editor tabs. The patched Chrome and Firefox extension adds selection-only sync, return-to-field, and form submission with `Ctrl-Enter`. It can remember a custom submit button and retry a dropped connection to the same field.
 
 ## Usage
 

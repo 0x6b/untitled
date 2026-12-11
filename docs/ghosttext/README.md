@@ -72,7 +72,9 @@ This cannot submit through keyboard-only controls or sites that require a truste
 
 Keep the extension's server port at the default `4001`; no Native Messaging host or untitled configuration file is needed. GhostText sends the field contents to the loopback listener, but the protocol does not authenticate either peer. A different local process that owns that port could receive text and, with this patch, request form submission. Verify that `guntitled` is listening before connecting, use a trusted extension, and do not grant broader site permissions unless needed.
 
-Untitled saves the current text of open GhostText tabs in its local session file. When you reopen Untitled, it restores the saved text in ordinary scratch tabs without reconnecting to the browser. Avoid opening sensitive browser fields in GhostText if you do not want their contents saved locally.
+Untitled saves the text and a random connection ID in its local session database. If the connection drops unexpectedly, the patched extension retries up to five times, waiting 0.5, 1, 2, 4, and 8 seconds before successive attempts. A successful reconnection resets the retry count. Untitled resumes the existing tab, even after an editor restart, only if the ID, page URL, and draft text match.
+
+After a disconnect, the tab shows **Reconnecting…** in place of **Browser ↗** for up to 32 seconds. The status bar shows which attempt succeeded or found differing text. When the text differs, both copies stay untouched. Reloading the browser page or explicitly stopping GhostText ends the retry session. Avoid opening sensitive fields if you do not want their contents saved locally.
 
 When updating, choose and review an explicit upstream commit, check that the patch still applies, rebuild from its lockfile, and reload the local extension.
 

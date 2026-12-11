@@ -244,6 +244,7 @@ pub struct Editor {
 pub struct GhostTextSource {
     pub host: Option<String>,
     pub page_url: Option<String>,
+    pub field_id: Option<uuid::Uuid>,
 }
 
 impl Editor {

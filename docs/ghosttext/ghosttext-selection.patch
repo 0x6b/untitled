@@ -22,35 +22,88 @@ index 6e289f7..90723ec 100644
 +	background-repeat: no-repeat !important;
  }
 diff --git a/source/background.js b/source/background.js
-index c59c6c1..785a3c9 100644
+index c59c6c1..7a42e47 100644
 --- a/source/background.js
 +++ b/source/background.js
-@@ -90,7 +90,7 @@ chrome.runtime.onConnect.addListener(handlePortListenerErrors(async port => {
+@@ -70,6 +70,10 @@ function handlePortListenerErrors(listener) {
+ 		try {
+ 			await listener(port);
+ 		} catch (error) {
++			if (error.name === 'AbortError') {
++				return;
++			}
++
+ 			let {message} = error;
+ 			console.log({message});
+ 			if ([
+@@ -88,37 +92,51 @@ function handlePortListenerErrors(listener) {
+ 
+ chrome.runtime.onConnect.addListener(handlePortListenerErrors(async port => {
  	console.assert(port.name === 'new-field');
++	const abort = new AbortController();
++	let socket;
++	port.onDisconnect.addListener(() => {
++		abort.abort();
++		socket?.close();
++	});
  	const options = await optionsStorage.getAll();
- 	const response = await fetch(`http://localhost:${options.serverPort}`);
+-	const response = await fetch(`http://localhost:${options.serverPort}`);
 -	const {ProtocolVersion, WebSocketPort} = await response.json();
-+	const {ProtocolVersion, WebSocketPort, SupportsPageUrl} = await response.json();
++	const response = await fetch(`http://localhost:${options.serverPort}`, {signal: abort.signal});
++	const {ProtocolVersion, WebSocketPort, SupportsPageUrl, SupportsResume} = await response.json();
++	if (abort.signal.aborted) {
++		return;
++	}
++
  	if (ProtocolVersion !== 1) {
  		throw new Error('Incompatible protocol version');
  	}
-@@ -111,14 +111,13 @@ chrome.runtime.onConnect.addListener(handlePortListenerErrors(async port => {
+ 
+ 	console.log('will open socket');
+-	const socket = new WebSocket('ws://localhost:' + WebSocketPort);
++	socket = new WebSocket('ws://localhost:' + WebSocketPort);
+ 	await Promise.race([
+ 		oneEvent(socket, 'open'),
+ 		oneEvent(socket, 'error'),
++		oneEvent(socket, 'close'),
+ 	]);
++	if (abort.signal.aborted) {
++		return;
++	}
++	if (socket.readyState !== WebSocket.OPEN) {
++		throw new Error('Could not connect to the server.');
++	}
+ 
+-	const onSocketClose = () => {
+-		port.postMessage({close: true});
+-	};
+-
+-	socket.addEventListener('close', onSocketClose);
++	socket.addEventListener('close', () => {
++		if (!abort.signal.aborted) {
++			port.postMessage({close: true});
++		}
++	});
+ 	socket.addEventListener('message', event => port.postMessage({message: event.data}));
  	socket.addEventListener('error', event => console.error('error!', event));
  
  	port.onMessage.addListener(message => {
 -		console.log('got message from script', message);
- 		socket.send(message);
- 	});
- 	port.onDisconnect.addListener(() => {
- 		socket.removeEventListener('close', onSocketClose);
- 		socket.close();
+-		socket.send(message);
+-	});
+-	port.onDisconnect.addListener(() => {
+-		socket.removeEventListener('close', onSocketClose);
+-		socket.close();
++		if (socket.readyState === WebSocket.OPEN) {
++			socket.send(message);
++		}
  	});
 -	port.postMessage({ready: true});
-+	port.postMessage({ready: true, supportsPageUrl: SupportsPageUrl === true});
++	port.postMessage({ready: true, supportsPageUrl: SupportsPageUrl === true, supportsResume: SupportsResume === true});
  }));
  
  // https://github.com/fregante/GhostText/pull/324
-@@ -129,7 +128,7 @@ chrome.runtime.onMessage.addListener(() => {
+@@ -129,7 +147,7 @@ chrome.runtime.onMessage.addListener(() => {
  	// Yeah, welcome to the club, pal.
  });
  
@@ -59,7 +112,7 @@ index c59c6c1..785a3c9 100644
  	if (code === 'connection-count') {
  		let text = '';
  		if (count === 1) {
-@@ -143,8 +142,10 @@ function handleMessages({code, count}, {tab}) {
+@@ -143,8 +161,10 @@ function handleMessages({code, count}, {tab}) {
  			tabId: tab.id,
  		});
  	} else if (code === 'focus-tab') {
@@ -73,16 +126,17 @@ index c59c6c1..785a3c9 100644
  }
  
 diff --git a/source/ghost-text.js b/source/ghost-text.js
-index f20770d..7f17ac5 100644
+index f20770d..bad701b 100644
 --- a/source/ghost-text.js
 +++ b/source/ghost-text.js
-@@ -4,12 +4,100 @@ import optionsStorage from './options-storage.js';
+@@ -4,12 +4,101 @@ import optionsStorage from './options-storage.js';
  const knownElements = new Map();
  const activeFields = new Set();
  const eventOptions = {bubbles: true};
 +const submitButtonSelector = 'button, input[type="button"], input[type="submit"], input[type="image"], [role="button"]';
 +const identityAttributes = ['data-testid', 'data-test', 'data-qa', 'id'];
  const optionsPromise = optionsStorage.getAll();
++const reconnectDelays = [500, 1000, 2000, 4000, 8000];
  
  let isWaitingForActivation = false;
  const startTimeout = 15_000;
@@ -177,7 +231,7 @@ index f20770d..7f17ac5 100644
  class ContentEditableWrapper {
  	constructor(element) {
  		this.el = element;
-@@ -99,6 +187,7 @@ function wrapField(field) {
+@@ -99,6 +188,7 @@ function wrapField(field) {
  
  class GhostTextField {
  	constructor(field) {
@@ -185,50 +239,126 @@ index f20770d..7f17ac5 100644
  		this.field = wrapField(field);
  		this.field.dataset.gtField = '';
  		this.send = this.send.bind(this);
-@@ -115,12 +204,14 @@ class GhostTextField {
+@@ -115,40 +205,134 @@ class GhostTextField {
  		}
  
  		this.state = 'active';
 +		this.connectedUrl = new URL(location.href);
++		this.fieldId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
++		this.canResume = false;
++		this.reconnectAttempts = 0;
  		activeFields.add(this);
  
  		this.field.dataset.gtField = 'loading';
++		this.openPort(false);
++	}
++
++	openPort(resume) {
++		const sameField = () => this.element.isConnected && this.connectedUrl.href === location.href;
++		if (!sameField()) {
++			this.deactivate();
++			return;
++		}
++
++		const port = chrome.runtime.connect({name: 'new-field'});
++		this.port = port;
++		const lost = () => {
++			if (this.port !== port || this.state !== 'active') {
++				return;
++			}
++
++			clearTimeout(this.connectionTimer);
++			this.port = undefined;
++			port.disconnect();
++			const delay = this.canResume && sameField() ? reconnectDelays[this.reconnectAttempts++] : undefined;
++			if (delay === undefined) {
++				this.deactivate();
++				return;
++			}
++
++			this.field.dataset.gtField = 'loading';
++			this.lastSent = undefined;
++			this.connectionTimer = setTimeout(() => this.openPort(true), delay);
++		};
++		this.connectionTimer = setTimeout(lost, 3000);
++		port.onDisconnect.addListener(lost);
++		const ready = () => {
++			clearTimeout(this.connectionTimer);
++			this.field.dataset.gtField = 'enabled';
++			this.field.addEventListener('input', this.send);
++			if (this.field instanceof HTMLTextAreaElement || this.field instanceof HTMLInputElement) {
++				this.field.addEventListener('selectionchange', this.send);
++			}
++
++			updateCount();
++		};
++		port.onMessage.addListener(async packet => {
++			if (this.port !== port || this.state !== 'active') {
++				return;
++			}
  
 -		this.port = chrome.runtime.connect({name: 'new-field'});
 -		this.port.onMessage.addListener(async packet => {
-+		const port = chrome.runtime.connect({name: 'new-field'});
-+		this.port = port;
-+		port.onMessage.addListener(async packet => {
  			if (packet.message) {
- 				this.receive({data: packet.message});
+-				this.receive({data: packet.message});
++				if (JSON.parse(packet.message).accepted === true) {
++					if (!sameField() || this.field.value !== this.lastSent?.[0]) {
++						this.deactivate();
++						return;
++					}
++
++					this.canResume = true;
++					this.reconnectAttempts = 0;
++					ready();
++				} else if (this.field.dataset.gtField === 'enabled') {
++					this.receive({data: packet.message});
++				}
  			} else if (packet.close) {
-@@ -128,15 +219,24 @@ class GhostTextField {
- 				updateCount();
+-				this.deactivate(false);
+-				updateCount();
++				lost();
  			} else if (packet.ready) {
- 				const options = await optionsPromise;
-+				const saved = await this.savedSubmitButton();
-+				if (this.port !== port || this.state !== 'active') {
++				if (resume && !packet.supportsResume) {
++					this.deactivate();
 +					return;
 +				}
 +
-+				this.hasSavedSubmit = saved !== undefined;
- 				if (options.notifyOnConnect) {
- 					notify('log', 'Connected! You can switch to your editor');
+ 				const options = await optionsPromise;
+-				if (options.notifyOnConnect) {
+-					notify('log', 'Connected! You can switch to your editor');
++				const saved = await this.savedSubmitButton();
++				if (this.port !== port || !sameField()) {
++					return;
  				}
  
- 				this.field.addEventListener('input', this.send);
-+				if (this.field instanceof HTMLTextAreaElement || this.field instanceof HTMLInputElement) {
-+					this.field.addEventListener('selectionchange', this.send);
+-				this.field.addEventListener('input', this.send);
+-				this.field.dataset.gtField = 'enabled';
++				this.hasSavedSubmit = saved !== undefined;
++				if (!resume && options.notifyOnConnect) {
++					notify('log', 'Connected! You can switch to your editor');
 +				}
- 				this.field.dataset.gtField = 'enabled';
  
- 				// Send first value to init tab
+-				// Send first value to init tab
 -				this.send();
-+				this.send(undefined, packet.supportsPageUrl ? this.connectedUrl.href : undefined);
- 				updateCount();
+-				updateCount();
++				this.send(undefined, {
++					page_url: packet.supportsPageUrl ? this.connectedUrl.href : undefined,
++					field_id: packet.supportsResume ? this.fieldId : undefined,
++					resume: resume || undefined,
++					resume_attempt: resume ? this.reconnectAttempts : undefined,
++				});
++				if (!packet.supportsResume) {
++					ready();
++				}
  			} else if (packet.error) {
- 				notify('warn', packet.error);
-@@ -145,10 +245,25 @@ class GhostTextField {
+-				notify('warn', packet.error);
+-				this.deactivate(false);
++				if (!resume) {
++					notify('warn', packet.error);
++				}
++
++				lost();
+ 			}
  		});
  	}
  
@@ -245,7 +375,11 @@ index f20770d..7f17ac5 100644
 +		}
 +	}
 +
-+	send(event, pageUrl) {
++	send(event, handshake) {
++		if (!handshake && this.field.dataset.gtField !== 'enabled') {
++			return;
++		}
++
  		if (event && event.detail?.ghostTextSyntheticEvent) {
  			return;
  		}
@@ -255,7 +389,7 @@ index f20770d..7f17ac5 100644
  
  		if (this.field.value === undefined) {
  			console.log('field value is undefined');
-@@ -156,10 +271,18 @@ class GhostTextField {
+@@ -156,10 +340,18 @@ class GhostTextField {
  			return;
  		}
  
@@ -269,13 +403,13 @@ index f20770d..7f17ac5 100644
  		this.port.postMessage(JSON.stringify({
  			title: document.title, // TODO: move to first fetch
  			url: location.host, // TODO: move to first fetch
-+			page_url: pageUrl,
++			...handshake,
 +			can_focus: true,
 +			can_submit: Boolean(this.submitButton || this.hasSavedSubmit || (this.field === this.element && this.element.form)),
  			syntax: '', // TODO: move to first fetch
  			text: this.field.value,
  			selections: [
-@@ -171,8 +294,28 @@ class GhostTextField {
+@@ -171,8 +363,28 @@ class GhostTextField {
  		}));
  	}
  
@@ -305,7 +439,7 @@ index f20770d..7f17ac5 100644
  
  		if ('text' in packet && this.field.value !== packet.text) {
  			this.field.value = packet.text;
-@@ -197,6 +340,213 @@ class GhostTextField {
+@@ -197,6 +409,213 @@ class GhostTextField {
  			this.field.selectionEnd = packet.selections[0].end;
  			// TODO: Pass the whole selections array instead and have the field deal with it, they could support multiple selections
  		}
@@ -519,7 +653,7 @@ index f20770d..7f17ac5 100644
  	}
  
  	async deactivate(wasSuccessful = true) {
-@@ -205,10 +555,17 @@ class GhostTextField {
+@@ -205,10 +624,20 @@ class GhostTextField {
  		}
  
  		this.state = 'inactive';
@@ -528,7 +662,11 @@ index f20770d..7f17ac5 100644
 +		this.hasSavedSubmit = false;
  		console.log('Disabling field');
  		activeFields.delete(this);
- 		this.port.disconnect();
+-		this.port.disconnect();
++		clearTimeout(this.connectionTimer);
++		const port = this.port;
++		this.port = undefined;
++		port?.disconnect();
  		this.field.removeEventListener('input', this.send);
 +		if (this.field instanceof HTMLTextAreaElement || this.field instanceof HTMLInputElement) {
 +			this.field.removeEventListener('selectionchange', this.send);
@@ -537,7 +675,7 @@ index f20770d..7f17ac5 100644
  		this.field.kill?.();
  		this.field.dataset.gtField = '';
  
-@@ -224,12 +581,12 @@ class GhostTextField {
+@@ -224,12 +653,12 @@ class GhostTextField {
  		}
  	}
  
@@ -553,7 +691,7 @@ index f20770d..7f17ac5 100644
  		}
  	}
  
-@@ -295,6 +652,8 @@ function notify(type, message, timeout = getMessageDisplayTime(message)) {
+@@ -295,6 +724,8 @@ function notify(type, message, timeout = getMessageDisplayTime(message)) {
  
  function startGT() {
  	clearTimeout(timeoutHandle);
@@ -562,7 +700,7 @@ index f20770d..7f17ac5 100644
  
  	registerElements();
  	console.info(knownElements.size + ' fields on the page');
-@@ -303,15 +662,10 @@ function startGT() {
+@@ -303,15 +734,10 @@ function startGT() {
  		return;
  	}
  
@@ -581,7 +719,7 @@ index f20770d..7f17ac5 100644
  		return;
  	}
  
-@@ -332,7 +686,10 @@ function startGT() {
+@@ -332,7 +758,10 @@ function startGT() {
  	}
  
  	clearTimeout(timeoutHandle);
@@ -593,7 +731,7 @@ index f20770d..7f17ac5 100644
  }
  
  function stopGT() {
-@@ -344,6 +701,23 @@ function stopGT() {
+@@ -344,6 +773,23 @@ function stopGT() {
  globalThis.startGT = startGT;
  globalThis.stopGT = stopGT;
  

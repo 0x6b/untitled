@@ -44,7 +44,8 @@ use untitled_core::{
     watch::{DiskWatch, refresh},
 };
 use untitled_ghosttext::{
-    Bridge, Connection, Selection, SubmitResult, Update as GhostUpdate, Update,
+    Bridge, Connection, MAX_RECONNECT_ATTEMPTS, Selection, SubmitResult, Update as GhostUpdate,
+    Update,
 };
 
 #[cfg(all(target_os = "macos", feature = "ime"))]
@@ -243,6 +244,7 @@ struct Workspace {
     clipboard: RichClipboard,
     _ghosttext_listener: Option<Task<()>>,
     ghosttext_fields: HashMap<*const (), GhostField>,
+    ghosttext_reconnect: HashMap<*const (), Task<()>>,
     terminal: Option<Terminal>,
     terminal_output: Option<Task<()>>,
     project_search: Option<Task<()>>,
@@ -434,6 +436,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                             clipboard: Default::default(),
                             _ghosttext_listener: ghosttext_listener,
                             ghosttext_fields: HashMap::new(),
+                            ghosttext_reconnect: HashMap::new(),
                             terminal: None,
                             terminal_output: None,
                             project_search: None,
@@ -636,29 +639,85 @@ impl Workspace {
             selection,
             host,
             page_url,
+            field_id,
+            resume,
+            resume_attempt,
             can_focus,
             can_submit,
             incoming,
             outgoing,
         } = connection;
-        self.session.active().cancel_japanese();
-        self.session.add(None).unwrap();
-        let editor = self.session.active();
+        let field_id = match field_id {
+            Some(id) => match uuid::Uuid::parse_str(&id) {
+                Ok(id) if page_url.is_some() => Some(id),
+                _ => return,
+            },
+            None if !resume => None,
+            None => return,
+        };
+        let existing = field_id.and_then(|id| {
+            self.session.tabs.iter().position(|e| {
+                e.ghosttext_source.as_ref().is_some_and(|s| s.field_id == Some(id))
+            })
+        });
+        let attempt = resume_attempt
+            .map_or_else(String::new, |n| format!(" ({n}/{MAX_RECONNECT_ATTEMPTS})"));
+        let index = if resume {
+            let Some(index) = existing else { return };
+            let editor = &mut self.session.tabs[index];
+            if editor.ghosttext_connected
+                || editor.ghosttext_source.as_ref().unwrap().page_url != page_url
+            {
+                return;
+            }
+            // A reconnect does not establish which side has the newer text.
+            if *editor.buffer.text != text {
+                editor.msg = format!("GhostText reconnect{attempt}: draft text differs");
+                if resume_attempt == Some(MAX_RECONNECT_ATTEMPTS) {
+                    self.ghosttext_reconnect.remove(&Rc::as_ptr(&editor.buffer.document_id));
+                }
+                cx.notify();
+                return;
+            }
+            index
+        } else {
+            if existing.is_some() {
+                return;
+            }
+            self.session.active().cancel_japanese();
+            self.session.add(None).unwrap();
+            self.session.panes[self.session.focus]
+        };
+        let editor = &mut self.session.tabs[index];
         editor.ghosttext_connected = true;
-        editor.ghosttext_source = Some(GhostTextSource { host, page_url });
-        editor.accept_disk_text(text);
-        if let Some(selection) = selection {
-            editor.set_external_selection(selection.to_bytes(&editor.buffer.text));
+        if !resume {
+            editor.ghosttext_source = Some(GhostTextSource { host, page_url, field_id });
+            editor.accept_disk_text(text);
+            if let Some(selection) = selection {
+                editor.set_external_selection(selection.to_bytes(&editor.buffer.text));
+            }
         }
-        editor.msg = "GhostText connected".into();
+        editor.msg = if resume {
+            format!("GhostText reconnected{attempt}")
+        } else {
+            "GhostText connected".into()
+        };
         let document = editor.buffer.document_id.clone();
+        self.ghosttext_reconnect.remove(&Rc::as_ptr(&document));
         self.ghosttext_fields.insert(
             Rc::as_ptr(&document),
             GhostField { outgoing: outgoing.clone(), can_focus, can_submit },
         );
         let mut last = editor.buffer.text.clone();
         let mut last_selection = editor.external_selection();
-        self.activate_ghosttext_tab(self.session.panes[self.session.focus], w, cx);
+        if field_id.is_some() {
+            let _ = outgoing.try_send(Update::accept_field());
+        }
+        if resume {
+            self.changed(cx);
+        } else {
+            self.activate_ghosttext_tab(index, w, cx);
+        }
 
         cx.spawn_in(w, async move |view, cx| {
             loop {
@@ -709,6 +768,20 @@ impl Workspace {
                     } else if let Err(TryRecvError::Closed) = update {
                         editor.ghosttext_connected = false;
                         editor.msg = "GhostText disconnected".into();
+                        if field_id.is_some() {
+                            let key = Rc::as_ptr(&document);
+                            let document = document.clone();
+                            let expiry = cx.spawn(async move |view, cx| {
+                                // The browser owns the retries. Bound the indicator by its
+                                // maximum backoff (15.5 s) and five 3 s attempt timeouts.
+                                cx.background_executor().timer(Duration::from_secs(32)).await;
+                                let _ = view.update(cx, |v, cx| {
+                                    v.ghosttext_reconnect.remove(&Rc::as_ptr(&document));
+                                    cx.notify();
+                                });
+                            });
+                            v.ghosttext_reconnect.insert(key, expiry);
+                        }
                         let visible = if v.session.split { 2 } else { 1 };
                         if !v.session.panes[..visible].contains(&index) {
                             v.session.active().msg = "GhostText disconnected".into();
@@ -2129,6 +2202,11 @@ impl Render for Workspace {
                                             ),
                                     )
                                 },
+                            )
+                            .when(
+                                self.ghosttext_reconnect
+                                    .contains_key(&Rc::as_ptr(&e.buffer.document_id)),
+                                |bar| bar.child(div().flex_none().pr_2().child("Reconnecting…")),
                             ),
                     ),
             );
