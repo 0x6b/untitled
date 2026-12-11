@@ -402,6 +402,50 @@ fn scratch_reopen_keeps_uuid_and_continues_revision_numbers() -> Result<()> {
 }
 
 #[test]
+fn closing_scratch_discards_only_unedited_empty_tabs() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("session.sqlite");
+    let mut s = Session::restore(&db)?;
+    for edit in ["iDeleted\x1b%d", "iUndone\x1bu"] {
+        s.add(None)?;
+        keys(s.active(), edit);
+        assert!(s.active().buffer.text.is_empty());
+        close(&mut s, &db)?;
+    }
+
+    for checkpoint in [false, true] {
+        s.add(None)?;
+        let id = document_id(s.active()).unwrap().to_owned();
+        if checkpoint {
+            s.persist(&db)?;
+        }
+        let late_save = s.prepare_sqlite_checkpoint(&db)?;
+        close(&mut s, &db)?;
+        late_save()?;
+        run(async {
+            let mut connection = connect(&db).await?;
+            let doc = Document::filter_by_id(&id)
+                .first()
+                .exec(&mut connection)
+                .await
+                .map_err(Error::other)?;
+            assert!(doc.is_none());
+            Ok(())
+        })?;
+    }
+
+    let mut s = Session::restore(&db)?;
+    for (key, text) in [("U", "Undone"), ("u", "Deleted")] {
+        assert!(s.reopen_closed_tab()?);
+        assert!(s.active().buffer.text.is_empty());
+        keys(s.active(), key);
+        assert_eq!(s.active().buffer.text.as_str(), text);
+    }
+    assert!(!s.reopen_closed_tab()?);
+    Ok(())
+}
+
+#[test]
 fn closed_ghosttext_replays_the_saved_head_as_a_detached_scratch() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let db = dir.path().join("session.sqlite");

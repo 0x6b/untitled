@@ -207,20 +207,50 @@ async fn open_database(path: &Path) -> Result<Db> {
         .map_err(Error::other)
 }
 
-pub(super) fn save_session(session: &Session, path: &Path, closed: Option<&Editor>) -> Result<()> {
+pub(super) enum ClosedTab<'a> {
+    Archive(&'a Editor),
+    Discard(&'a str),
+}
+
+impl<'a> ClosedTab<'a> {
+    pub(super) fn new(editor: &'a Editor) -> Self {
+        if editor.path.as_os_str().is_empty()
+            && !editor.ghosttext_connected
+            && editor.ghosttext_source.is_none()
+            && editor.buffer.text.is_empty()
+            && let Some(journal) = &editor.buffer.journal
+            && journal.last == 0
+        {
+            Self::Discard(&journal.document)
+        } else {
+            Self::Archive(editor)
+        }
+    }
+}
+
+pub(super) fn save_session(
+    session: &Session,
+    path: &Path,
+    closed: Option<ClosedTab<'_>>,
+) -> Result<()> {
     prepare_session(session, path, closed)?()
 }
 
 pub(super) fn prepare_session(
     session: &Session,
     path: &Path,
-    closed: Option<&Editor>,
+    closed: Option<ClosedTab<'_>>,
 ) -> Result<impl FnOnce() -> Result<()> + Send + use<>> {
     if session.sqlite_history.as_deref() != Some(path) {
         return Err(Error::other(
             "Checkpoint to the same SQLite path used by Session::restore",
         ));
     }
+    let (closed, discard) = match closed {
+        Some(ClosedTab::Archive(editor)) => (Some(editor), None),
+        Some(ClosedTab::Discard(id)) => (None, Some(id.to_owned())),
+        None => (None, None),
+    };
     let documents = session
         .tabs
         .iter()
@@ -381,6 +411,13 @@ pub(super) fn prepare_session(
                         }
                     }
                 }
+            }
+            if let Some(id) = discard {
+                Document::filter_by_id(id)
+                    .delete()
+                    .exec(&mut tx)
+                    .await
+                    .map_err(Error::other)?;
             }
             Workspace::upsert_by_id(0)
                 .state(serde_json::to_vec(&workspace)?)

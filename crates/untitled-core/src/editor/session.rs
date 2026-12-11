@@ -985,6 +985,8 @@ impl Session {
         self.close_tab_at(self.panes[self.focus], file, keep_open)
     }
     pub fn close_tab_at(&mut self, index: usize, file: &Path, keep_open: bool) -> Result<()> {
+        use super::revision_sqlite::{ClosedTab, document_id, save_session};
+
         self.tabs[index].cache()?;
         let (panes, focus, split) = (self.panes, self.focus, self.split);
         let closed = self.close(index);
@@ -997,14 +999,16 @@ impl Session {
             self.add(None)?;
         }
         let sqlite = !cfg!(test) || super::revision_sqlite::is_database(file);
-        let archived = sqlite
-            .then(|| super::revision_sqlite::document_id(&closed))
-            .flatten();
+        let closed_tab = sqlite.then(|| ClosedTab::new(&closed));
+        let archived = match &closed_tab {
+            Some(ClosedTab::Archive(editor)) => document_id(editor),
+            _ => None,
+        };
         if let Some(id) = archived {
             self.closed_ids.push(id.to_owned());
         }
         let result = if sqlite {
-            super::revision_sqlite::save_session(self, file, Some(&closed))
+            save_session(self, file, closed_tab)
         } else {
             self.persist(file)
         };
