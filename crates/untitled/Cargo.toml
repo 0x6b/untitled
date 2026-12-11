@@ -1,0 +1,17 @@
+[package]
+name = "untitled"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+
+[features]
+default = ["ime"]
+ime = ["untitled-core/ime"]
+
+[dependencies]
+clap.workspace = true
+untitled-core = { path = "../untitled-core", default-features = false }
+crossterm = { version = "0.29", features = ["osc52"] }
+unicode-segmentation = "1.13"
+unicode-width = "0.2"
+terminal-colorsaurus = "1"

@@ -1,0 +1,54 @@
+untitled built-in Japanese input — third-party notices
+
+Shizuku kana-kanji conversion engine
+  GPL-3.0-or-later (../../../LICENSE).
+  Source: https://ampcode.com/@kaoru/shizuku-android
+  Revision: 65ba5c64051578f4c74db8ed34ca00fe4ea12147
+  Imported src/kkc components and test fixtures are in
+  crates/untitled-ime/src/shizuku. First modified for untitled on 2026-12-03:
+  embedded dictionary loading, a separate untitled user dictionary, no Shizuku
+  learning or platform layer, and a whole-reading candidate adapter. The model
+  and judge are not included.
+
+AzooKeyKanaKanjiConverter
+  Shizuku's engine is a Rust port of AzooKeyKanaKanjiConverter v0.11.2.
+  Source: https://github.com/azooKey/AzooKeyKanaKanjiConverter
+
+  MIT License
+
+  Copyright (c) 2023 Miwa / Ensan
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+shizuku.dict
+  azooKey_dictionary_storage, Apache License 2.0 (LICENSE-AzooKey).
+  Source: https://github.com/ensan-hcl/azooKey_dictionary_storage
+  Revision: 832fbb0d3039dfaa4b2183956f3d96f6b07eec4d
+  Modified by untitled: packed the original louds/, cb/, and mm.binary as
+  separately gzip-compressed records, without changing their decoded bytes.
+  The prediction data p/ is not included (also omitted in Shizuku Android).
+  Regenerate from the pinned upstream checkout's Dictionary/ directory with:
+    python3 scripts/pack-shizuku-dictionary.py /path/to/Dictionary crates/untitled-ime/assets/shizuku.dict
+  The equivalent dictionary/ directory from the Shizuku Android ref also works.
+
+romaji.tsv
+  Mozc src/data/preedit/romanji-hiragana.tsv, BSD 3-Clause (LICENSE-Mozc).
+  Copyright 2010-2018, Google Inc. All rights reserved.
+  Imported from the Shizuku Android revision above (src/romaji_table.tsv),
+  which omits symbol-input rows. Source: https://github.com/google/mozc

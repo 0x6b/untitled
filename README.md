@@ -1,0 +1,69 @@
+# untitled
+
+A minimal Markdown editor, just for my needs.
+
+## Features
+
+**Terminal and desktop**
+
+- No configuration file needed. Helix-style selections and motions recognize Japanese word boundaries. Run supported actions like `:goto-next-buffer` by name, with prefix, substring, and fuzzy completion. Project-wide text search updates as you type.
+- Built-in Japanese input based on [Shizuku](https://github.com/n-seiji/shizuku-ime), independent of the OS IME. Live conversion works inline, including at multiple carets, and the built-in IME also works in search prompts, pickers, and path arguments. The dictionary is embedded; candidate choices are learned locally, and `:open-ime-dictionary` opens the editable user dictionary.
+- Markdown formats on save, including fenced JSON blocks. Lists, task markers, and tables have editing shortcuts, and `Space y` copies Markdown selections as rich text. Standalone `.json` and `.jsonc` have syntax highlighting and format only on request with `:fmt`.
+- Both editors share a local SQLite session that restores open tabs, splits, cursor positions, and unnamed drafts. When a tab resumes from its saved state, undo and redo pick up where you left off within the editor's usual history limit. SQLite also retains older revisions and branches left behind when you undo and then edit. The editor has no branch browser, and redo follows only the active branch.
+- Files save on focus loss (with terminal focus reporting) and reload on external changes when there are no unsaved edits.
+- Every empty scratch tab shows the local date, time, and current weather in Celsius. [wttr.in](https://wttr.in) estimates the location from the connection's IP address; no document text or device location is sent. If weather is unavailable, only the clock is shown.
+- Built-in [light](assets/themes/warpnine-odyssey.toml) and [dark](assets/themes/warpnine-odyssey-dark.toml) Warpnine Odyssey themes. The desktop editor embeds Warpnine Mono and uses native emoji on macOS and bundled Noto Color Emoji elsewhere; the terminal editor uses the terminal's font.
+- The tab bar and each pane's status bar stay visible in Insert mode.
+
+**Desktop only**
+
+- Live Markdown preview in the browser, including unsaved edits, and a built-in terminal that keeps the shell running when its panel is hidden.
+- Local Markdown linting with `:lint` and optional OpenAI review of the selection with `:review` (requires `OPENAI_API_KEY`). Both use the same keyboard-driven panel to navigate findings, see character-level diffs, and accept or dismiss individual fixes.
+- An optional input-origin view distinguishes pasted text from accepted review edits and shows the share typed by hand.
+- `:reopen-closed-tab` reopens tabs in reverse close order, even after restarting. Named files reopen from disk. Scratch and GhostText drafts reopen with their text and available undo/redo at the time of closing.
+- [GhostText](docs/ghosttext/README.md) syncs browser fields with dedicated editor tabs. The patched Chrome and Firefox extension adds selection-only sync, return-to-field, and form submission with `Ctrl-Enter`. It can also remember a custom submit button on supported pages. GhostText drafts restored at startup or reopened after closing do not reconnect to the browser.
+
+## Usage
+
+```console
+$ untitled notes.md        # Open in the terminal
+$ guntitled notes.md:12:3  # Open in a desktop window at line 12, column 3
+```
+
+Either command accepts multiple files. Lines and columns start at 1; columns count graphemes, not bytes or screen cells. Opening a file with `guntitled`, including by double-clicking an associated file in Explorer, uses the running desktop window if there is one. An already-open file is selected without discarding edits.
+
+On Windows, put `guntitled.exe` in a permanent folder. From that folder, run `.\guntitled.exe --write-file-association-script` to create `register-file-association.cmd`. Review and run the script to add untitled to **Open with** for `.md` files. To make it the default, select untitled in **Settings → Apps → Default apps**.
+
+Run either editor without arguments to resume the shared SQLite session (`session-v3.sqlite`). Quit one before opening the other. The previous `session-v2.json` is left untouched and is not imported. Drafts are saved locally without encryption, separately from your files. After a crash, the most recent keystrokes may be missing.
+
+To edit browser text fields in the desktop editor, see the [GhostText build and setup guide for Chrome and Firefox](docs/ghosttext/README.md).
+
+See the [keymap](docs/KEYMAP.md) for supported commands and [mouse controls](docs/KEYMAP.md#mouse-controls). For source builds, see the [terminal editor](crates/untitled/README.md), [desktop editor](crates/guntitled/README.md), or [shared library](crates/untitled-core/README.md). Add `--no-default-features` to omit the built-in IME and its dictionary; in the desktop build this also disables textlint unless you add `--features textlint`.
+
+## Runtime logs
+
+Both editors write local diagnostics to the same file:
+
+| Platform | Log file |
+| --- | --- |
+| Linux | `$XDG_STATE_HOME/untitled/logs/runtime.log` (defaults to `~/.local/state/untitled/logs/runtime.log`) |
+| Windows | `%LOCALAPPDATA%\untitled\logs\runtime.log` |
+| macOS | `~/Library/Logs/untitled/runtime.log` |
+
+The file holds at most 5,000,000 bytes (5 MB). If the next record would exceed that limit, the editor clears the old contents before writing it. It creates no backups. If the file is unavailable or another process is writing to it, the editor skips the record and keeps running.
+
+The default `info` level includes startup, shutdown, and window or terminal readiness, as well as failures such as session saves, disk sync, and requests to open a file in a running desktop window. Records contain UTC timestamps, process IDs, fixed event names, and I/O error categories where available. The file excludes document and input text, file paths, command arguments, credentials, raw error messages, and panic payloads.
+
+Set `UNTITLED_LOG_LEVEL=debug` to add details such as session restoration and whether file watching started. Set it to `error` for failures only or `off` to stop writing. Both editors accept `--log-level <off|error|info|debug>` to override the environment for that invocation. Turning logging off leaves any existing log file in place. Use `--` before a positional path that starts with `-`.
+
+## How to Contribute
+
+This is my editor. I’m not looking for contributions, but feel free to fork it and adapt it to your own needs.
+
+## License
+
+Untitled's own code is distributed under the [GNU General Public License v3.0 or later](LICENSE). Third-party material retains its applicable license and notices.
+
+See also the licenses for the bundled [Warpnine Mono](assets/fonts/LICENSE-Warpnine) and [Noto Color Emoji](assets/fonts/LICENSE-Emoji) fonts and the [Shizuku engine and Japanese input data](crates/untitled-ime/assets/NOTICE).
+
+The [syntax highlighting queries](assets/queries) and [PaperColor Light theme](assets/themes/papercolor-light.toml) are based on Helix and retain the [Mozilla Public License 2.0](LICENSE-MPL-2.0). The [GhostText patch](docs/ghosttext) includes the upstream MIT notice for the GhostText code it contains.

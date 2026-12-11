@@ -1,0 +1,47 @@
+[package]
+name = "untitled-core"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+
+[features]
+default = ["ime"]
+ime = ["dep:untitled-ime"]
+
+[dependencies]
+tokio = { version = "1", features = ["rt"] }
+toasty = { version = "=0.12.0", default-features = false }
+toasty-driver-sqlite = "=0.12.0"
+uuid = { version = "1", features = ["v4"] }
+clap.workspace = true
+untitled-ime = { path = "../untitled-ime", optional = true }
+dprint-plugin-markdown-ja = { git = "https://github.com/0x6b/dprint-plugin-markdown-ja", rev = "0c6b68f944f46365b235ec3db7b3646a666863c2" }
+dprint-plugin-json = "=0.23.0"
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+helix-core = { git = "https://github.com/0x6b/helix", rev = "72f8a20c4f8f0e2f2fc1a2c56cf4b7ccc524a62d" }
+regex-cursor = "0.1.5"
+grep-matcher = "0.1"
+grep-regex = "0.1"
+grep-searcher = "0.1"
+ignore = "0.4"
+open = "5"
+percent-encoding = "2"
+nucleo-matcher = "0.3"
+dirs = "7"
+blake3 = "1"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+tempfile = "3"
+crossterm = "0.29"
+jiff.workspace = true
+reqwest = { package = "zed-reqwest", version = "=0.12.15-zed", default-features = false, features = ["blocking", "rustls-tls-native-roots"] }
+unicode-segmentation = "1.13"
+unicode-width = "0.2"
+tree-sitter = "0.27.2"
+tree-sitter-highlight = "0.27.2"
+tree-sitter-json = "0.24.8"
+tree-sitter-md = "0.5.4"
+tree-sitter-toml-ng = "0.7.0"
+toml = "1"
+notify = "9"

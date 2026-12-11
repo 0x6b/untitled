@@ -1,0 +1,567 @@
+pub mod action;
+mod buffer;
+mod commands;
+mod japanese;
+mod link;
+pub mod named;
+mod picker;
+mod project_search;
+mod prompt;
+mod revision_sqlite;
+pub mod session;
+#[cfg(test)]
+mod tests;
+use std::{
+    cell::OnceCell,
+    collections::VecDeque,
+    mem::take,
+    ops::Range,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+};
+
+pub fn is_json(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("json") || ext.eq_ignore_ascii_case("jsonc"))
+}
+
+use std::rc::Weak;
+
+use action::{Action, Binding};
+pub use buffer::TrackedRanges;
+use buffer::{Revision, Spans};
+use commands::{MatchKey, newline::Markdown};
+use crossterm::event::{KeyCode as K, KeyModifiers};
+use helix_core::Rope;
+use named::{Builtin, PrefixCommand, completion_label};
+use picker::Picker;
+use serde::{Deserialize, Serialize, Serializer};
+use unicode_segmentation::UnicodeSegmentation;
+#[cfg(feature = "ime")]
+use untitled_ime::JapaneseInput;
+
+use crate::layout::{Cell, Layout, RowIndex};
+
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
+pub enum Mode {
+    #[default]
+    Normal,
+    Select,
+    Insert,
+    Command,
+    Files,
+    Pattern,
+    Keep,
+    Remove,
+    Search,
+    Shell(bool), // insert output instead of piping the selection
+}
+impl Mode {
+    pub fn status_label(self) -> Option<(&'static str, &'static str)> {
+        let (label, scope) = match self {
+            Self::Normal => (" NOR ", "ui.statusline.normal"),
+            Self::Insert => (" INS ", "ui.statusline.insert"),
+            Self::Select => (" SEL ", "ui.statusline.select"),
+            Self::Command
+            | Self::Files
+            | Self::Pattern
+            | Self::Keep
+            | Self::Remove
+            | Self::Search
+            | Self::Shell(_) => {
+                return None;
+            }
+        };
+        Some((label, scope))
+    }
+}
+
+#[derive(Default, Copy, Clone, PartialEq)]
+pub enum Pending {
+    #[default]
+    None,
+    Goto,
+    View,
+    Replace,
+    Match(MatchKey),
+    Space,
+    Window,
+    Reload,
+}
+
+#[derive(Default, Copy, Clone)]
+pub(crate) struct Navigation {
+    pub count: usize,
+    pub pending: Pending,
+}
+
+#[derive(Default)]
+enum InsertState {
+    #[default]
+    Fresh,
+    Before(Spans),
+    Grouped,
+}
+
+#[derive(Deserialize)]
+#[serde(from = "Mode")]
+enum InputState {
+    Normal(Navigation),
+    Select(Navigation),
+    Insert(InsertState),
+    Command,
+    Files,
+    Pattern,
+    Keep,
+    Remove,
+    Search,
+    Shell(bool),
+}
+impl Default for InputState {
+    fn default() -> Self {
+        Self::Normal(Navigation::default())
+    }
+}
+impl From<Mode> for InputState {
+    fn from(m: Mode) -> Self {
+        match m {
+            Mode::Normal => Self::default(),
+            Mode::Select => Self::Select(Default::default()),
+            Mode::Insert => Self::Insert(Default::default()),
+            Mode::Command => Self::Command,
+            Mode::Files => Self::Files,
+            Mode::Pattern => Self::Pattern,
+            Mode::Keep => Self::Keep,
+            Mode::Remove => Self::Remove,
+            Mode::Search => Self::Search,
+            Mode::Shell(b) => Self::Shell(b),
+        }
+    }
+}
+impl InputState {
+    fn mode(&self) -> Mode {
+        match self {
+            Self::Normal(_) => Mode::Normal,
+            Self::Select(_) => Mode::Select,
+            Self::Insert(_) => Mode::Insert,
+            Self::Command => Mode::Command,
+            Self::Files => Mode::Files,
+            Self::Pattern => Mode::Pattern,
+            Self::Keep => Mode::Keep,
+            Self::Remove => Mode::Remove,
+            Self::Search => Mode::Search,
+            Self::Shell(b) => Mode::Shell(*b),
+        }
+    }
+}
+impl Serialize for InputState {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.mode().serialize(s)
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputOrigin {
+    Typed,
+    Paste,
+    Review,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+pub struct Buffer {
+    #[serde(skip)]
+    rope: OnceCell<Rope>,
+    #[serde(skip)]
+    markdown: Markdown,
+    #[serde(skip)]
+    pub document_id: Rc<()>,
+    #[serde(skip)]
+    pub text_version: Rc<()>,
+    #[serde(skip)]
+    tracked_ranges: Weak<TrackedRanges>,
+    #[serde(skip)]
+    origins: Arc<Vec<(Range<usize>, InputOrigin)>>,
+    #[serde(skip)]
+    pub index: RowIndex,
+    baseline: Option<Arc<String>>,
+    undo: VecDeque<Revision>,
+    redo: VecDeque<Revision>,
+    #[serde(skip)]
+    journal: Option<revision_sqlite::Journal>,
+    #[serde(skip)]
+    history_bytes: usize,
+    pub spans: Spans,
+    pub text: Arc<String>,
+    pub head: usize,
+    pub dirty: bool,
+}
+#[derive(Default, Serialize, Deserialize)]
+pub struct Editor {
+    #[serde(flatten)]
+    pub buffer: Buffer,
+    #[serde(skip)]
+    pub picker: Option<Picker>,
+    #[serde(skip)]
+    pub rows: usize,
+    #[serde(skip)]
+    mouse_anchor: Option<(usize, bool)>, // byte offset, dragged
+    #[serde(rename = "mode")]
+    input: InputState,
+    #[cfg(feature = "ime")]
+    #[serde(skip)]
+    japanese: Option<JapaneseInput>,
+    pub path: PathBuf,
+    #[serde(skip)]
+    pub ghosttext_connected: bool,
+    #[serde(default, skip_serializing)]
+    pub ghosttext_source: Option<GhostTextSource>,
+    #[serde(default)]
+    scratch_number: usize,
+    #[serde(skip)]
+    pub disk_conflict: bool,
+    #[serde(skip)]
+    pub completions: Vec<String>,
+    #[serde(skip)]
+    completion_start: usize,
+    #[serde(skip)]
+    completion_index: Option<usize>,
+    #[serde(skip)]
+    search_origin: Option<(Spans, Mode)>,
+    #[serde(skip)]
+    reverse_search: bool,
+    #[serde(skip)]
+    last_search: String,
+    pub cmd: String,
+    #[serde(skip)]
+    pub prompt_cursor: Option<usize>, // None follows the end, including path completions.
+    pub msg: String,
+    pub top: usize,
+    #[serde(skip)]
+    pub wrap_cols: usize,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct GhostTextSource {
+    pub host: Option<String>,
+    pub page_url: Option<String>,
+}
+
+impl Editor {
+    pub fn working_dir(&self) -> std::io::Result<PathBuf> {
+        match self.path.parent() {
+            Some(dir) if !dir.as_os_str().is_empty() => Ok(dir.to_owned()),
+            _ => std::env::current_dir(),
+        }
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.input.mode()
+    }
+    pub fn set_mode(&mut self, mode: Mode) {
+        #[cfg(feature = "ime")]
+        if mode != Mode::Insert {
+            self.japanese = None;
+        }
+        self.input = mode.into();
+    }
+    pub(crate) fn navigation(&mut self) -> Option<&mut Navigation> {
+        match &mut self.input {
+            InputState::Normal(n) | InputState::Select(n) => Some(n),
+            _ => None,
+        }
+    }
+    pub fn pending(&self) -> Pending {
+        match self.input {
+            InputState::Normal(n) | InputState::Select(n) => n.pending,
+            _ => Pending::None,
+        }
+    }
+    pub fn command_line(&self) -> String {
+        let prefix = match self.mode() {
+            Mode::Files => self.picker.as_ref().map_or("Files: ", Picker::prefix),
+            Mode::Shell(true) => "insert output: ",
+            Mode::Shell(false) => "pipe: ",
+            Mode::Pattern => "select: ",
+            Mode::Keep => "keep: ",
+            Mode::Remove => "remove: ",
+            Mode::Search if self.reverse_search => "?",
+            Mode::Search => "/",
+            _ => ":",
+        };
+        let (left, right) = self.cmd.split_at(self.prompt_pos());
+        if self.japanese_enabled() && self.japanese_prompt() {
+            let preedit = self.japanese_preedit().unwrap_or_default();
+            return format!("[あ] {prefix}{left}{preedit}▏{right}");
+        }
+        format!("{prefix}{left}▏{right}")
+    }
+    /// Display-only default for an empty selection regex prompt.
+    pub fn regex_placeholder(&self) -> Option<&str> {
+        (matches!(self.mode(), Mode::Pattern | Mode::Keep | Mode::Remove)
+            && self.cmd.is_empty()
+            && !self.last_search.is_empty()
+            && self.japanese_preedit().is_none())
+        .then_some(self.last_search.as_str())
+    }
+    fn candidates(&self, limit: usize) -> impl Iterator<Item = (&str, bool)> {
+        let start = self.completion_index.unwrap_or(0) / limit.max(1) * limit;
+        self.completions
+            .iter()
+            .enumerate()
+            .skip(start)
+            .take(limit)
+            .map(move |(i, name)| (name.as_str(), Some(i) == self.completion_index))
+    }
+    /// Each row carries its label, selection state, and the byte range of its key binding.
+    pub fn menu_rows(&mut self, rows: usize, gui: bool) -> Vec<(String, bool, Range<usize>)> {
+        #[cfg(feature = "ime")]
+        if let Some(ime) = &self.japanese
+            && ime.active_clause().is_some()
+        {
+            let mut lines = ime.menu_rows(rows);
+            if (ime.registering() || self.mode() == Mode::Insert) && !self.msg.is_empty() {
+                lines.insert(0, (self.msg.clone(), false));
+            }
+            return lines
+                .into_iter()
+                .map(|(label, selected)| (label, selected, 0..0))
+                .collect();
+        }
+        let limit = rows.min(8);
+        if let Some(picker) = &mut self.picker {
+            let mut lines: Vec<_> = picker
+                .preview_lines()
+                .take(rows - limit)
+                .map(|line| (line.to_owned(), false, 0..0))
+                .collect();
+            lines.extend(
+                picker
+                    .lines(limit)
+                    .into_iter()
+                    .map(|(name, sel)| (name.to_owned(), sel, 0..0)),
+            );
+            return lines;
+        }
+        let hints: &[&str] = match self.pending() {
+            prefix @ (Pending::Space | Pending::Window | Pending::Goto | Pending::View) => {
+                use action::Action::*;
+                let actions: &[(Action, &str)] = match prefix {
+                    Pending::Goto => &[
+                        (GotoFileStart, "File start or numbered line"),
+                        (GotoLine, "Numbered line"),
+                        (GotoLastLine, "File end"),
+                        (GotoLineStart, "Line start"),
+                        (GotoLineEnd, "Line end"),
+                        (GotoFirstNonwhitespace, "First nonblank"),
+                        (GotoColumn, "Column"),
+                        (MoveLineDown, "Line down"),
+                        (MoveLineUp, "Line up"),
+                        (GotoWindowTop, "Screen top"),
+                        (GotoWindowCenter, "Screen center"),
+                        (GotoWindowBottom, "Screen bottom"),
+                    ],
+                    Pending::View => &[(AlignViewCenter, "Center cursor line")],
+                    _ => &[],
+                };
+                let hint = |(action, desc): &(Action, &str)| {
+                    let keys = action
+                        .bindings()
+                        .iter()
+                        .filter_map(|b| match (prefix, b) {
+                            (Pending::Goto, Binding::Goto(k))
+                            | (Pending::View, Binding::View(k)) => Some(k.to_string()),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>();
+                    format!("{}  {desc}", keys.join(", "))
+                };
+                return actions
+                    .iter()
+                    .map(hint)
+                    .chain(PrefixCommand::hints(prefix, gui))
+                    .chain(
+                        (prefix == Pending::Goto)
+                            .then(|| hint(&(GotoLastModification, "Last edit"))),
+                    )
+                    .take(rows)
+                    .map(|line| {
+                        let end = line.find("  ").unwrap_or(0);
+                        (line, false, 0..end)
+                    })
+                    .collect();
+            }
+            Pending::Match(MatchKey::Menu) => &[
+                "i  Select inside",
+                "a  Select around",
+                "s  Add surround",
+                "d  Delete surround",
+                "r  Replace surround",
+            ],
+            Pending::Match(MatchKey::Object(_)) => &[
+                "w  Word",
+                "W  WORD",
+                "p  Paragraph",
+                "m  Closest surround",
+                "<char>  Explicit surround",
+            ],
+            Pending::Match(MatchKey::Add) => &["Type the surround character"],
+            Pending::Match(MatchKey::Delete | MatchKey::Replace) => {
+                &["Type the existing surround (m for closest)"]
+            }
+            Pending::Match(MatchKey::With(_)) => &["Type the new surround character"],
+            Pending::Match(MatchKey::Paragraph(_)) if gui => &["p  Paragraph", "r  Review finding"],
+            Pending::Match(MatchKey::Paragraph(_)) => &["p  Paragraph"],
+            Pending::Match(MatchKey::Find(_, _)) => &["Type the character to find"],
+            Pending::Replace => &["Type the replacement character"],
+            _ => {
+                if self.completion_start != 0 {
+                    return self
+                        .candidates(limit)
+                        .map(|(name, sel)| (name.to_owned(), sel, 0..0))
+                        .collect();
+                }
+                let width = self.candidates(limit).map(|(name, _)| name.len()).max().unwrap_or(0);
+                return self
+                    .candidates(limit)
+                    .map(|(name, sel)| {
+                        let label = completion_label(name, width);
+                        let start = width + 2;
+                        let keys = label.get(start..).map_or(0..0, |suffix| {
+                            start..start + suffix.find(" (").unwrap_or(suffix.len())
+                        });
+                        (label, sel, keys)
+                    })
+                    .collect();
+            }
+        };
+        hints
+            .iter()
+            .copied()
+            .take(rows)
+            .map(|hint| (hint.to_owned(), false, 0..hint.find("  ").unwrap_or(0)))
+            .collect()
+    }
+    pub fn status_details(&self, head: &Cell<'_>, cells: &Layout<'_>, full: bool) -> String {
+        let row = head.line + 1;
+        let column = self.buffer.text[..head.at]
+            .rsplit('\n')
+            .next()
+            .unwrap()
+            .graphemes(true)
+            .count()
+            + 1;
+        let percent = row * 100 / (cells.last_line() + 1);
+        let selections = self.buffer.spans.cursors(cells).count();
+        let mut details = format!("{selections} sel  {row}:{column}  {percent}%");
+        if full {
+            let ending = if self.buffer.text.contains("\r\n") { "CRLF" } else { "LF" };
+            use std::fmt::Write as _;
+            write!(details, "  {ending}").unwrap();
+        }
+        details
+    }
+    #[cfg(test)]
+    fn key(&mut self, k: K) -> bool {
+        self.key_with_register(k, &mut Vec::new())
+    }
+    pub fn key_with_register(&mut self, k: K, register: &mut Vec<String>) -> bool {
+        self.msg.clear();
+        let mode = match &mut self.input {
+            InputState::Insert(state) => {
+                let grouped = matches!(state, InsertState::Grouped);
+                self.insert_key(k, grouped);
+                return true;
+            }
+            InputState::Normal(nav) => {
+                let nav = take(nav);
+                self.navigation_key(k, register, nav, false);
+                return true;
+            }
+            InputState::Select(nav) => {
+                let nav = take(nav);
+                self.navigation_key(k, register, nav, true);
+                return true;
+            }
+            InputState::Command
+            | InputState::Files
+            | InputState::Pattern
+            | InputState::Keep
+            | InputState::Remove
+            | InputState::Search
+            | InputState::Shell(_) => self.mode(),
+        };
+        if mode == Mode::Files {
+            match k {
+                K::Esc => {
+                    self.close_picker();
+                    return true;
+                }
+                K::Enter => {
+                    if let Some(path) = self.picked_path() {
+                        self.close_picker();
+                        if let Err(err) = self.switch_to(&path) {
+                            self.msg = err.to_string();
+                        }
+                    } else {
+                        self.jump_to_heading();
+                    }
+                    return true;
+                }
+                _ if self.picker_nav(k) => return true,
+                _ => (),
+            }
+        }
+        if self.completion_key(k, &[]) {
+            return true;
+        }
+        self.completions.clear();
+        if self.prompt_key(k, KeyModifiers::NONE) {
+            return true;
+        }
+        if let K::Char(c) = k {
+            let at = self.prompt_pos();
+            self.prompt_replace(at..at, &c.to_string());
+            return true;
+        }
+        if matches!(k, K::Enter | K::Esc) {
+            self.prompt_cursor = None;
+        }
+        if mode == Mode::Files {
+            return true;
+        }
+        if mode == Mode::Search {
+            match k {
+                K::Esc | K::Enter => self.finish_search(k == K::Enter),
+                _ => (),
+            }
+            return true;
+        }
+        match k {
+            K::Esc => self.set_mode(Mode::Normal),
+            K::Enter => {
+                if let Mode::Shell(insert) = mode {
+                    self.set_mode(Mode::Normal);
+                    if let Err(err) = self.shell_output(insert) {
+                        self.msg = format!("Shell: {err}");
+                    }
+                    return true;
+                }
+                self.set_mode(Mode::Normal);
+                if matches!(mode, Mode::Pattern | Mode::Keep | Mode::Remove) {
+                    self.select_matches(mode);
+                    return true;
+                }
+                let input = take(&mut self.cmd);
+                if let Some((command, arg)) = Builtin::parse(&input) {
+                    return !matches!(
+                        self.buffer_builtin(command, arg),
+                        named::Outcome::Close { .. }
+                    );
+                }
+                self.msg = "Unknown command".into();
+            }
+            _ => {}
+        }
+        true
+    }
+}

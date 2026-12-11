@@ -1,0 +1,310 @@
+inherits = "papercolor-light"
+
+"ui.bufferline.active" = { fg = "statusline_active_fg", bg = "statusline_active_bg" }
+"ui.statusline" = { fg = "#52595c", bg = "chrome" }
+"ui.statusline.details" = { fg = "#787f82" }
+"ui.statusline.inactive" = { fg = "#52595c", bg = "chrome" }
+"ui.statusline.normal" = { fg = "#005f87", bg = "chrome" }
+"ui.statusline.insert" = { fg = "#994500", bg = "chrome" }
+"ui.statusline.select" = { fg = "#456500", bg = "chrome" }
+"ui.cursorline" = { bg = "#eae3d2" }
+"ui.cursor" = { fg = "background", bg = "gray-darkest" }
+"ui.cursor.primary" = { fg = "background", bg = "gray-dim" }
+"comment" = { fg = "regular5" }
+"comment.block" = { fg = "regular5" }
+"comment.block.documentation" = { fg = "regular5", modifiers = ["bold"] }
+"comment.line" = { fg = "regular5" }
+"constant" = { fg = "yellow-dark" }
+"diff.delta" = { bg = "orange-lightest" }
+"diff.minus" = { bg = "red-lightest" }
+"diff.plus" = { bg = "green-lightest" }
+"review.active" = { bg = "#c9e5f8" }
+"review.mark" = { fg = "#527b9b" }
+"review.panel" = { bg = "#e8e8e8" }
+"input.origin.paste" = { fg = "#a13e22" }
+"input.origin.paste.end" = { fg = "#714098" }
+"input.origin.review" = { fg = "#255294" }
+"input.origin.review.end" = { fg = "#00675c" }
+"function" = { fg = "green-shade", modifiers = ["bold"] }
+"function.macro" = { fg = "green-shade" }
+"keyword.control.import" = { fg = "orange-shade" }
+"keyword.control.return" = { fg = "orange-shade" }
+"keyword.function" = { fg = "magenta" }
+"keyword.storage" = { fg = "magenta-tint" }
+"keyword.storage.modifier" = { fg = "red", modifiers = ["bold"] }
+"label" = { modifiers = [] }
+"markup.heading" = { fg = "gray", modifiers = ["bold"] }
+"markup.heading.marker" = { fg = "markdown-pink", modifiers = ["bold"] }
+"markup.heading.1" = { fg = "markdown-pink", modifiers = ["bold"] }
+"markup.heading.2" = { fg = "#994500", modifiers = ["bold"] }
+"markup.heading.4" = { fg = "markdown-deep-heading", modifiers = ["bold"] }
+"markup.heading.5" = { fg = "markdown-deep-heading", modifiers = ["bold"] }
+"markup.heading.6" = { fg = "markdown-deep-heading", modifiers = ["bold"] }
+"markup.link.text" = "markdown-pink"
+"markup.list" = "#005f73"
+"markup.list.checked" = "#62606a"
+"markup.list.unchecked" = { fg = "#005f73", modifiers = ["bold"] }
+"markup.quote" = "#52616d"
+"markup.raw" = "#4c6b24"
+"namespace" = { fg = "green-shade" }
+"operator" = { fg = "blue-tint", modifiers = ["bold"] }
+"operator.toml" = { fg = "#245cb5", modifiers = ["bold"] }
+"punctuation" = { fg = "gray-light" }
+"punctuation.delimiter" = { fg = "gray-light" }
+"punctuation.delimiter.json" = "#62606a"
+"special" = { fg = "red-shade" }
+"type" = { fg = "magenta-shade", modifiers = ["bold"] }
+"type.builtin" = { fg = "magenta-shade" }
+"ui.virtual.inlay-hint" = { fg = "gray-light" }
+"ui.virtual.jump-label" = { fg = "mauve-tint", modifiers = ["bold", "reversed"] }
+"ui.virtual.wrap" = { fg = "orange-lighter" }
+
+# # author name : theme name <e-mail@dom>
+# # original theme : github URL or something
+
+# # Interface
+# "ui.background" = { bg = "ink-bright" } # ウィンドウの背景
+# "ui.window" = { fg = "aqua" } # 分割したときのウィンドウの境界線
+# "ui.text" = "ink-bright" # 恐らくフォールバック用のテキストの色，シンタックスハイライトにも適用される
+
+# "special" = "orange" # ファイルピッカーのファジーマッチの色，シンタックスハイライトのspecialと共通?
+# "ui.background.separator" = { fg = "ink-bright" } # ファイルピッカーの検索箇所との境界線
+# "ui.text.focus" = { modifiers = ["reversed"] } # ファイルピッカーで選択している行の色
+
+# "ui.virtual.ruler" = { fg = "gray", bg = "white", modifiers = ["reversed"] }
+# "ui.virtual.whitespace" = "gray"
+# "ui.virtual.indent-guide" = "white"
+
+# "ui.statusline" = { fg = "ink-bright", bg = "ink-light" } # アクティブウィンドウのみ
+# "ui.statusline.inactive" = { bg = "ink-lighter" } # アクティブじゃない方のウィンドウ
+# # アクティブウィンドウだけに表示される
+# "ui.statusline.normal" = { fg = "black", bg = "aqua" }
+# "ui.statusline.insert" = { fg = "black", bg = "orange" }
+# "ui.statusline.select" = { fg = "black", bg = "purple" }
+# # "ui.statusline.separator" = { fg = "aqua", bg = "white" } # どこが変わっているかわからない
+
+# "ui.cursor" = { fg = "black", bg = "white" }
+# "ui.cursor.insert" = { fg = "black", bg = "white" }
+# "ui.cursor.select" = { fg = "black", bg = "white" }
+# "ui.cursor.match" = { bg = "white", modifiers = ["dim"] }
+# # カーソルがある箇所の色
+# "ui.cursor.primary" = { fg = "ink", bg = "blue-lighter" }
+# "ui.cursor.secondary" = "white"
+# # カーソルがある行の色
+# "ui.cursorline.primary" = { bg = "blue-bright" }
+# "ui.cursorline.secondary" = { fg = "orange", underline = { style = "line" } }
+# # カーソルとカーソルがある行とは別の選択されている箇所の色
+# "ui.selection" = { fg = "deep_blue", bg = "white" }
+
+# "ui.menu" = { fg = "white", bg = "deep_blue" }
+# "ui.menu.selected" = { fg = "orange", underline = { style = "line" } }
+# # fgがスクロールバー，bgがスクロールエリア
+# "ui.menu.scroll" = { fg = "aqua", bg = "black" }
+# "ui.help" = { fg = "white", bg = "deep_blue" } # メニューを開いているときにその上部に出る説明を表示する場所
+# "ui.popup.info" = { fg = "white", bg = "deep_blue" } # マイナーモードのポップアップ
+
+# # エディターの左側にあるデバッグやエラーなどの●が出る場所の色
+# "ui.gutter" = { bg = "ink-lightest" } # fgは恐らく意味が無いと思われる
+# "ui.linenr" = { fg = "ink", bg = "ink-lightest" } # 行番号のある位置
+# # カーソルがある箇所は全て選択されるのでcursorlineで背景を統一するなどすると過剰になりすぎない
+# "ui.linenr.selected" = { fg = "orange", modifiers = ["bold"] }
+
+# # Diagnostic
+# # フォールバック用以下のが設定されていなければ使われる
+# "diagnostic" = "white"
+# # コードの該当箇所に対して適用され，シンタックスハイライトなどを上書きする
+# "diagnostic.info" = { bg = "white", underline = { style = "line" } }
+# "diagnostic.hint" = { fg = "yellow", underline = { style = "line" } }
+# "diagnostic.warning" = { fg = "orange", underline = { style = "line" } }
+# "diagnostic.error" = { fg = "red", underline = { style = "line" } }
+# # ガターの●，ステータスラインの●，コード上部の説明の３箇所に適用されるので注意
+# # コード上部のみに背景や下線を適用したくても他の2箇所にも適用されれるのでこの書き方が一番無難な気がする
+# "info" = "white"
+# "hint" = "yellow"
+# "warning" = "orange"
+# "error" = "red"
+# "debug" = "red"
+
+# # (git)diff color
+# "diff.plus" = "green"
+# "diff.delta" = "blue"
+# "diff.minus" = "pink"
+
+# # Syntax high light
+# "type" = { fg = "emerald_green" }
+# "type.buildin" = "emerald_green"
+# "comment" = { fg = "gray" }
+# "operator" = "gray"
+# "variable" = { fg = "aqua" }
+# "variable.other.member" = "brown"
+# "constant" = "aqua"
+# "constant.numeric" = "emerald_green"
+# "attributes" = { fg = "blue" }
+# "namespace" = "blue"
+# "string" = "brown"
+# "string.special.url" = { fg = "brown", underline = { style = "line" } }
+# "constant.character.escape" = "yellow"
+# "constructor" = "aqua"
+# "keyword" = { fg = "blue", underline = { style = "line" } }
+# "keyword.control" = "purple"
+# "function" = "yellow"
+# "label" = "blue"
+# "punctuation" = { fg = "gray-tint" }
+# # Commas, colons
+# # "punctuation.delimiter" = { fg = "gray-tint" }
+# # Parentheses, angle brackets, etc.
+# # "punctuation.bracket" = { fg = "gray-tint" }
+# # String interpolation brackets.
+# # "punctuation.special" = { fg = "gray-tint" }
+
+# # Markup
+# "ui.popup" = { bg = "deep_blue" } # マークアップや入力補完のポップアップの色
+# "markup.heading" = { fg = "yellow", modifiers = ["bold"], underline = { style = "line" } }
+# "markup.list" = { fg = "pink" }
+# "markup.bold" = { fg = "emerald_green", modifiers = ["bold"] }
+# "markup.italic" = { fg = "blue", modifiers = ["italic"] }
+# "markup.link.url" = { fg = "blue", underline = { style = "line" } }
+# "markup.link.text" = "pink"
+# "markup.quote" = "yellow"
+# "markup.raw" = "brown"
+
+[palette]
+chrome = "#e3e3e3"
+markdown-pink = "#ab006c"
+markdown-deep-heading = "#665369"
+# black = "#1c2127"
+# gray = "#57555e"
+# white = "#f6f9fc"
+# blue = "#004de8"
+# deep_blue = "#004de8"
+# aqua = "#34cdd7"
+# purple = "#423276"
+# red = "#ba261c"
+# pink = "#d734ab"
+# orange = "#e67600"
+# brown = "#e67600"
+# yellow = "#f4d636"
+# green = "#247547"
+# emerald_green = "#43c67c"
+
+celeste-dim = "#0b2c38"
+celeste-darkest = "#104253"
+celeste-darker = "#185a6f"
+celeste-dark = "#1d8091"
+celeste-shade = "#23a3b3"
+celeste = "#34cdd7"
+celeste-tint = "#63d9e0"
+celeste-light = "#96e5ea"
+celeste-lighter = "#c4f1f3"
+celeste-lightest = "#e1f8f9"
+celeste-bright = "#f2fcfd"
+ink-dim = "#1c2127"
+ink-darkest = "#242b32"
+ink-darker = "#323c46"
+ink-dark = "#3d4955"
+ink-shade = "#596a7c"
+ink = "#718599"
+ink-tint = "#8fa1b4"
+ink-light = "#b1c0ce"
+ink-lighter = "#d4dde6"
+ink-lightest = "#e9eef3"
+"ink-bright" = "#f6f9fc"
+gray-dim = "#1b1a1d"
+gray-darkest = "#2b2a2e"
+gray-darker = "#36343a"
+gray-dark = "#47454c"
+gray-shade = "#57555e"
+gray = "#6d6a75"
+gray-tint = "#8e8b96"
+gray-light = "#b3b1b8"
+gray-lighter = "#d4d3d7"
+gray-lightest = "#e9e8eb"
+gray-bright = "#f6f6f6"
+mauve-dim = "#1c1a22"
+mauve-darkest = "#2c2935"
+mauve-darker = "#373443"
+mauve-dark = "#494458"
+mauve-shade = "#5a536c"
+mauve = "#706887"
+mauve-tint = "#8f86a7"
+mauve-light = "#b3adc4"
+mauve-lighter = "#d4d0df"
+mauve-lightest = "#e8e6ef"
+mauve-bright = "#f5f4f9"
+blue-dim = "#001849"
+blue-darkest = "#002673"
+blue-darker = "#003090"
+blue-dark = "#003fbd"
+blue-shade = "#004de8"
+blue = "#236cff"
+blue-tint = "#568eff"
+blue-light = "#8db3ff"
+blue-lighter = "#bfd4ff"
+blue-lightest = "#dee9ff"
+blue-bright = "#f1f6ff"
+purple-dim = "#19132d"
+purple-darkest = "#281e48"
+purple-darker = "#32265a"
+purple-dark = "#423276"
+purple-shade = "#513d91"
+purple = "#664eb4"
+purple-tint = "#8977c5"
+purple-light = "#afa3d8"
+purple-lighter = "#d3cce9"
+purple-lightest = "#e8e4f4"
+purple-bright = "#f5f4fa"
+magenta-dim = "#380b2c"
+magenta-darkest = "#581145"
+magenta-darker = "#6f1657"
+magenta-dark = "#911d72"
+magenta-shade = "#b3238c"
+magenta = "#d734ab"
+magenta-tint = "#e063be"
+magenta-light = "#ea96d3"
+magenta-lighter = "#f3c4e7"
+magenta-lightest = "#f9e1f2"
+magenta-bright = "#fdf2fa"
+red-dim = "#430400"
+red-darkest = "#660903"
+red-darker = "#7c1008"
+red-dark = "#9d1a11"
+red-shade = "#ba261c"
+red = "#d73e34"
+red-tint = "#ed5657"
+red-light = "#f78991"
+red-lighter = "#ffc7d3"
+red-lightest = "#ffdfe6"
+red-bright = "#fff0f3"
+orange-dim = "#3a1e00"
+orange-darkest = "#5b2f00"
+orange-darker = "#723a00"
+orange-dark = "#964d00"
+orange-shade = "#b85e00"
+orange = "#e67600"
+orange-tint = "#ff8b27"
+orange-light = "#ffb16d"
+orange-lighter = "#ffd3ae"
+orange-lightest = "#ffe8d5"
+orange-bright = "#fff6ee"
+yellow-dim = "#2c2a1f"
+yellow-darkest = "#48442e"
+yellow-darker = "#615a33"
+yellow-dark = "#92853e"
+yellow-shade = "#d3bf57"
+yellow = "#f4d636"
+yellow-tint = "#f7df64"
+yellow-light = "#f9ea96"
+yellow-lighter = "#fcf3c5"
+yellow-lightest = "#fdf9e1"
+yellow-bright = "#fefcf2"
+green-dim = "#0b2516"
+green-darkest = "#123a23"
+green-darker = "#16492c"
+green-dark = "#1d5f3a"
+green-shade = "#247547"
+green = "#2d9359"
+green-tint = "#43c67c"
+green-light = "#80d8a6"
+green-lighter = "#b8e9cd"
+green-lightest = "#daf4e5"
+green-bright = "#f0faf4"

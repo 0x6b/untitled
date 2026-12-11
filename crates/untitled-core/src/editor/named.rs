@@ -1,0 +1,389 @@
+use std::{io::Result, mem::take, num::NonZeroUsize};
+
+use helix_core::line_ending::auto_detect_line_ending;
+use session::absolute;
+#[cfg(feature = "ime")]
+use session::user_dictionary_path;
+
+use super::{action::Action, session::Session, *};
+
+macro_rules! commands {
+    ($ty:ident { $($(#[$attr:meta])* $variant:ident: $name:literal $(| $alias:literal)*),+ $(,)? }) => {
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub enum $ty { $($(#[$attr])* $variant),+ }
+        impl $ty {
+            pub fn lookup(name: &str) -> Option<Self> {
+                Some(match name { $($(#[$attr])* $name $(| $alias)* => Self::$variant,)+ _ => return None })
+            }
+            pub const NAMES: &'static [&'static str] = &[$($(#[$attr])* $name, $($alias,)* )+];
+        }
+    };
+}
+commands!(Builtin {
+    Open: "open",
+    Line: "goto",
+    Theme: "theme",
+    Version: "show-version",
+    New: "new",
+    #[cfg(feature = "ime")]
+    UserDictionary: "open-ime-dictionary",
+    Only: "only",
+    QuitAll: "qa" | "qa!",
+    Format: "format" | "fmt",
+    FormatAll: "format-with-tables",
+    CollapseTables: "collapse-tables",
+    ToggleTask: "toggle-task",
+    Write: "w",
+    WriteQuit: "wq",
+    Quit: "q",
+    ForceQuit: "q!"
+});
+commands!(WorkspaceCommand {
+    NextBuffer: "goto-next-buffer",
+    PreviousBuffer: "goto-previous-buffer",
+    Vsplit: "vsplit",
+    Hsplit: "hsplit",
+    Buffers: "buffer-picker",
+    GlobalSearch: "global-search",
+    OpenLink: "open-link",
+});
+commands!(SpaceCommand {
+    Files: "file-picker",
+    CwdFiles: "file-picker-in-current-directory",
+    Headings: "symbol-picker",
+    Reload: "reload",
+    Copy: "yank-to-clipboard",
+    ReplaceClipboard: "replace-selections-with-clipboard",
+});
+commands!(GuiCommand {
+    ReopenClosedTab: "reopen-closed-tab",
+    Preview: "open-preview",
+    Browser: "focus-browser-field",
+    ToggleTerminal: "toggle-terminal",
+    Review: "review",
+    Lint: "lint",
+    ToggleReview: "toggle-review",
+    ToggleInputOrigins: "toggle-input-origins",
+    NextReview: "goto-next-finding",
+    PreviousReview: "goto-previous-finding",
+    ZoomIn: "zoom-in",
+    ZoomOut: "zoom-out",
+    ClipboardPaste: "paste-from-clipboard",
+});
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum PrefixCommand {
+    Builtin(Builtin),
+    Workspace(WorkspaceCommand),
+    Editor(SpaceCommand),
+    Gui(GuiCommand),
+    WindowMenu,
+}
+
+impl PrefixCommand {
+    fn bindings(prefix: Pending) -> &'static [(char, Self, &'static str)] {
+        match prefix {
+            Pending::Space => &[
+                ('b', Self::Workspace(WorkspaceCommand::Buffers), "Buffers"),
+                ('/', Self::Workspace(WorkspaceCommand::GlobalSearch), "Search project text"),
+                ('o', Self::Workspace(WorkspaceCommand::OpenLink), "Open link"),
+                ('f', Self::Editor(SpaceCommand::Files), "Project files"),
+                ('F', Self::Editor(SpaceCommand::CwdFiles), "Files in current directory"),
+                ('s', Self::Editor(SpaceCommand::Headings), "Table of contents"),
+                ('l', Self::Editor(SpaceCommand::Reload), "Reload"),
+                ('m', Self::Builtin(Builtin::Format), "Format"),
+                ('n', Self::Builtin(Builtin::New), "New tab"),
+                ('q', Self::Builtin(Builtin::ForceQuit), "Discard tab"),
+                ('w', Self::WindowMenu, "Window commands"),
+                ('y', Self::Editor(SpaceCommand::Copy), "Copy selections"),
+                ('R', Self::Editor(SpaceCommand::ReplaceClipboard), "Replace from clipboard"),
+                ('v', Self::Gui(GuiCommand::Preview), "Preview"),
+                ('r', Self::Gui(GuiCommand::Review), "Review selection"),
+                ('d', Self::Gui(GuiCommand::ToggleReview), "Toggle review"),
+            ],
+            Pending::Window => &[
+                ('v', Self::Workspace(WorkspaceCommand::Vsplit), "Split right"),
+                ('s', Self::Workspace(WorkspaceCommand::Hsplit), "Split below"),
+                ('o', Self::Builtin(Builtin::Only), "Keep current pane"),
+            ],
+            Pending::Goto => &[
+                ('n', Self::Workspace(WorkspaceCommand::NextBuffer), "Next tab"),
+                ('p', Self::Workspace(WorkspaceCommand::PreviousBuffer), "Previous tab"),
+            ],
+            _ => &[],
+        }
+    }
+    pub fn bound(prefix: Pending, key: K) -> Option<Self> {
+        let K::Char(key) = key else { return None };
+        Self::bindings(prefix).iter().find(|b| b.0 == key).map(|b| b.1)
+    }
+    pub(super) fn hints(prefix: Pending, gui: bool) -> impl Iterator<Item = String> {
+        Self::bindings(prefix)
+            .iter()
+            .filter(move |(_, command, _)| gui || !matches!(command, Self::Gui(_)))
+            .map(|(key, _, hint)| format!("{key}  {hint}"))
+    }
+}
+
+impl Builtin {
+    pub fn space_shortcut(pending: Pending, key: K) -> Option<Self> {
+        if pending == Pending::Space
+            && let Some(PrefixCommand::Builtin(command @ (Self::New | Self::ForceQuit))) =
+                PrefixCommand::bound(pending, key)
+        {
+            Some(command)
+        } else {
+            None
+        }
+    }
+    pub fn parse(input: &str) -> Option<(Self, &str)> {
+        let (name, arg) = input.trim().split_once(' ').unwrap_or((input.trim(), ""));
+        if arg.is_empty() && !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit()) {
+            return Some((Self::Line, name));
+        }
+        let command = Self::lookup(name)?;
+        (arg.is_empty() || matches!(command, Self::Open | Self::Write | Self::Line | Self::Theme))
+            .then_some((command, arg.trim()))
+    }
+}
+
+pub(super) fn completion_label(name: &str, width: usize) -> String {
+    if let Some(action) = Action::parse(name) {
+        let keys = action
+            .bindings()
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(" / ");
+        return format!("{name:width$}  {keys}");
+    }
+    let command = Builtin::lookup(name)
+        .map(PrefixCommand::Builtin)
+        .or_else(|| WorkspaceCommand::lookup(name).map(PrefixCommand::Workspace))
+        .or_else(|| SpaceCommand::lookup(name).map(PrefixCommand::Editor))
+        .or_else(|| GuiCommand::lookup(name).map(PrefixCommand::Gui));
+    if let Some(command) = command {
+        match command {
+            PrefixCommand::Gui(GuiCommand::NextReview) => return format!("{name:width$}  Alt-n"),
+            PrefixCommand::Gui(GuiCommand::PreviousReview) => {
+                return format!("{name:width$}  Alt-p");
+            }
+            PrefixCommand::Gui(GuiCommand::ClipboardPaste) => {
+                return format!("{name:width$}  Ctrl-Shift-v");
+            }
+            _ => {}
+        }
+        for (prefix, label) in
+            [(Pending::Space, "Space "), (Pending::Window, "Ctrl-w"), (Pending::Goto, "g")]
+        {
+            if let Some((key, _, _)) =
+                PrefixCommand::bindings(prefix).iter().find(|b| b.1 == command)
+            {
+                let alternate = match command {
+                    PrefixCommand::Workspace(WorkspaceCommand::NextBuffer) => " / Ctrl-Tab",
+                    PrefixCommand::Workspace(WorkspaceCommand::PreviousBuffer) => {
+                        " / Ctrl-Shift-Tab"
+                    }
+                    _ => "",
+                };
+                return format!("{name:width$}  {label}{key}{alternate}");
+            }
+        }
+    }
+    let keys = match name {
+        "toggle-terminal" => "F12",
+        "zoom-in" => "Ctrl-+ / Ctrl-=",
+        "zoom-out" => "Ctrl--",
+        "toggle-task" => "Enter (inside task marker)",
+        _ => return name.to_owned(),
+    };
+    format!("{name:width$}  {keys}")
+}
+
+pub(super) fn names() -> impl Iterator<Item = &'static str> {
+    Action::names().chain(
+        WorkspaceCommand::NAMES
+            .iter()
+            .chain(SpaceCommand::NAMES)
+            .chain(Builtin::NAMES)
+            .copied(),
+    )
+}
+
+impl Session {
+    /// The front end owns checkpointing and closing the window, not command parsing.
+    pub fn builtin(&mut self, command: Builtin, arg: &str) -> Outcome {
+        self.active().finish_command();
+        match command {
+            Builtin::New => {
+                self.add(None).unwrap();
+                self.active().set_mode(Mode::Insert);
+            }
+            #[cfg(feature = "ime")]
+            Builtin::UserDictionary => {
+                if let Err(err) =
+                    user_dictionary_path().and_then(|path| self.open_user_dictionary(path))
+                {
+                    self.active().msg = err.to_string();
+                }
+            }
+            Builtin::Theme => {
+                use crate::theme::Appearance::*;
+                self.appearance = match arg {
+                    "dark" => Dark,
+                    "light" => Light,
+                    "system" => System,
+                    _ => {
+                        self.active().msg = "Use :theme dark, :theme light or :theme system".into();
+                        return Outcome::Done;
+                    }
+                };
+            }
+            Builtin::Open if !arg.is_empty() => {
+                if let Err(err) = self.add(Some(arg.into())) {
+                    self.active().msg = err.to_string();
+                }
+            }
+            Builtin::Only => {
+                self.panes[0] = self.panes[self.focus];
+                self.focus = 0;
+                self.split = false;
+            }
+            Builtin::QuitAll => return Outcome::QuitAll,
+            Builtin::Write | Builtin::WriteQuit if !arg.is_empty() && self.sqlite_history.is_some() => {
+                if let Err(err) = self.prepare_save_as(arg) {
+                    self.active().msg = err.to_string();
+                    return Outcome::Done;
+                }
+                return self.active().buffer_builtin(command, arg);
+            }
+            _ => return self.active().buffer_builtin(command, arg),
+        }
+        Outcome::Done
+    }
+    pub fn submit_command(
+        &mut self,
+        register: &mut Vec<String>,
+        clipboard: impl FnMut(Option<String>) -> Result<String>,
+    ) -> Outcome {
+        let e = self.active();
+        let input = take(&mut e.cmd);
+        let name = input.trim();
+        e.finish_command();
+        if let Some(action) = Action::parse(name) {
+            e.run_action(action, register);
+        } else if let Some(command) = WorkspaceCommand::lookup(name) {
+            self.run_workspace(command);
+        } else if let Some(command) = SpaceCommand::lookup(name) {
+            e.run_space(command, clipboard);
+        } else if let Some((command, arg)) = Builtin::parse(name) {
+            return self.builtin(command, arg);
+        } else {
+            e.msg = "Unknown command".into();
+        }
+        Outcome::Done
+    }
+    pub fn run_workspace(&mut self, command: WorkspaceCommand) {
+        use WorkspaceCommand::*;
+        match command {
+            NextBuffer | PreviousBuffer => self.cycle_tab(command == NextBuffer),
+            Hsplit | Vsplit => self.split_to(self.panes[self.focus], command == Hsplit),
+            Buffers => self.start_buffer_picker(),
+            GlobalSearch => {
+                if let Err(err) = self.active().start_global_search() {
+                    self.active().msg = err.to_string();
+                }
+            }
+            OpenLink => {
+                if let Err(err) = self.open_link() {
+                    self.active().msg = err.to_string();
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Done,
+    Close { keep_open: bool },
+    QuitAll,
+}
+
+impl Editor {
+    pub fn finish_command(&mut self) {
+        self.cmd.clear();
+        self.completions.clear();
+        self.prompt_cursor = None;
+        self.msg.clear();
+        self.set_mode(Mode::Normal);
+    }
+    pub(super) fn buffer_builtin(&mut self, command: Builtin, arg: &str) -> Outcome {
+        use Builtin::*;
+        match command {
+            Format | FormatAll => self.format_buffer(command == FormatAll),
+            Line => match arg.parse::<NonZeroUsize>() {
+                Ok(n) => self.navigation_action(Action::GotoLine, &mut Vec::new(), n.get(), false),
+                Err(_) => self.msg = "Use :goto N (starting at 1)".into(),
+            },
+            CollapseTables => self.collapse_tables(),
+            ToggleTask => self.toggle_tasks(false),
+            Version => self.msg = concat!("Untitled ", env!("CARGO_PKG_VERSION")).into(),
+            Open if arg.is_empty() => self.msg = "Use :open PATH".into(),
+            Open => {
+                if let Err(err) = absolute(arg.as_ref()).and_then(|path| self.switch_to(&path)) {
+                    self.msg = err.to_string();
+                }
+            }
+            ForceQuit => return Outcome::Close { keep_open: true },
+            Quit if !self.buffer.dirty => return Outcome::Close { keep_open: false },
+            Quit => self.msg = "Unsaved changes (:w or :q!)".into(),
+            Write | WriteQuit => match self.save_file(arg) {
+                Ok(()) => {
+                    self.msg = "Written".into();
+                    if command == WriteQuit {
+                        return Outcome::Close { keep_open: false };
+                    }
+                }
+                Err(err) => self.msg = err.to_string(),
+            },
+            #[cfg(feature = "ime")]
+            UserDictionary => self.msg = "Command requires a workspace".into(),
+            New | QuitAll | Only | Theme => self.msg = "Command requires a workspace".into(),
+        }
+        Outcome::Done
+    }
+    pub(super) fn run_space(
+        &mut self,
+        command: SpaceCommand,
+        mut clipboard: impl FnMut(Option<String>) -> Result<String>,
+    ) {
+        use SpaceCommand::*;
+        match command {
+            Files | CwdFiles => {
+                if let Err(err) = self.start_picker(command == CwdFiles) {
+                    self.msg = err.to_string();
+                }
+            }
+            Headings => self.start_toc(),
+            Reload if self.path.as_os_str().is_empty() => {
+                self.msg = format!("{}: no file to reload", self.title());
+            }
+            Reload if self.buffer.dirty => self.navigation().unwrap().pending = Pending::Reload,
+            Reload => {
+                self.reload_from_disk();
+            }
+            ReplaceClipboard => self.replace_clipboard(clipboard(None)),
+            Copy => {
+                let doc = self.buffer.document();
+                let separator = auto_detect_line_ending(&doc).map_or("\n", |e| e.as_str());
+                let sel = self.buffer.selection(&doc);
+                let text = sel.fragments(doc.slice(..)).collect::<Vec<_>>().join(separator);
+                self.msg = match clipboard(Some(text)) {
+                    Ok(_) => format!("Sent {} selection(s) to clipboard", sel.len()),
+                    Err(e) => format!("Clipboard error: {e}"),
+                };
+            }
+        }
+    }
+}

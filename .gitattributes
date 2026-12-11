@@ -1,0 +1,2 @@
+# The Windows build embeds this script for execution by WSL.
+crates/guntitled/src/uopen.fish text eol=lf

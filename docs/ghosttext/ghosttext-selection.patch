@@ -1,0 +1,738 @@
+diff --git a/package.json b/package.json
+--- a/package.json
++++ b/package.json
+@@ -5,6 +5,4 @@
+ 		"lint": "xo",
+ 		"pack:safari": "xcodebuild -project 'safari/GhostText.xcodeproj'",
+-		"pre:build": "rm -rf distribution && node pre-build.mjs",
+-		"pre:watch": "npm run pre:build",
+ 		"prepare:safari": "bash safari/prepare-release.sh",
+ 		"start:safari": "open 'safari/build/Release/GhostText.app'",
+diff --git a/source/ghost-text.css b/source/ghost-text.css
+index 6e289f7..90723ec 100644
+--- a/source/ghost-text.css
++++ b/source/ghost-text.css
+@@ -11,4 +11,7 @@
+ }
+ [data-gt-field='enabled'] {
+-	box-shadow: #00acee 0 0 20px 5px inset !important;
++	background-image: linear-gradient(90deg, transparent 40%, rgb(0 172 238 / 28%), rgb(113 107 218 / 37%)) !important;
++	background-position: right bottom !important;
++	background-size: 100% 3px !important;
++	background-repeat: no-repeat !important;
+ }
+diff --git a/source/background.js b/source/background.js
+index c59c6c1..785a3c9 100644
+--- a/source/background.js
++++ b/source/background.js
+@@ -90,7 +90,7 @@ chrome.runtime.onConnect.addListener(handlePortListenerErrors(async port => {
+ 	console.assert(port.name === 'new-field');
+ 	const options = await optionsStorage.getAll();
+ 	const response = await fetch(`http://localhost:${options.serverPort}`);
+-	const {ProtocolVersion, WebSocketPort} = await response.json();
++	const {ProtocolVersion, WebSocketPort, SupportsPageUrl} = await response.json();
+ 	if (ProtocolVersion !== 1) {
+ 		throw new Error('Incompatible protocol version');
+ 	}
+@@ -111,14 +111,13 @@ chrome.runtime.onConnect.addListener(handlePortListenerErrors(async port => {
+ 	socket.addEventListener('error', event => console.error('error!', event));
+ 
+ 	port.onMessage.addListener(message => {
+-		console.log('got message from script', message);
+ 		socket.send(message);
+ 	});
+ 	port.onDisconnect.addListener(() => {
+ 		socket.removeEventListener('close', onSocketClose);
+ 		socket.close();
+ 	});
+-	port.postMessage({ready: true});
++	port.postMessage({ready: true, supportsPageUrl: SupportsPageUrl === true});
+ }));
+ 
+ // https://github.com/fregante/GhostText/pull/324
+@@ -129,7 +128,7 @@ chrome.runtime.onMessage.addListener(() => {
+ 	// Yeah, welcome to the club, pal.
+ });
+ 
+-function handleMessages({code, count}, {tab}) {
++function handleMessages({code, count}, {tab}, sendResponse) {
+ 	if (code === 'connection-count') {
+ 		let text = '';
+ 		if (count === 1) {
+@@ -143,8 +142,10 @@ function handleMessages({code, count}, {tab}) {
+ 			tabId: tab.id,
+ 		});
+ 	} else if (code === 'focus-tab') {
+-		chrome.tabs.update(tab.id, {active: true});
+-		chrome.windows.update(tab.windowId, {focused: true});
++		chrome.tabs.update(tab.id, {active: true})
++			.then(() => chrome.windows.update(tab.windowId, {focused: true}))
++			.then(() => sendResponse(true), () => sendResponse(false));
++		return true;
+ 	}
+ }
+ 
+diff --git a/source/ghost-text.js b/source/ghost-text.js
+index f20770d..7f17ac5 100644
+--- a/source/ghost-text.js
++++ b/source/ghost-text.js
+@@ -4,12 +4,100 @@ import optionsStorage from './options-storage.js';
+ const knownElements = new Map();
+ const activeFields = new Set();
+ const eventOptions = {bubbles: true};
++const submitButtonSelector = 'button, input[type="button"], input[type="submit"], input[type="image"], [role="button"]';
++const identityAttributes = ['data-testid', 'data-test', 'data-qa', 'id'];
+ const optionsPromise = optionsStorage.getAll();
+ 
+ let isWaitingForActivation = false;
+ const startTimeout = 15_000;
+ let timeoutHandle;
+ 
++function matchingElements(root, {tag, type, attribute, value}) {
++	return [...root.querySelectorAll(`${tag}[${attribute}=${CSS.escape(value)}]`)]
++		.filter(element => (element.type ?? null) === type && element.getAttribute(attribute) === value);
++}
++
++function sameIdentity(a, b) {
++	return a === b || Boolean(a && b && a.tag === b.tag && a.type === b.type && a.attribute === b.attribute && a.value === b.value);
++}
++
++function identify(root, element, attributes = identityAttributes) {
++	for (const attribute of attributes) {
++		const value = element?.getAttribute(attribute);
++		if (value?.trim()) {
++			const identity = {tag: element.localName, type: element.type ?? null, attribute, value};
++			const matches = matchingElements(root, identity);
++			if (matches.length === 1 && matches[0] === element) {
++				return identity;
++			}
++		}
++	}
++}
++
++function formOwner(element) {
++	return element.form ?? element.closest('form');
++}
++
++function submitPairShape(field, button) {
++	if (formOwner(field) || formOwner(button)) {
++		return;
++	}
++
++	for (const element of [field, button]) {
++		const id = element.getAttribute('data-testid');
++		if (!id?.trim() || document.querySelectorAll(`[data-testid=${CSS.escape(id)}]`).length !== 1) {
++			return;
++		}
++	}
++
++	const ancestors = new Map();
++	const fieldPath = [];
++	for (let node = field.parentElement; node && fieldPath.length < 6; node = node.parentElement) {
++		if (node.matches('body, html, main, [role="main"]')) {
++			break;
++		}
++
++		fieldPath.push(node.localName);
++		ancestors.set(node, fieldPath.join('/'));
++	}
++
++	const buttonPath = [];
++	// Icon controls can add more wrappers than the editable field.
++	for (let node = button.parentElement; node && buttonPath.length < 12; node = node.parentElement) {
++		buttonPath.push(node.localName);
++		if (ancestors.has(node)) {
++			return `${ancestors.get(node)}:${buttonPath.join('/')}`;
++		}
++	}
++}
++
++function submitButtonAvailable(button) {
++	return button?.isConnected && button.matches(submitButtonSelector) && !button.matches(':disabled')
++		&& !button.closest('[inert], [aria-disabled="true"]')
++		&& button.getClientRects().length > 0 && getComputedStyle(button).visibility === 'visible';
++}
++
++function matchesSubmitPath(path, pattern) {
++	const [prefix, suffix] = pattern.split('*');
++	return path.startsWith(prefix) && path.endsWith(suffix)
++		&& path.length > prefix.length + suffix.length && !path.slice(prefix.length, path.length - suffix.length).includes('/');
++}
++
++function matchesSubmitUrl(url, rule) {
++	return rule.search === url.search && rule.hash === url.hash
++		&& (rule.pattern ? matchesSubmitPath(url.pathname, rule.path) : rule.path === url.pathname);
++}
++
++function submitStorageKey(url) {
++	if (window === window.top && !chrome.extension.inIncognitoContext && ['http:', 'https:'].includes(url.protocol)) {
++		return `submitBindings:${url.origin}`;
++	}
++}
++
++async function readSubmitBindings(key) {
++	return key ? (await chrome.storage.local.get(key))[key] ?? [] : [];
++}
++
+ class ContentEditableWrapper {
+ 	constructor(element) {
+ 		this.el = element;
+@@ -99,6 +187,7 @@ function wrapField(field) {
+ 
+ class GhostTextField {
+ 	constructor(field) {
++		this.element = field;
+ 		this.field = wrapField(field);
+ 		this.field.dataset.gtField = '';
+ 		this.send = this.send.bind(this);
+@@ -115,12 +204,14 @@ class GhostTextField {
+ 		}
+ 
+ 		this.state = 'active';
++		this.connectedUrl = new URL(location.href);
+ 		activeFields.add(this);
+ 
+ 		this.field.dataset.gtField = 'loading';
+ 
+-		this.port = chrome.runtime.connect({name: 'new-field'});
+-		this.port.onMessage.addListener(async packet => {
++		const port = chrome.runtime.connect({name: 'new-field'});
++		this.port = port;
++		port.onMessage.addListener(async packet => {
+ 			if (packet.message) {
+ 				this.receive({data: packet.message});
+ 			} else if (packet.close) {
+@@ -128,15 +219,24 @@ class GhostTextField {
+ 				updateCount();
+ 			} else if (packet.ready) {
+ 				const options = await optionsPromise;
++				const saved = await this.savedSubmitButton();
++				if (this.port !== port || this.state !== 'active') {
++					return;
++				}
++
++				this.hasSavedSubmit = saved !== undefined;
+ 				if (options.notifyOnConnect) {
+ 					notify('log', 'Connected! You can switch to your editor');
+ 				}
+ 
+ 				this.field.addEventListener('input', this.send);
++				if (this.field instanceof HTMLTextAreaElement || this.field instanceof HTMLInputElement) {
++					this.field.addEventListener('selectionchange', this.send);
++				}
+ 				this.field.dataset.gtField = 'enabled';
+ 
+ 				// Send first value to init tab
+-				this.send();
++				this.send(undefined, packet.supportsPageUrl ? this.connectedUrl.href : undefined);
+ 				updateCount();
+ 			} else if (packet.error) {
+ 				notify('warn', packet.error);
+@@ -145,10 +245,25 @@ class GhostTextField {
+ 		});
+ 	}
+ 
+-	send(event) {
++	select() {
++		if (this.state === 'active' && this.connectedUrl.href !== location.href) {
++			this.deactivate(false);
++		}
++
++		if (this.state === 'inactive') {
++			this.activate();
++		} else if (this.field.dataset.gtField === 'enabled') {
++			this.port.postMessage(JSON.stringify({activate: true}));
++		}
++	}
++
++	send(event, pageUrl) {
+ 		if (event && event.detail?.ghostTextSyntheticEvent) {
+ 			return;
+ 		}
++		if (event?.type === 'selectionchange' && this.field !== document.activeElement) {
++			return;
++		}
+ 
+ 		if (this.field.value === undefined) {
+ 			console.log('field value is undefined');
+@@ -156,10 +271,18 @@ class GhostTextField {
+ 			return;
+ 		}
+ 
+-		console.info('sending', this.field.value.length, 'characters');
++		const {value, selectionStart, selectionEnd} = this.field;
++		if (this.lastSent?.[0] === value && this.lastSent[1] === selectionStart && this.lastSent[2] === selectionEnd) {
++			return;
++		}
++		this.lastSent = [value, selectionStart, selectionEnd];
++		console.info('sending', value.length, 'characters');
+ 		this.port.postMessage(JSON.stringify({
+ 			title: document.title, // TODO: move to first fetch
+ 			url: location.host, // TODO: move to first fetch
++			page_url: pageUrl,
++			can_focus: true,
++			can_submit: Boolean(this.submitButton || this.hasSavedSubmit || (this.field === this.element && this.element.form)),
+ 			syntax: '', // TODO: move to first fetch
+ 			text: this.field.value,
+ 			selections: [
+@@ -171,8 +294,28 @@ class GhostTextField {
+ 		}));
+ 	}
+ 
+-	receive(event) {
++	async receive(event) {
+ 		const packet = JSON.parse(event.data);
++		if (packet.focus === true) {
++			const focused = await chrome.runtime.sendMessage({code: 'focus-tab'});
++			if (focused && this.state === 'active') {
++				this.element.focus();
++			}
++			return;
++		}
++
++		const shouldSubmit = packet.submit === true && typeof packet.text === 'string';
++		const port = this.port;
++		const saved = shouldSubmit && !this.submitButton ? await this.savedSubmitButton() : undefined;
++		if (this.state !== 'active' || this.port !== port) {
++			return;
++		}
++
++		if (shouldSubmit && this.connectedUrl.href !== location.href) {
++			notify('warn', 'The page changed. Reconnect GhostText to the current field.');
++			port.postMessage(JSON.stringify({submit_result: 'unavailable'}));
++			return;
++		}
+ 
+ 		if ('text' in packet && this.field.value !== packet.text) {
+ 			this.field.value = packet.text;
+@@ -197,6 +340,213 @@ class GhostTextField {
+ 			this.field.selectionEnd = packet.selections[0].end;
+ 			// TODO: Pass the whole selections array instead and have the field deal with it, they could support multiple selections
+ 		}
++		// Native selectionchange arrives asynchronously, also for remote changes.
++		this.lastSent = [this.field.value, this.field.selectionStart, this.field.selectionEnd];
++		if (shouldSubmit && this.state === 'active' && this.port === port) {
++			this.submit(saved);
++		}
++	}
++
++	async savedSubmitButton() {
++		const url = this.connectedUrl;
++		try {
++			const rules = await readSubmitBindings(submitStorageKey(url));
++			const field = this.element;
++			const applicable = [];
++			for (const rule of rules) {
++				if (!matchesSubmitUrl(url, rule)) {
++					continue;
++				}
++
++				if (rule.scope === null) {
++					if (matchingElements(document, rule.field).includes(field)) {
++						applicable.push(rule);
++					}
++
++					continue;
++				}
++
++				const scopes = matchingElements(document, rule.scope);
++				// A missing saved scope could be a changed form. Do not fall back to native submission.
++				if (scopes.length === 0 || scopes.some(scope => scope.contains(field))) {
++					applicable.push(rule);
++				}
++			}
++
++			const exact = applicable.filter(rule => !rule.pattern);
++			const matches = exact.length > 0 ? exact : applicable;
++			return matches.length === 1 ? matches[0] : matches.length > 1 ? null : undefined;
++		} catch {
++			return null;
++		}
++	}
++
++	async rememberSubmitButton(button, container) {
++		const url = this.connectedUrl;
++		const key = submitStorageKey(url);
++		const field = this.element;
++		const form = formOwner(field);
++		const scope = form ?? container;
++		const scopeIdentity = identify(document, scope) ?? null;
++		const pairShape = scopeIdentity === null ? submitPairShape(field, button) : undefined;
++		const fieldIdentity = scopeIdentity ? identify(scope, field, [...identityAttributes, 'name'])
++			: pairShape && identify(document, field, ['data-testid']);
++		const buttonIdentity = scopeIdentity ? identify(scope, button, [...identityAttributes, 'name', 'aria-label'])
++			: pairShape && identify(document, button, ['data-testid']);
++		if (!key || url.href !== location.href || !fieldIdentity || !buttonIdentity || scope === document.body
++			|| scope === document.documentElement || formOwner(button) !== form) {
++			notify('log', 'Send button set for this connection only. Use Ctrl+Enter in Untitled.');
++			return;
++		}
++
++		const path = window.prompt('Remember this send button on this device?\n'
++			+ 'Keep the path for this URL only, or replace part of one segment with * to reuse it on matching URLs.\n'
++			+ 'Type forget to remove remembered rules for this field matching this URL. Cancel keeps this connection only.', url.pathname);
++		if (path === null) {
++			notify('log', 'Send button set for this connection only. Use Ctrl+Enter in Untitled.');
++			return;
++		}
++
++		const forget = path === 'forget';
++		const pattern = path !== url.pathname;
++		if (!forget && pattern && (path.split('*').length !== 2 || !matchesSubmitPath(url.pathname, path))) {
++			notify('warn', 'The path pattern must match this page and use one *. The button was set for this connection only.');
++			return;
++		}
++
++		try {
++			const rules = await readSubmitBindings(key);
++			const updated = rules.filter(rule => !sameIdentity(rule.scope, scopeIdentity)
++				|| !sameIdentity(rule.field, fieldIdentity)
++				|| (forget ? !matchesSubmitUrl(url, rule) : rule.path !== path || rule.pattern !== pattern
++					|| rule.search !== url.search || rule.hash !== url.hash));
++			if (!forget) {
++				updated.push({path, pattern, search: url.search, hash: url.hash, scope: scopeIdentity, field: fieldIdentity, button: buttonIdentity, pairShape});
++			}
++
++			await chrome.storage.local.set({[key]: updated});
++			notify('log', forget ? 'Remembered send rules removed. The button is set for this connection only.'
++				: 'Send button remembered. Use Ctrl+Enter in Untitled.');
++		} catch {
++			notify('warn', 'Could not remember the send button. It was set for this connection only.');
++		}
++	}
++
++	pickSubmitButton() {
++		const picker = new AbortController();
++		this.buttonPicker = picker;
++		const options = {capture: true, signal: picker.signal};
++		const intercept = event => {
++			if (event.isTrusted) {
++				event.preventDefault();
++				event.stopImmediatePropagation();
++			}
++		};
++		const timeout = setTimeout(() => picker.abort(), startTimeout);
++		picker.signal.addEventListener('abort', () => {
++			clearTimeout(timeout);
++			this.buttonPicker = undefined;
++		}, {once: true});
++		window.addEventListener('keydown', event => {
++			if (event.isTrusted && event.key === 'Escape') {
++				intercept(event);
++				picker.abort();
++				notify('log', 'Send button selection canceled.');
++			}
++		}, options);
++		window.addEventListener('pointerdown', intercept, options);
++		window.addEventListener('pointerup', intercept, options);
++		window.addEventListener('click', event => {
++			if (!event.isTrusted) {
++				return;
++			}
++			intercept(event);
++			const button = event.composedPath().find(node => node instanceof HTMLElement && node.matches(submitButtonSelector));
++			if (this.connectedUrl.href !== location.href) {
++				picker.abort();
++				notify('warn', 'The page changed. Reconnect GhostText to the current field.');
++				return;
++			}
++
++			if (!submitButtonAvailable(button) || !this.element.isConnected || this.field.dataset.gtField !== 'enabled') {
++				notify('warn', 'Click an enabled send button, or press Esc to cancel.');
++				return;
++			}
++			picker.abort();
++			let scope = this.element.parentElement;
++			while (scope && !scope.contains(button)) {
++				scope = scope.parentElement;
++			}
++			const attribute = ['id', 'data-testid', 'data-test', 'data-qa', 'aria-label']
++				.find(name => button.getAttribute(name)?.trim());
++			this.submitButton = {
++				button, scope, attribute, value: attribute && button.getAttribute(attribute),
++				name: button.localName, type: button.type, form: button.form,
++			};
++			this.port.postMessage(JSON.stringify({can_submit: true}));
++			this.rememberSubmitButton(button, scope);
++		}, options);
++		notify('log', 'Click the send button to bind it without submitting, or press Esc to cancel.', startTimeout);
++	}
++
++	submit(saved) {
++		const field = this.element;
++		const form = this.field === field && field.isConnected && !field.matches(':disabled') && field.form;
++		let result = 'unavailable';
++		if (this.connectedUrl.href !== location.href) {
++			notify('warn', 'The page changed. Reconnect GhostText to the current field.');
++		} else if (this.submitButton) {
++			const binding = this.submitButton;
++			let {button} = binding;
++			if (!button.isConnected) {
++				const {scope, attribute, value} = binding;
++				// Never search the whole page for a replacement button.
++				const matches = scope?.isConnected && scope !== document.body && scope !== document.documentElement
++					&& scope.contains(field) && attribute
++					? [...scope.querySelectorAll(submitButtonSelector)].filter(candidate =>
++						candidate instanceof HTMLElement && candidate.localName === binding.name
++						&& candidate.type === binding.type && candidate.form === binding.form
++						&& candidate.getAttribute(attribute) === value)
++					: [];
++				// Count even disabled or hidden matches so we never guess between duplicates.
++				button = matches.length === 1 ? matches[0] : undefined;
++				if (!button) {
++					notify('warn', 'Could not identify the registered send button. Bind it again with Alt+Shift+S.');
++				}
++			}
++			if (field.isConnected && !field.matches(':disabled') && submitButtonAvailable(button)) {
++				binding.button = button;
++				HTMLElement.prototype.click.call(button);
++				result = 'requested';
++			}
++		} else if (saved !== undefined) {
++			const scopes = saved?.scope ? matchingElements(document, saved.scope) : [];
++			const scope = scopes.length === 1 ? scopes[0] : undefined;
++			const root = saved?.scope === null ? document : scope;
++			const fields = root ? matchingElements(root, saved.field) : [];
++			const buttons = root ? matchingElements(root, saved.button) : [];
++			const owner = formOwner(field);
++			if (field.isConnected && !field.matches(':disabled') && fields.length === 1 && fields[0] === field
++				&& buttons.length === 1 && submitButtonAvailable(buttons[0])
++				&& (scope ? (!owner || owner === scope) && formOwner(buttons[0]) === owner
++					: saved.pairShape && submitPairShape(field, buttons[0]) === saved.pairShape)) {
++				HTMLElement.prototype.click.call(buttons[0]);
++				result = 'requested';
++			} else {
++				notify('warn', 'Could not use the remembered send button. Bind it again with Alt+Shift+S.');
++			}
++		} else if (form) {
++			const buttons = [...form.getRootNode().querySelectorAll('button, input[type="submit"], input[type="image"]')]
++				.filter(button => button.form === form && ['submit', 'image'].includes(button.type));
++			// A single button preserves its name/value and form overrides; never guess between buttons.
++			if (buttons.length === 0 || (buttons.length === 1 && !buttons[0].matches(':disabled'))) {
++				HTMLFormElement.prototype.requestSubmit.call(form, buttons[0]);
++				result = 'requested';
++			}
++		}
++		if (this.state === 'active') {
++			this.port.postMessage(JSON.stringify({submit_result: result}));
++		}
+ 	}
+ 
+ 	async deactivate(wasSuccessful = true) {
+@@ -205,10 +555,17 @@ class GhostTextField {
+ 		}
+ 
+ 		this.state = 'inactive';
++		this.buttonPicker?.abort();
++		this.submitButton = undefined;
++		this.hasSavedSubmit = false;
+ 		console.log('Disabling field');
+ 		activeFields.delete(this);
+ 		this.port.disconnect();
+ 		this.field.removeEventListener('input', this.send);
++		if (this.field instanceof HTMLTextAreaElement || this.field instanceof HTMLInputElement) {
++			this.field.removeEventListener('selectionchange', this.send);
++		}
++		this.lastSent = undefined;
+ 		this.field.kill?.();
+ 		this.field.dataset.gtField = '';
+ 
+@@ -224,12 +581,12 @@ class GhostTextField {
+ 		}
+ 	}
+ 
+-	tryFocus() {
+-		if (isWaitingForActivation && this.state === 'inactive') {
++	tryFocus(event) {
++		if (isWaitingForActivation && event.isTrusted) {
+ 			clearTimeout(timeoutHandle);
+-			this.activate();
+ 			isWaitingForActivation = false;
+ 			document.body.classList.remove('GT--waiting');
++			this.select();
+ 		}
+ 	}
+ 
+@@ -295,6 +652,8 @@ function notify(type, message, timeout = getMessageDisplayTime(message)) {
+ 
+ function startGT() {
+ 	clearTimeout(timeoutHandle);
++	isWaitingForActivation = false;
++	document.body.classList.remove('GT--waiting');
+ 
+ 	registerElements();
+ 	console.info(knownElements.size + ' fields on the page');
+@@ -303,15 +662,10 @@ function startGT() {
+ 		return;
+ 	}
+ 
+-	if (knownElements.size === activeFields.size) {
+-		notify('log', 'All the fields on the page are active. Right-click the GhostText icon if you want to stop the connection');
+-		return;
+-	}
+-
+-	// Automatically activate the focused field, unless it's already is active
++	// An explicit GhostText action on a connected field selects its editor tab.
+ 	const focusedField = knownElements.get(document.activeElement);
+-	if (focusedField && !activeFields.has(focusedField)) {
+-		focusedField.activate();
++	if (focusedField) {
++		focusedField.select();
+ 		return;
+ 	}
+ 
+@@ -332,7 +686,10 @@ function startGT() {
+ 	}
+ 
+ 	clearTimeout(timeoutHandle);
+-	timeoutHandle = setTimeout(stopGT, startTimeout);
++	timeoutHandle = setTimeout(() => {
++		isWaitingForActivation = false;
++		document.body.classList.remove('GT--waiting');
++	}, startTimeout);
+ }
+ 
+ function stopGT() {
+@@ -344,6 +701,23 @@ function stopGT() {
+ globalThis.startGT = startGT;
+ globalThis.stopGT = stopGT;
+ 
++window.addEventListener('keydown', event => {
++	if (!event.isTrusted || event.repeat || event.isComposing || event.code !== 'KeyS'
++		|| !event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey) {
++		return;
++	}
++	const field = knownElements.get(document.activeElement);
++	if (field?.field.dataset.gtField !== 'enabled') {
++		return;
++	}
++	event.preventDefault();
++	event.stopImmediatePropagation();
++	for (const active of activeFields) {
++		active.buttonPicker?.abort();
++	}
++	field.pickSubmitButton();
++}, {capture: true});
++
+ setTimeout(startGT, 100);
+ 
+ // https://github.com/fregante/GhostText/pull/324
+diff --git a/source/icons/untitled128.png b/source/icons/untitled128.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..b7b99900ed06dec9e190d310f7fdc2d7851d5ba8
+GIT binary patch
+literal 544
+zcmeAS@N?(olHy`uVBq!ia0vp^4Is?H1SEZ8zRh7^V0`ZB;uunK>+Ky|FK0&)hlf8a
+zm2X9ImN9zk9z7OSAgXtWb%*M7g-2{mVP;|*xyytUj}_$RUOFdv;-^``^TK<x-`$lF
+z^qk`)pKxE2A&p@MV**<PwHUsC-QA94?Y-Iez5H3=Y`$f;Dm4TWw%)U`*>^_#^rYhd
+zFRfixfBpCE)w7ywl?DO{(uVOm^W*LZOFn1nxwdTg>+XNejSQMgClza{PA%Nm5aWIF
+zh`8lB>mAE^7>pUtFc>f&pdDic!^BG-+_ROKtb{hNTXyx<t&sMc;v$-Sw_Db%K6$aW
+z^v3!3-+sP*{Q0$X<pWuz=QWnrw$_&KY$P}q{CC^Q@@*P5gAo)RH{?a)tQ6FglC*#^
+O&*16m=d#Wzp$PzVskG(*
+
+literal 0
+HcmV?d00001
+
+diff --git a/source/icons/untitled16.png b/source/icons/untitled16.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..d310292571a45910ab61affefb28a5c344b60419
+GIT binary patch
+literal 230
+zcmeAS@N?(olHy`uVBq!ia0vp^0wB!61SBU+%rFB|Ydu{YLp07O|M~ylo>{Y@Q{`&O
+z#RE-eet!IY{%*MZzkk2m4f;C+JwqD0dqsD*?Ot!k;uH1z-RW{SH#au6w*UYCe=gXt
+z_9UlC=#(St9=_jS|9)Rh{r9KVF;AY)-(UalpL1CAqQ=HX#w0W5mX_j`l3p4ge*i6V
+zTeHZbv$Jzzd-GeMx`63_(jPobNKJDxoFaJhME?G|_}X7=H>aQR@tGBLXpc<J4busa
+d+Z`7$G9>HT|J)mHqy=<1gQu&X%Q~loCIFJ~X;}aO
+
+literal 0
+HcmV?d00001
+
+diff --git a/source/icons/untitled32.png b/source/icons/untitled32.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..ed7d473b332f2cc87f73db30b59d31e9fb5a97b6
+GIT binary patch
+literal 241
+zcmeAS@N?(olHy`uVBq!ia0vp^3LwnE1SJ1Ryj={Wc6hothIkxL{`3F8J+m&Ou&=ND
+z)`Tlf3lkZ+<#zJluZyYr^Gkl=oE4g?I_Hl2_OVWv+s`*^&%4{}@AvTZM2P-L|8f4v
+z2@Cz3)@OX0Ww`(S{r~^%_4n`X>x~VJ9t9mfapK4K`}Q_%0v*h5Y;HEoj13G7j06~*
+z?L~W|46+W^vw3Cbi2b?b(*p!Qill_=GTDI2)^<&wzfW$@M~QmR11C--tklufKjh!X
+n8p6mddvdW@Pn3a#4g<r{w<ZpO$0K8aeqiu)^>bP0l+XkKdrMzX
+
+literal 0
+HcmV?d00001
+
+diff --git a/source/icons/untitled48.png b/source/icons/untitled48.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..b73fc3222f2cdd9cc0600dd3d47e16c0270f1d2d
+GIT binary patch
+literal 237
+zcmeAS@N?(olHy`uVBq!ia0vp^1|ZDA1SD@H<Xr$#TRdGHLn02py|Iz^Pyi3hh2I^5
+zb*@}dE@d4z6jfiRa6C)s)|tq)bjd>BcM*zij`m&Ww(8nO>iPLi+OX7W3Y$dA1V^^1
+zK<dJ+(wKX{s_K6w_AFy&ES<W3`5wC!^2dHZww&k?WoJ4$_VyoEl}x2{t`42fl$4bh
+zrMccb+dlEE>{drM$&`SXMkf~BZB(k{nBmF7EOjE_1W&^&t@2!9uV@C9yL!)`{yiyg
+j(#&IYLZO-GmgNg>rsK9dWo42;9%Arx^>bP0l+XkK$$wh8
+
+literal 0
+HcmV?d00001
+
+diff --git a/source/manifest.json b/source/manifest.json
+index b05a69c..edd8643 100644
+--- a/source/manifest.json
++++ b/source/manifest.json
+@@ -1,18 +1,17 @@
+ {
+ 	"$schema": "https://json.schemastore.org/chrome-manifest",
+ 	"manifest_version": 3,
+-	"name": "GhostText",
+-	"description": "Write in the browser with your text editor.",
++	"name": "GhostText for Untitled",
++	"description": "Write in the browser with Untitled.",
++	"homepage_url": "https://github.com/0x6b/untitled",
+ 	"version": "0.0.0",
+ 	"minimum_chrome_version": "120",
+ 	"author": "Federico Brigante",
+ 	"icons": {
+-		"16": "icons/icon16.png",
+-		"32": "icons/icon32.png",
+-		"48": "icons/icon48.png",
+-		"64": "icons/icon64.png",
+-		"128": "icons/icon128.png",
+-		"256": "icons/icon256.png"
++		"16": "icons/untitled16.png",
++		"32": "icons/untitled32.png",
++		"48": "icons/untitled48.png",
++		"128": "icons/untitled128.png"
+ 	},
+ 	"content_security_policy": {
+ 		"extension_pages": "connect-src 'self' http://localhost:* ws:; script-src 'self';"
+@@ -42,14 +41,10 @@
+ 		"page": "options.html"
+ 	},
+ 	"action": {
+-		"default_title": "GhostText",
++		"default_title": "GhostText for Untitled",
+ 		"default_icon": {
+-			"16": "icons/icon16.png",
+-			"32": "icons/icon32.png",
+-			"48": "icons/icon48.png",
+-			"64": "icons/icon64.png",
+-			"128": "icons/icon128.png",
+-			"256": "icons/icon256.png"
++			"16": "icons/untitled16.png",
++			"32": "icons/untitled32.png"
+ 		}
+ 	},
+ 	"commands": {
+diff --git a/source/options.html b/source/options.html
+index ae42e5a..5d4ac1f 100644
+--- a/source/options.html
++++ b/source/options.html
+@@ -1,7 +1,7 @@
+ <!DOCTYPE html>
+ <meta charset="UTF-8" />
+ <base target="_blank" />
+-<title>GhostText options</title>
++<title>GhostText for Untitled options</title>
+ <!-- Don't upset Parcel nor Safari  -->
+ <style>@import './options.css';</style>
+ <form id="options-form">

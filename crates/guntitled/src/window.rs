@@ -1,0 +1,2592 @@
+#[cfg(target_os = "linux")]
+use std::env::args_os;
+#[cfg(target_os = "linux")]
+use std::env::current_exe;
+#[cfg(target_os = "linux")]
+use std::env::var_os;
+#[cfg(target_os = "linux")]
+use std::fs::{create_dir_all, metadata};
+#[cfg(target_os = "linux")]
+use std::path::Path;
+#[cfg(target_os = "linux")]
+use std::process;
+use std::{
+    borrow::Cow,
+    cell::Cell,
+    collections::{HashMap, HashSet},
+    io::{Error, ErrorKind, Result},
+    mem::take,
+    ops::Range,
+    path::PathBuf,
+    rc::Rc,
+    sync::{Arc, LazyLock},
+    time::Duration,
+};
+
+use async_channel::{Sender, TrySendError, unbounded};
+use crossterm::event::{KeyCode, KeyModifiers, ModifierKeyCode};
+#[cfg(target_os = "linux")]
+use dirs::cache_dir;
+use gpui::{Styled, prelude::*, *};
+#[cfg(target_os = "linux")]
+use tempfile::NamedTempFile;
+use untitled_core::{
+    clipboard::RichClipboard,
+    editor::{
+        GhostTextSource, InputOrigin, Mode, Pending, is_json,
+        named::{Builtin, GuiCommand, Outcome, PrefixCommand},
+        session::{Session, session_path, startup_clock, startup_weather},
+    },
+    layout::whitespace_mark,
+    runtime_log,
+    runtime_log::failure,
+    theme::highlight_file_scopes,
+    watch::{DiskWatch, refresh},
+};
+use untitled_ghosttext::{
+    Bridge, Connection, Selection, SubmitResult, Update as GhostUpdate, Update,
+};
+
+#[cfg(all(target_os = "macos", feature = "ime"))]
+use crate::macos_ime;
+#[cfg(feature = "textlint")]
+use crate::textlint::lint;
+#[cfg(windows)]
+use crate::windows_ime::install;
+use crate::{
+    ipc::{Endpoint, forward},
+    preview::Previews,
+    review::{Review, Source, resolve_openai},
+    terminal::Terminal,
+};
+
+const FONTS: &[(&str, &[u8])] = &[
+    ("WarpnineMono-Regular.ttf", include_bytes!("../../../assets/fonts/WarpnineMono-Regular.ttf")),
+    ("WarpnineMono-Bold.ttf", include_bytes!("../../../assets/fonts/WarpnineMono-Bold.ttf")),
+    #[cfg(not(target_os = "macos"))] // CoreGraphics rejects this CBDT bitmap font.
+    ("NotoColorEmoji.ttf", include_bytes!("../../../assets/fonts/NotoColorEmoji.ttf")),
+];
+
+const EMOJI_FONT: &str =
+    if cfg!(target_os = "macos") { "Apple Color Emoji" } else { "Noto Color Emoji" };
+
+const CAPTION_TABS: bool = cfg!(any(windows, target_os = "macos"));
+
+fn tab_height(line_height: f32) -> f32 {
+    if cfg!(target_os = "macos") {
+        line_height.max(34.)
+    } else if CAPTION_TABS {
+        line_height.max(28.)
+    } else {
+        line_height
+    }
+}
+
+fn drag_window(_: &MouseDownEvent, w: &mut Window, _: &mut App) {
+    #[cfg(windows)]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use windows_sys::Win32::UI::{
+            Input::KeyboardAndMouse::ReleaseCapture,
+            WindowsAndMessaging::{GetMessagePos, HTCAPTION, PostMessageW, SC_MOVE, WM_SYSCOMMAND},
+        };
+
+        if !w.is_fullscreen()
+            && let Ok(handle) = w.window_handle()
+            && let RawWindowHandle::Win32(handle) = handle.as_raw()
+        {
+            // GPUI captures a client-area press. Hand it to Windows' move loop after
+            // this event, so a tab can still process the same press normally.
+            unsafe {
+                ReleaseCapture();
+                PostMessageW(
+                    handle.hwnd.get() as _,
+                    WM_SYSCOMMAND,
+                    (SC_MOVE | HTCAPTION) as usize,
+                    GetMessagePos() as i32 as isize,
+                );
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::{msg_send, runtime::AnyObject};
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+        if !w.is_fullscreen()
+            && let Ok(handle) = w.window_handle()
+            && let RawWindowHandle::AppKit(handle) = handle.as_raw()
+        {
+            // This runs during the original AppKit mouse-down dispatch, after the tab selects.
+            // Hand that event to AppKit rather than moving the window by tracking coordinates.
+            unsafe {
+                let view = handle.ns_view.cast::<AnyObject>().as_ptr();
+                let window: *mut AnyObject = msg_send![view, window];
+                let event: *mut AnyObject = msg_send![window, currentEvent];
+                if !event.is_null() {
+                    let _: () = msg_send![window, performWindowDragWithEvent: event];
+                }
+            }
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = w;
+}
+
+#[cfg(target_os = "linux")]
+fn cached_fonts() -> Result<bool> {
+    use std::{io::Write, os::unix::process::CommandExt};
+
+    // Bump this directory version when replacing a bundled face.
+    let Some(dir) = cache_dir().map(|d| d.join("untitled/fonts-v1")) else {
+        return Ok(false);
+    };
+    let config = dir.join("fonts.conf");
+    if let Some(current) = var_os("FONTCONFIG_FILE") {
+        return Ok(current == config.as_os_str());
+    }
+    if !dir.is_absolute()
+        || dir.to_str().is_none()
+        || var_os("FONTCONFIG_PATH").is_some()
+        || !Path::new("/etc/fonts/fonts.conf").is_file()
+    {
+        return Ok(false);
+    }
+    create_dir_all(&dir)?;
+    let xml = br#"<fontconfig><dir prefix="relative">.</dir><include>/etc/fonts/fonts.conf</include></fontconfig>"#;
+    for &(name, bytes) in FONTS.iter().chain([("fonts.conf", xml.as_slice())].iter()) {
+        let path = dir.join(name);
+        if metadata(&path).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64) {
+            continue;
+        }
+        let mut file = NamedTempFile::new_in(&dir)?;
+        file.write_all(bytes)?;
+        file.persist(path)?;
+    }
+    // GPUI reads Fontconfig during initialization. Exec keeps the PID and avoids
+    // mutating the process environment in a potentially multithreaded program.
+    Err(process::Command::new(current_exe()?)
+        .args(args_os().skip(1))
+        .env("FONTCONFIG_FILE", config)
+        .exec())
+}
+
+#[derive(Default)]
+struct PaneColors {
+    document: Option<Rc<()>>,
+    version: Option<Rc<()>>,
+    json: bool,
+    visible: Range<usize>,
+    text: String,
+    spans: Vec<(Range<usize>, usize)>,
+    ready: bool,
+    busy: bool,
+}
+
+impl PaneColors {
+    fn retain_lines(&mut self, new: &str, start: usize) {
+        use imara_diff::{Algorithm, Diff, InternedInput};
+        let input = InternedInput::new(self.text.as_str(), new);
+        let diff = Diff::compute(Algorithm::Histogram, &input);
+        let mut old = self.text.split_inclusive('\n').enumerate();
+        let mut old_at = self.visible.start;
+        let mut new_at = start;
+        let spans = take(&mut self.spans);
+        for (i, line) in new.split_inclusive('\n').enumerate() {
+            if !diff.is_added(i as u32) {
+                for (j, prev) in old.by_ref() {
+                    let from = old_at;
+                    old_at += prev.len();
+                    if diff.is_removed(j as u32) {
+                        continue;
+                    }
+                    let first = spans.partition_point(|(r, _)| r.end <= from);
+                    for (r, style) in spans[first..].iter().take_while(|(r, _)| r.start < old_at) {
+                        self.spans.push((
+                            new_at + (r.start.max(from) - from)
+                                ..new_at + (r.end.min(old_at) - from),
+                            *style,
+                        ));
+                    }
+                    break;
+                }
+            }
+            new_at += line.len();
+        }
+    }
+}
+
+fn clipboard(cx: &mut App, rich: &mut RichClipboard, text: Option<String>) -> Result<String> {
+    match text {
+        Some(text) => {
+            if rich.copy(&text).is_err() {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
+            Ok(String::new())
+        }
+        None => cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .ok_or_else(|| Error::other("No clipboard text")),
+    }
+}
+
+struct GhostField {
+    outgoing: Sender<GhostUpdate>,
+    can_focus: bool,
+    can_submit: bool,
+}
+
+struct Workspace {
+    endpoint: Endpoint,
+    previews: Previews,
+    clipboard: RichClipboard,
+    _ghosttext_listener: Option<Task<()>>,
+    ghosttext_fields: HashMap<*const (), GhostField>,
+    terminal: Option<Terminal>,
+    terminal_output: Option<Task<()>>,
+    project_search: Option<Task<()>>,
+    terminal_visible: bool,
+    terminal_focus: bool,
+    show_input_origins: bool,
+    review: Option<Review>,
+    review_request: Option<Task<()>>,
+    shift_tap: Option<bool>,
+    wheel_rows: [f32; 2],
+    tab_scroll: f32,
+    tab_strip: ScrollHandle,
+    revealed_tab: Option<(usize, Pixels)>,
+    zoom_scroll: f32,
+    colors: [PaneColors; 2],
+    register: Vec<String>,
+    session: Session,
+    title_path: Option<PathBuf>,
+    watch: DiskWatch,
+    deferred_disk: Option<PathBuf>,
+    file: PathBuf,
+    handle: FocusHandle,
+    marked: Option<Range<usize>>,
+    cell_preedit: Option<String>,
+    autosave: Option<Task<()>>,
+    startup_clock_refresh: Option<Task<()>>,
+    startup_weather_requested: bool,
+    startup_weather: Option<String>,
+    save_again: bool,
+}
+pub fn run(paths: Vec<PathBuf>) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    let cached = cached_fonts()
+        .inspect_err(|err| failure("gui.font_cache_failed", err))
+        .unwrap_or(false);
+    #[cfg(not(target_os = "linux"))]
+    let cached = false;
+    let (file, lock) = match Session::lock() {
+        Err(e) if e.kind() == ErrorKind::WouldBlock && !paths.is_empty() => {
+            runtime_log::event("gui.forwarding_open");
+            return forward(&session_path()?.with_file_name("gui.endpoint"), &paths)
+                .inspect_err(|err| failure("gui.forward_open_failed", err));
+        }
+        result => result.inspect_err(|err| failure("session.lock_failed", err))?,
+    };
+    let endpoint_path = file.with_file_name("gui.endpoint");
+    let (endpoint, requests) =
+        Endpoint::create().inspect_err(|err| failure("ipc.listen_failed", err))?;
+    let registration = endpoint
+        .publish(&endpoint_path)
+        .inspect_err(|err| failure("ipc.publish_failed", err))?;
+    let session = Session::open_locked(&file, paths)
+        .inspect_err(|err| failure("session.open_failed", err))?;
+    Application::new().run(move |cx| {
+        if !cached {
+            cx.text_system()
+                .add_fonts(FONTS.iter().map(|&(_, bytes)| Cow::Borrowed(bytes)).collect())
+                .expect("embedded fonts");
+        }
+        cx.on_window_closed(|cx| {
+            if cx.windows().is_empty() {
+                // Return to the platform event loop before stopping it (X11).
+                cx.spawn(async |cx| {
+                    let _ = cx.update(|cx| cx.quit());
+                })
+                .detach();
+            }
+        })
+        .detach();
+        let _window = cx
+            .open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                        None,
+                        size(px(760.), px(420.)),
+                        cx,
+                    ))),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("untitled".into()),
+                        appears_transparent: CAPTION_TABS,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+                |w, cx| {
+                    #[cfg(windows)]
+                    install(w);
+                    let view = cx.new(|cx| {
+                        let handle = cx.focus_handle();
+                        handle.focus(w);
+                        cx.observe_window_appearance(w, |_, _, cx| cx.notify()).detach();
+                        cx.observe_window_activation(w, |v: &mut Workspace, w, cx| {
+                            v.shift_tap = None;
+                            let focused = v.session.panes[v.session.focus];
+                            let mut changed = false;
+                            for (i, e) in v.session.tabs.iter_mut().enumerate() {
+                                if i == focused && v.marked.is_some() {
+                                    continue;
+                                }
+                                match e.sync_with_disk(!w.is_window_active()) {
+                                    Ok(updated) => changed |= updated,
+                                    Err(err) => {
+                                        failure("disk.sync_failed", &err);
+                                        e.msg = format!("Disk sync failed: {err}");
+                                        cx.notify();
+                                    }
+                                }
+                            }
+                            if changed {
+                                v.changed(cx);
+                            }
+                        })
+                        .detach();
+                        let (tx, rx) = unbounded();
+                        let watch = DiskWatch::new(move |paths| {
+                            let _ = tx.try_send(paths);
+                        });
+                        cx.spawn(async move |view, cx| {
+                            while let Ok(paths) = rx.recv().await {
+                                cx.background_executor().timer(Duration::from_millis(50)).await;
+                                let mut paths: HashSet<_> = paths.into_iter().collect();
+                                while let Ok(batch) = rx.try_recv() {
+                                    paths.extend(batch);
+                                }
+                                if view
+                                    .update(cx, |v: &mut Workspace, cx| {
+                                        if v.marked.is_some() {
+                                            v.deferred_disk = paths
+                                                .take(&v.session.active().path)
+                                                .or(v.deferred_disk.take());
+                                        }
+                                        if refresh(&mut v.session.tabs, &paths) {
+                                            v.changed(cx);
+                                        }
+                                    })
+                                    .is_err()
+                                {
+                                    break;
+                                }
+                            }
+                        })
+                        .detach();
+                        cx.spawn_in(w, async move |view, cx| {
+                            while let Ok(req) = requests.recv().await {
+                                let result = view.update_in(cx, |v: &mut Workspace, w, cx| {
+                                    if v.marked.is_some() {
+                                        return Err(Error::other(
+                                            "Finish composing text before opening a tab",
+                                        ));
+                                    }
+                                    v.session.open_argument(req.path)?;
+                                    v.terminal_focus = false;
+                                    w.activate_window();
+                                    v.handle.focus(w);
+                                    v.changed(cx);
+                                    Ok(())
+                                });
+                                let _ =
+                                    req.reply
+                                        .send(result.unwrap_or_else(|_| {
+                                            Err(Error::other("Editor closed"))
+                                        }));
+                            }
+                        })
+                        .detach();
+                        let mut session = session;
+                        let ghosttext_listener = match Bridge::start() {
+                            Ok(bridge) => Some(cx.spawn_in(w, async move |view, cx| {
+                                while let Some(connection) = bridge.accept().await {
+                                    if view
+                                        .update_in(cx, |v: &mut Workspace, w, cx| {
+                                            v.connect_ghosttext(connection, w, cx);
+                                        })
+                                        .is_err()
+                                    {
+                                        break;
+                                    }
+                                }
+                            })),
+                            Err(err) => {
+                                failure("ghosttext.listen_failed", &err);
+                                session.active().msg = format!("GhostText could not listen: {err}");
+                                None
+                            }
+                        };
+                        Workspace {
+                            endpoint,
+                            previews: Default::default(),
+                            clipboard: Default::default(),
+                            _ghosttext_listener: ghosttext_listener,
+                            ghosttext_fields: HashMap::new(),
+                            terminal: None,
+                            terminal_output: None,
+                            project_search: None,
+                            terminal_visible: false,
+                            terminal_focus: false,
+                            show_input_origins: false,
+                            review: None,
+                            review_request: None,
+                            shift_tap: None,
+                            wheel_rows: [0.; 2],
+                            tab_scroll: 0.,
+                            tab_strip: ScrollHandle::new(),
+                            revealed_tab: None,
+                            zoom_scroll: 0.,
+                            colors: Default::default(),
+                            watch,
+                            deferred_disk: None,
+                            register: Vec::new(),
+                            session,
+                            title_path: None,
+                            file,
+                            handle,
+                            marked: None,
+                            cell_preedit: None,
+                            autosave: None,
+                            startup_clock_refresh: None,
+                            startup_weather_requested: false,
+                            startup_weather: None,
+                            save_again: false,
+                        }
+                    });
+                    let weak = view.downgrade();
+                    w.on_window_should_close(cx, move |_, cx| {
+                        weak.update(cx, Workspace::checkpoint).unwrap_or(false)
+                    });
+                    #[cfg(target_os = "macos")]
+                    view.update(cx, |_, cx| {
+                        cx.on_app_quit(|view, cx| {
+                            // Save synchronously before GPUI drops the window and its worker.
+                            view.checkpoint(cx);
+                            std::future::ready(())
+                        })
+                        .detach();
+                    });
+                    view
+                },
+            )
+            .expect("open GPUI window");
+        runtime_log::event("gui.window_ready");
+        #[cfg(all(target_os = "macos", feature = "ime"))]
+        {
+            let app = cx.to_async();
+            macos_ime::install(cx, move |key, repeat| {
+                _window
+                    .update(&mut app.clone(), |v, w, cx| {
+                        if !w.is_window_active()
+                            || !v.handle.is_focused(w)
+                            || v.terminal_focus
+                            || v.marked.is_some()
+                        {
+                            return false;
+                        }
+                        if repeat {
+                            return true;
+                        }
+                        let handled = v.session.japanese_key(KeyCode::F(key), KeyModifiers::NONE);
+                        if handled {
+                            v.shift_tap = None;
+                            v.changed(cx);
+                        }
+                        handled
+                    })
+                    .unwrap_or(false)
+            });
+        }
+        cx.activate(true);
+    });
+    drop(registration);
+    drop(lock);
+    Ok(())
+}
+impl Workspace {
+    fn cell_metrics(&self, w: &Window) -> (f32, f32) {
+        let font_size = self.session.font_size();
+        // Adjacent selection backgrounds must meet on a device pixel boundary.
+        let scale = w.scale_factor();
+        let line_height = (font_size * (26. / 19.) * scale).round() / scale;
+        (font_size * (9. / 16.), line_height)
+    }
+    // Start the timer on the first change, not the last: continuous typing
+    // must not postpone recovery indefinitely.
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        self.save_again = true;
+        if self.autosave.is_none() {
+            self.autosave = Some(cx.spawn(async |view, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_millis(500)).await;
+                    let Ok(prepared) = view.update(cx, |v, _| {
+                        v.save_again = false;
+                        v.session.prepare_sqlite_checkpoint(&v.file)
+                    }) else {
+                        break;
+                    };
+                    let result = match prepared {
+                        Ok(save) => cx.background_executor().spawn(async move { save() }).await,
+                        Err(err) => Err(err),
+                    };
+                    let again = view.update(cx, |v, cx| {
+                        if let Err(err) = result {
+                            failure("session.checkpoint_failed", &err);
+                            v.session.active().msg = format!("Session not saved: {err}");
+                            cx.notify();
+                        }
+                        if !v.save_again {
+                            v.autosave = None;
+                        }
+                        v.save_again
+                    });
+                    if !matches!(again, Ok(true)) {
+                        break;
+                    }
+                }
+            }));
+        }
+        cx.notify();
+    }
+    fn checkpoint(&mut self, cx: &mut Context<Self>) -> bool {
+        self.autosave.take();
+        if let Err(e) = self.session.persist(&self.file) {
+            failure("session.checkpoint_failed", &e);
+            self.session.active().msg = format!("Session not saved: {e}");
+            cx.notify();
+            false
+        } else {
+            true
+        }
+    }
+    fn toggle_terminal(&mut self, cx: &mut Context<Self>) -> Result<()> {
+        let open = match &mut self.terminal {
+            Some(term) => term.has_exited()?,
+            None => true,
+        };
+        if open {
+            let dir = self.session.active().working_dir()?;
+            let (terminal, rx) = Terminal::open(&dir, &self.endpoint)?;
+            self.terminal_output.take();
+            self.terminal = Some(terminal);
+            self.terminal_output = Some(cx.spawn(async move |view, cx| {
+                while let Ok(bytes) = rx.recv().await {
+                    if view
+                        .update(cx, |v, cx| {
+                            let term = v.terminal.as_mut().unwrap();
+                            term.output(&bytes);
+                            for _ in 0..7 {
+                                let Ok(bytes) = rx.try_recv() else { break };
+                                term.output(&bytes);
+                            }
+                            if v.terminal_visible {
+                                cx.notify();
+                            }
+                        })
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+                let _ = view.update(cx, |v, cx| {
+                    v.terminal.as_mut().unwrap().ended = true;
+                    cx.notify();
+                });
+            }));
+        }
+        self.terminal_visible = open || !self.terminal_visible;
+        self.terminal_focus = self.terminal_visible;
+        if self.terminal_focus {
+            self.session.active().cancel_japanese();
+        }
+        cx.notify();
+        Ok(())
+    }
+    fn activate_ghosttext_tab(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
+        self.marked = None;
+        self.cell_preedit = None;
+        self.terminal_focus = false;
+        self.session.active().cancel_japanese();
+        self.session.panes[self.session.focus] = index;
+        cx.activate(true);
+        w.activate_window();
+        self.handle.focus(w);
+        self.changed(cx);
+    }
+    fn connect_ghosttext(
+        &mut self,
+        connection: Connection,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Connection {
+            text,
+            selection,
+            host,
+            page_url,
+            can_focus,
+            can_submit,
+            incoming,
+            outgoing,
+        } = connection;
+        self.session.active().cancel_japanese();
+        self.session.add(None).unwrap();
+        let editor = self.session.active();
+        editor.ghosttext_connected = true;
+        editor.ghosttext_source = Some(GhostTextSource { host, page_url });
+        editor.accept_disk_text(text);
+        if let Some(selection) = selection {
+            editor.set_external_selection(selection.to_bytes(&editor.buffer.text));
+        }
+        editor.msg = "GhostText connected".into();
+        let document = editor.buffer.document_id.clone();
+        self.ghosttext_fields.insert(
+            Rc::as_ptr(&document),
+            GhostField { outgoing: outgoing.clone(), can_focus, can_submit },
+        );
+        let mut last = editor.buffer.text.clone();
+        let mut last_selection = editor.external_selection();
+        self.activate_ghosttext_tab(self.session.panes[self.session.focus], w, cx);
+
+        cx.spawn_in(w, async move |view, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(40)).await;
+                let running = view.update_in(cx, |v, w, cx| {
+                    let Some(index) = v.session.tabs.iter().position(|e| {
+                        e.ghosttext_connected && Rc::ptr_eq(&document, &e.buffer.document_id)
+                    }) else {
+                        return false;
+                    };
+                    let editor = &mut v.session.tabs[index];
+                    if let Ok(update) = incoming.try_recv() {
+                        if let Some(can_submit) = update.can_submit
+                            && let Some(field) = v.ghosttext_fields.get_mut(&Rc::as_ptr(&document))
+                        {
+                            field.can_submit = can_submit;
+                        }
+                        let mut text_changed = false;
+                        if let Some(text) = update.text {
+                            if text != *editor.buffer.text {
+                                editor.accept_disk_text(text);
+                                editor.msg = "GhostText updated from browser".into();
+                                text_changed = true;
+                            }
+                            last = editor.buffer.text.clone();
+                        }
+                        if let Some(selection) = update.selections.first() {
+                            editor.set_external_selection(selection.to_bytes(&editor.buffer.text));
+                            last_selection = editor.external_selection();
+                        }
+                        if let Some(result) = update.submit_result {
+                            editor.msg = match result {
+                                SubmitResult::Requested => "GhostText: form submission requested",
+                                SubmitResult::Unavailable => {
+                                    "GhostText: no unambiguous form submission available"
+                                }
+                            }
+                            .into();
+                        }
+                        if update.activate {
+                            v.activate_ghosttext_tab(index, w, cx);
+                        } else if text_changed {
+                            v.changed(cx);
+                        } else {
+                            cx.notify();
+                        }
+                    } else if incoming.is_closed() {
+                        editor.msg = "GhostText disconnected".into();
+                        cx.notify();
+                        return false;
+                    } else {
+                        let selection = editor.external_selection();
+                        let text_changed = editor.buffer.text != last;
+                        if (text_changed || selection != last_selection)
+                            && outgoing
+                                .try_send(Update::editor_state(
+                                    text_changed.then(|| editor.buffer.text.as_ref().clone()),
+                                    Selection::from_bytes(&editor.buffer.text, selection.clone()),
+                                ))
+                                .is_ok()
+                        {
+                            last = editor.buffer.text.clone();
+                            last_selection = selection;
+                        }
+                    }
+                    true
+                });
+                if !matches!(running, Ok(true)) {
+                    break;
+                }
+            }
+            let _ = view.update_in(cx, |v, _, cx| {
+                v.ghosttext_fields.remove(&Rc::as_ptr(&document));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn return_to_browser(&mut self, tab: usize, cx: &mut Context<Self>) {
+        let editor = &mut self.session.tabs[tab];
+        let field = self.ghosttext_fields.get(&Rc::as_ptr(&editor.buffer.document_id));
+        if let Some(field) = field.filter(|field| field.can_focus) {
+            let outgoing = field.outgoing.clone();
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = outgoing.send(Update::focus_field()).await;
+                })
+                .detach();
+        } else {
+            editor.msg = if field.is_some() {
+                "GhostText: returning to the browser requires the patched extension"
+            } else {
+                "GhostText: no connected browser field for this tab"
+            }
+            .into();
+        }
+        cx.notify();
+    }
+    fn open_tab(&mut self, reopen: bool, cx: &mut Context<Self>) {
+        if self.marked.is_some() || self.terminal.as_ref().is_some_and(|t| !t.preedit.is_empty()) {
+            return;
+        }
+        self.session.active().cancel_japanese();
+        let result = if reopen {
+            self.session.reopen_closed_tab()
+        } else {
+            self.session.builtin(Builtin::New, "");
+            Ok(true)
+        };
+        match result {
+            Ok(true) => {
+                self.terminal_focus = false;
+                self.cell_preedit = None;
+                self.changed(cx);
+            }
+            Ok(false) => self.session.active().msg = "No closed tabs".into(),
+            Err(err) => self.session.active().msg = format!("Could not open tab: {err}"),
+        }
+        cx.notify();
+    }
+    fn run_gui(&mut self, command: GuiCommand, cx: &mut Context<Self>) {
+        match command {
+            GuiCommand::ReopenClosedTab => self.open_tab(true, cx),
+            GuiCommand::Preview => {
+                match self.previews.open(self.session.active()) {
+                    Ok(url) => cx.open_url(&url),
+                    Err(err) => self.session.active().msg = format!("Preview: {err}"),
+                }
+                cx.notify();
+            }
+            GuiCommand::Browser => {
+                self.return_to_browser(self.session.panes[self.session.focus], cx)
+            }
+            GuiCommand::ToggleTerminal => {
+                if let Err(err) = self.toggle_terminal(cx) {
+                    self.session.active().msg = format!("Terminal: {err}");
+                    cx.notify();
+                }
+            }
+            GuiCommand::Review | GuiCommand::Lint => {
+                let editor = self.session.active();
+                if command == GuiCommand::Lint && !cfg!(feature = "textlint") {
+                    editor.msg = "Lint requires a build with the textlint feature".into();
+                    cx.notify();
+                    return;
+                }
+                let source =
+                    if command == GuiCommand::Lint { Source::Textlint } else { Source::OpenAi };
+                let scope = match source {
+                    Source::Textlint => 0..editor.buffer.text.len(),
+                    Source::OpenAi => editor.external_selection(),
+                };
+                if scope.is_empty() && matches!(source, Source::OpenAi) {
+                    editor.msg = "Select text before starting a review".into();
+                } else {
+                    let selected = editor.buffer.text[scope.clone()].to_owned();
+                    self.review = Some(Review::start(editor, scope, source));
+                    self.terminal_visible = false;
+                    self.review_request = Some(cx.spawn(async move |view, cx| {
+                        let (selected, result) = match source {
+                            #[cfg(feature = "textlint")]
+                            Source::Textlint => lint(selected).await,
+                            _ => {
+                                cx.background_executor()
+                                    .spawn(async move {
+                                        let blocks = selected.split("\n\n").collect::<Vec<_>>();
+                                        let result = untitled_openai::review(&blocks)
+                                            .map(|findings| resolve_openai(&selected, findings));
+                                        (selected, result)
+                                    })
+                                    .await
+                            }
+                        };
+                        let _ = view.update(cx, |v, cx| {
+                            if let Some(review) = &mut v.review
+                                && let Some(editor) =
+                                    v.session.tabs.iter_mut().find(|e| review.owns(&e.buffer))
+                            {
+                                review.finish(&mut editor.buffer, &selected, result);
+                                cx.notify();
+                            }
+                        });
+                    }));
+                    self.changed(cx);
+                    return;
+                }
+                cx.notify();
+            }
+            GuiCommand::ToggleReview | GuiCommand::NextReview | GuiCommand::PreviousReview => {
+                let editor = self.session.active();
+                if let Some(review) = self.review.as_mut().filter(|r| r.owns(&editor.buffer)) {
+                    if command == GuiCommand::ToggleReview {
+                        review.visible = self.terminal_visible || !review.visible;
+                    } else {
+                        review.step(editor, command == GuiCommand::NextReview);
+                    }
+                    if review.visible {
+                        self.terminal_visible = false;
+                    }
+                } else {
+                    editor.msg = "No review for this document".into();
+                }
+                self.changed(cx);
+            }
+            GuiCommand::ToggleInputOrigins => {
+                self.show_input_origins = !self.show_input_origins;
+                self.session.active().msg = if self.show_input_origins {
+                    "Input origins: orange–violet = paste, blue–teal = review"
+                } else {
+                    "Input origins hidden"
+                }
+                .into();
+                cx.notify();
+            }
+            GuiCommand::ZoomIn | GuiCommand::ZoomOut => {
+                let step = if matches!(command, GuiCommand::ZoomIn) { 1 } else { -1 };
+                self.zoom(step, cx);
+            }
+            GuiCommand::ClipboardPaste => {
+                if let Ok(text) = clipboard(cx, &mut self.clipboard, None) {
+                    self.session.active().clipboard_paste(text);
+                }
+                self.changed(cx);
+            }
+        }
+    }
+    fn close_tab(&mut self, index: usize, keep_open: bool, w: &mut Window, cx: &mut Context<Self>) {
+        self.autosave.take();
+        let active = self.session.panes[self.session.focus] == index;
+        if let Err(e) = self.session.close_tab_at(index, &self.file, keep_open) {
+            self.session.active().msg = format!("Close failed: {e}");
+        } else if self.session.tabs.is_empty() {
+            w.remove_window();
+            return;
+        } else if active {
+            self.marked = None;
+            self.cell_preedit = None;
+        }
+        cx.notify();
+    }
+    fn zoom(&mut self, steps: i8, cx: &mut Context<Self>) {
+        self.session.zoom_steps = self.session.zoom_steps.saturating_add(steps).clamp(-5, 14);
+        self.changed(cx);
+    }
+    fn modifiers_changed(&mut self, ev: &ModifiersChangedEvent, cx: &mut Context<Self>) {
+        if self.terminal_focus || self.marked.is_some() || !self.session.active().japanese_enabled()
+        {
+            self.shift_tap = None;
+            return;
+        }
+        let mods = ev.modifiers;
+        if mods.shift {
+            self.shift_tap =
+                Some(self.shift_tap.unwrap_or(true) && mods.number_of_modifiers() == 1);
+        } else {
+            let tap = take(&mut self.shift_tap) == Some(true) && mods == Modifiers::default();
+            let editor = self.session.active();
+            if editor.japanese_shift_released()
+                || tap
+                    && editor.japanese_key(
+                        KeyCode::Modifier(ModifierKeyCode::LeftShift),
+                        KeyModifiers::NONE,
+                    )
+            {
+                self.changed(cx);
+            }
+        }
+    }
+    fn key(&mut self, ev: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if self.shift_tap.is_some() {
+            self.shift_tap = Some(false);
+        }
+        let key = &ev.keystroke;
+        let mods = key.modifiers;
+        if key.key.eq_ignore_ascii_case("t")
+            && mods
+                == (Modifiers {
+                    control: !cfg!(target_os = "macos"),
+                    platform: cfg!(target_os = "macos"),
+                    shift: mods.shift,
+                    ..Default::default()
+                })
+        {
+            if !ev.is_held {
+                self.open_tab(mods.shift, cx);
+            }
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        if key.key == "f12"
+            && key.modifiers == Modifiers::default()
+            && self.marked.is_none()
+            && (self.terminal_focus
+                || self.session.tabs[self.session.panes[self.session.focus]]
+                    .japanese_active_clause()
+                    .is_none())
+            && self.terminal.as_ref().is_none_or(|t| t.preedit.is_empty())
+        {
+            self.run_gui(GuiCommand::ToggleTerminal, cx);
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        if self.terminal_focus {
+            let term = self.terminal.as_ref().unwrap();
+            if term.preedit.is_empty() && term.key(key) {
+                w.prevent_default();
+                cx.stop_propagation();
+            }
+            return;
+        }
+        if key.key == "enter"
+            && key.modifiers == (Modifiers { control: true, ..Default::default() })
+            && matches!(self.session.active().mode(), Mode::Normal | Mode::Select | Mode::Insert)
+        {
+            let editor = self.session.active();
+            if let Some(field) = self.ghosttext_fields.get(&Rc::as_ptr(&editor.buffer.document_id))
+            {
+                if !ev.is_held {
+                    editor.msg = if !field.can_submit {
+                        "GhostText: this connection does not support form submission"
+                    } else if self.marked.is_some()
+                        || self.cell_preedit.is_some()
+                        || editor.japanese_preedit().is_some()
+                    {
+                        "GhostText: finish composing before submitting"
+                    } else {
+                        let text = &editor.buffer.text;
+                        let selection = Selection::from_bytes(text, editor.external_selection());
+                        match field
+                            .outgoing
+                            .try_send(Update::submit_field(text.as_ref().clone(), selection))
+                        {
+                            Ok(()) => "GhostText: requesting form submission…",
+                            Err(TrySendError::Full(_)) => "GhostText: connection busy; try again",
+                            Err(TrySendError::Closed(_)) => "GhostText disconnected",
+                        }
+                    }
+                    .into();
+                    cx.notify();
+                }
+                w.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
+        }
+        if cfg!(feature = "ime")
+            && self.marked.is_none()
+            && (self.session.active().japanese_enabled()
+                || matches!(key.key.as_str(), "f2" | "f13" | "f14"))
+        {
+            let mut mods = KeyModifiers::NONE;
+            mods.set(KeyModifiers::SHIFT, key.modifiers.shift);
+            mods.set(KeyModifiers::CONTROL, key.modifiers.control);
+            mods.set(KeyModifiers::ALT, key.modifiers.alt);
+            mods.set(KeyModifiers::SUPER, key.modifiers.platform);
+            let code = match key.key.as_str() {
+                "f2" => KeyCode::F(2),
+                "f13" => KeyCode::F(13),
+                "f14" => KeyCode::F(14),
+                "space" => KeyCode::Char(' '),
+                "enter" => KeyCode::Enter,
+                "escape" => KeyCode::Esc,
+                "backspace" => KeyCode::Backspace,
+                "left" => KeyCode::Left,
+                "right" => KeyCode::Right,
+                "up" => KeyCode::Up,
+                "down" => KeyCode::Down,
+                name => {
+                    let text = if key.modifiers.control {
+                        name
+                    } else {
+                        key.key_char.as_deref().unwrap_or(name)
+                    };
+                    text.chars()
+                        .next()
+                        .filter(|c| c.len_utf8() == text.len())
+                        .map_or(KeyCode::Null, KeyCode::Char)
+                }
+            };
+            if (ev.is_held && matches!(code, KeyCode::F(2 | 13 | 14)))
+                || self.session.japanese_key(code, mods)
+            {
+                w.prevent_default();
+                cx.stop_propagation();
+                self.changed(cx);
+                return;
+            }
+        }
+        if key.modifiers.control && !key.modifiers.alt && !key.modifiers.platform {
+            let command = match key.key.as_str() {
+                "+" | "=" => Some(GuiCommand::ZoomIn),
+                "-" => Some(GuiCommand::ZoomOut),
+                _ => None,
+            };
+            if let Some(command) = command {
+                self.run_gui(command, cx);
+                w.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
+        }
+        let s = &mut self.session;
+        let index = s.panes[s.focus];
+        let mode = s.tabs[index].mode();
+        if self.marked.is_some() {
+            return;
+        }
+        if matches!(mode, Mode::Normal | Mode::Select)
+            && key.modifiers == (Modifiers { alt: true, ..Default::default() })
+            && matches!(key.key.as_str(), "n" | "p" | "a" | "d")
+        {
+            match key.key.as_str() {
+                "n" => self.run_gui(GuiCommand::NextReview, cx),
+                "p" => self.run_gui(GuiCommand::PreviousReview, cx),
+                _ if !ev.is_held && !self.terminal_visible => {
+                    if let Some(review) = &mut self.review {
+                        review.decide(s.active(), key.key == "a");
+                        self.changed(cx);
+                    }
+                }
+                _ => {}
+            }
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        if key.key == "tab"
+            && key.modifiers.control
+            && !key.modifiers.alt
+            && !key.modifiers.platform
+        {
+            let mut mods = KeyModifiers::CONTROL;
+            mods.set(KeyModifiers::SHIFT, key.modifiers.shift);
+            s.window_key(KeyCode::Tab, mods);
+            w.prevent_default();
+            cx.stop_propagation();
+            self.changed(cx);
+            return;
+        }
+        if !key.modifiers.platform
+            && !key.modifiers.shift
+            && (key.modifiers.control ^ key.modifiers.alt)
+        {
+            let code = match key.key.as_str() {
+                "enter" => Some(KeyCode::Enter),
+                "backspace" => Some(KeyCode::Backspace),
+                "delete" => Some(KeyCode::Delete),
+                "left" => Some(KeyCode::Left),
+                "right" => Some(KeyCode::Right),
+                "up" => Some(KeyCode::Up),
+                "down" => Some(KeyCode::Down),
+                s if s.len() == 1 => Some(KeyCode::Char(s.as_bytes()[0] as char)),
+                _ => None,
+            };
+            let mods =
+                if key.modifiers.control { KeyModifiers::CONTROL } else { KeyModifiers::ALT };
+            if code.is_some_and(|k| {
+                s.window_key(k, mods) || s.picker_open(k, mods) || s.active().modified_key(k, mods)
+            }) {
+                w.prevent_default();
+                cx.stop_propagation();
+                self.changed(cx);
+                return;
+            }
+        }
+        if key.modifiers.control
+            && !key.modifiers.shift
+            && !key.modifiers.alt
+            && !key.modifiers.platform
+            && key.key.len() == 1
+            && s.active().control(key.key.as_bytes()[0] as char)
+        {
+            w.prevent_default();
+            cx.stop_propagation();
+            self.changed(cx);
+            return;
+        }
+        if key.modifiers.control
+            && key.modifiers.shift
+            && !key.modifiers.alt
+            && !key.modifiers.platform
+            && key.key.eq_ignore_ascii_case("v")
+        {
+            self.run_gui(GuiCommand::ClipboardPaste, cx);
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        if key.modifiers.alt && matches!(mode, Mode::Normal | Mode::Select) {
+            let c = if key.modifiers.shift && key.key.eq_ignore_ascii_case("k") {
+                Some('K')
+            } else {
+                key.key_char.as_deref().unwrap_or(&key.key).chars().next()
+            };
+            if let Some(c @ ('s' | ';' | ',' | 'K' | '*')) = c {
+                s.active().alt(c);
+                w.prevent_default();
+                cx.stop_propagation();
+                self.changed(cx);
+            }
+            return;
+        }
+        let k = match key.key.as_str() {
+            "space"
+                if matches!(mode, Mode::Normal | Mode::Select)
+                    && !key.modifiers.control
+                    && !key.modifiers.platform =>
+            {
+                KeyCode::Char(' ')
+            }
+            "escape" => KeyCode::Esc,
+            "pageup" => KeyCode::PageUp,
+            "pagedown" => KeyCode::PageDown,
+            "enter" => KeyCode::Enter,
+            "tab"
+                if matches!(mode, Mode::Files | Mode::Command | Mode::Insert)
+                    && key.modifiers.shift =>
+            {
+                KeyCode::BackTab
+            }
+            "tab" => KeyCode::Tab,
+            "backspace" => KeyCode::Backspace,
+            "delete" => KeyCode::Delete,
+            "left" => KeyCode::Left,
+            "right" => KeyCode::Right,
+            "home" => KeyCode::Home,
+            "end" => KeyCode::End,
+            "up" => KeyCode::Up,
+            "down" => KeyCode::Down,
+            _ if !key.modifiers.control
+                && !key.modifiers.platform
+                && matches!(mode, Mode::Normal | Mode::Select) =>
+            {
+                let ch = key.key_char.as_deref().unwrap_or(&key.key);
+                let mut chars = ch.chars();
+                let Some(mut c) = chars.next() else { return };
+                if chars.next().is_some() {
+                    return;
+                }
+                if key.modifiers.shift {
+                    c = c.to_ascii_uppercase();
+                }
+                KeyCode::Char(c)
+            }
+            _ => return,
+        };
+        w.prevent_default();
+        cx.stop_propagation();
+        if s.window_key(k, KeyModifiers::NONE) || s.workspace_picker_key(k) {
+            self.changed(cx);
+            return;
+        }
+        let shortcut = Builtin::space_shortcut(s.active().pending(), k);
+        let binding = PrefixCommand::bound(s.active().pending(), k);
+        if shortcut.is_none()
+            && s.active()
+                .space_key(k, |text| clipboard(cx, &mut self.clipboard, text))
+        {
+            if let Some(PrefixCommand::Gui(command)) = binding {
+                self.run_gui(command, cx);
+                return;
+            }
+            self.changed(cx);
+            return;
+        }
+        if let Some(PrefixCommand::Gui(command)) = binding {
+            s.active().set_mode(mode);
+            self.run_gui(command, cx);
+            return;
+        }
+        if s.goto_tab(k) {
+            self.changed(cx);
+            return;
+        }
+        if s.active().completion_key(k, GuiCommand::NAMES) {
+            self.changed(cx);
+            return;
+        }
+        if k == KeyCode::Enter
+            && mode == Mode::Files
+            && let Some(path) = s.active().picked_path()
+        {
+            s.active().close_picker();
+            if let Err(err) = s.add(Some(path)) {
+                s.active().msg = err.to_string();
+            }
+        } else if shortcut.is_some() || (k == KeyCode::Enter && mode == Mode::Command) {
+            let outcome = if let Some(command) = shortcut {
+                s.builtin(command, "")
+            } else if let Some(command) = GuiCommand::lookup(s.active().cmd.trim()) {
+                s.active().finish_command();
+                self.run_gui(command, cx);
+                return;
+            } else {
+                s.submit_command(&mut self.register, |text| {
+                    clipboard(cx, &mut self.clipboard, text)
+                })
+            };
+            match outcome {
+                Outcome::Done => (),
+                Outcome::QuitAll => {
+                    if self.checkpoint(cx) {
+                        w.remove_window();
+                    }
+                    return;
+                }
+                Outcome::Close { keep_open } => {
+                    let index = s.panes[s.focus];
+                    self.close_tab(index, keep_open, w, cx);
+                    return;
+                }
+            }
+        } else {
+            s.active().key_with_register(k, &mut self.register);
+        }
+        self.changed(cx);
+    }
+}
+fn wheel_steps(delta: ScrollDelta, line_height: f32) -> f32 {
+    match delta {
+        ScrollDelta::Lines(d) => d.y.clamp(-1., 1.),
+        ScrollDelta::Pixels(d) => f32::from(d.y) / line_height,
+    }
+}
+
+impl Render for Workspace {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.project_search.is_none() && self.session.project_search_running() {
+            self.project_search = Some(cx.spawn(async |view, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_millis(25)).await;
+                    let running = view.update(cx, |v, cx| {
+                        if v.session.poll_project_search() {
+                            cx.notify();
+                        }
+                        let running = v.session.project_search_running();
+                        if !running {
+                            v.project_search = None;
+                        }
+                        running
+                    });
+                    if !matches!(running, Ok(true)) {
+                        break;
+                    }
+                }
+            }));
+        }
+        self.watch.track(&self.session.tabs);
+        if self.marked.is_none()
+            && let Some(path) = self.deferred_disk.take()
+            && refresh(&mut self.session.tabs, &HashSet::from([path]))
+        {
+            self.changed(cx);
+        }
+        let (cell_width, line_height) = self.cell_metrics(w);
+        self.previews.sync(&self.session.tabs);
+        let s = &mut self.session;
+        let index = s.panes[s.focus];
+        let tab_space = tab_height(line_height);
+        if let Some(title) = s.tabs[index].changed_window_title(&mut self.title_path) {
+            w.set_window_title(&title);
+        }
+        let theme = s.appearance.theme(matches!(
+            w.appearance(),
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        ));
+        let active = theme["ui.bufferline.active"];
+        let inactive = theme["ui.statusline.inactive"];
+        let width = w.viewport_size().width;
+        let previous = self.revealed_tab.replace((index, width));
+        if previous.map(|(i, _)| i) != Some(index) {
+            self.tab_strip.scroll_to_item(index);
+        }
+        if previous.map(|(_, w)| w) != Some(width) {
+            // The scroll handle gets its new viewport bounds during prepaint.
+            cx.on_next_frame(w, |v, _, cx| {
+                v.tab_strip.scroll_to_item(v.session.panes[v.session.focus]);
+                cx.notify();
+            });
+        }
+        let tab_wheel =
+            move |v: &mut Self, ev: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>| {
+                let n = v.session.tabs.len();
+                if ev.modifiers.control
+                    || n < 2
+                    || v.marked.is_some()
+                    || v.terminal.as_ref().is_some_and(|t| !t.preedit.is_empty())
+                {
+                    return;
+                }
+                v.tab_scroll += wheel_steps(ev.delta, line_height);
+                let steps = v.tab_scroll as isize;
+                if steps != 0 {
+                    v.tab_scroll -= steps as f32;
+                    v.session.active().cancel_japanese();
+                    let index = &mut v.session.panes[v.session.focus];
+                    *index = (*index as isize - steps).rem_euclid(n as isize) as usize;
+                    v.terminal_focus = false;
+                    v.changed(cx);
+                }
+            };
+        let mut bar = div()
+            .id("tab-strip")
+            .overflow_x_scroll()
+            .track_scroll(&self.tab_strip)
+            .flex()
+            .when(!CAPTION_TABS, Styled::flex_none)
+            .when(CAPTION_TABS, |bar| bar.on_mouse_down(MouseButton::Left, drag_window))
+            .min_w_0()
+            .h(px(tab_height(line_height)))
+            .line_height(px(tab_height(line_height)))
+            .bg(rgb(inactive.bg.unwrap()));
+        bar.style().restrict_scroll_to_axis = Some(true);
+        for (i, e) in s.tabs.iter().enumerate() {
+            let tab = if i == index { active } else { inactive };
+            bar = bar.child(
+                div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .px_3()
+                    .bg(rgb(tab.bg.unwrap()))
+                    .text_color(rgb(tab.fg.unwrap()))
+                    .child(format!(
+                        "{}{}{}",
+                        e.title(),
+                        if e.buffer.dirty { " •" } else { "" },
+                        if e.disk_conflict { " [disk!]" } else { "" }
+                    ))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |v, _, _, cx| {
+                            v.marked = None;
+                            v.cell_preedit = None;
+                            v.terminal_focus = false;
+                            v.session.active().cancel_japanese();
+                            v.session.panes[v.session.focus] = i;
+                            v.changed(cx);
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(move |v, _, w, cx| {
+                            w.prevent_default();
+                            cx.stop_propagation();
+                            v.close_tab(i, true, w, cx);
+                        }),
+                    ),
+            );
+        }
+        let bar = div()
+            .flex()
+            .min_w_0()
+            .when(!CAPTION_TABS, Styled::flex_none)
+            .when(!CAPTION_TABS, |bar| bar.on_scroll_wheel(cx.listener(tab_wheel)))
+            .bg(rgb(inactive.bg.unwrap()))
+            .child(bar)
+            .child(
+                div()
+                    .id("new-scratch-tab")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .w(px(28.))
+                    .h(px(tab_height(line_height)))
+                    .cursor_pointer()
+                    .text_color(rgb(inactive.fg.unwrap()))
+                    .hover(move |s| {
+                        s.bg(rgb(active.bg.unwrap())).text_color(rgb(active.fg.unwrap()))
+                    })
+                    .child("+")
+                    .on_click(cx.listener(|v, _, w, cx| {
+                        v.marked = None;
+                        v.cell_preedit = None;
+                        v.terminal_focus = false;
+                        v.session.active().cancel_japanese();
+                        v.session.builtin(Builtin::New, "");
+                        v.handle.focus(w);
+                        v.changed(cx);
+                    })),
+            );
+        let stacked = s.split && s.horizontal;
+        let mut panes = div().flex().flex_1().min_h_0().when(stacked, Styled::flex_col);
+        let count = if s.split { 2 } else { 1 };
+        let sz = w.viewport_size();
+        let mut can_decide_review = false;
+        let review = self
+            .review
+            .as_mut()
+            .filter(|r| !self.terminal_visible && r.visible && r.owns(&s.tabs[index].buffer))
+            .map(|r| {
+                can_decide_review = r.follow_cursor(s.tabs[index].buffer.head).is_some()
+                    && matches!(s.tabs[index].mode(), Mode::Normal | Mode::Select)
+                    && self.marked.is_none();
+                &*r
+            });
+        let panel_height =
+            if self.terminal_visible || review.is_some() { f32::from(sz.height) * 0.4 } else { 0. };
+        let rows = ((f32::from(sz.height) - panel_height - tab_space)
+            / if stacked { 2. } else { 1. }
+            / line_height
+            - 1.)
+        .max(1.) as usize;
+        let cols = ((f32::from(sz.width) / if stacked { 1. } else { count as f32 } - 13.)
+            / cell_width)
+            .max(1.) as usize;
+        let mut clock_refresh = None;
+        for p in 0..count {
+            let tab = s.panes[p];
+            let e = &mut s.tabs[tab];
+            static WIDE_GLYPHS: &[(char, char)] = include!(concat!(env!("OUT_DIR"), "/wide.rs"));
+            e.buffer.index.set_wide_glyphs(WIDE_GLYPHS);
+            e.rows = rows;
+            let menu_rows = if p == s.focus && !self.terminal_focus {
+                e.menu_rows(rows, true)
+            } else {
+                Vec::new()
+            };
+            let margin = e.buffer.index.gutter(&e.buffer.text, cols);
+            e.wrap_cols = cols - margin;
+            let original = e.buffer.index.layout(&e.buffer.text, e.wrap_cols);
+            let head = &original.at(e.buffer.head);
+            let cursors: HashMap<_, _> =
+                e.buffer.spans.cursors(&original).map(|(c, p)| (c.at, p)).collect();
+            let cursorlines: HashSet<_> =
+                e.buffer.spans.cursors(&original).map(|(c, _)| c.line).collect();
+            e.top = e.top.min(head.row).max((head.row + 1).saturating_sub(rows));
+            let ime = p == s.focus && !self.terminal_focus && e.japanese_enabled();
+            let display = ime.then(|| e.japanese_display(&original)).flatten();
+            let primary = display
+                .as_ref()
+                .map_or(e.buffer.head..e.buffer.head, |d| d.primary.clone());
+            let clause = display.as_ref().and_then(|d| d.clause.as_ref());
+            let active_clause = clause.map(|r| primary.start + r.start..primary.start + r.end);
+            let layout = display.as_ref().map(|d| d.layout());
+            let cells = layout.as_ref().unwrap_or(&original);
+            let caret = cells.at(active_clause.as_ref().map_or(primary.end, |r| r.end));
+            let anchor = active_clause.as_ref().map(|r| cells.at(r.start));
+            let panel_line = active_clause.as_ref().map_or(caret.row, |r| {
+                let last = cells.text[r.clone()]
+                    .char_indices()
+                    .next_back()
+                    .map_or(0, |(at, _)| at);
+                cells.at(r.start + last).row.min(caret.row)
+            });
+            let reserved =
+                if anchor.is_some() { menu_rows.len().min(rows.saturating_sub(1)) } else { 0 };
+            let top = e.top.max((panel_line + 1).saturating_sub(rows - reserved));
+            let source = |at| display.as_ref().map_or((at, None), |d| d.source(at));
+            let visible = cells.visible_bytes(top, rows);
+            let visible = source(visible.start).0..source(visible.end).0;
+            let mut hits = display.as_ref().map(|_| vec![Vec::new(); rows]);
+            let colors = &mut self.colors[p];
+            let json = is_json(&e.path);
+            let same_version = colors
+                .version
+                .as_ref()
+                .is_some_and(|v| Rc::ptr_eq(v, &e.buffer.text_version));
+            if colors.json != json || colors.visible != visible || !same_version {
+                let text = &e.buffer.text[visible.clone()];
+                if colors
+                    .document
+                    .as_ref()
+                    .is_some_and(|id| Rc::ptr_eq(id, &e.buffer.document_id))
+                    && colors.json == json
+                    && colors.visible.start < visible.end
+                    && visible.start < colors.visible.end
+                {
+                    if !same_version {
+                        colors.retain_lines(text, visible.start);
+                    } else {
+                        colors.spans.retain_mut(|(r, _)| {
+                            r.start = r.start.max(visible.start);
+                            r.end = r.end.min(visible.end);
+                            r.start < r.end
+                        });
+                    }
+                } else {
+                    colors.spans.clear();
+                }
+                colors.text.clear();
+                colors.text.push_str(text);
+                colors.document = Some(e.buffer.document_id.clone());
+                colors.json = json;
+                colors.visible = visible.clone();
+                colors.version = Some(e.buffer.text_version.clone());
+                colors.ready = false;
+            }
+            if !visible.is_empty() && !colors.ready && !colors.busy {
+                colors.busy = true;
+                let version = e.buffer.text_version.clone();
+                let text = Arc::clone(&e.buffer.text);
+                let range = visible.clone();
+                let job = cx
+                    .background_executor()
+                    .spawn(async move { highlight_file_scopes(&text, range, json) });
+                cx.spawn(async move |view, cx| {
+                    let spans = job.await;
+                    let _ = view.update(cx, |v, cx| {
+                        let colors = &mut v.colors[p];
+                        colors.busy = false;
+                        if colors.json == json
+                            && colors.visible == visible
+                            && colors.version.as_ref().is_some_and(|id| Rc::ptr_eq(id, &version))
+                        {
+                            colors.spans = spans;
+                            colors.ready = true;
+                        }
+                        // If the result was stale, render schedules only the latest request.
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            let spans = &colors.spans;
+            let marks = review
+                .filter(|r| r.owns(&e.buffer))
+                .map_or_else(Vec::new, Review::marks);
+            let divider = s.split && !stacked && p == 1;
+            let inset = if divider { px(12.) } else { px(13.) };
+            let new_row = || div().flex().pl(inset).h(px(line_height));
+            let mut body = div().flex_1().overflow_hidden();
+            let gutter = |label: String, selected: bool| {
+                div()
+                    .flex_none()
+                    .w(px(cell_width * margin as f32))
+                    .pr(px(cell_width))
+                    .text_right()
+                    .text_color(rgb(theme
+                        [if selected { "ui.linenr.selected" } else { "ui.linenr" }]
+                    .fg
+                    .unwrap()))
+                    .child(label)
+            };
+            let mut line = new_row();
+            let mut row = top;
+            let mut run: Option<(&str, Div)> = None;
+            let origin_colors = self.show_input_origins.then(|| {
+                [
+                    ("input.origin.paste", "input.origin.paste.end"),
+                    ("input.origin.review", "input.origin.review.end"),
+                ]
+                .map(|(start, end)| (rgb(theme[start].fg.unwrap()), rgb(theme[end].fg.unwrap())))
+            });
+            for c in cells.cells_from_row(top).take_while(|c| c.row < top + rows) {
+                let (byte, local) = source(c.at);
+                let composing = local.is_some();
+                if let Some(hits) = &mut hits {
+                    hits[c.row - top].push((c.col, byte));
+                }
+                let run_style =
+                    if let Some(local) = local {
+                        let active = clause.is_none_or(|r| r.contains(&local));
+                        Some(if active { "ui.menu.selected" } else { "ui.menu" })
+                    } else if p == s.focus {
+                        e.buffer.highlight_with_carets(byte, e.mode() != Mode::Insert).map(
+                            |primary| if primary { "ui.selection.primary" } else { "ui.selection" },
+                        )
+                    } else {
+                        None
+                    };
+                if run
+                    .as_ref()
+                    .is_some_and(|(style, _)| c.row != row || Some(*style) != run_style)
+                    && let Some((_, background)) = run.take()
+                {
+                    line = line.child(background);
+                }
+                if c.row != row {
+                    body = body.child(line);
+                    line = new_row();
+                    row = c.row;
+                }
+                if p == s.focus && c.col == 0 && cursorlines.contains(&c.line) {
+                    line = line.bg(rgb(theme[if c.line == head.line {
+                        "ui.cursorline"
+                    } else {
+                        "ui.cursorline.secondary"
+                    }]
+                    .bg
+                    .unwrap()));
+                }
+                if c.col == 0 && margin > 0 {
+                    let selected = c.line == head.line;
+                    let label =
+                        if c.line_start { c.number(head.line).to_string() } else { String::new() };
+                    line = line.child(gutter(label, selected));
+                }
+                let mark = whitespace_mark(&c, cells.text);
+                let mut glyph = div()
+                    .flex_none()
+                    .w(px(cell_width * c.width as f32))
+                    .child(mark.as_deref().unwrap_or(c.glyph).to_owned());
+                if !composing && mark.is_some() {
+                    glyph = glyph.text_color(rgb(theme["ui.virtual.indent-guide"].fg.unwrap()));
+                } else if !composing
+                    && let Some((range, style)) =
+                        spans.get(spans.partition_point(|(r, _)| r.end <= byte))
+                    && range.contains(&byte)
+                {
+                    let style = theme.syntax[*style];
+                    if let Some(fg) = style.fg {
+                        glyph = glyph.text_color(rgb(fg));
+                    }
+                    if style.bold {
+                        glyph = glyph.font_weight(FontWeight::BOLD);
+                    }
+                    if style.underline {
+                        glyph = glyph.underline();
+                    }
+                    if style.strikethrough {
+                        glyph = glyph.line_through();
+                    }
+                }
+                if run_style.is_none() && !composing {
+                    if mark.is_none()
+                        && let Some(colors) = origin_colors
+                        && let Some((start, end)) = (match e.buffer.input_origin(byte) {
+                            Some(InputOrigin::Paste) => Some(colors[0]),
+                            Some(InputOrigin::Review) => Some(colors[1]),
+                            _ => None,
+                        })
+                    {
+                        // Anchor the gradient to visual columns, not to the length of an edit.
+                        let t = (c.col as f32 / (cols - margin).saturating_sub(1).max(1) as f32)
+                            .min(1.);
+                        glyph = glyph.text_color(Rgba {
+                            r: start.r + (end.r - start.r) * t,
+                            g: start.g + (end.g - start.g) * t,
+                            b: start.b + (end.b - start.b) * t,
+                            a: 1.,
+                        });
+                    }
+                    let matching = marks.iter().filter(|(range, _)| range.contains(&byte));
+                    if let Some(active) = matching.map(|(_, active)| *active).max() {
+                        let style = theme[if active { "review.active" } else { "review.mark" }];
+                        if let Some(bg) = style.bg {
+                            glyph = glyph.bg(rgb(bg));
+                        } else if let Some(fg) = style.fg {
+                            glyph = glyph.relative().child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .right_0()
+                                    .bottom(px(2.))
+                                    .h(px(1.))
+                                    .bg(rgb(fg)),
+                            );
+                        }
+                    }
+                }
+                if let Some(key) = run_style {
+                    let style = theme[key];
+                    let ink = rgb(style.fg.unwrap());
+                    run.get_or_insert_with(|| {
+                        let background = div().flex().flex_none().bg(rgb(style.bg.unwrap()));
+                        // Paint one line across the run, not one text decoration per glyph.
+                        let background = background.when(composing, |run| {
+                            run.relative().child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .right_0()
+                                    .bottom(px(2.))
+                                    .h(px(1.))
+                                    .bg(ink),
+                            )
+                        });
+                        (key, background)
+                    });
+                    glyph = glyph.text_color(ink);
+                }
+                if p == s.focus
+                    && let Some(primary) = if display.is_some() && c.at == caret.at {
+                        Some(true)
+                    } else if !composing {
+                        cursors
+                            .get(&byte)
+                            .copied()
+                            .filter(|primary| !primary || display.is_none())
+                    } else {
+                        None
+                    }
+                {
+                    let style = theme[if primary { "ui.cursor.primary" } else { "ui.cursor" }];
+                    let ink = rgb(style.bg.unwrap());
+                    glyph = match e.mode() {
+                        Mode::Insert => glyph.relative().child(
+                            div().absolute().top_0().bottom_0().left_0().w(px(2.)).bg(if ime {
+                                rgb(theme["ui.menu.selected"].bg.unwrap())
+                            } else {
+                                ink
+                            }),
+                        ),
+                        Mode::Select => glyph.relative().child(
+                            div()
+                                .absolute()
+                                .bottom_0()
+                                .left_0()
+                                .w(px(cell_width * c.width as f32))
+                                .h(px(3.))
+                                .bg(ink),
+                        ),
+                        Mode::Normal => glyph.bg(ink).text_color(rgb(style.fg.unwrap())),
+                        _ => glyph,
+                    };
+                }
+                if let Some((_, background)) = &mut run {
+                    background.extend([glyph.into_any_element()]);
+                } else {
+                    line = line.child(glyph);
+                }
+            }
+            if let Some((_, background)) = run {
+                line = line.child(background);
+            }
+            body = body.child(line);
+            if margin > 1 && cells.last_row() + 1 < top + rows {
+                body = body.child(new_row().child(gutter("~".into(), false)));
+            }
+            if self.marked.is_none()
+                && self.cell_preedit.is_none()
+                && display.is_none()
+                && let Some(row) = e.startup_clock_row(cols - margin, rows)
+            {
+                let (clock, next) = startup_clock();
+                clock_refresh = Some(next);
+                body = body.relative().child(
+                    div()
+                        .absolute()
+                        .top(px(row as f32 * line_height))
+                        .left(inset + px(margin as f32 * cell_width))
+                        .right_0()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .overflow_hidden()
+                        .text_color(rgb(theme["ui.text"].fg.unwrap()))
+                        .child(clock)
+                        .children(
+                            self.startup_weather
+                                .iter()
+                                .map(|line| div().max_w_full().truncate().child(line.clone())),
+                        ),
+                );
+            }
+            let origin = Rc::new(Cell::new(Point::<Pixels>::default()));
+            let painted = origin.clone();
+            let cell_at = move |position: Point<Pixels>| {
+                let relative = position - origin.get();
+                let col = (f32::from(relative.x) / cell_width) as usize;
+                ((f32::from(relative.y) / line_height) as usize, col.saturating_sub(margin))
+            };
+            let press_at = cell_at.clone();
+            body = body
+                .on_children_prepainted(move |lines, _, _| {
+                    if let Some(first) = lines.first() {
+                        painted.set(point(first.origin.x + inset, first.origin.y));
+                    }
+                })
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |v, ev: &MouseDownEvent, _, cx| {
+                        if v.marked.is_some() {
+                            cx.stop_propagation();
+                            return;
+                        }
+                        let (row, col) = press_at(ev.position);
+                        if v.session.focus != p {
+                            v.session.active().cancel_japanese();
+                        }
+                        v.session.focus = p;
+                        v.terminal_focus = false;
+                        let editor = v.session.active();
+                        let (row, col) = if let Some(hits) = &hits {
+                            let byte = hits
+                                .get(row)
+                                .and_then(|line| line.iter().take_while(|(x, _)| *x <= col).last())
+                                .map_or(editor.buffer.text.len(), |&(_, byte)| byte);
+                            let layout =
+                                editor.buffer.index.layout(&editor.buffer.text, editor.wrap_cols);
+                            let cell = layout.at(byte);
+                            (cell.row.saturating_sub(editor.top), cell.col)
+                        } else {
+                            (row, col)
+                        };
+                        editor.press_text(row, col, ev.click_count);
+                        v.changed(cx);
+                        cx.stop_propagation();
+                    }),
+                )
+                .on_mouse_move(cx.listener(move |v, ev: &MouseMoveEvent, _, cx| {
+                    if ev.pressed_button == Some(MouseButton::Left) && v.session.focus == p {
+                        let (row, col) = cell_at(ev.position);
+                        if v.session.active().drag_text(row, col) {
+                            v.changed(cx);
+                        }
+                    }
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(move |v, _, _, cx| {
+                        if v.session.focus == p {
+                            v.session.active().release_text(true);
+                            v.changed(cx);
+                        }
+                    }),
+                )
+                .on_mouse_up_out(
+                    MouseButton::Left,
+                    cx.listener(move |v, _, _, _| {
+                        if v.session.focus == p {
+                            v.session.active().release_text(false);
+                        }
+                    }),
+                )
+                .on_scroll_wheel(cx.listener(move |v, ev: &ScrollWheelEvent, _, cx| {
+                    if ev.modifiers.control || v.marked.is_some() {
+                        return;
+                    }
+                    v.wheel_rows[p] -=
+                        f32::from(ev.delta.pixel_delta(px(line_height)).y) / line_height;
+                    let rows = v.wheel_rows[p] as isize;
+                    if rows != 0 {
+                        v.wheel_rows[p] -= rows as f32;
+                        v.session.tabs[v.session.panes[p]].scroll_rows(rows);
+                        v.changed(cx);
+                    }
+                }));
+            let status = if e.mode().status_label().is_none() {
+                e.command_line()
+            } else if p == s.focus
+                && let Some(preedit) = &self.cell_preedit
+            {
+                preedit.clone()
+            } else {
+                format!("{}{}", if ime { "[あ]   " } else { "" }, e.msg)
+            };
+            let (mut status, placeholder) = if e.pending() == Pending::Reload {
+                ("Reload and discard edits? [y/N]".into(), None)
+            } else {
+                let status = if e.disk_conflict {
+                    format!("Disk changed · draft kept | {status}")
+                } else {
+                    status
+                };
+                (status, e.regex_placeholder())
+            };
+            let placeholder_style = placeholder.map(|placeholder| {
+                let start = status.len();
+                status.push_str(&placeholder.replace(char::is_control, "�"));
+                (
+                    start..status.len(),
+                    HighlightStyle {
+                        color: Some(rgb(theme["ui.statusline.details"].fg.unwrap()).into()),
+                        ..Default::default()
+                    },
+                )
+            });
+            let bar_style = if p == s.focus { theme["ui.statusline"] } else { inactive };
+            panes = panes.child(
+                div()
+                    .flex_col()
+                    .flex()
+                    .flex_1()
+                    .relative()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .when(divider, Styled::border_l_1)
+                    .border_color(rgb(theme["ui.window"].fg.unwrap()))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |v, _, _, cx| {
+                            v.marked = None;
+                            v.cell_preedit = None;
+                            v.terminal_focus = false;
+                            v.session.active().cancel_japanese();
+                            v.session.focus = p;
+                            v.changed(cx);
+                        }),
+                    )
+                    .child(body)
+                    .when(!menu_rows.is_empty(), |pane| {
+                        let mut menu = div()
+                            .absolute()
+                            .flex()
+                            .flex_col()
+                            .overflow_hidden()
+                            .occlude()
+                            .bg(rgb(theme["ui.menu"].bg.unwrap()));
+                        let candidate_panel = anchor.is_some();
+                        if let Some(anchor) = anchor {
+                            let width = menu_rows
+                                .iter()
+                                .map(|(label, _, _)| label.chars().count() * 2 + 4)
+                                .max()
+                                .unwrap()
+                                .min(cols);
+                            let col = (anchor.col + margin).min(cols - width);
+                            menu = menu
+                                .left(inset + px(cell_width * col as f32))
+                                .top(px(line_height * (panel_line + 1 - top) as f32))
+                                .w(px(cell_width * width as f32))
+                                .rounded_md()
+                                .border_1()
+                                .border_color(rgb(theme["ui.window"].fg.unwrap()));
+                        } else {
+                            menu = menu.left_0().right_0().bottom(px(line_height));
+                        }
+                        for (name, selected, keys) in menu_rows {
+                            let style =
+                                theme[if selected { "ui.menu.selected" } else { "ui.menu" }];
+                            menu = menu.child(
+                                div()
+                                    .px_3()
+                                    .truncate()
+                                    .when(candidate_panel, |row| row.flex_none().h(px(line_height)))
+                                    .when(selected, |row| row.bg(rgb(style.bg.unwrap())))
+                                    .text_color(rgb(style.fg.unwrap()))
+                                    .child(StyledText::new(name).with_highlights(
+                                        (!keys.is_empty()).then_some((
+                                            keys,
+                                            HighlightStyle {
+                                                font_weight: Some(FontWeight::BOLD),
+                                                ..Default::default()
+                                            },
+                                        )),
+                                    )),
+                            );
+                        }
+                        pane.child(menu)
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .when(cfg!(windows), |bar| {
+                                bar.on_mouse_down(MouseButton::Left, drag_window)
+                            })
+                            .bg(rgb(bar_style.bg.unwrap()))
+                            .text_color(rgb(bar_style.fg.unwrap()))
+                            .when_some(e.mode().status_label(), |bar, (label, style)| {
+                                let style = theme[style];
+                                bar.child(if p == s.focus {
+                                    div()
+                                        .flex_none()
+                                        .bg(rgb(style.bg.unwrap()))
+                                        .text_color(rgb(style.fg.unwrap()))
+                                        .child(label)
+                                } else {
+                                    div().flex_none().invisible().child(label)
+                                })
+                            })
+                            .child(
+                                div()
+                                    .pr_3()
+                                    .when(e.mode().status_label().is_some(), Styled::pl_3)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .map(|line| match placeholder_style {
+                                        Some(style) => line.child(
+                                            StyledText::new(status).with_highlights([style]),
+                                        ),
+                                        None => line.child(status),
+                                    }),
+                            )
+                            .when_some(
+                                (self.show_input_origins && e.mode().status_label().is_some())
+                                    .then(|| e.buffer.typed_percent())
+                                    .flatten(),
+                                |bar, percent| {
+                                    bar.child(
+                                        div()
+                                            .flex_none()
+                                            .pr_2()
+                                            .text_color(rgb(theme["ui.statusline.details"]
+                                                .fg
+                                                .unwrap()))
+                                            .child(format!("T{percent}%")),
+                                    )
+                                },
+                            )
+                            .when(
+                                e.mode().status_label().is_some()
+                                    && e.msg.is_empty()
+                                    && e.pending() != Pending::Reload
+                                    && !e.disk_conflict
+                                    && cols >= 30,
+                                |bar| {
+                                    bar.child(
+                                        div()
+                                            .flex_none()
+                                            .pr_2()
+                                            .text_color(rgb(theme["ui.statusline.details"]
+                                                .fg
+                                                .unwrap()))
+                                            .child(e.status_details(head, cells, cols >= 52)),
+                                    )
+                                },
+                            )
+                            .when_some(self.previews.url(e), |bar, url| {
+                                bar.child(
+                                    div()
+                                        .flex_none()
+                                        .pr_2()
+                                        .cursor_pointer()
+                                        .child("Preview ↗")
+                                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                            cx.open_url(&url);
+                                            cx.stop_propagation();
+                                        }),
+                                )
+                            })
+                            .when(
+                                self.ghosttext_fields
+                                    .get(&Rc::as_ptr(&e.buffer.document_id))
+                                    .is_some_and(|field| field.can_focus),
+                                |bar| {
+                                    bar.child(
+                                        div()
+                                            .flex_none()
+                                            .pr_2()
+                                            .cursor_pointer()
+                                            .child("Browser ↗")
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(move |v, _, _, cx| {
+                                                    v.return_to_browser(tab, cx);
+                                                    cx.stop_propagation();
+                                                }),
+                                            ),
+                                    )
+                                },
+                            ),
+                    ),
+            );
+        }
+        if let Some(next) = clock_refresh {
+            if !self.startup_weather_requested {
+                self.startup_weather_requested = true;
+                let fetch = cx.background_executor().spawn(async { startup_weather() });
+                cx.spawn(async move |view, cx| {
+                    if let Some(line) = fetch.await {
+                        let _ = view.update(cx, |v, cx| {
+                            v.startup_weather = Some(line);
+                            cx.notify();
+                        });
+                    }
+                })
+                .detach();
+            }
+            if self.startup_clock_refresh.is_none() {
+                self.startup_clock_refresh = Some(cx.spawn(async move |view, cx| {
+                    cx.background_executor().timer(next).await;
+                    let _ = view.update(cx, |v, cx| {
+                        v.startup_clock_refresh = None;
+                        cx.notify();
+                    });
+                }));
+            }
+        } else {
+            self.startup_clock_refresh = None;
+        }
+        let input =
+            self.terminal_focus || !matches!(s.active().mode(), Mode::Normal | Mode::Select);
+        let handle = self.handle.clone();
+        let view = cx.entity();
+        div()
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .font(Font {
+                fallbacks: Some(FontFallbacks::from_fonts(vec![EMOJI_FONT.into()])),
+                ..font("Warpnine Mono")
+            })
+            .text_size(px(s.font_size()))
+            .line_height(px(line_height))
+            .text_color(rgb(theme["ui.text"].fg.unwrap()))
+            .bg(rgb(theme["ui.background"].bg.unwrap()))
+            .track_focus(&self.handle)
+            .on_drop(cx.listener(|v, drop: &ExternalPaths, window, cx| {
+                let mut error = None;
+                for path in drop.paths().iter().filter(|p| p.is_file()) {
+                    match v.session.add(Some(path.clone())) {
+                        Ok(()) => {
+                            v.marked = None;
+                            v.cell_preedit = None;
+                            v.terminal_focus = false;
+                            v.handle.focus(window);
+                        }
+                        Err(err) => error = Some(format!("Cannot open {}: {err}", path.display())),
+                    }
+                }
+                if let Some(error) = error {
+                    v.session.active().msg = error;
+                }
+                v.changed(cx);
+            }))
+            .capture_any_mouse_down(cx.listener(|v, _, _, _| {
+                if v.shift_tap.is_some() {
+                    v.shift_tap = Some(false);
+                }
+            }))
+            .on_modifiers_changed(cx.listener(|v, ev: &ModifiersChangedEvent, _, cx| {
+                v.modifiers_changed(ev, cx);
+            }))
+            .on_key_down(cx.listener(Self::key))
+            .on_scroll_wheel(cx.listener(move |v, ev: &ScrollWheelEvent, _, cx| {
+                if ev.modifiers.control {
+                    v.zoom_scroll += wheel_steps(ev.delta, line_height);
+                    let steps = v.zoom_scroll.trunc();
+                    v.zoom_scroll -= steps;
+                    if steps != 0. {
+                        v.zoom(steps as i8, cx);
+                    }
+                    cx.stop_propagation();
+                }
+            }))
+            .child({
+                if cfg!(target_os = "macos") {
+                    div()
+                        .flex()
+                        .flex_none()
+                        .h(px(tab_height(line_height)))
+                        .bg(rgb(inactive.bg.unwrap()))
+                        .on_scroll_wheel(cx.listener(tab_wheel))
+                        // AppKit draws the traffic lights over the content at the leading edge.
+                        .child(div().flex_none().w(px(86.)).h_full())
+                        .child(bar)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(32.))
+                                .h_full()
+                                .on_mouse_down(MouseButton::Left, drag_window),
+                        )
+                        .into_any_element()
+                } else if cfg!(windows) {
+                    use WindowControlArea::{Close, Max, Min};
+                    static ICON: LazyLock<Arc<Image>> = LazyLock::new(|| {
+                        Arc::new(Image::from_bytes(
+                            ImageFormat::Svg,
+                            include_bytes!("../../../assets/icon/untitled.svg").to_vec(),
+                        ))
+                    });
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .h(px(tab_height(line_height)))
+                        .bg(rgb(inactive.bg.unwrap()))
+                        .text_color(rgb(inactive.fg.unwrap()))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_1()
+                                .min_w_0()
+                                .items_center()
+                                .h_full()
+                                .on_scroll_wheel(cx.listener(tab_wheel))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .w(px(32.))
+                                        .h_full()
+                                        .on_mouse_down(MouseButton::Left, drag_window)
+                                        .child(img(ICON.clone()).size(px(16.))),
+                                )
+                                .child(bar)
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(32.))
+                                        .h_full()
+                                        .on_mouse_down(MouseButton::Left, drag_window),
+                                ),
+                        )
+                        .children(
+                            [
+                                ("caption-min", Min, "─"),
+                                ("caption-max", Max, if w.is_maximized() { "❐" } else { "□" }),
+                                ("caption-close", Close, "×"),
+                            ]
+                            .map(|(id, area, label)| {
+                                let close = matches!(area, Close);
+                                div()
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .w(px(42.))
+                                    .h_full()
+                                    .text_size(px(16.))
+                                    .window_control_area(area)
+                                    .id(id)
+                                    // Keep native hit testing for Snap Layouts, but dispatch clicks
+                                    // here.
+                                    .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
+                                    .on_click(move |_, w, cx| {
+                                        #[cfg(windows)]
+                                        {
+                                            use raw_window_handle::{
+                                                HasWindowHandle, RawWindowHandle,
+                                            };
+                                            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                                                PostMessageW, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE,
+                                                SC_RESTORE, WM_SYSCOMMAND,
+                                            };
+
+                                            let command = match area {
+                                                Min => SC_MINIMIZE,
+                                                Max if w.is_maximized() => SC_RESTORE,
+                                                Max => SC_MAXIMIZE,
+                                                Close => SC_CLOSE,
+                                                WindowControlArea::Drag => return,
+                                            };
+                                            if let Ok(handle) = w.window_handle()
+                                                && let RawWindowHandle::Win32(handle) =
+                                                    handle.as_raw()
+                                            {
+                                                unsafe {
+                                                    PostMessageW(
+                                                        handle.hwnd.get() as _,
+                                                        WM_SYSCOMMAND,
+                                                        command as usize,
+                                                        0,
+                                                    )
+                                                };
+                                            }
+                                        }
+                                        #[cfg(not(windows))]
+                                        let _ = w;
+                                        cx.stop_propagation();
+                                    })
+                                    .hover(move |s| {
+                                        if close {
+                                            s.bg(rgb(0xc42b1c)).text_color(rgb(0xffffff))
+                                        } else {
+                                            s.bg(rgb(active.bg.unwrap()))
+                                                .text_color(rgb(active.fg.unwrap()))
+                                        }
+                                    })
+                                    .child(label)
+                            }),
+                        )
+                        .into_any_element()
+                } else {
+                    bar.into_any_element()
+                }
+            })
+            .child(panes)
+            .when_some(review, |d, r| d.child(r.panel(panel_height, theme, can_decide_review)))
+            .when(self.terminal_visible, |d| {
+                d.child(
+                    self.terminal
+                        .as_mut()
+                        .unwrap()
+                        .panel(
+                            f32::from(sz.width),
+                            panel_height,
+                            cell_width,
+                            line_height,
+                            self.terminal_focus,
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|v, _, _, cx| {
+                                if v.marked.is_none() {
+                                    v.session.active().cancel_japanese();
+                                    v.terminal_focus = true;
+                                    cx.notify();
+                                }
+                            }),
+                        ),
+                )
+            })
+            .when(input, |d| {
+                d.child(
+                    canvas(
+                        |_, _, _| (),
+                        move |b, (), w, cx| {
+                            w.handle_input(&handle, ElementInputHandler::new(b, view), cx);
+                        },
+                    )
+                    .absolute()
+                    .size_0(),
+                )
+            })
+    }
+}
+
+impl Workspace {
+    fn input(&self) -> (&str, usize) {
+        if self.terminal_focus {
+            let s = &self.terminal.as_ref().unwrap().preedit;
+            return (s, s.len());
+        }
+        if let Some(s) = &self.cell_preedit {
+            return (s, s.len());
+        }
+        let e = &self.session.tabs[self.session.panes[self.session.focus]];
+        if e.mode().status_label().is_none() {
+            (&e.cmd, e.prompt_pos())
+        } else {
+            (&e.buffer.text, e.buffer.head)
+        }
+    }
+    fn replacement(
+        &mut self,
+        r: Option<Range<usize>>,
+        text: &str,
+        committed: bool,
+    ) -> Range<usize> {
+        let (s, head) = self.input();
+        let range = r
+            .map(|r| byte(s, r.start)..byte(s, r.end))
+            .or(self.marked.clone())
+            .or_else(|| {
+                let e = &self.session.tabs[self.session.panes[self.session.focus]];
+                (e.mode() == Mode::Insert).then(|| e.buffer.primary_range())
+            })
+            .unwrap_or(head..head);
+        let e = self.session.active();
+        if e.mode().status_label().is_none() {
+            e.prompt_replace(range.clone(), text);
+        } else {
+            return e.replace_with_origin(
+                range.start,
+                range.end,
+                text,
+                committed.then_some(InputOrigin::Typed),
+            );
+        }
+        range.start..range.start + text.len()
+    }
+}
+fn byte(s: &str, u: usize) -> usize {
+    let mut n = 0;
+    for (i, c) in s.char_indices() {
+        if n >= u {
+            return i;
+        }
+        n += c.len_utf16();
+    }
+    s.len()
+}
+impl EntityInputHandler for Workspace {
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        let (s, i) = self.input();
+        let e = &self.session.tabs[self.session.panes[self.session.focus]];
+        if !self.terminal_focus && self.cell_preedit.is_none() && e.mode() == Mode::Insert {
+            let r = e.buffer.primary_range();
+            let start = s[..r.start].encode_utf16().count();
+            let reversed = !r.is_empty() && i == r.start;
+            return Some(UTF16Selection {
+                range: start..start + s[r].encode_utf16().count(),
+                reversed,
+            });
+        }
+        let n = s[..i].encode_utf16().count();
+        Some(UTF16Selection { range: n..n, reversed: false })
+    }
+    fn text_for_range(
+        &mut self,
+        r: Range<usize>,
+        actual: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        let (s, _) = self.input();
+        let a = byte(s, r.start);
+        let b = byte(s, r.end);
+        *actual = Some(s[..a].encode_utf16().count()..s[..b].encode_utf16().count());
+        Some(s[a..b].into())
+    }
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        let (s, _) = self.input();
+        if self.terminal_focus {
+            return (!s.is_empty()).then(|| 0..s.encode_utf16().count());
+        }
+        self.marked
+            .clone()
+            .map(|r| s[..r.start].encode_utf16().count()..s[..r.end].encode_utf16().count())
+    }
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if self.terminal_focus {
+            self.terminal.as_mut().unwrap().preedit.clear();
+            return;
+        }
+        self.marked = None;
+        self.cell_preedit = None;
+        cx.notify();
+    }
+    fn replace_text_in_range(
+        &mut self,
+        r: Option<Range<usize>>,
+        text: &str,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.terminal_focus {
+            let t = self.terminal.as_mut().unwrap();
+            t.preedit.clear();
+            t.write(text);
+            cx.notify();
+            return;
+        }
+        if self.marked.is_none() && self.session.active().japanese_active_clause().is_some() {
+            return;
+        }
+        if self.cell_preedit.take().is_some() {
+            self.marked = None;
+            if !text.is_empty() {
+                self.replacement(None, text, true);
+            }
+        } else if text.is_empty() && r.is_none() && self.marked.is_none() {
+            return;
+        } else if self.session.active().mode() == Mode::Insert
+            && self.marked.is_none()
+            && r.is_none()
+            && let Some(c) = text.chars().next().filter(|c| c.len_utf8() == text.len())
+        {
+            self.session
+                .active()
+                .key_with_register(KeyCode::Char(c), &mut self.register);
+        } else if !matches!(self.session.active().mode(), Mode::Normal | Mode::Select) {
+            self.replacement(r, text, true);
+        }
+        self.marked = None;
+        self.changed(cx);
+    }
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        r: Option<Range<usize>>,
+        text: &str,
+        _: Option<Range<usize>>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.terminal_focus {
+            text.clone_into(&mut self.terminal.as_mut().unwrap().preedit);
+            cx.notify();
+            return;
+        }
+        let e = self.session.active();
+        e.cancel_japanese();
+        if self.cell_preedit.is_some()
+            || (self.marked.is_none() && e.mode() == Mode::Insert && e.buffer.has_selected_text())
+        {
+            // The IME owns the marked string; leave the selected cell (and its undo history)
+            // untouched until a committed replacement arrives.
+            let mut preedit = self.cell_preedit.take().unwrap_or_default();
+            if let Some(r) = r
+                && !preedit.is_empty()
+            {
+                preedit.replace_range(byte(&preedit, r.start)..byte(&preedit, r.end), text);
+            } else {
+                text.clone_into(&mut preedit);
+            }
+            self.marked = (!preedit.is_empty()).then_some(0..preedit.len());
+            self.cell_preedit = self.marked.as_ref().map(|_| preedit);
+            cx.notify();
+            return;
+        }
+        let r = self.replacement(r, text, false);
+        self.marked = (!r.is_empty()).then_some(r);
+        self.changed(cx);
+    }
+    fn bounds_for_range(
+        &mut self,
+        _: Range<usize>,
+        _: Bounds<Pixels>,
+        w: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        let p = self.session.focus;
+        let stacked = self.session.split && self.session.horizontal;
+        let width = w.viewport_size().width / if self.session.split && !stacked { 2. } else { 1. };
+        let (cell_width, line_height) = self.cell_metrics(w);
+        let has_panel = self.terminal_visible
+            || self.review.as_ref().is_some_and(|r| {
+                r.visible && r.owns(&self.session.tabs[self.session.panes[p]].buffer)
+            });
+        let editor_height = w.viewport_size().height * if has_panel { 0.6 } else { 1. };
+        if self.terminal_focus {
+            let (x, y) = self.terminal.as_ref().unwrap().cursor();
+            return Some(Bounds::new(
+                point(
+                    px(8. + x as f32 * cell_width),
+                    editor_height + px((y + 1) as f32 * line_height),
+                ),
+                size(px(cell_width), px(line_height)),
+            ));
+        }
+        let e = self.session.active();
+        let cols = ((f32::from(width) - 13.) / cell_width).max(1.) as usize;
+        let margin = e.buffer.index.gutter(&e.buffer.text, cols);
+        let cells = e.buffer.index.layout(&e.buffer.text, cols - margin);
+        let c = cells.at(e.buffer.head);
+        let tab_height = px(tab_height(line_height));
+        Some(Bounds::new(
+            point(
+                width * if stacked { 0. } else { p as f32 }
+                    + px(13. + cell_width * (margin + c.col) as f32),
+                (editor_height - tab_height) * if stacked { p as f32 / 2. } else { 0. }
+                    + tab_height
+                    + px(line_height * c.row.saturating_sub(e.top) as f32),
+            ),
+            size(px(cell_width), px(line_height)),
+        ))
+    }
+    fn character_index_for_point(
+        &mut self,
+        _: Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        None
+    }
+}

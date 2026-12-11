@@ -1,0 +1,54 @@
+name: Windows
+on:
+  workflow_dispatch:
+    inputs:
+      upload_artifact:
+        description: Upload the distribution ZIP after verification
+        type: boolean
+        default: false
+jobs:
+  native:
+    runs-on: windows-11-arm
+    env:
+      RUSTY_V8_ARCHIVE_SHA256: 638bf3e29e8d223cebb1cbb4825aa9538e627cb11bc375c5bfb551978ba4be08
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Locate the Windows SDK shader compiler
+        shell: pwsh
+        run: |
+          $fxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\fxc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$fxc) { throw 'Install the Windows SDK with fxc.exe' }
+          "GPUI_FXC_PATH=$($fxc.FullName)" >> $env:GITHUB_ENV
+      - run: rustup toolchain install stable-aarch64-pc-windows-msvc --profile minimal --component llvm-tools
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          env-vars: GPUI_FXC_PATH
+      - run: cargo +stable-aarch64-pc-windows-msvc test --locked -p untitled-ime -p untitled-core -p untitled-ghosttext -p guntitled
+      - name: Build distribution executable
+        shell: pwsh
+        run: |
+          cargo +stable-aarch64-pc-windows-msvc build --profile dist --locked -p guntitled --message-format=json-render-diagnostics > cargo-build.jsonl
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify ARM64 GUI executable
+        shell: pwsh
+        run: |
+          $pe = [IO.File]::ReadAllBytes((Resolve-Path 'target/dist/guntitled.exe').Path)
+          $offset = [BitConverter]::ToInt32($pe, 0x3c)
+          if ([BitConverter]::ToUInt16($pe, $offset + 4) -ne 0xaa64) { throw 'Expected ARM64' }
+          if ([BitConverter]::ToUInt16($pe, $offset + 24 + 68) -ne 2) { throw 'Expected GUI subsystem' }
+          $sysroot = rustc +stable-aarch64-pc-windows-msvc --print sysroot
+          $readobj = Join-Path $sysroot 'lib/rustlib/aarch64-pc-windows-msvc/bin/llvm-readobj.exe'
+          & $readobj --coff-imports target/dist/guntitled.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $p = Start-Process target/dist/guntitled.exe -ArgumentList '--write-file-association-script' -WorkingDirectory target/dist -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or (Get-FileHash target/dist/register-file-association.cmd).Hash -ne (Get-FileHash scripts/register-file-association.cmd).Hash) { throw 'Incorrect association script' }
+      - name: Package executable and notices
+        shell: pwsh
+        run: |
+          ./scripts/package-windows.ps1 -BuildMessages cargo-build.jsonl -SourceRepository "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY" -SourceCommit $env:GITHUB_SHA
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.upload_artifact
+        with:
+          path: target/dist/untitled-windows-arm64.zip
+          archive: false
+          if-no-files-found: error

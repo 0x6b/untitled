@@ -1,0 +1,59 @@
+use std::collections::BTreeMap;
+
+use newline::Markdown;
+
+use super::*;
+
+impl Markdown {
+    /// Only the middle cell of a parsed task marker is interactive.
+    pub(super) fn task_at(&mut self, text: &str, at: usize) -> Option<&'static str> {
+        let start = at.checked_sub(1)?;
+        let replacement = match text.as_bytes().get(start..at + 2)? {
+            b"[ ]" | b"[\t]" => "x",
+            b"[x]" | b"[X]" => " ",
+            _ => return None,
+        };
+        let node = self
+            .tree(text)
+            .root_node()
+            .named_descendant_for_byte_range(at, at + 1)?;
+        matches!(node.kind(), "task_list_marker_checked" | "task_list_marker_unchecked")
+            .then_some(replacement)
+    }
+}
+
+impl Editor {
+    pub(crate) fn toggle_tasks(&mut self, at_cursor: bool) {
+        let doc = self.buffer.document();
+        let sel = self.buffer.selection(&doc);
+        let text = self.buffer.text.as_str();
+        let mut changes = BTreeMap::new();
+        let mut check = |at| {
+            if let Some(value) = self.buffer.markdown.task_at(text, at) {
+                changes.insert(doc.byte_to_char(at), value);
+            }
+        };
+        for r in &sel {
+            if at_cursor {
+                check(doc.char_to_byte(r.cursor(doc.slice(..))));
+            } else {
+                let (first, last) = r.line_range(doc.slice(..));
+                for line in first..=last {
+                    let start = doc.line_to_byte(line);
+                    let end = doc.line_to_byte((line + 1).min(doc.len_lines()));
+                    for (offset, _) in text[start..end].match_indices('[') {
+                        check(start + offset + 1);
+                    }
+                }
+            }
+        }
+        if !changes.is_empty() {
+            let tx = Transaction::change(
+                &doc,
+                changes.into_iter().map(|(pos, s)| (pos, pos + 1, Some(s.into()))),
+            )
+            .with_selection(sel.clone());
+            self.apply(doc, sel, &tx, Placement::Transaction);
+        }
+    }
+}

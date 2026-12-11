@@ -1,0 +1,647 @@
+#[cfg(test)]
+use std::fs::{create_dir, write};
+use std::{
+    cmp::Reverse,
+    collections::HashMap,
+    env::current_dir,
+    fs::{File, read_dir},
+    io::{Read, Result},
+    mem::take,
+    path::Path,
+    vec::IntoIter,
+};
+
+use helix_core::{Position, Selection, pos_at_coords};
+use ignore::WalkBuilder;
+use nucleo_matcher::{
+    Config, Matcher, Utf32Str,
+    pattern::{CaseMatching, Normalization, Pattern},
+};
+#[cfg(test)]
+use tempfile::tempdir;
+use tree_sitter::Parser;
+use tree_sitter_md::LANGUAGE;
+
+use super::{project_search::Search, session::Session, *};
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Step {
+    Next,
+    Previous,
+}
+
+impl Step {
+    pub(super) fn from_key(key: K) -> Option<Self> {
+        match key {
+            K::Down | K::Tab => Some(Self::Next),
+            K::Up | K::BackTab => Some(Self::Previous),
+            _ => None,
+        }
+    }
+
+    pub(super) fn index(self, current: Option<usize>, len: usize) -> usize {
+        match self {
+            Self::Next => current.map_or(0, |i| (i + 1) % len),
+            Self::Previous => (current.unwrap_or(0) + len - 1) % len,
+        }
+    }
+}
+
+enum Source {
+    Files(PathBuf),
+    Buffers,
+    Headings { offsets: Vec<usize>, version: Rc<()> },
+    Search(Search),
+}
+
+pub struct Picker {
+    source: Source,
+    names: Vec<String>,
+    // A missing entry is uninspected; None is a rejected file.
+    labels: HashMap<usize, Option<String>>,
+    matcher: Matcher,
+    // Sort by descending score, then by index in the sorted file list.
+    hits: Vec<(Reverse<u32>, usize)>,
+    unchecked: IntoIter<(Reverse<u32>, usize)>,
+    selected: usize,
+    previous: Mode,
+    preview: bool,
+    cached: Option<(usize, String)>,
+}
+
+impl Picker {
+    fn files(root: PathBuf, previous: Mode) -> Result<Self> {
+        read_dir(&root)?;
+        let mut names = Vec::new();
+        for entry in WalkBuilder::new(&root).require_git(false).build().flatten() {
+            if !entry.file_type().is_some_and(|t| t.is_file()) {
+                continue;
+            }
+            if let Some(name) = entry
+                .path()
+                .strip_prefix(&root)
+                .ok()
+                .and_then(|p| p.to_str())
+                .filter(|p| !p.chars().any(char::is_control))
+            {
+                names.push(name.to_owned());
+            }
+        }
+        names.sort_unstable();
+        Ok(Self::new(Source::Files(root), names, previous, 0, Config::DEFAULT.match_paths()))
+    }
+    fn headings(buffer: &Buffer, previous: Mode) -> Self {
+        let text = buffer.text.as_str();
+        let mut parser = Parser::new();
+        parser.set_language(&LANGUAGE.into()).unwrap();
+        let tree = parser.parse(text, None).unwrap();
+        let mut cursor = tree.walk();
+        let mut parents: Vec<(usize, String)> = Vec::new();
+        let (mut names, mut offsets) = (Vec::new(), Vec::new());
+        'walk: loop {
+            let node = cursor.node();
+            if matches!(node.kind(), "atx_heading" | "setext_heading") {
+                let level = if node.kind() == "atx_heading" {
+                    node.named_child(0).unwrap().byte_range().len()
+                } else if node
+                    .named_child(u32::try_from(node.named_child_count() - 1).unwrap())
+                    .unwrap()
+                    .kind()
+                    == "setext_h1_underline"
+                {
+                    1
+                } else {
+                    2
+                };
+                let content = node
+                    .child_by_field_name("heading_content")
+                    .map_or("", |n| &text[n.byte_range()]);
+                let mut title = content.split_whitespace().collect::<Vec<_>>().join(" ");
+                if node.kind() == "atx_heading" && title.ends_with('#') {
+                    let prefix = title.trim_end_matches('#');
+                    if prefix.is_empty() || prefix.ends_with(' ') {
+                        title.truncate(prefix.trim_end().len());
+                    }
+                }
+                title.retain(|c| !c.is_control());
+                if title.is_empty() {
+                    title.push_str("(untitled heading)");
+                }
+                parents.retain(|(l, _)| *l < level);
+                parents.push((level, title));
+                names.push(
+                    parents
+                        .iter()
+                        .map(|(_, t)| t.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" › "),
+                );
+                offsets.push(node.start_byte());
+            } else if cursor.goto_first_child() {
+                continue;
+            }
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    break 'walk;
+                }
+            }
+        }
+        let selected = offsets.partition_point(|&at| at <= buffer.head).saturating_sub(1);
+        Self::new(
+            Source::Headings { offsets, version: buffer.text_version.clone() },
+            names,
+            previous,
+            selected,
+            Config::DEFAULT,
+        )
+    }
+    fn new(
+        source: Source,
+        names: Vec<String>,
+        previous: Mode,
+        selected: usize,
+        config: Config,
+    ) -> Self {
+        let mut hits = (0..names.len()).map(|i| (Reverse(0), i)).collect::<Vec<_>>();
+        let unchecked = if matches!(source, Source::Files(_)) {
+            take(&mut hits).into_iter()
+        } else {
+            Default::default()
+        };
+        Self {
+            source,
+            names,
+            labels: HashMap::new(),
+            matcher: Matcher::new(config),
+            hits,
+            unchecked,
+            selected,
+            previous,
+            preview: false,
+            cached: None,
+        }
+    }
+    pub(super) fn prefix(&self) -> &'static str {
+        match self.source {
+            Source::Files(_) => "Files: ",
+            Source::Buffers => "Buffers: ",
+            Source::Headings { .. } => "TOC: ",
+            Source::Search(_) => "Search: ",
+        }
+    }
+    pub fn filter(&mut self, query: &str) {
+        if let Source::Search(search) = &mut self.source {
+            search.query(query);
+            self.names.clear();
+            self.hits.clear();
+            self.selected = 0;
+            return;
+        }
+        let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
+        let mut buf = Vec::new();
+        self.hits.clear();
+        self.hits
+            .extend(self.names.iter().enumerate().filter_map(|(i, name)| {
+                let score = pattern.score(Utf32Str::new(name, &mut buf), &mut self.matcher)?;
+                Some((Reverse(score), i))
+            }));
+        self.hits.sort_unstable();
+        if matches!(self.source, Source::Files(_)) {
+            self.unchecked = take(&mut self.hits).into_iter();
+        }
+        self.selected = 0;
+    }
+    fn fill(&mut self, count: usize) {
+        let Source::Files(root) = &self.source else { return };
+        while self.hits.len() < count {
+            let Some(hit @ (_, i)) = self.unchecked.next() else { break };
+            if self
+                .labels
+                .entry(i)
+                .or_insert_with(|| file_label(root, &self.names[i]))
+                .is_some()
+            {
+                self.hits.push(hit);
+            }
+        }
+    }
+    pub fn preview_lines(&mut self) -> impl Iterator<Item = &str> {
+        if self.preview {
+            self.fill(self.selected + 1);
+        }
+        let id = self
+            .hits
+            .get(self.selected)
+            .map(|&(_, i)| i)
+            .filter(|_| self.preview && matches!(self.source, Source::Files(_)));
+        if self.cached.as_ref().map(|c| c.0) != id {
+            self.cached = id.map(|i| {
+                let Source::Files(root) = &self.source else { unreachable!() };
+                let path = root.join(&self.names[i]);
+                let mut bytes = Vec::new();
+                let read = File::open(path).and_then(|f| f.take(8192).read_to_end(&mut bytes));
+                let text = match read {
+                    Err(e) => e.to_string(),
+                    Ok(_) if bytes.contains(&0) => "Binary file".into(),
+                    Ok(0) => "Empty file".into(),
+                    Ok(_) => String::from_utf8_lossy(&bytes)
+                        .chars()
+                        .map(|c| if c == '\n' || !c.is_control() { c } else { ' ' })
+                        .collect(),
+                };
+                (i, text)
+            });
+        }
+        self.cached.as_ref().map_or("", |c| c.1.as_str()).lines().take(4)
+    }
+    pub fn navigate(&mut self, k: K, page: usize) -> bool {
+        if let Some(step) = Step::from_key(k) {
+            match step {
+                Step::Previous if self.selected == 0 => self.fill(usize::MAX),
+                Step::Next => self.fill(self.selected + 2),
+                _ => (),
+            }
+            self.selected = step.index(Some(self.selected), self.hits.len().max(1));
+            return true;
+        }
+        match k {
+            K::End => self.fill(usize::MAX),
+            K::PageDown => self.fill(self.selected + page + 1),
+            _ => (),
+        }
+        let len = self.hits.len().max(1);
+        self.selected = match k {
+            K::Home => 0,
+            K::End => len - 1,
+            K::PageUp => self.selected.saturating_sub(page),
+            K::PageDown => (self.selected + page).min(len - 1),
+            _ => return false,
+        };
+        true
+    }
+    pub fn lines(&mut self, max: usize) -> Vec<(&str, bool)> {
+        if max == 0 {
+            return Vec::new();
+        }
+        let start = (self.selected / max) * max;
+        self.fill(start + max);
+        if self.hits.is_empty() {
+            return vec![(
+                match &self.source {
+                    Source::Files(_) => "No matching files",
+                    Source::Buffers => "No matching buffers",
+                    Source::Headings { .. } => "No matching headings",
+                    Source::Search(search) => search.status,
+                },
+                false,
+            )];
+        }
+        self.hits
+            .iter()
+            .enumerate()
+            .skip(start)
+            .take(max)
+            .map(|(i, &(_, j))| {
+                let label = self
+                    .labels
+                    .get(&j)
+                    .and_then(Option::as_deref)
+                    .unwrap_or(&self.names[j]);
+                (label, i == self.selected)
+            })
+            .collect()
+    }
+}
+
+fn file_label(root: &Path, name: &str) -> Option<String> {
+    let mut file = File::open(root.join(name)).ok()?;
+    let mut bytes = Vec::with_capacity(512);
+    file.by_ref().take(512).read_to_end(&mut bytes).ok()?;
+    if bytes.iter().any(|b| b.is_ascii_control() && !b.is_ascii_whitespace())
+        || std::str::from_utf8(&bytes).is_err_and(|e| bytes.len() < 512 || e.error_len().is_some())
+    {
+        return None;
+    }
+    if bytes.len() == 512 {
+        file.take(8192 - 512).read_to_end(&mut bytes).ok()?;
+    }
+    Some(if bytes.contains(&0) {
+        name.to_owned()
+    } else {
+        picker_label(name, &String::from_utf8_lossy(&bytes))
+    })
+}
+
+fn suffixes(path: &Path) -> impl Iterator<Item = &Path> {
+    path.ancestors().skip(1).map(|p| path.strip_prefix(p).unwrap())
+}
+
+fn picker_label(name: &str, text: &str) -> String {
+    let Some(line) = text.lines().map(str::trim).find(|line| !line.is_empty()) else {
+        return name.to_owned();
+    };
+    let preview: String = line
+        .chars()
+        .take(120)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    format!("{name}  ·  {preview}")
+}
+
+#[test]
+fn toc_filters_the_draft_and_jumps_to_the_selected_duplicate() {
+    let text =
+        "設計\n====\n\n## Windows\n### 検証 ###\n```md\n# ignored\n```\n\n## Linux\n### 検証\n";
+    let mut e = Editor {
+        buffer: Buffer {
+            text: text.to_owned().into(),
+            head: text.find("```md").unwrap(),
+            dirty: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    for c in [' ', 's'] {
+        assert!(e.space_key(K::Char(c), |_| unreachable!()));
+    }
+    assert_eq!(
+        e.picker.as_mut().unwrap().lines(8),
+        [
+            ("設計", false),
+            ("設計 › Windows", false),
+            ("設計 › Windows › 検証", true),
+            ("設計 › Linux", false),
+            ("設計 › Linux › 検証", false)
+        ]
+    );
+    e.clipboard_paste("検証".into());
+    e.key(K::Down);
+    e.key(K::Enter);
+    assert_eq!(e.buffer.head, text.rfind("### 検証").unwrap());
+    assert!(e.picker.is_none() && e.buffer.dirty);
+}
+
+#[test]
+fn picker_respects_ignore_rules_and_preserves_dirty_buffer() -> Result<()> {
+    let dir = tempdir()?;
+    let root = dir.path();
+    create_dir(root.join(".git"))?;
+    create_dir(root.join("docs"))?;
+    write(root.join(".gitignore"), "old*\n")?;
+    for name in ["docs/note.md", "設計メモ.md", "old設計.md"] {
+        write(root.join(name), name)?;
+    }
+    write(root.join("memo.TXT"), "\n　\t\r\n  初稿\tです\n次の行")?;
+    write(root.join("memo.json"), "{}")?;
+    write(root.join("README"), "notes")?;
+    write(root.join("binary.md"), b"\x00binary")?;
+    let mut e = Editor {
+        path: root.join("docs/note.md"),
+        buffer: Buffer {
+            text: "draft".to_owned().into(),
+            dirty: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    e.start_picker(false)?;
+    let rows = e.picker.as_mut().unwrap().lines(8);
+    assert_eq!(rows.len(), 5);
+    assert!(rows.iter().any(|(s, _)| s.starts_with("README  ·  notes")));
+    assert!(rows.iter().any(|(s, _)| s.starts_with("memo.json  ·  {}")));
+    assert!(!rows.iter().any(|(s, _)| s.starts_with("binary.md")));
+    assert!(rows.contains(&("memo.TXT  ·  初稿 です", false)));
+    e.clipboard_paste("設計".into());
+    e.key(K::Tab);
+    assert_eq!(e.picked_path(), Some(root.join("設計メモ.md")));
+    e.key(K::Enter);
+    assert_eq!(e.buffer.text.as_str(), "draft");
+    assert!(e.msg.contains("Unsaved"));
+    Ok(())
+}
+
+#[test]
+fn file_picker_checks_offscreen_paths_when_they_first_match() -> Result<()> {
+    let dir = tempdir()?;
+    let root = dir.path();
+    for (name, data) in [("a", "\0"), ("b", "first"), ("c", "\0"), ("d", "last")] {
+        write(root.join(name), data)?;
+    }
+    let mut e = Editor { path: root.join("draft"), ..Default::default() };
+    e.start_picker(false)?;
+    assert_eq!(e.menu_rows(1, false), [("b  ·  first".to_owned(), true, 0..0)]);
+    write(root.join("c"), "now text")?;
+    e.clipboard_paste("c".into());
+    assert_eq!(e.picked_path(), Some(root.join("c")));
+    assert_eq!(e.menu_rows(1, false), [("c  ·  now text".to_owned(), true, 0..0)]);
+    e.key(K::Backspace);
+    e.key(K::BackTab);
+    assert_eq!(e.picked_path(), Some(root.join("d")));
+    e.key(K::Tab);
+    assert_eq!(e.picked_path(), Some(root.join("b")));
+    Ok(())
+}
+
+#[test]
+fn buffer_labels_stay_distinct_when_filtering_by_a_hidden_parent() {
+    let mut session = Session {
+        tabs: ["archive/work/docs/README.md", "local/home/docs/README.md", "local/notes.md", ""]
+            .map(|p| Editor { path: p.into(), ..Default::default() })
+            .into(),
+        ..Default::default()
+    };
+    session.start_buffer_picker();
+    let picker = session.active().picker.as_mut().unwrap();
+    assert_eq!(
+        picker.lines(8),
+        [
+            ("work/docs/README.md", true),
+            ("home/docs/README.md", false),
+            ("notes.md", false),
+            ("[scratch]", false)
+        ]
+    );
+    picker.filter("archive");
+    assert_eq!(picker.lines(8), [("work/docs/README.md", true)]);
+}
+
+impl Session {
+    pub(super) fn start_buffer_picker(&mut self) {
+        let names = self
+            .tabs
+            .iter()
+            .map(|e| {
+                if e.path.as_os_str().is_empty() {
+                    e.title()
+                } else {
+                    e.path.to_string_lossy().replace(char::is_control, "�")
+                }
+            })
+            .collect();
+        let index = self.panes[self.focus];
+        let mut picker = Picker::new(
+            Source::Buffers,
+            names,
+            self.active().mode(),
+            index,
+            Config::DEFAULT.match_paths(),
+        );
+        let mut counts = HashMap::new();
+        for name in &picker.names {
+            for suffix in suffixes(Path::new(name)) {
+                *counts.entry(suffix).or_insert(0usize) += 1;
+            }
+        }
+        for (i, e) in self.tabs.iter().enumerate() {
+            let path = Path::new(&picker.names[i]);
+            let suffix = suffixes(path).find(|s| counts[s] == 1).unwrap_or(path);
+            let mut name = suffix.to_string_lossy().into_owned();
+            if e.buffer.dirty {
+                name.push_str(" [+]");
+            }
+            picker.labels.insert(i, Some(picker_label(&name, &e.buffer.text)));
+        }
+        for (name, e) in picker.names.iter_mut().zip(&self.tabs) {
+            if e.buffer.dirty {
+                name.push_str(" [+]");
+            }
+        }
+        let e = self.active();
+        e.msg.clear();
+        e.show_picker(picker);
+    }
+    pub fn workspace_picker_key(&mut self, key: K) -> bool {
+        if self.active().pending() == Pending::Space
+            && let Some(PrefixCommand::Workspace(command)) =
+                PrefixCommand::bound(Pending::Space, key)
+        {
+            self.active().navigation().unwrap().pending = Pending::None;
+            self.active().msg.clear();
+            self.run_workspace(command);
+        } else if key == K::Enter
+            && let Some(p) = &self.active().picker
+        {
+            match &p.source {
+                Source::Buffers => {
+                    if let Some(&(_, i)) = p.hits.get(p.selected) {
+                        self.active().close_picker();
+                        self.panes[self.focus] = i;
+                    }
+                }
+                Source::Search(search) => {
+                    if let Some(hit) = search.results.get(p.selected) {
+                        let (path, line, column) = (hit.path.clone(), hit.line, hit.column);
+                        self.active().close_picker();
+                        if let Err(err) = self.add(Some(path)) {
+                            self.active().msg = err.to_string();
+                        } else {
+                            self.active().jump_to_position(Position::new(line, column));
+                        }
+                    }
+                }
+                _ => return false,
+            }
+        } else {
+            return false;
+        }
+        true
+    }
+
+    pub fn project_search_running(&self) -> bool {
+        self.tabs.iter().any(|e| matches!(&e.picker, Some(Picker { source: Source::Search(search), .. }) if search.running()))
+    }
+
+    pub fn poll_project_search(&mut self) -> bool {
+        let mut changed = false;
+        for i in 0..self.tabs.len() {
+            if !matches!(&self.tabs[i].picker, Some(Picker { source: Source::Search(search), .. }) if search.running())
+            {
+                continue;
+            }
+            let mut picker = self.tabs[i].picker.take().unwrap();
+            let Source::Search(search) = &mut picker.source else { unreachable!() };
+            if search.poll(&self.tabs) {
+                for hit in &search.results[picker.names.len()..] {
+                    picker.hits.push((Reverse(0), picker.names.len()));
+                    picker.names.push(hit.label.clone());
+                }
+                changed = true;
+            }
+            self.tabs[i].picker = Some(picker);
+        }
+        changed
+    }
+}
+
+impl Editor {
+    pub(super) fn jump_to_position(&mut self, coords: Position) {
+        let doc = self.buffer.document();
+        let pos = pos_at_coords(doc.slice(..), coords, true);
+        self.buffer.set_selection(&doc, Selection::single(pos, pos));
+    }
+    pub fn picker_nav(&mut self, k: K) -> bool {
+        self.picker.as_mut().unwrap().navigate(k, self.rows.clamp(1, 8))
+    }
+    pub fn toggle_preview(&mut self) {
+        let files = self.picker.as_mut().unwrap();
+        files.preview = !files.preview;
+    }
+    pub fn start_picker(&mut self, cwd: bool) -> Result<()> {
+        let current = current_dir()?;
+        let root = if cwd { current.as_path() } else { self.project_root(&current) };
+        self.show_picker(Picker::files(root.to_owned(), self.mode())?);
+        Ok(())
+    }
+    fn project_root<'a>(&'a self, current: &'a Path) -> &'a Path {
+        let base = self.path.parent().filter(|p| p.is_absolute()).unwrap_or(current);
+        base.ancestors().find(|p| p.join(".git").exists()).unwrap_or(base)
+    }
+    pub(super) fn start_global_search(&mut self) -> Result<()> {
+        let root = self.project_root(&current_dir()?).to_owned();
+        self.show_picker(Picker::new(
+            Source::Search(Search::new(root)),
+            Vec::new(),
+            self.mode(),
+            0,
+            Config::DEFAULT,
+        ));
+        Ok(())
+    }
+    pub(super) fn start_toc(&mut self) {
+        self.show_picker(Picker::headings(&self.buffer, self.mode()));
+    }
+    fn show_picker(&mut self, picker: Picker) {
+        self.picker = Some(picker);
+        self.cmd.clear();
+        self.prompt_cursor = None;
+        self.set_mode(Mode::Files);
+    }
+    pub fn picked_path(&mut self) -> Option<PathBuf> {
+        let f = self.picker.as_mut()?;
+        f.fill(f.selected + 1);
+        let &(_, i) = f.hits.get(f.selected)?;
+        let Source::Files(root) = &f.source else { return None };
+        Some(root.join(&f.names[i]))
+    }
+    pub(super) fn jump_to_heading(&mut self) {
+        let Some(f) = &self.picker else { return };
+        let Source::Headings { offsets, version } = &f.source else { return };
+        if !Rc::ptr_eq(version, &self.buffer.text_version) {
+            self.close_picker();
+            self.start_toc();
+            return;
+        }
+        let Some(&(_, i)) = f.hits.get(f.selected) else { return };
+        let at = offsets[i];
+        self.close_picker();
+        let doc = self.buffer.document();
+        let pos = doc.byte_to_char(at);
+        self.buffer.set_selection(&doc, Selection::single(pos, pos));
+    }
+    pub fn close_picker(&mut self) {
+        let previous = self.picker.take().unwrap().previous;
+        self.set_mode(previous);
+        self.cmd.clear();
+        self.prompt_cursor = None;
+    }
+}

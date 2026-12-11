@@ -1,0 +1,57 @@
+# Dark surfaces use Odyssey ink; the current line keeps its warm tint.
+"ui.statusline" = { fg = "ink-light", bg = "chrome" }
+"ui.statusline.inactive" = { fg = "ink-light", bg = "chrome" }
+"ui.statusline.details" = { fg = "ink-tint" }
+"ui.statusline.normal" = { fg = "#83bed7", bg = "chrome" }
+"ui.statusline.insert" = { fg = "orange-light", bg = "chrome" }
+"ui.statusline.select" = { fg = "green-light", bg = "chrome" }
+"ui.cursorline" = { bg = "#36342e" }
+"ui.cursor" = { fg = "background", bg = "ink-light" }
+"ui.cursor.primary" = { fg = "background", bg = "foreground" }
+"markup.heading.2" = { fg = "bright5", modifiers = ["bold"] }
+"markup.list" = "regular4"
+"markup.list.checked" = "ink-tint"
+"markup.list.unchecked" = { fg = "regular4", modifiers = ["bold"] }
+"markup.quote" = "regular4"
+"markup.raw" = "regular3"
+"operator.toml" = { fg = "blue-tint", modifiers = ["bold"] }
+"punctuation.delimiter.json" = "gray-light"
+"review.active" = { bg = "#304e68" }
+"review.mark" = { fg = "#83bed7" }
+"review.panel" = { bg = "#26323d" }
+"input.origin.paste" = { fg = "#ff9b73" }
+"input.origin.paste.end" = { fg = "#c09bfa" }
+"input.origin.review" = { fg = "#82aff9" }
+"input.origin.review.end" = { fg = "#71dfca" }
+"diff.minus" = { bg = "#58343b" }
+"diff.plus" = { bg = "#2d4c3c" }
+
+[palette]
+background = "#1c2127"
+foreground = "#d4dde6"
+chrome = "#242b32"
+markdown-pink = "#ea96d3"
+markdown-deep-heading = "#ffb16d"
+popupmenu_bg = "#323c46"
+cursorline_secondary_bg = "#2c3031"
+linenumber_fg = "#718599"
+cursorlinenr_fg = "#ffb16d"
+bright0 = "#596a7c"
+regular2 = "#80d8a6"
+regular3 = "#bfcc89"
+regular4 = "#83bed7"
+regular5 = "#8fa1b4"
+regular6 = "#83bed7"
+bright1 = "#ffc7d3"
+bright2 = "#ea96d3"
+bright3 = "#afa3d8"
+bright4 = "#ffb16d"
+bright5 = "#ffb16d"
+bright6 = "#8db3ff"
+gray = "#b3b1b8"
+yellow-dark = "#d8c685"
+green-shade = "#80d8a6"
+orange-shade = "#ffb16d"
+red-dim = "#ff9dae"
+red-shade = "#ff9dae"
+magenta-shade = "#ea96d3"
