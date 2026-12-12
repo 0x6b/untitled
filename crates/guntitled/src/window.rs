@@ -352,11 +352,21 @@ impl PanelHeights {
     }
 }
 
+const FILE_BROWSER_SPLITTER: f32 = 6.;
+
+struct FileBrowserResize {
+    start_x: Pixels,
+    start_width: f32,
+    width: f32,
+}
+
 struct Workspace {
     endpoint: Endpoint,
     previews: Previews,
     file_browser: Option<FileBrowser>,
     file_browser_focus: FocusHandle,
+    file_browser_width: Option<f32>,
+    file_browser_resize: Option<FileBrowserResize>,
     image_links: [ImageLinks; 2],
     link_labels: [LinkLabels; 2],
     image_assets: HashMap<ThumbnailSource, ThumbnailState>,
@@ -423,6 +433,17 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
     let panel_heights = PanelHeights::load(&file.with_file_name("gui-panel-heights.json"))
         .inspect_err(|err| failure("gui.panel_heights_load_failed", err))
         .unwrap_or_default();
+    let file_browser_width = (|| -> Result<Option<f32>> {
+        let bytes = match std::fs::read(file.with_file_name("gui-file-browser-width.json")) {
+            Ok(bytes) => bytes,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(err),
+        };
+        let width: f32 = serde_json::from_slice(&bytes)?;
+        Ok((width.is_finite() && width > 0.).then_some(width))
+    })()
+    .inspect_err(|err| failure("gui.file_browser_width_load_failed", err))
+    .unwrap_or_default();
     Application::new().run(move |cx| {
         if !cached {
             cx.text_system()
@@ -560,6 +581,8 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                             previews: Default::default(),
                             file_browser: None,
                             file_browser_focus: cx.focus_handle(),
+                            file_browser_width,
+                            file_browser_resize: None,
                             image_links: Default::default(),
                             link_labels: Default::default(),
                             image_assets: HashMap::new(),
@@ -1010,8 +1033,28 @@ impl Workspace {
         }
         cx.notify();
     }
+
+    fn finish_file_browser_resize(&mut self, cx: &mut Context<Self>) {
+        let Some(resize) = self.file_browser_resize.take() else { return };
+        if resize.width != resize.start_width {
+            self.file_browser_width = Some(resize.width);
+            let save = || -> Result<()> {
+                let path = self.file.with_file_name("gui-file-browser-width.json");
+                let mut tmp = NamedTempFile::new_in(path.parent().unwrap())?;
+                serde_json::to_writer(&mut tmp, &resize.width)?;
+                tmp.persist(path)?;
+                Ok(())
+            };
+            if let Err(err) = save() {
+                failure("gui.file_browser_width_save_failed", &err);
+            }
+        }
+        cx.notify();
+    }
+
     fn toggle_file_browser(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.file_browser.take().is_some() {
+            self.finish_file_browser_resize(cx);
             self.handle.focus(w);
         } else if self.marked.is_none()
             && !self.terminal.as_ref().is_some_and(|t| !t.preedit.is_empty())
@@ -1779,7 +1822,16 @@ impl Render for Workspace {
         let s = &mut self.session;
         let index = s.panes[s.focus];
         let sz = w.viewport_size();
-        let sidebar_width = self.file_browser.as_ref().map_or(px(0.), |_| (sz.width * 0.28).min(px(240.)));
+        let viewport_width = f32::from(sz.width);
+        let sidebar_max = (viewport_width - FILE_BROWSER_SPLITTER).max(0.) * 0.6;
+        let sidebar_min = 120_f32.min(sidebar_max);
+        let sidebar_width = self.file_browser.as_ref().map_or(0., |_| {
+            self.file_browser_resize.as_ref().map(|resize| resize.width)
+                .or(self.file_browser_width)
+                .unwrap_or((viewport_width * 0.28).min(240.))
+                .clamp(sidebar_min, sidebar_max)
+        });
+        let sidebar_space = if self.file_browser.is_some() { sidebar_width + FILE_BROWSER_SPLITTER } else { 0. };
         let tab_space = tab_height(line_height);
         if let Some(title) = s.tabs[index].changed_window_title(&mut self.title_path) {
             w.set_window_title(&title);
@@ -1997,7 +2049,7 @@ impl Render for Workspace {
             div()
                 .id("file-browser")
                 .track_focus(&self.file_browser_focus)
-                .flex().flex_col().flex_none().w(sidebar_width).min_h_0().overflow_hidden()
+                .flex().flex_col().flex_none().w(px(sidebar_width)).min_h_0().overflow_hidden()
                 .bg(rgb(inactive.bg.unwrap())).text_color(rgb(inactive.fg.unwrap()))
                 .on_mouse_down(MouseButton::Left, cx.listener(|v, _, w, cx| {
                     if v.marked.is_none() && !v.terminal.as_ref().is_some_and(|t| !t.preedit.is_empty()) {
@@ -2074,9 +2126,8 @@ impl Render for Workspace {
             / line_height
             - 1.)
         .max(1.) as usize;
-        let cols = ((f32::from(sz.width - sidebar_width) / if stacked { 1. } else { count as f32 } - 13.)
-            / cell_width)
-            .max(1.) as usize;
+        let pane_width = (viewport_width - sidebar_space) / if stacked { 1. } else { count as f32 };
+        let cols = ((pane_width - 13.) / cell_width).max(1.) as usize;
         let mut clock_refresh = None;
         for p in 0..count {
             let tab = s.panes[p];
@@ -3089,7 +3140,23 @@ impl Render for Workspace {
                     bar.into_any_element()
                 }
             })
-            .child(div().flex().flex_1().min_h_0().child(panes).children(sidebar))
+            .child(div().flex().flex_1().min_h_0().child(panes).when_some(sidebar, |body, sidebar| {
+                let highlight = Hsla::from(rgb(theme["ui.window"].fg.unwrap()));
+                body.child(div().id("file-browser-splitter").flex_none().flex().justify_center()
+                    .w(px(FILE_BROWSER_SPLITTER)).cursor(CursorStyle::ResizeLeftRight)
+                    .hover(move |style| style.bg(highlight))
+                    .child(div().w(px(1.)).h_full().bg(highlight.opacity(0.35)))
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |v, event: &MouseDownEvent, _, cx| {
+                        v.file_browser_resize = Some(FileBrowserResize {
+                            start_x: event.position.x,
+                            start_width: sidebar_width,
+                            width: sidebar_width,
+                        });
+                        cx.stop_propagation();
+                        cx.notify();
+                    })))
+                    .child(sidebar)
+            }))
             .when(show_panel, |d| {
                 let terminal = self.terminal_visible;
                 let chrome = theme["ui.statusline.inactive"];
@@ -3185,6 +3252,38 @@ impl Render for Workspace {
                     .absolute()
                     .size_0(),
                 )
+            })
+            .when(self.file_browser_resize.is_some(), |d| {
+                let on_move = cx.listener(move |v, event: &MouseMoveEvent, _, cx| {
+                    if !event.dragging() {
+                        v.finish_file_browser_resize(cx);
+                    } else if let Some(resize) = &mut v.file_browser_resize {
+                        let offset = f32::from(resize.start_x - event.position.x);
+                        let width = (resize.start_width + offset).clamp(sidebar_min, sidebar_max);
+                        if width != resize.width {
+                            resize.width = width;
+                            cx.notify();
+                        }
+                    }
+                    cx.stop_propagation();
+                });
+                let on_release = cx.listener(|v, _: &MouseUpEvent, _, cx| {
+                    v.finish_file_browser_resize(cx);
+                    cx.stop_propagation();
+                });
+                d.child(canvas(|_, _, _| (), move |_, (), w, _| {
+                    w.set_window_cursor_style(CursorStyle::ResizeLeftRight);
+                    w.on_mouse_event(move |event: &MouseMoveEvent, phase, w, cx| {
+                        if phase == DispatchPhase::Capture {
+                            on_move(event, w, cx);
+                        }
+                    });
+                    w.on_mouse_event(move |event: &MouseUpEvent, phase, w, cx| {
+                        if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                            on_release(event, w, cx);
+                        }
+                    });
+                }).absolute().size_0())
             })
             .when(input, |d| {
                 d.child(
