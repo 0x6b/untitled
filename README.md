@@ -17,6 +17,8 @@ A minimal Markdown editor, just for my needs.
 
 **Desktop only**
 
+- Long lines wrap with two extra columns of indentation beyond the line's original indent when space allows. At the end of the file, the editor keeps a blank row marked `~` below the last row as you type. Neither change adds characters to the file.
+- The mouse wheel scrolls smoothly. The primary caret glides into place on a click or keyboard movement, but follows typing and IME composition immediately.
 - Live Markdown preview in the browser, including unsaved edits. In the editor, [Markdown images get inline thumbnails and links show compact labels in Normal mode](docs/KEYMAP.md#markdown-display).
 - `F9` opens the [right-hand file browser](docs/KEYMAP.md#desktop-file-browser). Filter by name with the built-in Japanese input, sort files, and preview up to three lines. Press `p` for a scrollable, read-only preview over the right half of the editor. Drag the divider to resize the sidebar; the editor remembers its width across restarts.
 - A built-in terminal keeps the shell running when its panel is hidden. The terminal and the shared Review/Lint panel each remember their own height across restarts.

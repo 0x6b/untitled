@@ -522,6 +522,8 @@ Keys to use within prompt, Remapping currently not supported.
 
 ## Mouse controls
 
+In the desktop editor, clicking the indentation before a wrapped continuation places the caret on that row's first character. The primary caret moves over 80 ms after a single click or keyboard navigation. Typing and IME composition update it immediately. Wheel scrolling covers the same distance over 125 ms, with a quick start and a gradual stop.
+
 | Where | Gesture | Action |
 |---|---|---|
 | Window (GUI) | Drop files from a file manager | Open each file in a tab, reusing existing tabs. The last file opened becomes active. Directories are ignored. |
