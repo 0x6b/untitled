@@ -241,18 +241,21 @@ impl Editor {
             self.toggle_tasks(true);
         }
     }
-    pub fn scroll_rows(&mut self, delta: isize) {
+    pub fn scroll_rows(&mut self, delta: isize, eof_padding: usize) {
         if self.mode().status_label().is_none() || delta == 0 {
             return;
         }
         let doc = self.buffer.document();
         let cells = self.buffer.index.layout(&self.buffer.text, self.wrap_cols);
         let height = self.rows.max(1);
+        let padding = eof_padding.min(height - 1);
         self.top = self
             .top
             .saturating_add_signed(delta)
-            .min((cells.last_row() + 1).saturating_sub(height));
+            .min((cells.last_row() + 1 + padding).saturating_sub(height));
         let head = cells.at(self.buffer.head);
+        // Scrolling up one row must move the EOF caret too, or follow will undo the scroll.
+        let height = if head.row == cells.last_row() { height - padding } else { height };
         let row = head.row.clamp(self.top, self.top + height - 1);
         if row != head.row {
             let pos = doc.byte_to_char(cells.at_col(row, head.col).at);

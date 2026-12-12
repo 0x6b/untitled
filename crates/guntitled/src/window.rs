@@ -77,6 +77,7 @@ const EMOJI_FONT: &str =
     if cfg!(target_os = "macos") { "Apple Color Emoji" } else { "Noto Color Emoji" };
 
 const CAPTION_TABS: bool = cfg!(any(windows, target_os = "macos"));
+const EOF_PADDING: usize = 1;
 
 fn tab_height(line_height: f32) -> f32 {
     if cfg!(target_os = "macos") {
@@ -2225,8 +2226,9 @@ impl Render for Workspace {
                     .map_or(0, |(at, _)| at);
                 cells.at(r.start + last).row.min(caret.row)
             });
-            let reserved =
-                if anchor.is_some() { menu_rows.len().min(rows.saturating_sub(1)) } else { 0 };
+            let menu_height = if anchor.is_some() { menu_rows.len() } else { 0 };
+            let padding = if panel_line == cells.last_row() { EOF_PADDING } else { 0 };
+            let reserved = menu_height.max(padding).min(rows - 1);
             let first_row = if compact { cells.at(display_at(original.row_start(e.top))).row } else { e.top };
             let mut top = first_row.max((panel_line + 1).saturating_sub(rows - reserved));
             let source = |at| if compact { (labels.source_at(at), None) } else {
@@ -2745,7 +2747,7 @@ impl Render for Workspace {
                     let rows = v.wheel_rows[p] as isize;
                     if rows != 0 {
                         v.wheel_rows[p] -= rows as f32;
-                        v.session.tabs[v.session.panes[p]].scroll_rows(rows);
+                        v.session.tabs[v.session.panes[p]].scroll_rows(rows, EOF_PADDING);
                         v.changed(cx);
                     }
                 }));

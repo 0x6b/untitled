@@ -119,6 +119,26 @@ fn page_motion_uses_display_rows_not_logical_lines() {
 }
 
 #[test]
+fn wheel_scroll_leaves_room_below_the_last_display_row() {
+    let mut e = Editor {
+        buffer: Buffer { text: "abcdefg".to_owned().into(), ..Default::default() },
+        wrap_cols: 2,
+        rows: 3,
+        ..Default::default()
+    };
+    e.set_external_selection(6..6);
+    e.scroll_rows(10, 0);
+    assert_eq!((e.top, e.buffer.head), (1, 6));
+    e.scroll_rows(10, 1);
+    assert_eq!((e.top, e.buffer.head), (2, 6));
+    e.scroll_rows(-1, 1);
+    assert_eq!((e.top, e.buffer.head), (1, 4));
+    e.rows = 1;
+    e.scroll_rows(10, 1);
+    assert_eq!((e.top, e.buffer.head), (3, 6));
+}
+
+#[test]
 fn delete_inclusive_selection_in_either_direction() {
     for keys in ["lvld", "llvhd"] {
         let mut editor = Editor {

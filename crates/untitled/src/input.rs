@@ -159,8 +159,8 @@ impl Input {
                     MouseEventKind::Up(MouseButton::Left) if p == session.focus => {
                         ed.release_text(true);
                     }
-                    MouseEventKind::ScrollUp => ed.scroll_rows(-3),
-                    MouseEventKind::ScrollDown => ed.scroll_rows(3),
+                    MouseEventKind::ScrollUp => ed.scroll_rows(-3, 0),
+                    MouseEventKind::ScrollDown => ed.scroll_rows(3, 0),
                     _ => break,
                 }
                 checkpoint.schedule();
