@@ -30,6 +30,7 @@ use std::rc::Weak;
 
 use action::{Action, Binding};
 pub use buffer::TrackedRanges;
+pub use picker::text_file_prefix;
 use buffer::{Revision, Spans};
 use commands::{MatchKey, newline::Markdown};
 use crossterm::event::{KeyCode as K, KeyModifiers};

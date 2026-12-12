@@ -313,8 +313,8 @@ impl Picker {
     }
 }
 
-fn file_label(root: &Path, name: &str) -> Option<String> {
-    let mut file = File::open(root.join(name)).ok()?;
+/// Read the same bounded text sample used to decide whether to show a file in the picker.
+pub fn text_file_prefix(file: &mut File) -> Option<Vec<u8>> {
     let mut bytes = Vec::with_capacity(512);
     file.by_ref().take(512).read_to_end(&mut bytes).ok()?;
     if bytes.iter().any(|b| b.is_ascii_control() && !b.is_ascii_whitespace())
@@ -322,6 +322,12 @@ fn file_label(root: &Path, name: &str) -> Option<String> {
     {
         return None;
     }
+    Some(bytes)
+}
+
+fn file_label(root: &Path, name: &str) -> Option<String> {
+    let mut file = File::open(root.join(name)).ok()?;
+    let mut bytes = text_file_prefix(&mut file)?;
     if bytes.len() == 512 {
         file.take(8192 - 512).read_to_end(&mut bytes).ok()?;
     }
