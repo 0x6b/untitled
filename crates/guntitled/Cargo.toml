@@ -18,7 +18,7 @@ textlint-v8 = { version = "0.5.2", default-features = false, optional = true }
 crossterm = "0.29"
 gpui = "0.2.2"
 base64 = "0.22"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 imara-diff = "0.2"
 async-channel = "2"
 rio-vt = { version = "0.5.32", default-features = false }
@@ -30,6 +30,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 percent-encoding = "2"
+reqwest = { package = "zed-reqwest", version = "=0.12.15-zed", default-features = false, features = ["rustls-tls-native-roots"] }
 uuid = { version = "1", features = ["v4"] }
 serde_json = "1"
 unicode-segmentation = "1.13"

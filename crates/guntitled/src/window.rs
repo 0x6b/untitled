@@ -56,7 +56,10 @@ use crate::textlint::lint;
 #[cfg(windows)]
 use crate::windows_ime::install;
 use crate::{
-    inline_images::{HEIGHT as IMAGE_HEIGHT, ImageLinks, ImageRows, InlineImage, Thumbnail},
+    inline_images::{
+        HEIGHT as IMAGE_HEIGHT, ImageLinks, ImageRows, ImageSource as ThumbnailSource, InlineImage,
+        Thumbnail,
+    },
     ipc::{Endpoint, forward},
     link_labels::LinkLabels,
     preview::Previews,
@@ -289,7 +292,7 @@ struct Workspace {
     previews: Previews,
     image_links: [ImageLinks; 2],
     link_labels: [LinkLabels; 2],
-    image_assets: HashMap<PathBuf, Option<Arc<RenderImage>>>,
+    image_assets: HashMap<ThumbnailSource, Option<Arc<RenderImage>>>,
     ime_caret: Rc<Cell<Option<Bounds<Pixels>>>>,
     clipboard: RichClipboard,
     _ghosttext_listener: Option<Task<()>>,
@@ -1730,7 +1733,7 @@ impl Render for Workspace {
                     } else {
                         cells.row_start(row + 1)
                     };
-                    let Some((start, path)) = links.at_row(boundary(first.at), boundary(end)) else {
+                    let Some((start, target)) = links.at_row(boundary(first.at), boundary(end)) else {
                         continue;
                     };
                     let Some(cell) = std::iter::once(first)
@@ -1745,8 +1748,8 @@ impl Render for Workspace {
                         continue;
                     }
                     let Some(image) = image_assets
-                        .entry(path.clone())
-                        .or_insert_with(|| w.use_asset::<Thumbnail>(path, cx).flatten())
+                        .entry(target.clone())
+                        .or_insert_with(|| w.use_asset::<Thumbnail>(target, cx).flatten())
                         .clone()
                     else {
                         continue;
@@ -2445,9 +2448,9 @@ impl Render for Workspace {
         } else {
             self.startup_clock_refresh = None;
         }
-        for (path, image) in std::mem::replace(&mut self.image_assets, image_assets) {
-            if !self.image_assets.contains_key(&path) {
-                cx.remove_asset::<Thumbnail>(&path);
+        for (target, image) in std::mem::replace(&mut self.image_assets, image_assets) {
+            if !self.image_assets.contains_key(&target) {
+                cx.remove_asset::<Thumbnail>(&target);
                 if let Some(image) = image {
                     cx.drop_image(image, Some(w));
                 }
