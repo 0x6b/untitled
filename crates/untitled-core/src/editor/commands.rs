@@ -631,6 +631,15 @@ impl Editor {
         use helix_core::{Position, pos_at_visual_coords, visual_coords_at_pos};
 
         let text = doc.slice(..);
+        let position_below = |pos: Position, offset| {
+            let row = pos.row + offset;
+            let index = pos_at_visual_coords(text, Position::new(row, pos.col), MARKDOWN_TAB_WIDTH);
+            // A column inside a wide grapheme maps to its start. Only reject a column
+            // past the end of the line, which maps to the line end instead.
+            (index < line_end_char_index(&text, row)
+                || visual_coords_at_pos(text, index, MARKDOWN_TAB_WIDTH).col == pos.col)
+                .then_some(index)
+        };
         let mut ranges = SmallVec::new();
         let mut primary = 0;
         for (i, r) in sel.iter().enumerate() {
@@ -649,27 +658,18 @@ impl Editor {
             let height = a.row.abs_diff(h.row) + 1;
             let mut copied = 0;
             for offset in (height..text.len_lines() - a.row.max(h.row)).step_by(height) {
-                let anchor = pos_at_visual_coords(
-                    text,
-                    Position::new(a.row + offset, a.col),
-                    MARKDOWN_TAB_WIDTH,
-                );
-                let head = pos_at_visual_coords(
-                    text,
-                    Position::new(h.row + offset, h.col),
-                    MARKDOWN_TAB_WIDTH,
-                );
-                if visual_coords_at_pos(text, anchor, MARKDOWN_TAB_WIDTH).col == a.col
-                    && visual_coords_at_pos(text, head, MARKDOWN_TAB_WIDTH).col == h.col
-                {
-                    if i == sel.primary_index() {
-                        primary = ranges.len();
-                    }
-                    ranges.push(Range::point(anchor).put_cursor(text, head, true));
-                    copied += 1;
-                    if copied == count {
-                        break;
-                    }
+                let (Some(anchor), Some(head)) =
+                    (position_below(a, offset), position_below(h, offset))
+                else {
+                    continue;
+                };
+                if i == sel.primary_index() {
+                    primary = ranges.len();
+                }
+                ranges.push(Range::point(anchor).put_cursor(text, head, true));
+                copied += 1;
+                if copied == count {
+                    break;
                 }
             }
         }
@@ -1982,6 +1982,19 @@ mod line_command_tests {
         keys(&mut e, "2C");
         assert_eq!(e.buffer.spans.ranges, [(0, 1), (3, 1), (4, 5), (6, 9), (11, 9), (16, 14)]);
         assert_eq!(e.buffer.spans.primary, 5);
+    }
+
+    #[test]
+    fn copy_selection_uses_the_grapheme_covering_the_visual_column() {
+        for (text, sequence, expected) in [
+            ("abcX日本\nx\n日本YZ", "lllCi!", "abc!X日本\nx\n日!本YZ"),
+            ("abcX日本\n日本YZ", "Ci!", "!abcX日本\n!日本YZ"),
+            ("日Xabc\n日本YZ", "lCi!", "日!Xabc\n日!本YZ"),
+        ] {
+            let mut e = editor(text, &[(0, 1)], 0);
+            keys(&mut e, sequence);
+            assert_eq!(e.buffer.text.as_str(), expected, "{sequence}");
+        }
     }
 
     #[test]
