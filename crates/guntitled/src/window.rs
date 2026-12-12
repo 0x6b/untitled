@@ -14,7 +14,7 @@ use std::{
     cmp::Reverse,
     collections::{HashMap, HashSet},
     fs,
-    io::{Error, ErrorKind, Result},
+    io::{Error, ErrorKind, Read, Result},
     mem::take,
     ops::Range,
     path::{Path, PathBuf},
@@ -1141,6 +1141,7 @@ impl Workspace {
                     return true;
                 }
                 "o" => cx.open_with_system(&browser.dir),
+                "p" if !ev.is_held => browser.expanded = !browser.expanded,
                 "s" if !ev.is_held => {
                     browser.sort(match browser.order {
                         FileOrder::Name => FileOrder::Modified,
@@ -1150,6 +1151,7 @@ impl Workspace {
                     browser.selected = 0;
                     browser.scroll.set_offset(point(px(0.), px(0.)));
                 }
+                "escape" if browser.expanded => browser.expanded = false,
                 "escape" if browser.filter.is_empty() => {
                     self.toggle_file_browser(w, cx);
                     return true;
@@ -1697,7 +1699,37 @@ struct FileBrowser {
     filter: String,
     editing_filter: Option<Box<Editor>>,
     marked: Option<Range<usize>>,
-    preview: Option<(PathBuf, Vec<SharedString>)>,
+    expanded: bool,
+    preview: Option<FilePreview>,
+}
+
+struct FilePreview {
+    path: PathBuf,
+    lines: Vec<SharedString>,
+    text: Option<SharedString>,
+}
+
+impl FilePreview {
+    fn read(path: PathBuf, expanded: bool) -> Self {
+        let bytes = fs::File::open(&path).ok().and_then(|mut file| {
+            let mut bytes = text_file_prefix(&mut file)?;
+            if expanded && bytes.len() == 512 {
+                file.take(8192 - 512).read_to_end(&mut bytes).ok()?;
+            }
+            Some(bytes)
+        });
+        let content = String::from_utf8_lossy(bytes.as_deref().unwrap_or_default());
+        let lines = content.lines().take(3)
+            .map(|line| SharedString::from(line.replace(char::is_control, " ")))
+            .collect();
+        let text = expanded.then(|| match bytes.as_deref() {
+            None => "Preview unavailable".into(),
+            Some([]) => "Empty file".into(),
+            _ => SharedString::from(content.replace("\r\n", "\n")
+                .replace(|c: char| c != '\n' && c.is_control(), " ")),
+        });
+        Self { path, lines, text }
+    }
 }
 
 impl FileBrowser {
@@ -1724,6 +1756,7 @@ impl FileBrowser {
             filter: String::new(),
             editing_filter: None,
             marked: None,
+            expanded: false,
             preview: None,
         };
         browser.sort(order);
@@ -1754,20 +1787,13 @@ impl FileBrowser {
         self.editing_filter.as_ref().map_or(&self.filter, |prompt| &prompt.cmd)
     }
 
-    fn preview(&mut self, path: Option<PathBuf>) -> &[SharedString] {
-        if self.preview.as_ref().map(|(path, _)| path) != path.as_ref() {
-            self.preview = path.map(|path| {
-                let lines = std::fs::File::open(&path).ok()
-                    .and_then(|mut file| text_file_prefix(&mut file))
-                    .map_or_else(Vec::new, |bytes| {
-                        String::from_utf8_lossy(&bytes).lines().take(3)
-                            .map(|line| SharedString::from(line.replace(char::is_control, " ")))
-                            .collect()
-                    });
-                (path, lines)
-            });
+    fn preview(&mut self, path: Option<PathBuf>) -> Option<&FilePreview> {
+        if self.preview.as_ref().map(|p| &p.path) != path.as_ref()
+            || self.expanded && self.preview.as_ref().is_some_and(|p| p.text.is_none())
+        {
+            self.preview = path.map(|path| FilePreview::read(path, self.expanded));
         }
-        self.preview.as_ref().map_or(&[], |(_, lines)| lines.as_slice())
+        self.preview.as_ref()
     }
 
     fn visible(&self) -> impl Iterator<Item = (bool, &Path)> {
@@ -1994,8 +2020,10 @@ impl Render for Workspace {
                     })),
             );
         let browser_border = rgb(theme["ui.window"].fg.unwrap());
+        let mut overlay = None;
         let sidebar = self.file_browser.as_mut().map(|browser| {
             let focused = self.file_browser_focus.is_focused(w);
+            browser.expanded &= focused;
             let focus = self.file_browser_focus.clone();
             let view = cx.entity();
             let candidates = browser.editing_filter.as_mut().filter(|_| focused)
@@ -2042,9 +2070,29 @@ impl Render for Workspace {
             if let Err(err) = &browser.entries {
                 entries = entries.child(div().px_3().child(format!("Cannot read folder: {err}")));
             }
+            let expanded = browser.expanded;
+            let file = browser.preview(preview_path);
+            if expanded {
+                let title = file.map_or_else(|| "Preview".into(), |p| {
+                    p.path.file_name().unwrap().to_string_lossy().replace(char::is_control, "�")
+                });
+                let text = file.and_then(|p| p.text.clone()).unwrap_or_else(|| "Select a file with j/k".into());
+                overlay = Some(div().absolute().top_0().right_0().h_full().w(relative(0.5))
+                    .flex().flex_col().occlude().overflow_hidden()
+                    .border_l_1().border_color(browser_border)
+                    .bg(rgb(inactive.bg.unwrap())).text_color(rgb(inactive.fg.unwrap()))
+                    .child(div().flex_none().px_3().truncate().bg(rgb(active.bg.unwrap()))
+                        .text_color(rgb(active.fg.unwrap())).child(title))
+                    .child(div().id(file.map_or_else(|| ElementId::from("file-preview"), |p| {
+                            ElementId::from(Arc::<Path>::from(p.path.as_path()))
+                        })).flex_1().min_h_0().p_3().overflow_y_scroll()
+                        .child(text))
+                    .child(div().flex_none().px_3().truncate().border_t_1().border_color(browser_border)
+                        .child("Preview  ·  j/k  ·  Esc to close")));
+            }
             let preview = div().mt_auto().flex_none().h(px(3. * line_height + 2.)).px_3().overflow_hidden()
                 .border_t_1().border_b_1().border_color(browser_border)
-                .children(browser.preview(preview_path).iter().map(|line| {
+                .children(file.into_iter().flat_map(|p| &p.lines).map(|line| {
                     div().h(px(line_height)).truncate().child(line.clone())
                 }));
             div()
@@ -2085,7 +2133,7 @@ impl Render for Workspace {
                 }))
         });
         let stacked = s.split && s.horizontal;
-        let mut panes = div().flex().flex_1().min_h_0().min_w_0().when(stacked, Styled::flex_col);
+        let mut panes = div().relative().flex().flex_1().min_h_0().min_w_0().when(stacked, Styled::flex_col);
         let count = if s.split { 2 } else { 1 };
         let mut can_decide_review = false;
         let review = self
@@ -3141,7 +3189,7 @@ impl Render for Workspace {
                     bar.into_any_element()
                 }
             })
-            .child(div().flex().flex_1().min_h_0().child(panes).when_some(sidebar, |body, sidebar| {
+            .child(div().flex().flex_1().min_h_0().child(panes.children(overlay)).when_some(sidebar, |body, sidebar| {
                 body.child(div().id("file-browser-splitter").flex_none().flex().justify_center()
                     .w(px(FILE_BROWSER_SPLITTER)).cursor(CursorStyle::ResizeLeftRight)
                     .bg(rgb(inactive.bg.unwrap())).hover(move |style| style.bg(browser_border))
