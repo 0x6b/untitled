@@ -10,7 +10,7 @@ use std::fs::{create_dir_all, metadata};
 use std::process;
 use std::{
     borrow::Cow,
-    cell::Cell,
+    cell::{Cell, OnceCell},
     collections::{HashMap, HashSet},
     fs,
     io::{Error, ErrorKind, Result},
@@ -32,7 +32,7 @@ use tempfile::NamedTempFile;
 use untitled_core::{
     clipboard::RichClipboard,
     editor::{
-        Editor, GhostTextSource, InputOrigin, Mode, Pending, is_json,
+        Editor, GhostTextSource, InputOrigin, Mode, Pending, is_json, text_file_prefix,
         named::{Builtin, GuiCommand, Outcome, PrefixCommand},
         session::{Session, session_path, startup_clock, startup_weather},
     },
@@ -85,6 +85,33 @@ fn tab_height(line_height: f32) -> f32 {
     } else {
         line_height
     }
+}
+
+fn japanese_keystroke(key: &Keystroke) -> (KeyCode, KeyModifiers) {
+    let mut mods = KeyModifiers::NONE;
+    mods.set(KeyModifiers::SHIFT, key.modifiers.shift);
+    mods.set(KeyModifiers::CONTROL, key.modifiers.control);
+    mods.set(KeyModifiers::ALT, key.modifiers.alt);
+    mods.set(KeyModifiers::SUPER, key.modifiers.platform);
+    let code = match key.key.as_str() {
+        "f2" => KeyCode::F(2),
+        "f13" => KeyCode::F(13),
+        "f14" => KeyCode::F(14),
+        "space" => KeyCode::Char(' '),
+        "enter" => KeyCode::Enter,
+        "escape" => KeyCode::Esc,
+        "backspace" => KeyCode::Backspace,
+        "left" => KeyCode::Left,
+        "right" => KeyCode::Right,
+        "up" => KeyCode::Up,
+        "down" => KeyCode::Down,
+        name => {
+            let text = if key.modifiers.control { name } else { key.key_char.as_deref().unwrap_or(name) };
+            text.chars().next().filter(|c| c.len_utf8() == text.len())
+                .map_or(KeyCode::Null, KeyCode::Char)
+        }
+    };
+    (code, mods)
 }
 
 fn button_glyph(label: &'static str) -> impl IntoElement {
@@ -327,6 +354,8 @@ impl PanelHeights {
 struct Workspace {
     endpoint: Endpoint,
     previews: Previews,
+    file_browser: Option<FileBrowser>,
+    file_browser_focus: FocusHandle,
     image_links: [ImageLinks; 2],
     link_labels: [LinkLabels; 2],
     image_assets: HashMap<ThumbnailSource, ThumbnailState>,
@@ -528,6 +557,8 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                         Workspace {
                             endpoint,
                             previews: Default::default(),
+                            file_browser: None,
+                            file_browser_focus: cx.focus_handle(),
                             image_links: Default::default(),
                             link_labels: Default::default(),
                             image_assets: HashMap::new(),
@@ -978,7 +1009,117 @@ impl Workspace {
         }
         cx.notify();
     }
-    fn run_gui(&mut self, command: GuiCommand, cx: &mut Context<Self>) {
+    fn toggle_file_browser(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.file_browser.take().is_some() {
+            self.handle.focus(w);
+        } else if self.marked.is_none()
+            && !self.terminal.as_ref().is_some_and(|t| !t.preedit.is_empty())
+        {
+            let dir = self.session.active().path.parent().map_or_else(std::env::current_dir, |dir| {
+                Ok(dir.to_owned())
+            });
+            match dir {
+                Ok(dir) => self.open_browser_entry(&dir, true, w, cx),
+                Err(err) => self.session.active().msg = format!("Files: {err}"),
+            }
+        }
+        cx.notify();
+    }
+
+    fn open_browser_entry(&mut self, path: &Path, directory: bool, w: &mut Window, cx: &mut Context<Self>) {
+        if directory {
+            self.file_browser = Some(FileBrowser::read(path.to_owned()));
+            self.file_browser_focus.focus(w);
+            cx.notify();
+        } else if self.marked.is_none()
+            && !self.terminal.as_ref().is_some_and(|t| !t.preedit.is_empty())
+        {
+            self.session.active().cancel_japanese();
+            match self.session.add(Some(path.to_owned())) {
+                Ok(()) => {
+                    self.cell_preedit = None;
+                    self.terminal_focus = false;
+                    self.handle.focus(w);
+                    self.changed(cx);
+                }
+                Err(err) => {
+                    self.session.active().msg = format!("Cannot open {}: {err}", path.display());
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    fn file_browser_key(&mut self, ev: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        let key = &ev.keystroke;
+        let browser = self.file_browser.as_mut().unwrap();
+        if let Some(prompt) = &mut browser.editing_filter {
+            if browser.marked.is_some() {
+                return false;
+            }
+            let (code, mods) = japanese_keystroke(key);
+            let ime_handled = (ev.is_held && matches!(code, KeyCode::F(2 | 13 | 14)))
+                || prompt.japanese_key(code, mods);
+            if !ime_handled {
+                match (code, mods) {
+                    (KeyCode::Esc, KeyModifiers::NONE)
+                    | (KeyCode::Char('c'), KeyModifiers::CONTROL) => browser.editing_filter = None,
+                    (KeyCode::Enter, KeyModifiers::NONE) => {
+                        browser.filter = browser.editing_filter.take().unwrap().cmd;
+                    }
+                    _ if prompt.prompt_key(code, mods) => (),
+                    _ => return false,
+                }
+            }
+            browser.selected = 0;
+        } else {
+            if key.modifiers.control || key.modifiers.alt || key.modifiers.platform {
+                return true;
+            }
+            match key.key.as_str() {
+                "j" => {
+                    if browser.visible().nth(browser.selected + 1).is_some() {
+                        browser.selected += 1;
+                    }
+                }
+                "k" => browser.selected = browser.selected.saturating_sub(1),
+                "h" | "l" | "enter" => {
+                    let entry = if key.key == "h" {
+                        browser.dir.parent().map(|path| (true, path))
+                    } else {
+                        browser.visible().nth(browser.selected)
+                    };
+                    if let Some((directory, path)) = entry {
+                        let path = path.to_owned();
+                        self.open_browser_entry(&path, directory, w, cx);
+                    }
+                    return true;
+                }
+                "o" => cx.open_with_system(&browser.dir),
+                "escape" if browser.filter.is_empty() => {
+                    self.toggle_file_browser(w, cx);
+                    return true;
+                }
+                "escape" => {
+                    browser.filter.clear();
+                    browser.selected = 0;
+                }
+                name if matches!(name, "/" | "slash") || key.key_char.as_deref() == Some("/") => {
+                    let mut prompt = Box::<Editor>::default();
+                    prompt.set_mode(Mode::Files);
+                    prompt.rows = 6;
+                    prompt.cmd.clone_from(&browser.filter);
+                    browser.editing_filter = Some(prompt);
+                }
+                _ => return true,
+            }
+        }
+        browser.scroll.scroll_to_item(browser.selected);
+        cx.notify();
+        true
+    }
+
+    fn run_gui(&mut self, command: GuiCommand, w: &mut Window, cx: &mut Context<Self>) {
         match command {
             GuiCommand::ReopenClosedTab => self.open_tab(true, cx),
             GuiCommand::Preview => {
@@ -991,6 +1132,7 @@ impl Workspace {
             GuiCommand::Browser => {
                 self.return_to_browser(self.session.panes[self.session.focus], cx)
             }
+            GuiCommand::ToggleFiles => self.toggle_file_browser(w, cx),
             GuiCommand::ToggleTerminal => {
                 if let Err(err) = self.toggle_terminal(cx) {
                     self.session.active().msg = format!("Terminal: {err}");
@@ -1132,6 +1274,21 @@ impl Workspace {
         }
         let key = &ev.keystroke;
         let mods = key.modifiers;
+        if key.key == "f9" && mods == Modifiers::default() {
+            if !ev.is_held {
+                self.toggle_file_browser(w, cx);
+            }
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        if self.file_browser.is_some() && self.file_browser_focus.is_focused(w) {
+            if self.file_browser_key(ev, w, cx) {
+                w.prevent_default();
+                cx.stop_propagation();
+            }
+            return;
+        }
         if key.key.eq_ignore_ascii_case("t")
             && mods
                 == (Modifiers {
@@ -1157,7 +1314,7 @@ impl Workspace {
                     .is_none())
             && self.terminal.as_ref().is_none_or(|t| t.preedit.is_empty())
         {
-            self.run_gui(GuiCommand::ToggleTerminal, cx);
+            self.run_gui(GuiCommand::ToggleTerminal, w, cx);
             w.prevent_default();
             cx.stop_propagation();
             return;
@@ -1210,35 +1367,7 @@ impl Workspace {
             && (self.session.active().japanese_enabled()
                 || matches!(key.key.as_str(), "f2" | "f13" | "f14"))
         {
-            let mut mods = KeyModifiers::NONE;
-            mods.set(KeyModifiers::SHIFT, key.modifiers.shift);
-            mods.set(KeyModifiers::CONTROL, key.modifiers.control);
-            mods.set(KeyModifiers::ALT, key.modifiers.alt);
-            mods.set(KeyModifiers::SUPER, key.modifiers.platform);
-            let code = match key.key.as_str() {
-                "f2" => KeyCode::F(2),
-                "f13" => KeyCode::F(13),
-                "f14" => KeyCode::F(14),
-                "space" => KeyCode::Char(' '),
-                "enter" => KeyCode::Enter,
-                "escape" => KeyCode::Esc,
-                "backspace" => KeyCode::Backspace,
-                "left" => KeyCode::Left,
-                "right" => KeyCode::Right,
-                "up" => KeyCode::Up,
-                "down" => KeyCode::Down,
-                name => {
-                    let text = if key.modifiers.control {
-                        name
-                    } else {
-                        key.key_char.as_deref().unwrap_or(name)
-                    };
-                    text.chars()
-                        .next()
-                        .filter(|c| c.len_utf8() == text.len())
-                        .map_or(KeyCode::Null, KeyCode::Char)
-                }
-            };
+            let (code, mods) = japanese_keystroke(key);
             if (ev.is_held && matches!(code, KeyCode::F(2 | 13 | 14)))
                 || self.session.japanese_key(code, mods)
             {
@@ -1255,7 +1384,7 @@ impl Workspace {
                 _ => None,
             };
             if let Some(command) = command {
-                self.run_gui(command, cx);
+                self.run_gui(command, w, cx);
                 w.prevent_default();
                 cx.stop_propagation();
                 return;
@@ -1272,8 +1401,8 @@ impl Workspace {
             && matches!(key.key.as_str(), "n" | "p" | "a" | "d")
         {
             match key.key.as_str() {
-                "n" => self.run_gui(GuiCommand::NextReview, cx),
-                "p" => self.run_gui(GuiCommand::PreviousReview, cx),
+                "n" => self.run_gui(GuiCommand::NextReview, w, cx),
+                "p" => self.run_gui(GuiCommand::PreviousReview, w, cx),
                 _ if !ev.is_held && !self.terminal_visible => {
                     if let Some(review) = &mut self.review {
                         review.decide(s.active(), key.key == "a");
@@ -1343,7 +1472,7 @@ impl Workspace {
             && !key.modifiers.platform
             && key.key.eq_ignore_ascii_case("v")
         {
-            self.run_gui(GuiCommand::ClipboardPaste, cx);
+            self.run_gui(GuiCommand::ClipboardPaste, w, cx);
             w.prevent_default();
             cx.stop_propagation();
             return;
@@ -1419,7 +1548,7 @@ impl Workspace {
                 .space_key(k, |text| clipboard(cx, &mut self.clipboard, text))
         {
             if let Some(PrefixCommand::Gui(command)) = binding {
-                self.run_gui(command, cx);
+                self.run_gui(command, w, cx);
                 return;
             }
             self.changed(cx);
@@ -1427,7 +1556,7 @@ impl Workspace {
         }
         if let Some(PrefixCommand::Gui(command)) = binding {
             s.active().set_mode(mode);
-            self.run_gui(command, cx);
+            self.run_gui(command, w, cx);
             return;
         }
         if s.goto_tab(k) {
@@ -1451,7 +1580,7 @@ impl Workspace {
                 s.builtin(command, "")
             } else if let Some(command) = GuiCommand::lookup(s.active().cmd.trim()) {
                 s.active().finish_command();
-                self.run_gui(command, cx);
+                self.run_gui(command, w, cx);
                 return;
             } else {
                 s.submit_command(&mut self.register, |text| {
@@ -1498,6 +1627,66 @@ fn wheel_steps(delta: ScrollDelta, line_height: f32) -> f32 {
     }
 }
 
+struct FileBrowser {
+    dir: PathBuf,
+    entries: Result<Vec<(bool, PathBuf, OnceCell<bool>)>>,
+    scroll: ScrollHandle,
+    selected: usize,
+    filter: String,
+    editing_filter: Option<Box<Editor>>,
+    marked: Option<Range<usize>>,
+}
+
+impl FileBrowser {
+    fn read(dir: PathBuf) -> Self {
+        let entries = std::fs::read_dir(&dir).map(|entries| {
+            let mut entries: Vec<_> = entries
+                .filter_map(Result::ok)
+                .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+                .filter_map(|entry| {
+                    let path = entry.path();
+                    let kind = entry.file_type().ok()?;
+                    let directory = kind.is_dir() || kind.is_symlink() && path.is_dir();
+                    (directory || kind.is_file() || kind.is_symlink() && path.is_file())
+                        .then_some((directory, path, OnceCell::new()))
+                })
+                .collect();
+            entries.sort_unstable_by(|(a_dir, a, _), (b_dir, b, _)| {
+                b_dir.cmp(a_dir).then_with(|| a.cmp(b))
+            });
+            entries
+        });
+        Self {
+            dir,
+            entries,
+            scroll: ScrollHandle::new(),
+            selected: 0,
+            filter: String::new(),
+            editing_filter: None,
+            marked: None,
+        }
+    }
+
+    fn query(&self) -> &str {
+        self.editing_filter.as_ref().map_or(&self.filter, |prompt| &prompt.cmd)
+    }
+
+    fn visible(&self) -> impl Iterator<Item = (bool, &Path)> {
+        let query = self.query().to_lowercase();
+        self.dir.parent().filter(|_| query.is_empty()).map(|path| (true, path)).into_iter().chain(
+            self.entries.iter().flatten().filter(move |(directory, path, text)| {
+                (query.is_empty()
+                    || path.file_name().unwrap().to_string_lossy().to_lowercase().contains(&query))
+                    && (*directory || *text.get_or_init(|| {
+                        std::fs::File::open(path).ok().is_some_and(|mut file| {
+                            text_file_prefix(&mut file).is_some()
+                        })
+                    }))
+            }).map(|(directory, path, _)| (*directory, path.as_path())),
+        )
+    }
+}
+
 impl Render for Workspace {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.project_search.is_none() && self.session.project_search_running() {
@@ -1533,6 +1722,8 @@ impl Render for Workspace {
         self.previews.sync(&self.session.tabs);
         let s = &mut self.session;
         let index = s.panes[s.focus];
+        let sz = w.viewport_size();
+        let sidebar_width = self.file_browser.as_ref().map_or(px(0.), |_| (sz.width * 0.28).min(px(240.)));
         let tab_space = tab_height(line_height);
         if let Some(title) = s.tabs[index].changed_window_title(&mut self.title_path) {
             w.set_window_title(&title);
@@ -1581,7 +1772,6 @@ impl Render for Workspace {
             .overflow_x_scroll()
             .track_scroll(&self.tab_strip)
             .flex()
-            .when(!CAPTION_TABS, Styled::flex_none)
             .when(CAPTION_TABS, |bar| bar.on_mouse_down(MouseButton::Left, drag_window))
             .min_w_0()
             .h(px(tab_height(line_height)))
@@ -1643,12 +1833,13 @@ impl Render for Workspace {
                     ))
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |v, _, _, cx| {
+                        cx.listener(move |v, _, w, cx| {
                             v.marked = None;
                             v.cell_preedit = None;
                             v.terminal_focus = false;
                             v.session.active().cancel_japanese();
                             v.session.panes[v.session.focus] = i;
+                            v.handle.focus(w);
                             v.changed(cx);
                         }),
                     )
@@ -1694,10 +1885,82 @@ impl Render for Workspace {
                         v.changed(cx);
                     })),
             );
+        let sidebar = self.file_browser.as_mut().map(|browser| {
+            let focused = self.file_browser_focus.is_focused(w);
+            let focus = self.file_browser_focus.clone();
+            let view = cx.entity();
+            let candidates = browser.editing_filter.as_mut().filter(|_| focused)
+                .map(|prompt| prompt.menu_rows(6, true)).unwrap_or_default();
+            let row = |i, (directory, path): (bool, &Path)| {
+                let selected = if focused { i == browser.selected } else { !directory && path == s.tabs[index].path };
+                let label = if path == browser.dir.parent().unwrap_or(&browser.dir) {
+                    "../".into()
+                } else {
+                    let name = path.file_name().unwrap().to_string_lossy().replace(char::is_control, "�");
+                    let suffix = if directory { "/" } else { "" };
+                    format!("{name}{suffix}")
+                };
+                let path = path.to_owned();
+                div()
+                    .id(Arc::<Path>::from(path.as_path()))
+                    .flex_none()
+                    .px_3()
+                    .truncate()
+                    .cursor_pointer()
+                    .when(directory, |row| {
+                        row.text_color(rgb(theme["ui.statusline.normal"].fg.unwrap()))
+                    })
+                    .when(selected, |row| row.bg(rgb(active.bg.unwrap())).text_color(rgb(active.fg.unwrap())))
+                    .when(!selected, |row| {
+                        row.hover(move |style| style.bg(rgb(theme["ui.cursorline"].bg.unwrap())))
+                    })
+                    .child(label)
+                    .on_click(cx.listener(move |v, _, w, cx| v.open_browser_entry(&path, directory, w, cx)))
+            };
+            let mut entries = div().id("file-list").flex().flex_col().min_h_0()
+                .overflow_y_scroll().track_scroll(&browser.scroll);
+            let first = (-f32::from(browser.scroll.offset().y) / line_height) as usize;
+            let rows = (f32::from(sz.height) / line_height).ceil() as usize;
+            // Keep the current viewport and one screen ahead available to wheel scrolling.
+            let limit = first.max(browser.selected) + 2 * rows;
+            entries = entries.children(browser.visible().take(limit).enumerate().map(|(i, entry)| row(i, entry)));
+            if let Err(err) = &browser.entries {
+                entries = entries.child(div().px_3().child(format!("Cannot read folder: {err}")));
+            }
+            div()
+                .id("file-browser")
+                .track_focus(&self.file_browser_focus)
+                .flex().flex_col().flex_none().w(sidebar_width).min_h_0().overflow_hidden()
+                .bg(rgb(inactive.bg.unwrap())).text_color(rgb(inactive.fg.unwrap()))
+                .on_mouse_down(MouseButton::Left, cx.listener(|v, _, w, cx| {
+                    if v.marked.is_none() && !v.terminal.as_ref().is_some_and(|t| !t.preedit.is_empty()) {
+                        v.file_browser_focus.focus(w);
+                        cx.notify();
+                    }
+                }))
+                .when(browser.editing_filter.is_some() || !browser.query().is_empty(), |d| {
+                    let label = browser.editing_filter.as_ref().filter(|_| focused).map_or_else(
+                        || format!("/{}", browser.query()),
+                        |prompt| prompt.command_line().replacen("Files: ", "/", 1),
+                    );
+                    d.child(div().relative().flex_none().px_3().truncate()
+                        .child(label)
+                        .when(focused && browser.editing_filter.is_some(), |prompt| {
+                            prompt.child(canvas(|_, _, _| (), move |bounds, (), w, cx| {
+                                w.handle_input(&focus, ElementInputHandler::new(bounds, view), cx);
+                            }).absolute().top_0().left_0().size_full())
+                        }))
+                })
+                .children(candidates.into_iter().map(|(label, selected, _)| {
+                    let style = theme[if selected { "ui.menu.selected" } else { "ui.menu" }];
+                    div().flex_none().px_3().truncate().bg(rgb(style.bg.unwrap()))
+                        .text_color(rgb(style.fg.unwrap())).child(label)
+                }))
+                .child(entries)
+        });
         let stacked = s.split && s.horizontal;
-        let mut panes = div().flex().flex_1().min_h_0().when(stacked, Styled::flex_col);
+        let mut panes = div().flex().flex_1().min_h_0().min_w_0().when(stacked, Styled::flex_col);
         let count = if s.split { 2 } else { 1 };
-        let sz = w.viewport_size();
         let mut can_decide_review = false;
         let review = self
             .review
@@ -1738,7 +2001,7 @@ impl Render for Workspace {
             / line_height
             - 1.)
         .max(1.) as usize;
-        let cols = ((f32::from(sz.width) / if stacked { 1. } else { count as f32 } - 13.)
+        let cols = ((f32::from(sz.width - sidebar_width) / if stacked { 1. } else { count as f32 } - 13.)
             / cell_width)
             .max(1.) as usize;
         let mut clock_refresh = None;
@@ -2250,7 +2513,7 @@ impl Render for Workspace {
                 })
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |v, ev: &MouseDownEvent, _, cx| {
+                    cx.listener(move |v, ev: &MouseDownEvent, w, cx| {
                         if v.marked.is_some() {
                             cx.stop_propagation();
                             return;
@@ -2265,6 +2528,7 @@ impl Render for Workspace {
                         }
                         v.session.focus = p;
                         v.terminal_focus = false;
+                        v.handle.focus(w);
                         let editor = v.session.active();
                         let (row, col) = press_text_at(editor, row, col);
                         editor.press_text(row, col, ev.click_count);
@@ -2355,12 +2619,13 @@ impl Render for Workspace {
                     .border_color(rgb(theme["ui.window"].fg.unwrap()))
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |v, _, _, cx| {
+                        cx.listener(move |v, _, w, cx| {
                             v.marked = None;
                             v.cell_preedit = None;
                             v.terminal_focus = false;
                             v.session.active().cancel_japanese();
                             v.session.focus = p;
+                            v.handle.focus(w);
                             v.changed(cx);
                         }),
                     )
@@ -2751,7 +3016,7 @@ impl Render for Workspace {
                     bar.into_any_element()
                 }
             })
-            .child(panes)
+            .child(div().flex().flex_1().min_h_0().child(panes).children(sidebar))
             .when(show_panel, |d| {
                 let terminal = self.terminal_visible;
                 let chrome = theme["ui.statusline.inactive"];
@@ -2797,10 +3062,11 @@ impl Render for Workspace {
                         )
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(|v, _, _, cx| {
+                            cx.listener(|v, _, w, cx| {
                                 if v.marked.is_none() {
                                     v.session.active().cancel_japanese();
                                     v.terminal_focus = true;
+                                    v.handle.focus(w);
                                     cx.notify();
                                 }
                             }),
@@ -2863,6 +3129,34 @@ impl Render for Workspace {
 }
 
 impl Workspace {
+    fn filter_input(&self, w: &Window) -> Option<&FileBrowser> {
+        self.file_browser.as_ref().filter(|browser| {
+            self.file_browser_focus.is_focused(w) && browser.editing_filter.is_some()
+        })
+    }
+
+    fn replace_filter(&mut self, range: Option<Range<usize>>, text: &str, mark: bool, w: &Window, cx: &mut Context<Self>) -> bool {
+        if self.filter_input(w).is_none() {
+            return false;
+        }
+        let browser = self.file_browser.as_mut().unwrap();
+        let prompt = browser.editing_filter.as_mut().unwrap();
+        let query = &prompt.cmd;
+        let range = range.map(|r| byte(query, r.start)..byte(query, r.end))
+            .or_else(|| browser.marked.take()).unwrap_or_else(|| {
+                let head = prompt.prompt_pos();
+                head..head
+            });
+        let start = range.start;
+        let text = text.replace(char::is_control, "");
+        prompt.prompt_replace(range, &text);
+        browser.marked = (mark && !text.is_empty()).then_some(start..start + text.len());
+        browser.selected = 0;
+        browser.scroll.scroll_to_item(0);
+        cx.notify();
+        true
+    }
+
     fn input(&self) -> (&str, usize) {
         if self.terminal_focus {
             let s = &self.terminal.as_ref().unwrap().preedit;
@@ -2921,9 +3215,15 @@ impl EntityInputHandler for Workspace {
     fn selected_text_range(
         &mut self,
         _: bool,
-        _: &mut Window,
+        w: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
+        if let Some(browser) = self.filter_input(w) {
+            let head = browser.editing_filter.as_ref().unwrap().prompt_pos();
+            let n = browser.query()[..head]
+                .encode_utf16().count();
+            return Some(UTF16Selection { range: n..n, reversed: false });
+        }
         let (s, i) = self.input();
         let e = &self.session.tabs[self.session.panes[self.session.focus]];
         if !self.terminal_focus && self.cell_preedit.is_none() && e.mode() == Mode::Insert {
@@ -2942,16 +3242,21 @@ impl EntityInputHandler for Workspace {
         &mut self,
         r: Range<usize>,
         actual: &mut Option<Range<usize>>,
-        _: &mut Window,
+        w: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
-        let (s, _) = self.input();
+        let s = self.filter_input(w).map_or_else(|| self.input().0, FileBrowser::query);
         let a = byte(s, r.start);
         let b = byte(s, r.end);
         *actual = Some(s[..a].encode_utf16().count()..s[..b].encode_utf16().count());
         Some(s[a..b].into())
     }
-    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+    fn marked_text_range(&self, w: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        if let Some(browser) = self.filter_input(w) {
+            let s = browser.query();
+            return browser.marked.as_ref()
+                .map(|r| s[..r.start].encode_utf16().count()..s[..r.end].encode_utf16().count());
+        }
         let (s, _) = self.input();
         if self.terminal_focus {
             return (!s.is_empty()).then(|| 0..s.encode_utf16().count());
@@ -2960,7 +3265,12 @@ impl EntityInputHandler for Workspace {
             .clone()
             .map(|r| s[..r.start].encode_utf16().count()..s[..r.end].encode_utf16().count())
     }
-    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    fn unmark_text(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.filter_input(w).is_some() {
+            self.file_browser.as_mut().unwrap().marked = None;
+            cx.notify();
+            return;
+        }
         if self.terminal_focus {
             self.terminal.as_mut().unwrap().preedit.clear();
             return;
@@ -2973,9 +3283,12 @@ impl EntityInputHandler for Workspace {
         &mut self,
         r: Option<Range<usize>>,
         text: &str,
-        _: &mut Window,
+        w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.replace_filter(r.clone(), text, false, w, cx) {
+            return;
+        }
         if self.terminal_focus {
             let t = self.terminal.as_mut().unwrap();
             t.preedit.clear();
@@ -3012,9 +3325,12 @@ impl EntityInputHandler for Workspace {
         r: Option<Range<usize>>,
         text: &str,
         _: Option<Range<usize>>,
-        _: &mut Window,
+        w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.replace_filter(r.clone(), text, true, w, cx) {
+            return;
+        }
         if self.terminal_focus {
             text.clone_into(&mut self.terminal.as_mut().unwrap().preedit);
             cx.notify();
@@ -3047,10 +3363,13 @@ impl EntityInputHandler for Workspace {
     fn bounds_for_range(
         &mut self,
         _: Range<usize>,
-        _: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         w: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
+        if self.filter_input(w).is_some() {
+            return Some(bounds);
+        }
         let (cell_width, line_height) = self.cell_metrics(w);
         if self.terminal_focus {
             let editor_height = w.viewport_size().height * 0.6;

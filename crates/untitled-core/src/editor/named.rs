@@ -59,6 +59,7 @@ commands!(GuiCommand {
     ReopenClosedTab: "reopen-closed-tab",
     Preview: "open-preview",
     Browser: "focus-browser-field",
+    ToggleFiles: "toggle-file-browser",
     ToggleTerminal: "toggle-terminal",
     Review: "review",
     Lint: "lint",
