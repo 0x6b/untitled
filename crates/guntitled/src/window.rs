@@ -1654,6 +1654,7 @@ struct FileBrowser {
     filter: String,
     editing_filter: Option<Box<Editor>>,
     marked: Option<Range<usize>>,
+    preview: Option<(PathBuf, Vec<SharedString>)>,
 }
 
 impl FileBrowser {
@@ -1680,6 +1681,7 @@ impl FileBrowser {
             filter: String::new(),
             editing_filter: None,
             marked: None,
+            preview: None,
         };
         browser.sort(order);
         browser
@@ -1707,6 +1709,22 @@ impl FileBrowser {
 
     fn query(&self) -> &str {
         self.editing_filter.as_ref().map_or(&self.filter, |prompt| &prompt.cmd)
+    }
+
+    fn preview(&mut self, path: Option<PathBuf>) -> &[SharedString] {
+        if self.preview.as_ref().map(|(path, _)| path) != path.as_ref() {
+            self.preview = path.map(|path| {
+                let lines = std::fs::File::open(&path).ok()
+                    .and_then(|mut file| text_file_prefix(&mut file))
+                    .map_or_else(Vec::new, |bytes| {
+                        String::from_utf8_lossy(&bytes).lines().take(3)
+                            .map(|line| SharedString::from(line.replace(char::is_control, " ")))
+                            .collect()
+                    });
+                (path, lines)
+            });
+        }
+        self.preview.as_ref().map_or(&[], |(_, lines)| lines.as_slice())
     }
 
     fn visible(&self) -> impl Iterator<Item = (bool, &Path)> {
@@ -1929,8 +1947,7 @@ impl Render for Workspace {
             let view = cx.entity();
             let candidates = browser.editing_filter.as_mut().filter(|_| focused)
                 .map(|prompt| prompt.menu_rows(6, true)).unwrap_or_default();
-            let row = |i, (directory, path): (bool, &Path)| {
-                let selected = if focused { i == browser.selected } else { !directory && path == s.tabs[index].path };
+            let row = |directory, path: &Path, selected| {
                 let label = if path == browser.dir.parent().unwrap_or(&browser.dir) {
                     "../".into()
                 } else {
@@ -1961,10 +1978,22 @@ impl Render for Workspace {
             let rows = (f32::from(sz.height) / line_height).ceil() as usize;
             // Keep the current viewport and one screen ahead available to wheel scrolling.
             let limit = first.max(browser.selected) + 2 * rows;
-            entries = entries.children(browser.visible().take(limit).enumerate().map(|(i, entry)| row(i, entry)));
+            let mut preview_path = None;
+            for (i, (directory, path)) in browser.visible().take(limit).enumerate() {
+                let selected = if focused { i == browser.selected } else { !directory && path == s.tabs[index].path };
+                if selected && !directory {
+                    preview_path = Some(path.to_owned());
+                }
+                entries = entries.child(row(directory, path, selected));
+            }
             if let Err(err) = &browser.entries {
                 entries = entries.child(div().px_3().child(format!("Cannot read folder: {err}")));
             }
+            let preview = div().mt_auto().flex_none().h(px(3. * line_height)).px_3().overflow_hidden()
+                .bg(rgb(theme["ui.cursorline"].bg.unwrap()))
+                .children(browser.preview(preview_path).iter().map(|line| {
+                    div().h(px(line_height)).truncate().child(line.clone())
+                }));
             div()
                 .id("file-browser")
                 .track_focus(&self.file_browser_focus)
@@ -1995,7 +2024,8 @@ impl Render for Workspace {
                         .text_color(rgb(style.fg.unwrap())).child(label)
                 }))
                 .child(entries)
-                .child(div().mt_auto().flex_none().px_3().truncate().child(match browser.order {
+                .child(preview)
+                .child(div().flex_none().px_3().truncate().child(match browser.order {
                     FileOrder::Name => "Sort: Name",
                     FileOrder::Modified => "Sort: Modified",
                     FileOrder::Created => "Sort: Created",
