@@ -78,6 +78,7 @@ const EMOJI_FONT: &str =
 
 const CAPTION_TABS: bool = cfg!(any(windows, target_os = "macos"));
 const EOF_PADDING: usize = 1;
+const WRAP_INDENT: usize = 2;
 
 fn tab_height(line_height: f32) -> f32 {
     if cfg!(target_os = "macos") {
@@ -2184,6 +2185,7 @@ impl Render for Workspace {
             let e = &mut s.tabs[tab];
             static WIDE_GLYPHS: &[(char, char)] = include!(concat!(env!("OUT_DIR"), "/wide.rs"));
             e.buffer.index.set_wide_glyphs(WIDE_GLYPHS);
+            e.buffer.index.set_wrap_indent(WRAP_INDENT);
             e.rows = rows;
             let menu_rows = if p == s.focus && !self.terminal_focus {
                 e.menu_rows(rows, true)
@@ -2205,6 +2207,7 @@ impl Render for Workspace {
                 && !labels.is_empty();
             let label_layout = compact.then(|| {
                 labels.index.set_wide_glyphs(WIDE_GLYPHS);
+                labels.index.set_wrap_indent(WRAP_INDENT);
                 labels.index.layout(&labels.text, e.wrap_cols)
             });
             let display_at = |at| if compact { labels.display_at(at) } else { at };
@@ -2465,7 +2468,7 @@ impl Render for Workspace {
                     line = new_row();
                     row = c.row;
                 }
-                if p == s.focus && c.col == 0 && cursorlines.contains(&c.line) {
+                if p == s.focus && c.row_start && cursorlines.contains(&c.line) {
                     line = line.bg(rgb(theme[if c.line == head.line {
                         "ui.cursorline"
                     } else {
@@ -2474,11 +2477,14 @@ impl Render for Workspace {
                     .bg
                     .unwrap()));
                 }
-                if c.col == 0 && margin > 0 {
+                if c.row_start && margin > 0 {
                     let selected = c.line == head.line;
                     let label =
                         if c.line_start { c.number(head.line).to_string() } else { String::new() };
                     line = line.child(gutter(label, selected));
+                }
+                if c.row_start && c.col > 0 {
+                    line = line.child(div().flex_none().w(px(cell_width * c.col as f32)));
                 }
                 let mark = whitespace_mark(&c, cells.text);
                 let mut glyph = div()
@@ -2659,7 +2665,9 @@ impl Render for Workspace {
                 if let Some(hits) = hits.as_ref() {
                     let byte = hits
                         .get(row)
-                        .and_then(|line| line.iter().take_while(|(x, _)| *x <= col).last())
+                        .and_then(|line| {
+                            line.iter().take_while(|(x, _)| *x <= col).last().or(line.first())
+                        })
                         .map_or(editor.buffer.text.len(), |&(_, byte)| byte);
                     let layout = editor.buffer.index.layout(&editor.buffer.text, editor.wrap_cols);
                     let cell = layout.at(byte);

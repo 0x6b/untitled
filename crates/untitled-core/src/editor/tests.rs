@@ -296,6 +296,33 @@ fn wrapped_navigation_keeps_graphemes_and_logical_lines_intact() {
 }
 
 #[test]
+fn hanging_indent_survives_row_restarts_edits_and_margin_clicks() {
+    let text = "  abcdefghijklmn猫Z\r\n1234567890XYZ";
+    let mut index = RowIndex::default();
+    assert_eq!(index.layout(text, 10).at_col(1, 0).col, 0);
+    index.set_wrap_indent(2);
+    let layout = index.layout(text, 10);
+    let starts: Vec<_> = (0..=layout.last_row()).map(|row| {
+        let cell = layout.at_col(row, 0);
+        (cell.glyph, cell.col)
+    }).collect();
+    assert_eq!(starts, [(" ", 0), ("i", 4), ("猫", 4), ("1", 0), ("X", 2)]);
+    assert_eq!(layout.at_col(2, 5).glyph, "猫");
+    assert_eq!(layout.at_col(2, 6).glyph, "Z");
+    let new = text.replacen("  ", "\t", 1);
+    index.update(&new, &[(0, 2, 1)]);
+    assert_eq!(index.layout(&new, 10).at_col(1, 0).col, 6);
+    let narrow = index.layout(&new, 7);
+    assert_eq!(narrow.at_col(1, 0).col, 0);
+    let wide = index.layout(&new, 12);
+    assert_eq!(wide.at_col(1, 0).col, 6);
+    for cell in wide.cells_from_row(0) {
+        let restarted = wide.at(cell.at);
+        assert_eq!((restarted.row, restarted.col), (cell.row, cell.col));
+    }
+}
+
+#[test]
 fn wrapped_motion_tracks_reload_undo_and_resize() {
     let mut e = Editor {
         buffer: Buffer {

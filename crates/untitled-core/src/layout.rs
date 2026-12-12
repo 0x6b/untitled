@@ -7,6 +7,7 @@ use unicode_width::UnicodeWidthStr;
 pub struct Cell<'a> {
     pub at: usize,
     pub row: usize,
+    pub row_start: bool,
     pub line: usize,
     pub line_start: bool,
     pub col: usize,
@@ -38,6 +39,7 @@ pub fn whitespace_mark(c: &Cell<'_>, text: &str) -> Option<String> {
 #[derive(Clone, Copy)]
 struct RowStart {
     at: usize,
+    col: usize,
     line: usize,
     line_start: bool,
     indent: Option<usize>,
@@ -47,11 +49,13 @@ fn scan<'a>(
     text: &'a str,
     cols: usize,
     wide: &'static [(char, char)],
+    wrap_indent: usize,
     mut row: usize,
     start: RowStart,
 ) -> impl Iterator<Item = Cell<'a>> {
     let (mut col, mut line, mut line_start, mut indent) =
-        (0, start.line, start.line_start, start.indent);
+        (start.col, start.line, start.line_start, start.indent);
+    let mut continuation = start.col;
     text[start.at..]
         .grapheme_indices(true)
         .chain(once((text.len() - start.at, "")))
@@ -69,15 +73,23 @@ fn scan<'a>(
                 }
                 _ => (g, natural),
             };
-            if col > 0 && col + width > cols {
+            // A continuation must still fit a full-width character.
+            if wrap_indent != 0 && !matches!(g, " " | "\t")
+                && let Some(leading) = indent
+                && leading + wrap_indent <= cols.saturating_sub(2)
+            {
+                continuation = leading + wrap_indent;
+            }
+            let wrapped = offset != 0 && !line_start && col + width > cols;
+            if wrapped {
                 row += 1;
-                col = 0;
+                col = continuation;
                 if g == "\t" {
-                    width = 4;
+                    width = 4 - col % 4;
                 }
             }
-            if width > cols {
-                width = cols;
+            if width > cols - col {
+                width = cols - col;
                 if g != "\t" {
                     glyph = "�";
                 }
@@ -85,6 +97,7 @@ fn scan<'a>(
             let cell = Cell {
                 at: start.at + offset,
                 row,
+                row_start: offset == 0 || line_start || wrapped,
                 line,
                 line_start,
                 col,
@@ -98,6 +111,7 @@ fn scan<'a>(
                 line += 1;
                 row += 1;
                 col = 0;
+                continuation = 0;
             } else {
                 col += width;
             }
@@ -109,16 +123,26 @@ fn scan<'a>(
 pub struct Layout<'a> {
     pub text: &'a str,
     cols: usize,
+    wrap_indent: usize,
     wide: &'static [(char, char)],
     rows: Rc<Vec<RowStart>>,
 }
 #[derive(Clone, Default)]
 pub struct RowIndex {
     cols: usize,
+    wrap_indent: usize,
     wide: &'static [(char, char)],
     rows: Rc<Vec<RowStart>>,
 }
 impl RowIndex {
+    /// Extra columns beyond the logical line's indentation. Zero disables hanging indents.
+    pub fn set_wrap_indent(&mut self, columns: usize) {
+        if self.wrap_indent != columns {
+            self.wrap_indent = columns;
+            self.cols = 0;
+        }
+    }
+
     /// Sorted, disjoint ranges of normally narrow characters drawn wide by the frontend.
     pub fn set_wide_glyphs(&mut self, wide: &'static [(char, char)]) {
         if !eq(self.wide, wide) {
@@ -183,7 +207,7 @@ impl RowIndex {
                 .map_or(new.len(), |r| r.at.checked_add_signed(bytes).unwrap());
             let segment = &new[at..stop];
             replacement.extend(
-                row_starts(segment, self.cols, self.wide)
+                row_starts(segment, self.cols, self.wide, self.wrap_indent)
                     .take_while(|r| last == rows.len() || r.at < segment.len())
                     .map(|r| RowStart { at: at + r.at, line: line + r.line, ..r }),
             );
@@ -206,11 +230,12 @@ impl RowIndex {
             self.cols = cols;
             let rows = Rc::make_mut(&mut self.rows);
             rows.clear();
-            rows.extend(row_starts(text, cols, self.wide));
+            rows.extend(row_starts(text, cols, self.wide, self.wrap_indent));
         }
         Layout {
             text,
             cols,
+            wrap_indent: self.wrap_indent,
             wide: self.wide,
             rows: self.rows.clone(),
         }
@@ -220,12 +245,14 @@ fn row_starts(
     text: &str,
     cols: usize,
     wide: &'static [(char, char)],
+    wrap_indent: usize,
 ) -> impl Iterator<Item = RowStart> {
-    let first = RowStart { at: 0, line: 0, line_start: true, indent: Some(0) };
-    scan(text, cols, wide, 0, first)
-        .filter(|c| c.col == 0)
+    let first = RowStart { at: 0, col: 0, line: 0, line_start: true, indent: Some(0) };
+    scan(text, cols, wide, wrap_indent, 0, first)
+        .filter(|c| c.row_start)
         .map(|c| RowStart {
             at: c.at,
+            col: c.col,
             line: c.line,
             line_start: c.line_start,
             indent: c.indent,
@@ -249,16 +276,18 @@ impl<'a> Layout<'a> {
         self.rows[top].at..end
     }
     pub fn cells_from_row(&self, row: usize) -> impl Iterator<Item = Cell<'a>> + use<'a> {
-        scan(self.text, self.cols, self.wide, row, self.rows[row])
+        scan(self.text, self.cols, self.wide, self.wrap_indent, row, self.rows[row])
     }
     pub fn at(&self, byte: usize) -> Cell<'a> {
         let row = self.rows.partition_point(|s| s.at <= byte) - 1;
         self.cells_from_row(row).find(|c| c.at >= byte).unwrap()
     }
     pub fn at_col(&self, row: usize, col: usize) -> Cell<'a> {
-        self.cells_from_row(row)
+        let mut cells = self.cells_from_row(row);
+        let first = cells.next().unwrap();
+        cells
             .take_while(|c| c.row == row && c.col <= col)
             .last()
-            .unwrap()
+            .unwrap_or(first)
     }
 }
