@@ -11,6 +11,7 @@ use std::process;
 use std::{
     borrow::Cow,
     cell::{Cell, OnceCell},
+    cmp::Reverse,
     collections::{HashMap, HashSet},
     fs,
     io::{Error, ErrorKind, Result},
@@ -1028,7 +1029,8 @@ impl Workspace {
 
     fn open_browser_entry(&mut self, path: &Path, directory: bool, w: &mut Window, cx: &mut Context<Self>) {
         if directory {
-            self.file_browser = Some(FileBrowser::read(path.to_owned()));
+            let order = self.file_browser.as_ref().map_or(FileOrder::Name, |browser| browser.order);
+            self.file_browser = Some(FileBrowser::read(path.to_owned(), order));
             self.file_browser_focus.focus(w);
             cx.notify();
         } else if self.marked.is_none()
@@ -1096,6 +1098,15 @@ impl Workspace {
                     return true;
                 }
                 "o" => cx.open_with_system(&browser.dir),
+                "s" if !ev.is_held => {
+                    browser.sort(match browser.order {
+                        FileOrder::Name => FileOrder::Modified,
+                        FileOrder::Modified => FileOrder::Created,
+                        FileOrder::Created => FileOrder::Name,
+                    });
+                    browser.selected = 0;
+                    browser.scroll.set_offset(point(px(0.), px(0.)));
+                }
                 "escape" if browser.filter.is_empty() => {
                     self.toggle_file_browser(w, cx);
                     return true;
@@ -1627,9 +1638,17 @@ fn wheel_steps(delta: ScrollDelta, line_height: f32) -> f32 {
     }
 }
 
+#[derive(Clone, Copy)]
+enum FileOrder {
+    Name,
+    Modified,
+    Created,
+}
+
 struct FileBrowser {
     dir: PathBuf,
     entries: Result<Vec<(bool, PathBuf, OnceCell<bool>)>>,
+    order: FileOrder,
     scroll: ScrollHandle,
     selected: usize,
     filter: String,
@@ -1638,9 +1657,9 @@ struct FileBrowser {
 }
 
 impl FileBrowser {
-    fn read(dir: PathBuf) -> Self {
+    fn read(dir: PathBuf, order: FileOrder) -> Self {
         let entries = std::fs::read_dir(&dir).map(|entries| {
-            let mut entries: Vec<_> = entries
+            entries
                 .filter_map(Result::ok)
                 .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
                 .filter_map(|entry| {
@@ -1650,20 +1669,39 @@ impl FileBrowser {
                     (directory || kind.is_file() || kind.is_symlink() && path.is_file())
                         .then_some((directory, path, OnceCell::new()))
                 })
-                .collect();
-            entries.sort_unstable_by(|(a_dir, a, _), (b_dir, b, _)| {
-                b_dir.cmp(a_dir).then_with(|| a.cmp(b))
-            });
-            entries
+                .collect()
         });
-        Self {
+        let mut browser = Self {
             dir,
             entries,
+            order,
             scroll: ScrollHandle::new(),
             selected: 0,
             filter: String::new(),
             editing_filter: None,
             marked: None,
+        };
+        browser.sort(order);
+        browser
+    }
+
+    fn sort(&mut self, order: FileOrder) {
+        self.order = order;
+        if let Ok(entries) = &mut self.entries {
+            entries.sort_unstable_by(|(a_dir, a, _), (b_dir, b, _)| {
+                b_dir.cmp(a_dir).then_with(|| a.cmp(b))
+            });
+            if !matches!(order, FileOrder::Name) {
+                // Keep directories and equal or unavailable timestamps in name order.
+                let first_file = entries.partition_point(|(directory, _, _)| *directory);
+                entries[first_file..].sort_by_cached_key(|(_, path, _)| {
+                    Reverse(std::fs::metadata(path).ok().and_then(|metadata| match order {
+                        FileOrder::Modified => metadata.modified().ok(),
+                        FileOrder::Created => metadata.created().ok(),
+                        FileOrder::Name => None,
+                    }))
+                });
+            }
         }
     }
 
@@ -1957,6 +1995,11 @@ impl Render for Workspace {
                         .text_color(rgb(style.fg.unwrap())).child(label)
                 }))
                 .child(entries)
+                .child(div().mt_auto().flex_none().px_3().truncate().child(match browser.order {
+                    FileOrder::Name => "Sort: Name",
+                    FileOrder::Modified => "Sort: Modified",
+                    FileOrder::Created => "Sort: Created",
+                }))
         });
         let stacked = s.split && s.horizontal;
         let mut panes = div().flex().flex_1().min_h_0().min_w_0().when(stacked, Styled::flex_col);
