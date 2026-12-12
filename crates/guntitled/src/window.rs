@@ -1993,6 +1993,7 @@ impl Render for Workspace {
                         v.changed(cx);
                     })),
             );
+        let browser_border = rgb(theme["ui.window"].fg.unwrap());
         let sidebar = self.file_browser.as_mut().map(|browser| {
             let focused = self.file_browser_focus.is_focused(w);
             let focus = self.file_browser_focus.clone();
@@ -2041,8 +2042,8 @@ impl Render for Workspace {
             if let Err(err) = &browser.entries {
                 entries = entries.child(div().px_3().child(format!("Cannot read folder: {err}")));
             }
-            let preview = div().mt_auto().flex_none().h(px(3. * line_height)).px_3().overflow_hidden()
-                .bg(rgb(theme["ui.cursorline"].bg.unwrap()))
+            let preview = div().mt_auto().flex_none().h(px(3. * line_height + 2.)).px_3().overflow_hidden()
+                .border_t_1().border_b_1().border_color(browser_border)
                 .children(browser.preview(preview_path).iter().map(|line| {
                     div().h(px(line_height)).truncate().child(line.clone())
                 }));
@@ -3141,11 +3142,10 @@ impl Render for Workspace {
                 }
             })
             .child(div().flex().flex_1().min_h_0().child(panes).when_some(sidebar, |body, sidebar| {
-                let highlight = Hsla::from(rgb(theme["ui.window"].fg.unwrap()));
                 body.child(div().id("file-browser-splitter").flex_none().flex().justify_center()
                     .w(px(FILE_BROWSER_SPLITTER)).cursor(CursorStyle::ResizeLeftRight)
-                    .hover(move |style| style.bg(highlight))
-                    .child(div().w(px(1.)).h_full().bg(highlight.opacity(0.35)))
+                    .bg(rgb(inactive.bg.unwrap())).hover(move |style| style.bg(browser_border))
+                    .child(div().w(px(1.)).h_full().bg(browser_border))
                     .on_mouse_down(MouseButton::Left, cx.listener(move |v, event: &MouseDownEvent, _, cx| {
                         v.file_browser_resize = Some(FileBrowserResize {
                             start_x: event.position.x,
