@@ -2,6 +2,7 @@
 
 mod inline_images;
 mod ipc;
+mod link_labels;
 #[cfg(all(target_os = "macos", feature = "ime"))]
 mod macos_ime;
 mod preview;

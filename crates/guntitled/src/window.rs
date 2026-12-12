@@ -58,6 +58,7 @@ use crate::windows_ime::install;
 use crate::{
     inline_images::{HEIGHT as IMAGE_HEIGHT, ImageLinks, ImageRows, InlineImage, Thumbnail},
     ipc::{Endpoint, forward},
+    link_labels::LinkLabels,
     preview::Previews,
     review::{Review, Source, resolve_openai},
     terminal::Terminal,
@@ -287,6 +288,7 @@ struct Workspace {
     endpoint: Endpoint,
     previews: Previews,
     image_links: [ImageLinks; 2],
+    link_labels: [LinkLabels; 2],
     image_assets: HashMap<PathBuf, Option<Arc<RenderImage>>>,
     ime_caret: Rc<Cell<Option<Bounds<Pixels>>>>,
     clipboard: RichClipboard,
@@ -482,6 +484,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                             endpoint,
                             previews: Default::default(),
                             image_links: Default::default(),
+                            link_labels: Default::default(),
                             image_assets: HashMap::new(),
                             ime_caret: Rc::default(),
                             clipboard: Default::default(),
@@ -1406,7 +1409,20 @@ impl Workspace {
                 }
             }
         } else {
-            s.active().key_with_register(k, &mut self.register);
+            let pane = s.focus;
+            let editor = s.active();
+            let horizontal = mode == Mode::Normal && editor.pending() == Pending::None
+                && editor.external_selection().is_empty();
+            editor.key_with_register(k, &mut self.register);
+            if horizontal && editor.external_selection().is_empty()
+                && matches!(k, KeyCode::Char('h' | 'l') | KeyCode::Left | KeyCode::Right)
+            {
+                let labels = &mut self.link_labels[pane];
+                labels.update(&editor.path, &editor.buffer.text_version, &editor.buffer.text);
+                let at = labels.skip_hidden(editor.buffer.head,
+                    matches!(k, KeyCode::Char('l') | KeyCode::Right));
+                editor.set_external_selection(at..at);
+            }
         }
         self.changed(cx);
     }
@@ -1655,20 +1671,29 @@ impl Render for Workspace {
             e.wrap_cols = cols - margin;
             let original = e.buffer.index.layout(&e.buffer.text, e.wrap_cols);
             let head = &original.at(e.buffer.head);
-            let cursors: HashMap<_, _> =
-                e.buffer.spans.cursors(&original).map(|(c, p)| (c.at, p)).collect();
             let cursorlines: HashSet<_> =
                 e.buffer.spans.cursors(&original).map(|(c, _)| c.line).collect();
             e.top = e.top.min(head.row).max((head.row + 1).saturating_sub(rows));
             let ime = p == s.focus && !self.terminal_focus && e.japanese_enabled();
             let display = ime.then(|| e.japanese_display(&original)).flatten();
+            let labels = &mut self.link_labels[p];
+            labels.update(&e.path, &e.buffer.text_version, &e.buffer.text);
+            let compact = e.mode() == Mode::Normal && e.external_selection().is_empty()
+                && !labels.is_empty();
+            let label_layout = compact.then(|| {
+                labels.index.set_wide_glyphs(WIDE_GLYPHS);
+                labels.index.layout(&labels.text, e.wrap_cols)
+            });
+            let display_at = |at| if compact { labels.display_at(at) } else { at };
+            let cursors: HashMap<_, _> = e.buffer.spans.cursors(&original)
+                .map(|(c, p)| (display_at(c.at), p)).collect();
             let primary = display
                 .as_ref()
-                .map_or(e.buffer.head..e.buffer.head, |d| d.primary.clone());
+                .map_or_else(|| display_at(e.buffer.head)..display_at(e.buffer.head), |d| d.primary.clone());
             let clause = display.as_ref().and_then(|d| d.clause.as_ref());
             let active_clause = clause.map(|r| primary.start + r.start..primary.start + r.end);
             let layout = display.as_ref().map(|d| d.layout());
-            let cells = layout.as_ref().unwrap_or(&original);
+            let cells = layout.as_ref().or(label_layout.as_ref()).unwrap_or(&original);
             let caret = cells.at(active_clause.as_ref().map_or(primary.end, |r| r.end));
             let anchor = active_clause.as_ref().map(|r| cells.at(r.start));
             let panel_line = active_clause.as_ref().map_or(caret.row, |r| {
@@ -1680,8 +1705,12 @@ impl Render for Workspace {
             });
             let reserved =
                 if anchor.is_some() { menu_rows.len().min(rows.saturating_sub(1)) } else { 0 };
-            let mut top = e.top.max((panel_line + 1).saturating_sub(rows - reserved));
-            let source = |at| display.as_ref().map_or((at, None), |d| d.source(at));
+            let first_row = if compact { cells.at(display_at(original.row_start(e.top))).row } else { e.top };
+            let mut top = first_row.max((panel_line + 1).saturating_sub(rows - reserved));
+            let source = |at| if compact { (labels.source_at(at), None) } else {
+                display.as_ref().map_or((at, None), |d| d.source(at))
+            };
+            let boundary = |at| if compact { labels.source_boundary(at) } else { source(at).0 };
             let links = &mut self.image_links[p];
             links.update(&e.path, &e.buffer.text_version, &e.buffer.text);
             let mut image_rows = ImageRows::default();
@@ -1701,12 +1730,12 @@ impl Render for Workspace {
                     } else {
                         cells.row_start(row + 1)
                     };
-                    let Some((start, path)) = links.at_row(source(first.at).0, source(end).0) else {
+                    let Some((start, path)) = links.at_row(boundary(first.at), boundary(end)) else {
                         continue;
                     };
                     let Some(cell) = std::iter::once(first)
                         .chain(glyphs)
-                        .find(|c| source(c.at) == (start, None))
+                        .find(|c| if compact { c.at == display_at(start) } else { source(c.at) == (start, None) })
                     else {
                         continue;
                     };
@@ -1735,14 +1764,16 @@ impl Render for Workspace {
             }
             let top_y = image_rows.row_top(top);
             let rows = image_rows.row_at(top_y + rows - 1) + 1 - top;
-            if display.is_none() {
+            if compact {
+                e.top = original.at(boundary(cells.row_start(top))).row;
+            } else if display.is_none() {
                 e.top = top;
                 e.rows = rows;
             }
             let image_rows = Rc::new(image_rows);
             let visible = cells.visible_bytes(top, rows);
             let visible = source(visible.start).0..source(visible.end).0;
-            let mut hits = display.as_ref().map(|_| vec![Vec::new(); rows]);
+            let mut hits = (display.is_some() || compact).then(|| vec![Vec::new(); rows]);
             let colors = &mut self.colors[p];
             let json = is_json(&e.path);
             let same_version = colors
@@ -1876,6 +1907,7 @@ impl Render for Workspace {
                     } else {
                         None
                     };
+                let run_style = run_style.or_else(|| (compact && labels.contains(c.at)).then_some("ui.menu"));
                 if run
                     .as_ref()
                     .is_some_and(|(style, _)| c.row != row || Some(*style) != run_style)
@@ -1968,7 +2000,11 @@ impl Render for Workspace {
                 }
                 if let Some(key) = run_style {
                     let style = theme[key];
-                    let ink = rgb(style.fg.unwrap());
+                    let ink = rgb(if compact && key == "ui.menu" {
+                        theme["markup.link.text"].fg.unwrap_or_else(|| style.fg.unwrap())
+                    } else {
+                        style.fg.unwrap()
+                    });
                     run.get_or_insert_with(|| {
                         let background = div().flex().flex_none().bg(rgb(style.bg.unwrap()));
                         // Paint one line across the run, not one text decoration per glyph.
@@ -1992,7 +2028,7 @@ impl Render for Workspace {
                         Some(true)
                     } else if !composing {
                         cursors
-                            .get(&byte)
+                            .get(&(if compact { c.at } else { byte }))
                             .copied()
                             .filter(|primary| !primary || display.is_none())
                     } else {
@@ -2337,7 +2373,7 @@ impl Render for Workspace {
                                             .text_color(rgb(theme["ui.statusline.details"]
                                                 .fg
                                                 .unwrap()))
-                                            .child(e.status_details(head, cells, cols >= 52)),
+                                            .child(e.status_details(head, &original, cols >= 52)),
                                     )
                                 },
                             )
