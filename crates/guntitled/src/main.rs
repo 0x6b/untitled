@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
+mod inline_images;
 mod ipc;
 #[cfg(all(target_os = "macos", feature = "ime"))]
 mod macos_ime;

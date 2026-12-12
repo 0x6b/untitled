@@ -3217,6 +3217,7 @@ dependencies = [
  "interprocess",
  "objc2",
  "objc2-app-kit",
+ "percent-encoding",
  "portable-pty",
  "pulldown-cmark 0.13.6",
  "raw-window-handle",

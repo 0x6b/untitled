@@ -34,7 +34,7 @@ use tempfile::NamedTempFile;
 use untitled_core::{
     clipboard::RichClipboard,
     editor::{
-        GhostTextSource, InputOrigin, Mode, Pending, is_json,
+        Editor, GhostTextSource, InputOrigin, Mode, Pending, is_json,
         named::{Builtin, GuiCommand, Outcome, PrefixCommand},
         session::{Session, session_path, startup_clock, startup_weather},
     },
@@ -56,6 +56,7 @@ use crate::textlint::lint;
 #[cfg(windows)]
 use crate::windows_ime::install;
 use crate::{
+    inline_images::{HEIGHT as IMAGE_HEIGHT, ImageLinks, ImageRows, InlineImage, Thumbnail},
     ipc::{Endpoint, forward},
     preview::Previews,
     review::{Review, Source, resolve_openai},
@@ -285,6 +286,9 @@ fn ghosttext_favicon(encoded: &str) -> Option<Arc<RenderImage>> {
 struct Workspace {
     endpoint: Endpoint,
     previews: Previews,
+    image_links: [ImageLinks; 2],
+    image_assets: HashMap<PathBuf, Option<Arc<RenderImage>>>,
+    ime_caret: Rc<Cell<Option<Bounds<Pixels>>>>,
     clipboard: RichClipboard,
     _ghosttext_listener: Option<Task<()>>,
     ghosttext_fields: HashMap<*const (), GhostField>,
@@ -477,6 +481,9 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                         Workspace {
                             endpoint,
                             previews: Default::default(),
+                            image_links: Default::default(),
+                            image_assets: HashMap::new(),
+                            ime_caret: Rc::default(),
                             clipboard: Default::default(),
                             _ghosttext_listener: ghosttext_listener,
                             ghosttext_fields: HashMap::new(),
@@ -1441,6 +1448,8 @@ impl Render for Workspace {
             self.changed(cx);
         }
         let (cell_width, line_height) = self.cell_metrics(w);
+        self.ime_caret.set(None);
+        let mut image_assets = HashMap::new();
         self.previews.sync(&self.session.tabs);
         let s = &mut self.session;
         let index = s.panes[s.focus];
@@ -1671,8 +1680,66 @@ impl Render for Workspace {
             });
             let reserved =
                 if anchor.is_some() { menu_rows.len().min(rows.saturating_sub(1)) } else { 0 };
-            let top = e.top.max((panel_line + 1).saturating_sub(rows - reserved));
+            let mut top = e.top.max((panel_line + 1).saturating_sub(rows - reserved));
             let source = |at| display.as_ref().map_or((at, None), |d| d.source(at));
+            let links = &mut self.image_links[p];
+            links.update(&e.path, &e.buffer.text_version, &e.buffer.text);
+            let mut image_rows = ImageRows::default();
+            if rows > IMAGE_HEIGHT && !links.is_empty() {
+                // Keeping the caret visible can expose more rows below it.
+                for row in top..(panel_line.max(top) + rows).min(cells.last_row() + 1) {
+                    if row == panel_line && rows - reserved <= IMAGE_HEIGHT {
+                        continue;
+                    }
+                    let mut glyphs = cells.cells_from_row(row).take_while(|c| c.row == row);
+                    let first = glyphs.next().unwrap();
+                    if !first.line_start {
+                        continue;
+                    }
+                    let end = if row == cells.last_row() {
+                        cells.text.len()
+                    } else {
+                        cells.row_start(row + 1)
+                    };
+                    let Some((start, path)) = links.at_row(source(first.at).0, source(end).0) else {
+                        continue;
+                    };
+                    let Some(cell) = std::iter::once(first)
+                        .chain(glyphs)
+                        .find(|c| source(c.at) == (start, None))
+                    else {
+                        continue;
+                    };
+                    let left = cell.col as f32 * cell_width;
+                    let available = e.wrap_cols as f32 * cell_width - left;
+                    if available < cell_width {
+                        continue;
+                    }
+                    let Some(image) = image_assets
+                        .entry(path.clone())
+                        .or_insert_with(|| w.use_asset::<Thumbnail>(path, cx).flatten())
+                        .clone()
+                    else {
+                        continue;
+                    };
+                    let size = image.size(0);
+                    let width = IMAGE_HEIGHT as f32 * line_height * size.width.0 as f32
+                        / size.height.0 as f32;
+                    image_rows.0.push(InlineImage { row, left, width: width.min(available), image });
+                }
+            }
+            while top < panel_line
+                && image_rows.row_top(panel_line + 1) - image_rows.row_top(top) > rows - reserved
+            {
+                top += 1;
+            }
+            let top_y = image_rows.row_top(top);
+            let rows = image_rows.row_at(top_y + rows - 1) + 1 - top;
+            if display.is_none() {
+                e.top = top;
+                e.rows = rows;
+            }
+            let image_rows = Rc::new(image_rows);
             let visible = cells.visible_bytes(top, rows);
             let visible = source(visible.start).0..source(visible.end).0;
             let mut hits = display.as_ref().map(|_| vec![Vec::new(); rows]);
@@ -1744,7 +1811,31 @@ impl Render for Workspace {
                 .map_or_else(Vec::new, Review::marks);
             let divider = s.split && !stacked && p == 1;
             let inset = if divider { px(12.) } else { px(13.) };
-            let new_row = || div().flex().pl(inset).h(px(line_height));
+            let new_row = || div().flex().flex_none().pl(inset).h(px(line_height));
+            let finish_row = |line: Div, row| {
+                if let Some(image) = image_rows.image(row) {
+                    let height = px(line_height * IMAGE_HEIGHT as f32);
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .child(
+                            div()
+                                .flex_none()
+                                .h(height)
+                                .pl(inset + px(margin as f32 * cell_width + image.left))
+                                .child(
+                                    img(image.image.clone())
+                                        .grayscale(true)
+                                        .w(px(image.width))
+                                        .h(height),
+                                ),
+                        )
+                        .child(line)
+                } else {
+                    line
+                }
+            };
             let mut body = div().flex_1().overflow_hidden();
             let gutter = |label: String, selected: bool| {
                 div()
@@ -1793,7 +1884,7 @@ impl Render for Workspace {
                     line = line.child(background);
                 }
                 if c.row != row {
-                    body = body.child(line);
+                    body = body.child(finish_row(line, row));
                     line = new_row();
                     row = c.row;
                 }
@@ -1940,7 +2031,7 @@ impl Render for Workspace {
             if let Some((_, background)) = run {
                 line = line.child(background);
             }
-            body = body.child(line);
+            body = body.child(finish_row(line, row));
             if margin > 1 && cells.last_row() + 1 < top + rows {
                 body = body.child(new_row().child(gutter("~".into(), false)));
             }
@@ -1972,16 +2063,46 @@ impl Render for Workspace {
             }
             let origin = Rc::new(Cell::new(Point::<Pixels>::default()));
             let painted = origin.clone();
+            let geometry = image_rows.clone();
             let cell_at = move |position: Point<Pixels>| {
                 let relative = position - origin.get();
-                let col = (f32::from(relative.x) / cell_width) as usize;
-                ((f32::from(relative.y) / line_height) as usize, col.saturating_sub(margin))
+                let x = f32::from(relative.x) - margin as f32 * cell_width;
+                let y = top_y + (f32::from(relative.y) / line_height) as usize;
+                let row = geometry.row_at(y);
+                let on_image = y < geometry.text_top(row);
+                (row - top, (x / cell_width) as usize, on_image)
             };
             let press_at = cell_at.clone();
+            let hits = Rc::new(hits);
+            let text_at = move |editor: &mut Editor, row: usize, col: usize| {
+                if let Some(hits) = hits.as_ref() {
+                    let byte = hits
+                        .get(row)
+                        .and_then(|line| line.iter().take_while(|(x, _)| *x <= col).last())
+                        .map_or(editor.buffer.text.len(), |&(_, byte)| byte);
+                    let layout = editor.buffer.index.layout(&editor.buffer.text, editor.wrap_cols);
+                    let cell = layout.at(byte);
+                    (cell.row.saturating_sub(editor.top), cell.col)
+                } else {
+                    (row, col)
+                }
+            };
+            let press_text_at = text_at.clone();
+            let ime_caret = (p == s.focus).then(|| self.ime_caret.clone());
+            let caret_offset = point(
+                px((margin + caret.col) as f32 * cell_width),
+                px(image_rows.text_top(caret.row).saturating_sub(top_y) as f32 * line_height),
+            );
             body = body
                 .on_children_prepainted(move |lines, _, _| {
                     if let Some(first) = lines.first() {
                         painted.set(point(first.origin.x + inset, first.origin.y));
+                        if let Some(ime_caret) = &ime_caret {
+                            ime_caret.set(Some(Bounds::new(
+                                painted.get() + caret_offset,
+                                size(px(cell_width), px(line_height)),
+                            )));
+                        }
                     }
                 })
                 .on_mouse_down(
@@ -1991,25 +2112,18 @@ impl Render for Workspace {
                             cx.stop_propagation();
                             return;
                         }
-                        let (row, col) = press_at(ev.position);
+                        let (row, col, on_image) = press_at(ev.position);
+                        if on_image {
+                            cx.stop_propagation();
+                            return;
+                        }
                         if v.session.focus != p {
                             v.session.active().cancel_japanese();
                         }
                         v.session.focus = p;
                         v.terminal_focus = false;
                         let editor = v.session.active();
-                        let (row, col) = if let Some(hits) = &hits {
-                            let byte = hits
-                                .get(row)
-                                .and_then(|line| line.iter().take_while(|(x, _)| *x <= col).last())
-                                .map_or(editor.buffer.text.len(), |&(_, byte)| byte);
-                            let layout =
-                                editor.buffer.index.layout(&editor.buffer.text, editor.wrap_cols);
-                            let cell = layout.at(byte);
-                            (cell.row.saturating_sub(editor.top), cell.col)
-                        } else {
-                            (row, col)
-                        };
+                        let (row, col) = press_text_at(editor, row, col);
                         editor.press_text(row, col, ev.click_count);
                         v.changed(cx);
                         cx.stop_propagation();
@@ -2017,8 +2131,10 @@ impl Render for Workspace {
                 )
                 .on_mouse_move(cx.listener(move |v, ev: &MouseMoveEvent, _, cx| {
                     if ev.pressed_button == Some(MouseButton::Left) && v.session.focus == p {
-                        let (row, col) = cell_at(ev.position);
-                        if v.session.active().drag_text(row, col) {
+                        let (row, col, _) = cell_at(ev.position);
+                        let editor = v.session.active();
+                        let (row, col) = text_at(editor, row, col);
+                        if editor.drag_text(row, col) {
                             v.changed(cx);
                         }
                     }
@@ -2125,7 +2241,8 @@ impl Render for Workspace {
                             let col = (anchor.col + margin).min(cols - width);
                             menu = menu
                                 .left(inset + px(cell_width * col as f32))
-                                .top(px(line_height * (panel_line + 1 - top) as f32))
+                                .top(px(line_height
+                                    * (image_rows.row_top(panel_line + 1) - top_y) as f32))
                                 .w(px(cell_width * width as f32))
                                 .rounded_md()
                                 .border_1()
@@ -2291,6 +2408,14 @@ impl Render for Workspace {
             }
         } else {
             self.startup_clock_refresh = None;
+        }
+        for (path, image) in std::mem::replace(&mut self.image_assets, image_assets) {
+            if !self.image_assets.contains_key(&path) {
+                cx.remove_asset::<Thumbnail>(&path);
+                if let Some(image) = image {
+                    cx.drop_image(image, Some(w));
+                }
+            }
         }
         let input =
             self.terminal_focus || !matches!(s.active().mode(), Mode::Normal | Mode::Select);
@@ -2713,16 +2838,9 @@ impl EntityInputHandler for Workspace {
         w: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let p = self.session.focus;
-        let stacked = self.session.split && self.session.horizontal;
-        let width = w.viewport_size().width / if self.session.split && !stacked { 2. } else { 1. };
         let (cell_width, line_height) = self.cell_metrics(w);
-        let has_panel = self.terminal_visible
-            || self.review.as_ref().is_some_and(|r| {
-                r.visible && r.owns(&self.session.tabs[self.session.panes[p]].buffer)
-            });
-        let editor_height = w.viewport_size().height * if has_panel { 0.6 } else { 1. };
         if self.terminal_focus {
+            let editor_height = w.viewport_size().height * 0.6;
             let (x, y) = self.terminal.as_ref().unwrap().cursor();
             return Some(Bounds::new(
                 point(
@@ -2732,22 +2850,7 @@ impl EntityInputHandler for Workspace {
                 size(px(cell_width), px(line_height)),
             ));
         }
-        let e = self.session.active();
-        let cols = ((f32::from(width) - 13.) / cell_width).max(1.) as usize;
-        let margin = e.buffer.index.gutter(&e.buffer.text, cols);
-        let cells = e.buffer.index.layout(&e.buffer.text, cols - margin);
-        let c = cells.at(e.buffer.head);
-        let tab_height = px(tab_height(line_height));
-        Some(Bounds::new(
-            point(
-                width * if stacked { 0. } else { p as f32 }
-                    + px(13. + cell_width * (margin + c.col) as f32),
-                (editor_height - tab_height) * if stacked { p as f32 / 2. } else { 0. }
-                    + tab_height
-                    + px(line_height * c.row.saturating_sub(e.top) as f32),
-            ),
-            size(px(cell_width), px(line_height)),
-        ))
+        self.ime_caret.get()
     }
     fn character_index_for_point(
         &mut self,
