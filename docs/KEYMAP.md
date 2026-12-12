@@ -170,6 +170,8 @@ Normal mode is the default mode when you launch helix. You can return to it from
 | `Alt-e`                  | Move to end of parent node in syntax tree (**TS**)                | `move-parent-node-end`               | × |
 | `Alt-b`                  | Move to start of parent node in syntax tree (**TS**)              | `move-parent-node-start`             | × |
 
+`C` copies each selection to the same visual columns below. If a target column falls inside a wide character, such as a kanji, the copy uses the start of that character. If an endpoint would fall past the end of a line, `C` skips that target.
+
 ### Search
 
 Search commands all operate on the `/` register by default. To use a different register, use `"<char>`.
@@ -564,7 +566,7 @@ Keys to use within prompt, Remapping currently not supported.
 
 `[あ]` in the status line shows that Japanese input is on. Type `nihongo` to see `日本語` at the caret without pressing `Space`. The underlined preedit wraps inline, shifts following text, and appears at every caret; the candidate panel opens below the primary caret only. No system IME or separate dictionary installation is needed.
 
-Supported prompts and pickers are the regex prompts (`s`, `K`, `Alt-K`), document search (`/`, `?`), project search, and the file, buffer, and heading pickers. `:open` and `:w` support Japanese input in the path argument, not the command name. Preedit appears in the status line, with candidates above it. Once it is confirmed, the prompt's usual submit and path-completion keys apply.
+Supported prompts and pickers are the regex prompts (`s`, `K`, `Alt-K`), document search (`/`, `?`), project search, and the file, buffer, and heading pickers. `:open` and `:w` support Japanese input in the path argument, not the command name. Preedit appears in the status line, with candidates above it. Once it is confirmed, the prompt's usual submit and path-completion keys apply. The [desktop file browser](#desktop-file-browser) also supports Japanese input in its sidebar filter.
 
 For mixed text, type `sorosoro`, hold `Shift` for `EOS`, release it, then type `de`. The Japanese text and `EOS` all stay pending. `Space` converts the Japanese runs separately, and clause navigation skips `EOS`. Clause resizing cannot cross the English run. `Esc` closes the candidate panel and restores the reading; press it again to discard the whole preedit. `Enter` confirms all of it in one Undo step. To type an English word with mixed case, such as `GitHub`, use `Eisuu` (`F13`) to turn off Japanese input first.
 
@@ -588,6 +590,31 @@ The user dictionary is a UTF-8 TSV file. Separate the kana reading, spelling, an
 
 On Linux the file is `$XDG_DATA_HOME/untitled/ime-dictionary.tsv` (`~/.local/share/untitled/` by default). Changes saved with `:w` apply on the next conversion, including live conversion and words within a sentence. Changes saved in another editor are also picked up on the next conversion; an invalid external edit leaves the last successfully loaded dictionary in use.
 
+### Desktop file browser
+
+Press `F9` or run `:toggle-file-browser` to show or hide the right sidebar. It starts in the active file's folder, or the working directory for an unnamed draft. Unlike the `Space f` picker, it browses one folder at a time. It hides names starting with `.` and lists files that look like UTF-8 text in the first 512 bytes.
+
+| Key or gesture | Action |
+|---|---|
+| `j` / `k` | Move the selection down / up. |
+| `l` / `Enter`, or click an entry | Enter the folder or open the file in an editor tab. |
+| `h` / `o` | Go to the parent folder / open the current folder in the system file manager. |
+| `/` | Filter names as you type by case-insensitive substring. Use `F2` to toggle built-in Japanese input. `Enter` applies the filter after any pending composition is confirmed; `Esc` cancels filter editing. |
+| `p` outside filter editing | Toggle the expanded read-only preview. |
+| `Esc` outside filter editing | Close the expanded preview first, leaving the filter in place. If the preview is closed, clear the filter or close the sidebar when there is no filter. |
+| `s` | Cycle from name order to newest modified, then newest created, then back to name. Folders always come first in name order. |
+| Drag the sidebar's left divider | Resize the sidebar. The editor restores the saved width after restarting. |
+
+The area below the list previews up to the first three lines of the selected file from its first 512 bytes. Folders have no preview.
+
+The expanded preview follows the `j` / `k` selection and shows up to the first 8 KiB of the file. Scroll it with the mouse wheel over the preview. It overlays the right half of the editor without changing the document's wrapping or scroll position. The preview closes when focus leaves the sidebar.
+
+### Markdown display
+
+In the desktop editor, supported inline links and image labels in `.md` and `.markdown` files appear as `[label]` in Normal mode when no text is selected. The display hides the destination without changing the file. Switch to Insert or Select mode to see the source, or press `Space o` to open the link under the cursor.
+
+An image on its own line in a file-backed Markdown buffer, such as `![Diagram](assets/map.png)`, gets a two-line grayscale thumbnail above its source line. Local images must be PNGs at paths relative to the document. The editor fetches HTTPS images in the background as they come into view and supports PNG, JPEG, and WebP. Loading and failure messages reserve the same two lines as the thumbnail. Use `Space v` for the separate live preview in your web browser.
+
 ### Other editor commands
 
 | Key or command | Where | Action |
@@ -605,7 +632,7 @@ On Linux the file is `$XDG_DATA_HOME/untitled/ime-dictionary.tsv` (`~/.local/sha
 | `Space d` / `:toggle-review` | GUI | Show or hide the current review without losing your place. |
 | `:toggle-input-origins` | GUI | Show or hide input origins in every mode: orange–violet for pastes, blue–teal for additions from accepted review fixes. |
 | `F12` / `:toggle-terminal` | GUI | Show or hide the terminal panel without ending the shell. If the shell has exited, start a new one. The shortcut also works inside the terminal. |
-| Drag the line above Review, Lint, or Terminal | GUI, lower panel open | Resize the panel. Review and Lint share one saved height; Terminal remembers its own. |
+| Drag the line above Review, Lint, or Terminal | GUI, lower panel open | Resize the panel. Review and Lint share one saved height; Terminal has its own. The editor restores both heights after restarting. |
 | `Space n` / `Space q` | GUI and terminal, Normal or Select | Open an untitled tab in Insert mode / close the current tab without saving (`:q!`). Closing the last tab this way leaves a new untitled buffer. |
 | Middle-click a tab | GUI and terminal | Close that tab without saving, like `Space q`. If it was the last tab, leave a new untitled buffer. |
 | `Space l` | Normal or Select | Reload the file. If it has unsaved changes, press `y` to reload or any other key to cancel. |

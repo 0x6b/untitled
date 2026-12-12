@@ -17,7 +17,9 @@ A minimal Markdown editor, just for my needs.
 
 **Desktop only**
 
-- Live Markdown preview in the browser, including unsaved edits, and a built-in terminal that keeps the shell running when its panel is hidden.
+- Live Markdown preview in the browser, including unsaved edits. In the editor, [Markdown images get inline thumbnails and links show compact labels in Normal mode](docs/KEYMAP.md#markdown-display).
+- `F9` opens the [right-hand file browser](docs/KEYMAP.md#desktop-file-browser). Filter by name with the built-in Japanese input, sort files, and preview up to three lines. Press `p` for a scrollable, read-only preview over the right half of the editor. Drag the divider to resize the sidebar; the editor remembers its width across restarts.
+- A built-in terminal keeps the shell running when its panel is hidden. The terminal and the shared Review/Lint panel each remember their own height across restarts.
 - Local Markdown linting with `:lint` and optional OpenAI review of the selection with `:review` (requires `OPENAI_API_KEY`). Both use the same keyboard-driven panel to navigate findings, see character-level diffs, and accept or dismiss individual fixes.
 - An optional input-origin view distinguishes pasted text from accepted review edits and shows the share typed by hand.
 - `:reopen-closed-tab` reopens tabs in reverse close order, even after restarting. Named files reopen from disk. Scratch and GhostText drafts reopen with their text and available undo/redo at the time of closing.
