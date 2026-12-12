@@ -288,6 +288,17 @@ impl ImageRows {
         self.row_top(row) + if self.image(row).is_some() { HEIGHT } else { 0 }
     }
 
+    // Interpolate only the distance so even a large row index retains pixel precision.
+    // The clipped part of a row can include both the preview and its text.
+    pub fn scroll_frame(&self, from: usize, clipped: f32, to: usize, remaining: f32) -> (usize, f32) {
+        let target = self.row_top(to);
+        let distance = self.row_top(from) as isize - target as isize;
+        let offset = (distance as f32 + clipped) * remaining;
+        let y = target.saturating_add_signed(offset.floor() as isize);
+        let row = self.row_at(y);
+        (row, (y - self.row_top(row)) as f32 + (offset - offset.floor()))
+    }
+
     pub fn row_at(&self, mut y: usize) -> usize {
         for image in &self.0 {
             if y < image.row {
@@ -300,4 +311,17 @@ impl ImageRows {
         }
         y
     }
+}
+
+#[test]
+fn reversing_scroll_keeps_the_visible_part_of_an_image() {
+    let row = 20_000_000;
+    let rows = ImageRows(vec![InlineImage {
+        row, left: 0., width: 80., state: ThumbnailState::Loading,
+    }]);
+    let (top, clipped) = rows.scroll_frame(row, 0., row + 1, 0.5);
+    assert_eq!((top, clipped), (row, 1.5));
+    assert_eq!(rows.scroll_frame(top, clipped, row, 1.), (row, 1.5));
+    assert_eq!(rows.scroll_frame(top, clipped, row, 0.5), (row, 0.75));
+    assert_eq!(rows.scroll_frame(top, clipped, row, 0.), (row, 0.));
 }

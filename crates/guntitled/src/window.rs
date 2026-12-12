@@ -20,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::{Arc, LazyLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use async_channel::{Sender, TryRecvError, TrySendError, unbounded};
@@ -389,6 +389,7 @@ struct Workspace {
     review_request: Option<Task<()>>,
     shift_tap: Option<bool>,
     wheel_rows: [f32; 2],
+    motion: [Option<Motion>; 2],
     tab_scroll: f32,
     tab_strip: ScrollHandle,
     revealed_tab: Option<(usize, Pixels)>,
@@ -605,6 +606,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                             review_request: None,
                             shift_tap: None,
                             wheel_rows: [0.; 2],
+                            motion: Default::default(),
                             tab_scroll: 0.,
                             tab_strip: ScrollHandle::new(),
                             revealed_tab: None,
@@ -1678,6 +1680,34 @@ impl Workspace {
         self.changed(cx);
     }
 }
+enum MotionOrigin {
+    Scroll { row: usize, clipped: f32 },
+}
+
+struct Motion {
+    version: Rc<()>,
+    start: Instant,
+    from: MotionOrigin,
+}
+
+impl MotionOrigin {
+    fn remaining(&self, elapsed: Duration) -> f32 {
+        let ms = elapsed.as_secs_f32() * 1000.;
+        match self {
+            // VS Code starts 10 ms into a 135 ms ease-out, leaving 125 ms to run.
+            Self::Scroll { .. } => ((125. - ms).max(0.) / 135.).powi(3),
+        }
+    }
+}
+
+#[core::prelude::v1::test]
+fn wheel_follows_vscode_timing() {
+    let wheel = MotionOrigin::Scroll { row: 0, clipped: 0. };
+    assert!((wheel.remaining(Duration::ZERO) - 0.793832).abs() < 0.00001);
+    assert!((wheel.remaining(Duration::from_millis(50)) - 0.171468).abs() < 0.00001);
+    assert_eq!(wheel.remaining(Duration::from_millis(125)), 0.);
+}
+
 fn wheel_steps(delta: ScrollDelta, line_height: f32) -> f32 {
     match delta {
         ScrollDelta::Lines(d) => d.y.clamp(-1., 1.),
@@ -2240,10 +2270,27 @@ impl Render for Workspace {
             let boundary = |at| if compact { labels.source_boundary(at) } else { source(at).0 };
             let links = &mut self.image_links[p];
             links.update(&e.path, &e.buffer.text_version, &e.buffer.text);
+            let motion = &mut self.motion[p];
+            let remaining = motion.as_ref().map_or(0., |m| m.from.remaining(m.start.elapsed()));
+            if remaining == 0. || display.is_some() || self.marked.is_some()
+                || motion.as_ref().is_some_and(|m| !Rc::ptr_eq(&m.version, &e.buffer.text_version))
+            {
+                *motion = None;
+            }
+            let scroll = match motion.as_ref().map(|m| &m.from) {
+                Some(MotionOrigin::Scroll { row, clipped }) => {
+                    // Limit image lookups when many wheel events arrive between frames.
+                    let from = (*row).clamp(top.saturating_sub(rows), (top + rows).min(cells.last_row()));
+                    Some((from, if from == *row { *clipped } else { 0. }))
+                }
+                _ => None,
+            };
+            let previous = scroll.map_or(top, |(row, _)| row);
             let mut image_rows = ImageRows::default();
             if rows > IMAGE_HEIGHT && !links.is_empty() {
                 // Keeping the caret visible can expose more rows below it.
-                for row in top..(panel_line.max(top) + rows).min(cells.last_row() + 1) {
+                let end = panel_line.max(top).max(previous) + rows + 1;
+                for row in top.min(previous)..end.min(cells.last_row() + 1) {
                     if row == panel_line && rows - reserved <= IMAGE_HEIGHT {
                         continue;
                     }
@@ -2297,13 +2344,22 @@ impl Render for Workspace {
                 top += 1;
             }
             let top_y = image_rows.row_top(top);
-            let rows = image_rows.row_at(top_y + rows - 1) + 1 - top;
+            let target_rows = image_rows.row_at(top_y + rows - 1) + 1 - top;
             if compact {
                 e.top = original.at(boundary(cells.row_start(top))).row;
             } else if display.is_none() {
                 e.top = top;
-                e.rows = rows;
+                e.rows = target_rows;
             }
+            let (top, clipped) = if let Some((from, clip)) = scroll {
+                w.request_animation_frame();
+                image_rows.scroll_frame(from, clip, top, remaining)
+            } else {
+                (top, 0.)
+            };
+            let top_y = image_rows.row_top(top);
+            let rows = image_rows.row_at(top_y + rows + clipped.ceil() as usize - 1) + 1 - top;
+            let painted_top = if compact { original.at(boundary(cells.row_start(top))).row } else { top };
             let image_rows = Rc::new(image_rows);
             let visible = cells.visible_bytes(top, rows);
             let visible = source(visible.start).0..source(visible.end).0;
@@ -2415,7 +2471,7 @@ impl Render for Workspace {
                     line
                 }
             };
-            let mut body = div().flex_1().overflow_hidden();
+            let mut body = div().absolute().left_0().right_0().top(px(-clipped * line_height));
             let gutter = |label: String, selected: bool| {
                 div()
                     .flex_none()
@@ -2629,7 +2685,7 @@ impl Render for Workspace {
             {
                 let (clock, next) = startup_clock();
                 clock_refresh = Some(next);
-                body = body.relative().child(
+                body = body.child(
                     div()
                         .absolute()
                         .top(px(row as f32 * line_height))
@@ -2662,6 +2718,10 @@ impl Render for Workspace {
             let press_at = cell_at.clone();
             let hits = Rc::new(hits);
             let text_at = move |editor: &mut Editor, row: usize, col: usize| {
+                // Mouse commands use coordinates relative to the visible frame, not the wheel target.
+                if scroll.is_some() {
+                    editor.top = painted_top;
+                }
                 if let Some(hits) = hits.as_ref() {
                     let byte = hits
                         .get(row)
@@ -2680,9 +2740,9 @@ impl Render for Workspace {
             let ime_caret = (p == s.focus).then(|| self.ime_caret.clone());
             let caret_offset = point(
                 px((margin + caret.col) as f32 * cell_width),
-                px(image_rows.text_top(caret.row).saturating_sub(top_y) as f32 * line_height),
+                px((image_rows.text_top(caret.row) as isize - top_y as isize) as f32 * line_height),
             );
-            body = body
+            let body = div().relative().flex_1().overflow_hidden().child(body)
                 .on_children_prepainted(move |lines, _, _| {
                     if let Some(first) = lines.first() {
                         painted.set(point(first.origin.x + inset, first.origin.y));
@@ -2715,6 +2775,7 @@ impl Render for Workspace {
                         let editor = v.session.active();
                         let (row, col) = press_text_at(editor, row, col);
                         editor.press_text(row, col, ev.click_count);
+                        v.motion[p] = None;
                         v.changed(cx);
                         cx.stop_propagation();
                     }),
@@ -2725,6 +2786,7 @@ impl Render for Workspace {
                         let editor = v.session.active();
                         let (row, col) = text_at(editor, row, col);
                         if editor.drag_text(row, col) {
+                            v.motion[p] = None;
                             v.changed(cx);
                         }
                     }
@@ -2755,7 +2817,16 @@ impl Render for Workspace {
                     let rows = v.wheel_rows[p] as isize;
                     if rows != 0 {
                         v.wheel_rows[p] -= rows as f32;
-                        v.session.tabs[v.session.panes[p]].scroll_rows(rows, EOF_PADDING);
+                        let editor = &mut v.session.tabs[v.session.panes[p]];
+                        let old = editor.top;
+                        editor.scroll_rows(rows, EOF_PADDING);
+                        if old != editor.top {
+                            v.motion[p] = Some(Motion {
+                                version: editor.buffer.text_version.clone(),
+                                start: Instant::now(),
+                                from: MotionOrigin::Scroll { row: top, clipped },
+                            });
+                        }
                         v.changed(cx);
                     }
                 }));
@@ -3052,7 +3123,10 @@ impl Render for Workspace {
             .on_modifiers_changed(cx.listener(|v, ev: &ModifiersChangedEvent, _, cx| {
                 v.modifiers_changed(ev, cx);
             }))
-            .on_key_down(cx.listener(Self::key))
+            .on_key_down(cx.listener(move |v, ev, w, cx| {
+                v.motion[v.session.focus] = None;
+                v.key(ev, w, cx);
+            }))
             .on_scroll_wheel(cx.listener(move |v, ev: &ScrollWheelEvent, _, cx| {
                 if ev.modifiers.control {
                     v.zoom_scroll += wheel_steps(ev.delta, line_height);
