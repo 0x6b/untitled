@@ -58,7 +58,7 @@ use crate::windows_ime::install;
 use crate::{
     inline_images::{
         HEIGHT as IMAGE_HEIGHT, ImageLinks, ImageRows, ImageSource as ThumbnailSource, InlineImage,
-        Thumbnail,
+        Thumbnail, ThumbnailState,
     },
     ipc::{Endpoint, forward},
     link_labels::LinkLabels,
@@ -292,7 +292,7 @@ struct Workspace {
     previews: Previews,
     image_links: [ImageLinks; 2],
     link_labels: [LinkLabels; 2],
-    image_assets: HashMap<ThumbnailSource, Option<Arc<RenderImage>>>,
+    image_assets: HashMap<ThumbnailSource, ThumbnailState>,
     ime_caret: Rc<Cell<Option<Bounds<Pixels>>>>,
     clipboard: RichClipboard,
     _ghosttext_listener: Option<Task<()>>,
@@ -1747,17 +1747,24 @@ impl Render for Workspace {
                     if available < cell_width {
                         continue;
                     }
-                    let Some(image) = image_assets
+                    let state = image_assets
                         .entry(target.clone())
-                        .or_insert_with(|| w.use_asset::<Thumbnail>(target, cx).flatten())
-                        .clone()
-                    else {
-                        continue;
+                        .or_insert_with(|| match w.use_asset::<Thumbnail>(target, cx) {
+                            None => ThumbnailState::Loading,
+                            Some(Err(error)) => ThumbnailState::Failed(error),
+                            Some(Ok(image)) => ThumbnailState::Ready(image),
+                        })
+                        .clone();
+                    let width = match &state {
+                        ThumbnailState::Ready(image) => {
+                            let size = image.size(0);
+                            IMAGE_HEIGHT as f32 * line_height * size.width.0 as f32
+                                / size.height.0 as f32
+                        }
+                        ThumbnailState::Failed(_) => 11. * cell_width,
+                        ThumbnailState::Loading => 21. * cell_width,
                     };
-                    let size = image.size(0);
-                    let width = IMAGE_HEIGHT as f32 * line_height * size.width.0 as f32
-                        / size.height.0 as f32;
-                    image_rows.0.push(InlineImage { row, left, width: width.min(available), image });
+                    image_rows.0.push(InlineImage { row, left, width: width.min(available), state });
                 }
             }
             while top < panel_line
@@ -1849,6 +1856,25 @@ impl Render for Workspace {
             let finish_row = |line: Div, row| {
                 if let Some(image) = image_rows.image(row) {
                     let height = px(line_height * IMAGE_HEIGHT as f32);
+                    let width = px(image.width);
+                    let preview = match &image.state {
+                        ThumbnailState::Ready(image) => img(image.clone())
+                            .grayscale(true).w(width).h(height).into_any_element(),
+                        state => div()
+                            .w(width)
+                            .h(height)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_sm()
+                            .bg(rgb(theme["ui.menu"].bg.unwrap()))
+                            .text_color(rgb(theme["ui.menu"].fg.unwrap()))
+                            .child(div().truncate().child(match state {
+                                ThumbnailState::Failed(error) => error.to_string(),
+                                _ => "Loading image…".into(),
+                            }))
+                            .into_any_element(),
+                    };
                     div()
                         .flex()
                         .flex_col()
@@ -1858,12 +1884,7 @@ impl Render for Workspace {
                                 .flex_none()
                                 .h(height)
                                 .pl(inset + px(margin as f32 * cell_width + image.left))
-                                .child(
-                                    img(image.image.clone())
-                                        .grayscale(true)
-                                        .w(px(image.width))
-                                        .h(height),
-                                ),
+                                .child(preview),
                         )
                         .child(line)
                 } else {
@@ -2451,7 +2472,7 @@ impl Render for Workspace {
         for (target, image) in std::mem::replace(&mut self.image_assets, image_assets) {
             if !self.image_assets.contains_key(&target) {
                 cx.remove_asset::<Thumbnail>(&target);
-                if let Some(image) = image {
+                if let ThumbnailState::Ready(image) = image {
                     cx.drop_image(image, Some(w));
                 }
             }

@@ -1,6 +1,6 @@
 use std::{
     fs::File,
-    io::{Cursor, Read},
+    io::{self, Cursor, Read},
     path::{Path, PathBuf},
     rc::Rc,
     sync::{Arc, LazyLock},
@@ -108,9 +108,26 @@ fn image_links_keep_local_paths_and_accept_only_https_remote_sources() {
 
 pub struct Thumbnail;
 
+#[derive(Clone, Copy)]
+pub enum ThumbnailError {
+    Http(reqwest::StatusCode),
+    Code(&'static str),
+}
+
+impl std::fmt::Display for ThumbnailError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Http(status) => f.write_str(status.as_str()),
+            Self::Code(code) => f.write_str(code),
+        }
+    }
+}
+
+use ThumbnailError::{Code, Http};
+
 impl Asset for Thumbnail {
     type Source = ImageSource;
-    type Output = Option<Arc<RenderImage>>;
+    type Output = Result<Arc<RenderImage>, ThumbnailError>;
 
     fn load(
         source: ImageSource,
@@ -121,15 +138,20 @@ impl Asset for Thumbnail {
             let (bytes, format) = match source {
                 ImageSource::Local(path) => (read_local(path)?, image::ImageFormat::Png),
                 ImageSource::Remote(url) => {
-                    let bytes = IMAGE_RUNTIME.as_ref()?.spawn(fetch_remote(url)).await.ok()??;
-                    let format = image::guess_format(&bytes).ok()?;
+                    let bytes = IMAGE_RUNTIME
+                        .as_ref()
+                        .ok_or(Code("EIO"))?
+                        .spawn(fetch_remote(url))
+                        .await
+                        .map_err(|_| Code("EIO"))??;
+                    let format = image::guess_format(&bytes).map_err(|_| Code("EINVAL"))?;
                     if !matches!(
                         format,
                         image::ImageFormat::Png
                             | image::ImageFormat::Jpeg
                             | image::ImageFormat::WebP
                     ) {
-                        return None;
+                        return Err(Code("EINVAL"));
                     }
                     (bytes, format)
                 }
@@ -147,7 +169,7 @@ static IMAGE_RUNTIME: LazyLock<Option<Runtime>> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().ok()
 });
 
-async fn fetch_remote(url: Url) -> Option<Vec<u8>> {
+async fn fetch_remote(url: Url) -> Result<Vec<u8>, ThumbnailError> {
     static CONCURRENT: Semaphore = Semaphore::const_new(4);
     static CLIENT: LazyLock<Option<Client>> = LazyLock::new(|| {
         Client::builder()
@@ -163,39 +185,62 @@ async fn fetch_remote(url: Url) -> Option<Vec<u8>> {
             .build()
             .ok()
     });
-    let _permit = CONCURRENT.acquire().await.ok()?;
-    let mut response = CLIENT.as_ref()?.get(url).send().await.ok()?;
-    if !response.status().is_success()
-        || response.content_length().is_some_and(|n| n > MAX_BYTES as u64)
-    {
-        return None;
+    let request_error =
+        |err: reqwest::Error| Code(if err.is_timeout() { "ETIMEDOUT" } else { "NETERR" });
+    let _permit = CONCURRENT.acquire().await.map_err(|_| Code("EIO"))?;
+    let mut response =
+        CLIENT.as_ref().ok_or(Code("EIO"))?.get(url).send().await.map_err(request_error)?;
+    if !response.status().is_success() {
+        return Err(Http(response.status()));
+    }
+    if response.content_length().is_some_and(|n| n > MAX_BYTES as u64) {
+        return Err(Code("EFBIG"));
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.ok()? {
+    while let Some(chunk) = response.chunk().await.map_err(request_error)? {
         if chunk.len() > MAX_BYTES - bytes.len() {
-            return None;
+            return Err(Code("EFBIG"));
         }
         bytes.extend_from_slice(&chunk);
     }
-    Some(bytes)
+    Ok(bytes)
 }
 
-fn read_local(path: PathBuf) -> Option<Vec<u8>> {
-    let info = path.metadata().ok()?;
-    if !info.is_file() || info.len() > MAX_BYTES as u64 {
-        return None;
+fn read_local(path: PathBuf) -> Result<Vec<u8>, ThumbnailError> {
+    let io_error = |err: io::Error| {
+        Code(match err.kind() {
+            io::ErrorKind::NotFound => "ENOENT",
+            io::ErrorKind::PermissionDenied => "EACCES",
+            io::ErrorKind::NotADirectory => "ENOTDIR",
+            _ => "EIO",
+        })
+    };
+    let info = path.metadata().map_err(io_error)?;
+    if !info.is_file() {
+        return Err(Code(if info.is_dir() { "EISDIR" } else { "EINVAL" }));
+    }
+    if info.len() > MAX_BYTES as u64 {
+        return Err(Code("EFBIG"));
     }
     let mut bytes = Vec::new();
-    File::open(path).ok()?.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes).ok()?;
-    (bytes.len() <= MAX_BYTES).then_some(bytes)
+    File::open(path)
+        .map_err(io_error)?
+        .take(MAX_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(io_error)?;
+    if bytes.len() > MAX_BYTES { Err(Code("EFBIG")) } else { Ok(bytes) }
 }
 
 impl Thumbnail {
-    fn decode(bytes: Vec<u8>, format: image::ImageFormat) -> Option<Arc<RenderImage>> {
-        let (width, height) =
-            image::ImageReader::with_format(Cursor::new(&bytes), format).into_dimensions().ok()?;
+    fn decode(
+        bytes: Vec<u8>,
+        format: image::ImageFormat,
+    ) -> Result<Arc<RenderImage>, ThumbnailError> {
+        let (width, height) = image::ImageReader::with_format(Cursor::new(&bytes), format)
+            .into_dimensions()
+            .map_err(|_| Code("EINVAL"))?;
         if width > 4096 || height > 4096 {
-            return None;
+            return Err(Code("EFBIG"));
         }
         let mut reader = image::ImageReader::with_format(Cursor::new(bytes), format);
         let mut limits = image::Limits::default();
@@ -203,19 +248,27 @@ impl Thumbnail {
         limits.max_image_height = Some(4096);
         limits.max_alloc = Some(128 * 1024 * 1024);
         reader.limits(limits);
-        let mut rgba = reader.decode().ok()?.thumbnail(512, 256).into_rgba8();
+        let mut rgba =
+            reader.decode().map_err(|_| Code("EINVAL"))?.thumbnail(512, 256).into_rgba8();
         for pixel in rgba.chunks_exact_mut(4) {
             pixel.swap(0, 2); // GPUI expects BGRA.
         }
-        Some(Arc::new(RenderImage::new([image::Frame::new(rgba)])))
+        Ok(Arc::new(RenderImage::new([image::Frame::new(rgba)])))
     }
+}
+
+#[derive(Clone)]
+pub enum ThumbnailState {
+    Loading,
+    Failed(ThumbnailError),
+    Ready(Arc<RenderImage>),
 }
 
 pub struct InlineImage {
     pub row: usize,
     pub left: f32,
     pub width: f32,
-    pub image: Arc<RenderImage>,
+    pub state: ThumbnailState,
 }
 
 #[derive(Default)]
