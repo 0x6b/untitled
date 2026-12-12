@@ -1682,6 +1682,7 @@ impl Workspace {
 }
 enum MotionOrigin {
     Scroll { row: usize, clipped: f32 },
+    Caret(Point<Pixels>),
 }
 
 struct Motion {
@@ -1690,19 +1691,42 @@ struct Motion {
     from: MotionOrigin,
 }
 
+impl Motion {
+    fn caret(pos: Point<Pixels>, version: Rc<()>) -> Self {
+        Self { version, start: Instant::now(), from: MotionOrigin::Caret(pos) }
+    }
+}
+
 impl MotionOrigin {
     fn remaining(&self, elapsed: Duration) -> f32 {
         let ms = elapsed.as_secs_f32() * 1000.;
         match self {
             // VS Code starts 10 ms into a 135 ms ease-out, leaving 125 ms to run.
             Self::Scroll { .. } => ((125. - ms).max(0.) / 135.).powi(3),
+            Self::Caret(_) => {
+                // CSS ease: cubic-bezier(0.25, 0.1, 0.25, 1). Solve x(t) for
+                // elapsed time with Newton's method, then return 1 - y(t).
+                let time = (ms / 80.).min(1.);
+                let mut t = time;
+                for _ in 0..5 {
+                    let x = t * (0.75 + t * (t - 0.75));
+                    let slope = 0.75 + t * (3. * t - 1.5);
+                    t -= (x - time) / slope;
+                }
+                (1. - t).powi(2) * (1. + 1.7 * t)
+            }
         }
     }
 }
 
 #[core::prelude::v1::test]
-fn wheel_follows_vscode_timing() {
+fn caret_and_wheel_follow_vscode_timing() {
+    let caret = MotionOrigin::Caret(Point::default());
     let wheel = MotionOrigin::Scroll { row: 0, clipped: 0. };
+    assert_eq!(caret.remaining(Duration::ZERO), 1.);
+    // The midpoint of the Bézier curve is (0.3125, 0.5375).
+    assert!((caret.remaining(Duration::from_millis(25)) - 0.4625).abs() < 0.00001);
+    assert_eq!(caret.remaining(Duration::from_millis(80)), 0.);
     assert!((wheel.remaining(Duration::ZERO) - 0.793832).abs() < 0.00001);
     assert!((wheel.remaining(Duration::from_millis(50)) - 0.171468).abs() < 0.00001);
     assert_eq!(wheel.remaining(Duration::from_millis(125)), 0.);
@@ -2210,6 +2234,7 @@ impl Render for Workspace {
         let pane_width = (viewport_width - sidebar_space) / if stacked { 1. } else { count as f32 };
         let cols = ((pane_width - 13.) / cell_width).max(1.) as usize;
         let mut clock_refresh = None;
+        let mut keyboard_caret = None;
         for p in 0..count {
             let tab = s.panes[p];
             let e = &mut s.tabs[tab];
@@ -2486,6 +2511,12 @@ impl Render for Workspace {
             };
             let mut line = new_row();
             let mut row = top;
+            let mut cursor_position = None;
+            let mut moving_cursor = None;
+            // The normal-mode block also owns a one-character selection. Don't flash
+            // a second block at the destination while the cursor is moving.
+            let moving_block = matches!(motion, Some(Motion { from: MotionOrigin::Caret(_), .. }))
+                && e.mode() == Mode::Normal && e.external_selection().is_empty();
             let mut run: Option<(&str, Div)> = None;
             let origin_colors = self.show_input_origins.then(|| {
                 [
@@ -2504,7 +2535,7 @@ impl Render for Workspace {
                     if let Some(local) = local {
                         let active = clause.is_none_or(|r| r.contains(&local));
                         Some(if active { "ui.menu.selected" } else { "ui.menu" })
-                    } else if p == s.focus {
+                    } else if p == s.focus && !(moving_block && c.at == primary.start) {
                         e.buffer.highlight_with_carets(byte, e.mode() != Mode::Insert).map(
                             |primary| if primary { "ui.selection.primary" } else { "ui.selection" },
                         )
@@ -2643,14 +2674,40 @@ impl Render for Workspace {
                     }
                 {
                     let style = theme[if primary { "ui.cursor.primary" } else { "ui.cursor" }];
-                    let ink = rgb(style.bg.unwrap());
+                    let ink = if ime && e.mode() == Mode::Insert {
+                        rgb(theme["ui.menu.selected"].bg.unwrap())
+                    } else {
+                        rgb(style.bg.unwrap())
+                    };
+                    if primary && scroll.is_none() && display.is_none() && self.marked.is_none()
+                        && e.mode().status_label().is_some()
+                    {
+                        let target = point(
+                            inset + px((margin + c.col) as f32 * cell_width),
+                            px((image_rows.text_top(row) - top_y) as f32 * line_height),
+                        );
+                        cursor_position = Some(target);
+                        if let Some(Motion { from: MotionOrigin::Caret(from), .. }) = motion
+                            && *from != target
+                        {
+                            let pos = target + (*from - target) * remaining;
+                            cursor_position = Some(pos);
+                            let width = cell_width * c.width as f32;
+                            let (width, height) = match e.mode() {
+                                Mode::Insert => (2., line_height),
+                                Mode::Select => (width, 3.),
+                                _ => (width, line_height),
+                            };
+                            moving_cursor = Some(div().absolute().left(pos.x)
+                                .top(pos.y + px(line_height - height))
+                                .w(px(width)).h(px(height)).bg(ink).opacity(0.8));
+                            w.request_animation_frame();
+                        }
+                    }
                     glyph = match e.mode() {
+                        _ if primary && moving_cursor.is_some() => glyph,
                         Mode::Insert => glyph.relative().child(
-                            div().absolute().top_0().bottom_0().left_0().w(px(2.)).bg(if ime {
-                                rgb(theme["ui.menu.selected"].bg.unwrap())
-                            } else {
-                                ink
-                            }),
+                            div().absolute().top_0().bottom_0().left_0().w(px(2.)).bg(ink),
                         ),
                         Mode::Select => glyph.relative().child(
                             div()
@@ -2675,6 +2732,10 @@ impl Render for Workspace {
                 line = line.child(background);
             }
             body = body.child(finish_row(line, row));
+            body = body.children(moving_cursor);
+            if let Some(pos) = cursor_position {
+                keyboard_caret = Some((p, pos, e.buffer.text_version.clone(), e.buffer.head, e.mode()));
+            }
             if margin > 1 && cells.last_row() + 1 < top + rows {
                 body = body.child(new_row().child(gutter("~".into(), false)));
             }
@@ -2775,7 +2836,8 @@ impl Render for Workspace {
                         let editor = v.session.active();
                         let (row, col) = press_text_at(editor, row, col);
                         editor.press_text(row, col, ev.click_count);
-                        v.motion[p] = None;
+                        v.motion[p] = cursor_position.filter(|_| ev.click_count == 1)
+                            .map(|pos| Motion::caret(pos, editor.buffer.text_version.clone()));
                         v.changed(cx);
                         cx.stop_propagation();
                     }),
@@ -3126,6 +3188,15 @@ impl Render for Workspace {
             .on_key_down(cx.listener(move |v, ev, w, cx| {
                 v.motion[v.session.focus] = None;
                 v.key(ev, w, cx);
+                // Compare with the painted frame so key repeats continue from mid-flight.
+                if let Some((pane, pos, version, head, mode)) = &keyboard_caret
+                    && *pane == v.session.focus
+                    && let Some(editor) = v.session.tabs.get(v.session.panes[*pane])
+                    && editor.mode() == *mode && editor.buffer.head != *head
+                    && Rc::ptr_eq(version, &editor.buffer.text_version)
+                {
+                    v.motion[*pane] = Some(Motion::caret(*pos, version.clone()));
+                }
             }))
             .on_scroll_wheel(cx.listener(move |v, ev: &ScrollWheelEvent, _, cx| {
                 if ev.modifiers.control {
