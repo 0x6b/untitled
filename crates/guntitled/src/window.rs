@@ -7,17 +7,16 @@ use std::env::var_os;
 #[cfg(target_os = "linux")]
 use std::fs::{create_dir_all, metadata};
 #[cfg(target_os = "linux")]
-use std::path::Path;
-#[cfg(target_os = "linux")]
 use std::process;
 use std::{
     borrow::Cow,
     cell::Cell,
     collections::{HashMap, HashSet},
+    fs,
     io::{Error, ErrorKind, Result},
     mem::take,
     ops::Range,
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{Arc, LazyLock},
     time::Duration,
@@ -29,7 +28,6 @@ use crossterm::event::{KeyCode, KeyModifiers, ModifierKeyCode};
 #[cfg(target_os = "linux")]
 use dirs::cache_dir;
 use gpui::{Styled, prelude::*, *};
-#[cfg(target_os = "linux")]
 use tempfile::NamedTempFile;
 use untitled_core::{
     clipboard::RichClipboard,
@@ -287,6 +285,45 @@ fn ghosttext_favicon(encoded: &str) -> Option<Arc<RenderImage>> {
     Some(Arc::new(RenderImage::new([image::Frame::new(rgba)])))
 }
 
+const PANEL_SPLITTER: f32 = 6.;
+
+#[derive(Clone, Copy)]
+struct PanelResize {
+    terminal: bool,
+    start_y: Pixels,
+    start_height: f32,
+    height: f32,
+}
+
+#[derive(Default)]
+struct PanelHeights {
+    review: Option<f32>,
+    terminal: Option<f32>,
+}
+
+impl PanelHeights {
+    fn load(path: &Path) -> Result<Self> {
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Self::default()),
+            Err(err) => return Err(err),
+        };
+        let value: serde_json::Value = serde_json::from_slice(&bytes)?;
+        let height = |key: &str| {
+            value[key].as_f64().map(|h| h as f32).filter(|h| h.is_finite() && *h > 0.)
+        };
+        Ok(Self { review: height("review"), terminal: height("terminal") })
+    }
+
+    fn save(&self, path: &Path) -> Result<()> {
+        let mut tmp = NamedTempFile::new_in(path.parent().unwrap())?;
+        let value = serde_json::json!({ "review": self.review, "terminal": self.terminal });
+        serde_json::to_writer(&mut tmp, &value)?;
+        tmp.persist(path)?;
+        Ok(())
+    }
+}
+
 struct Workspace {
     endpoint: Endpoint,
     previews: Previews,
@@ -303,6 +340,8 @@ struct Workspace {
     project_search: Option<Task<()>>,
     terminal_visible: bool,
     terminal_focus: bool,
+    panel_heights: PanelHeights,
+    panel_resize: Option<PanelResize>,
     show_input_origins: bool,
     review: Option<Review>,
     review_request: Option<Task<()>>,
@@ -351,6 +390,9 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
         .inspect_err(|err| failure("ipc.publish_failed", err))?;
     let session = Session::open_locked(&file, paths)
         .inspect_err(|err| failure("session.open_failed", err))?;
+    let panel_heights = PanelHeights::load(&file.with_file_name("gui-panel-heights.json"))
+        .inspect_err(|err| failure("gui.panel_heights_load_failed", err))
+        .unwrap_or_default();
     Application::new().run(move |cx| {
         if !cached {
             cx.text_system()
@@ -499,6 +541,8 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                             project_search: None,
                             terminal_visible: false,
                             terminal_focus: false,
+                            panel_heights,
+                            panel_resize: None,
                             show_input_origins: false,
                             review: None,
                             review_request: None,
@@ -583,6 +627,23 @@ impl Workspace {
         let line_height = (font_size * (26. / 19.) * scale).round() / scale;
         (font_size * (9. / 16.), line_height)
     }
+
+    fn finish_panel_resize(&mut self, cx: &mut Context<Self>) {
+        let Some(resize) = self.panel_resize.take() else { return };
+        if resize.height != resize.start_height {
+            if resize.terminal {
+                self.panel_heights.terminal = Some(resize.height);
+            } else {
+                self.panel_heights.review = Some(resize.height);
+            }
+            let path = self.file.with_file_name("gui-panel-heights.json");
+            if let Err(err) = self.panel_heights.save(&path) {
+                failure("gui.panel_heights_save_failed", &err);
+            }
+        }
+        cx.notify();
+    }
+
     // Start the timer on the first change, not the last: continuous typing
     // must not postpone recovery indefinitely.
     fn changed(&mut self, cx: &mut Context<Self>) {
@@ -1648,9 +1709,31 @@ impl Render for Workspace {
                     && self.marked.is_none();
                 &*r
             });
-        let panel_height =
-            if self.terminal_visible || review.is_some() { f32::from(sz.height) * 0.4 } else { 0. };
-        let rows = ((f32::from(sz.height) - panel_height - tab_space)
+        let show_panel = self.terminal_visible || review.is_some();
+        let viewport_height = f32::from(sz.height);
+        let available = (viewport_height - tab_space - PANEL_SPLITTER).max(0.);
+        // Reserve room for the editor's status line and text in each split. At extreme
+        // heights, share the remaining space when both minimums cannot fit.
+        let editor_min = line_height * if stacked { 8. } else { 4. };
+        let panel_max = available - editor_min.min(available * 0.55);
+        let panel_min = (3. * line_height).min(panel_max);
+        let panel_height = if show_panel {
+            let saved = if self.terminal_visible {
+                self.panel_heights.terminal
+            } else {
+                self.panel_heights.review
+            };
+            self.panel_resize
+                .filter(|r| r.terminal == self.terminal_visible)
+                .map(|r| r.height)
+                .or(saved)
+                .unwrap_or(viewport_height * 0.4)
+                .clamp(panel_min, panel_max)
+        } else {
+            0.
+        };
+        let panel_space = if show_panel { panel_height + PANEL_SPLITTER } else { 0. };
+        let rows = ((viewport_height - panel_space - tab_space)
             / if stacked { 2. } else { 1. }
             / line_height
             - 1.)
@@ -2669,6 +2752,36 @@ impl Render for Workspace {
                 }
             })
             .child(panes)
+            .when(show_panel, |d| {
+                let terminal = self.terminal_visible;
+                let chrome = theme["ui.statusline.inactive"];
+                let highlight = Hsla::from(rgb(chrome.fg.unwrap()));
+                d.child(
+                    div()
+                        .id("panel-splitter")
+                        .h(px(PANEL_SPLITTER))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .cursor(CursorStyle::ResizeUpDown)
+                        .bg(rgb(chrome.bg.unwrap()))
+                        .hover(move |s| s.bg(highlight))
+                        .child(div().h(px(1.)).w_full().bg(highlight.opacity(0.35)))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |v, event: &MouseDownEvent, _, cx| {
+                                v.panel_resize = Some(PanelResize {
+                                    terminal,
+                                    start_y: event.position.y,
+                                    start_height: panel_height,
+                                    height: panel_height,
+                                });
+                                cx.stop_propagation();
+                                cx.notify();
+                            }),
+                        ),
+                )
+            })
             .when_some(review, |d, r| d.child(r.panel(panel_height, theme, can_decide_review)))
             .when(self.terminal_visible, |d| {
                 d.child(
@@ -2692,6 +2805,46 @@ impl Render for Workspace {
                                 }
                             }),
                         ),
+                )
+            })
+            .when(self.panel_resize.is_some(), |d| {
+                // Capture motion and release even when the pointer leaves the splitter.
+                let move_panel = cx.listener(move |v, event: &MouseMoveEvent, _, cx| {
+                    if !event.dragging() {
+                        v.finish_panel_resize(cx);
+                    } else if let Some(resize) = &mut v.panel_resize {
+                        let offset = f32::from(resize.start_y - event.position.y);
+                        let height = (resize.start_height + offset).clamp(panel_min, panel_max);
+                        if height != resize.height {
+                            resize.height = height;
+                            cx.notify();
+                        }
+                    }
+                    cx.stop_propagation();
+                });
+                let release_panel = cx.listener(|v, _: &MouseUpEvent, _, cx| {
+                    v.finish_panel_resize(cx);
+                    cx.stop_propagation();
+                });
+                d.child(
+                    canvas(
+                        |_, _, _| (),
+                        move |_, (), w, _| {
+                            w.set_window_cursor_style(CursorStyle::ResizeUpDown);
+                            w.on_mouse_event(move |event: &MouseMoveEvent, phase, w, cx| {
+                                if phase == DispatchPhase::Capture {
+                                    move_panel(event, w, cx);
+                                }
+                            });
+                            w.on_mouse_event(move |event: &MouseUpEvent, phase, w, cx| {
+                                if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                                    release_panel(event, w, cx);
+                                }
+                            });
+                        },
+                    )
+                    .absolute()
+                    .size_0(),
                 )
             })
             .when(input, |d| {

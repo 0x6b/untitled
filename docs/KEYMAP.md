@@ -605,6 +605,7 @@ On Linux the file is `$XDG_DATA_HOME/untitled/ime-dictionary.tsv` (`~/.local/sha
 | `Space d` / `:toggle-review` | GUI | Show or hide the current review without losing your place. |
 | `:toggle-input-origins` | GUI | Show or hide input origins in every mode: orange–violet for pastes, blue–teal for additions from accepted review fixes. |
 | `F12` / `:toggle-terminal` | GUI | Show or hide the terminal panel without ending the shell. If the shell has exited, start a new one. The shortcut also works inside the terminal. |
+| Drag the line above Review, Lint, or Terminal | GUI, lower panel open | Resize the panel. Review and Lint share one saved height; Terminal remembers its own. |
 | `Space n` / `Space q` | GUI and terminal, Normal or Select | Open an untitled tab in Insert mode / close the current tab without saving (`:q!`). Closing the last tab this way leaves a new untitled buffer. |
 | Middle-click a tab | GUI and terminal | Close that tab without saving, like `Space q`. If it was the last tab, leave a new untitled buffer. |
 | `Space l` | Normal or Select | Reload the file. If it has unsaved changes, press `y` to reload or any other key to cancel. |
