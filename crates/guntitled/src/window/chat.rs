@@ -11,6 +11,10 @@ enum Screen {
         selected: usize,
         related: usize,
     },
+    Read {
+        position: usize,
+        editor: Box<Editor>,
+    },
 }
 
 pub(super) struct Chat {
@@ -120,6 +124,17 @@ impl Chat {
             quote.push('\n');
         }
         self.insert(&quote);
+    }
+
+    // Freeze the message while navigating so streaming cannot move the selection.
+    fn read(&mut self, position: usize) {
+        let Some((_, text)) = self.thread.messages.get(position) else {
+            return;
+        };
+        let mut editor = Box::<Editor>::default();
+        editor.buffer.text = text.clone().into();
+        editor.buffer.normalize();
+        self.screen = Screen::Read { position, editor };
     }
 
     fn awaiting_reply(&self) -> bool {
@@ -299,9 +314,43 @@ impl Workspace {
                 }
                 _ => (),
             },
+            Screen::Read { position, editor } => match key.key.as_str() {
+                "escape" | "tab" => {
+                    chat.screen = Screen::Compose;
+                    chat.scroll.scroll_to_bottom();
+                }
+                "[" if *position > 0 => {
+                    let prev = *position - 1;
+                    chat.read(prev);
+                }
+                "]" => {
+                    let next = *position + 1;
+                    chat.read(next);
+                }
+                "y" => {
+                    let text = if key.modifiers.shift {
+                        editor.buffer.text.as_str()
+                    } else {
+                        &editor.buffer.text[editor.buffer.primary_range()]
+                    };
+                    if !text.is_empty() {
+                        self.register = vec![text.to_owned()];
+                        cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+                        chat.notice = "Copied".into();
+                    }
+                }
+                "h" | "j" | "k" | "l" | "w" | "b" | "e" | "v" | "x" | "g" | ";" | "left"
+                | "right" | "up" | "down"
+                    if mods.is_empty() =>
+                {
+                    editor.key_with_register(code, &mut Vec::new());
+                }
+                _ => (),
+            },
             Screen::Compose => {
                 match (key.key.as_str(), mods) {
                     ("escape", _) => self.handle.focus(w),
+                    ("tab", _) => chat.read(chat.thread.messages.len().saturating_sub(1)),
                     ("enter", M::CONTROL) => {
                         if !ev.is_held {
                             chat.send(cx);
@@ -410,6 +459,38 @@ impl Chat {
                             )),
                     );
                     rows += 1;
+                }
+            }
+            Screen::Read { position, editor } => {
+                let role = if self.thread.messages[*position].0 == "user" {
+                    "You"
+                } else {
+                    "OpenAI"
+                };
+                title = format!("{role} · {}/{}", *position + 1, self.thread.messages.len());
+                editor.wrap_cols = cols;
+                let text = &editor.buffer.text;
+                let layout = editor.buffer.index.layout(text, cols);
+                let range = editor.buffer.primary_range();
+                let selection = theme["ui.selection.primary"];
+                self.scroll
+                    .scroll_to_item(layout.at(editor.buffer.head).row);
+                for i in 0..=layout.last_row() {
+                    let line = layout.visible_bytes(i, 1);
+                    let mut value = text[line.clone()].trim_end_matches(['\r', '\n']).to_owned();
+                    value.push(' ');
+                    let start = range.start.saturating_sub(line.start);
+                    let end = range.end.saturating_sub(line.start).min(value.len());
+                    let highlight = (start < end).then_some((
+                        start..end,
+                        HighlightStyle {
+                            color: Some(rgb(selection.fg.unwrap()).into()),
+                            background_color: Some(rgb(selection.bg.unwrap()).into()),
+                            ..Default::default()
+                        },
+                    ));
+                    body =
+                        body.child(row().child(StyledText::new(value).with_highlights(highlight)));
                 }
             }
             Screen::Compose => {
