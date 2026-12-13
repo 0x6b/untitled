@@ -592,6 +592,26 @@ The user dictionary is a UTF-8 TSV file. Separate the kana reading, spelling, an
 
 On Linux the file is `$XDG_DATA_HOME/untitled/ime-dictionary.tsv` (`~/.local/share/untitled/` by default). Changes saved with `:w` apply on the next conversion, including live conversion and words within a sentence. Changes saved in another editor are also picked up on the next conversion; an invalid external edit leaves the last successfully loaded dictionary in use.
 
+### Desktop chat
+
+Press `F8` or run `:chat` to open or focus Chat in the file browser's sidebar. Set `OPENAI_API_KEY` before launching the GUI. Chat uses `gpt-5.4` by default; `OPENAI_CHAT_MODEL` overrides it independently of Review.
+
+| Key | Action |
+| --- | --- |
+| `Ctrl-N` | Start a conversation associated with the active document, including scratch and GhostText drafts. |
+| `Ctrl-L` | List conversations, current document first. A dot marks an unsent draft. Use `j` / `k` and `Enter` to resume, or `Esc` to go back. |
+| `Ctrl-Q` | Quote the editor's primary selection in the draft without sending it. |
+| `Enter` / `Ctrl-V` | Insert a newline / paste text. The built-in Japanese input works here too. |
+| `Ctrl-Enter` | Send the draft. If no reply arrived, press again with an empty draft to retry. |
+| `Ctrl-C` | Stop receiving a reply and keep the text received so far. Stop before switching conversations. |
+| `Tab` | Read the latest message. `[` / `]` move between messages. Streaming continues without moving the selection. |
+| `h` / `j` / `k` / `l`, `w`, `b`, `e`, `v`, `x` | Move, select or extend by line in the read-only message. |
+| `y` / `Y` | Copy the selection / entire message as plain text to the register and system clipboard. |
+| `Tab` or `Esc` while reading | Return to the draft. |
+| `Esc` / `F8` in the draft | Focus the editor / hide Chat. |
+
+Switching documents does not switch conversations. Chat saves messages and drafts unencrypted in `chat.sqlite` next to the session database. Each send includes the entire current conversation, including earlier quotes. Longer conversations can cost more. Start a new one to reset the context. Chat disables response storage (`store: false`) and never attaches editor text automatically.
+
 ### Desktop file browser
 
 Press `F9` or run `:toggle-file-browser` to show or hide the right sidebar. It starts in the active file's folder, or the working directory for an unnamed draft. Unlike the `Space f` picker, it browses one folder at a time. It hides names starting with `.` and lists files that look like UTF-8 text in the first 512 bytes.
