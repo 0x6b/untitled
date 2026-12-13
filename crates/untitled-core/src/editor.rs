@@ -419,7 +419,6 @@ impl Editor {
                 &["Type the existing surround (m for closest)"]
             }
             Pending::Match(MatchKey::With(_)) => &["Type the new surround character"],
-            Pending::Match(MatchKey::Paragraph(_)) if gui => &["p  Paragraph", "r  Review finding"],
             Pending::Match(MatchKey::Paragraph(_)) => &["p  Paragraph"],
             Pending::Match(MatchKey::Find(_, _)) => &["Type the character to find"],
             Pending::Replace => &["Type the replacement character"],

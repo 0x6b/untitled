@@ -172,7 +172,7 @@ impl Review {
             .collect()
     }
 
-    pub fn panel(&self, height: f32, theme: &Theme, can_decide: bool) -> impl IntoElement {
+    pub fn panel(&self, height: f32, theme: &Theme) -> impl IntoElement {
         let ranges = self.ranges.borrow();
         let item = self
             .active
@@ -184,35 +184,11 @@ impl Review {
             Source::Textlint => "Lint",
         }
         .to_owned();
-        let mut keys = Vec::new();
-        let mut hint = |title: &mut String, separator: &str, key: &str, label: &str| {
-            title.push_str(separator);
-            let start = title.len();
-            title.push_str(key);
-            keys.push((
-                start..title.len(),
-                HighlightStyle {
-                    font_weight: Some(FontWeight::BOLD),
-                    ..Default::default()
-                },
-            ));
-            title.push_str(label);
-        };
         if let Some(i) = self.active {
             let _ = write!(title, " · {}/{}", i + 1, self.items.len());
         }
         if self.status.is_none() {
             let _ = write!(title, " · {left} pending");
-            hint(&mut title, " · ", "Alt-p", "");
-            hint(&mut title, " / ", "Alt-n", "");
-        }
-        if can_decide && let Some(item) = item {
-            if item.fix.is_some() {
-                hint(&mut title, " · ", "Alt-a", " Accept");
-                hint(&mut title, " · ", "Alt-d", " Decline");
-            } else {
-                hint(&mut title, " · ", "Alt-d", " Mark as seen");
-            }
         }
         let mut body = div()
             .id("review-body")
@@ -240,9 +216,9 @@ impl Review {
             } else if left == 0 {
                 "All findings reviewed."
             } else if self.active.is_none() {
-                "Move the cursor onto a marked finding or use Alt-n to jump to the first one."
+                "No finding selected."
             } else {
-                "Finding resolved. Use Alt-p / Alt-n to continue."
+                "Finding resolved."
             });
         }
         let chrome = theme["ui.statusline.inactive"];
@@ -259,7 +235,7 @@ impl Review {
                     .truncate()
                     .bg(rgb(chrome.bg.unwrap()))
                     .text_color(rgb(chrome.fg.unwrap()))
-                    .child(StyledText::new(title).with_highlights(keys)),
+                    .child(title),
             )
             .child(body)
     }

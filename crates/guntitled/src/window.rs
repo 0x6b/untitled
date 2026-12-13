@@ -2197,15 +2197,12 @@ impl Render for Workspace {
         let stacked = s.split && s.horizontal;
         let mut panes = div().relative().flex().flex_1().min_h_0().min_w_0().when(stacked, Styled::flex_col);
         let count = if s.split { 2 } else { 1 };
-        let mut can_decide_review = false;
         let review = self
             .review
             .as_mut()
             .filter(|r| !self.terminal_visible && r.visible && r.owns(&s.tabs[index].buffer))
             .map(|r| {
-                can_decide_review = r.follow_cursor(s.tabs[index].buffer.head).is_some()
-                    && matches!(s.tabs[index].mode(), Mode::Normal | Mode::Select)
-                    && self.marked.is_none();
+                r.follow_cursor(s.tabs[index].buffer.head);
                 &*r
             });
         let show_panel = self.terminal_visible || review.is_some();
@@ -3433,7 +3430,7 @@ impl Render for Workspace {
                         ),
                 )
             })
-            .when_some(review, |d, r| d.child(r.panel(panel_height, theme, can_decide_review)))
+            .when_some(review, |d, r| d.child(r.panel(panel_height, theme)))
             .when(self.terminal_visible, |d| {
                 d.child(
                     self.terminal
