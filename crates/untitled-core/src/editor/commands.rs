@@ -521,6 +521,8 @@ impl Editor {
             return;
         }
         self.cancel_japanese();
+        let selection = matches!(self.mode(), Mode::Normal | Mode::Select)
+            && !self.external_selection().is_empty();
         let (at, after, count) = match &mut self.input {
             InputState::Normal(nav) => {
                 (PasteAt::Before, PasteResult::Select, take(&mut nav.count).max(1))
@@ -539,6 +541,24 @@ impl Editor {
         };
         let doc = self.buffer.document();
         let sel = self.buffer.selection(&doc);
+        if selection
+            && count == 1
+            && (self.path.as_os_str().is_empty() || is_markdown(&self.path))
+            && let Some(url) = link::paste_destination(&self.buffer.text, &doc, &sel, &value)
+        {
+            // Insert around the label so it keeps its original input provenance.
+            let tx = Transaction::change(
+                &doc,
+                sel.iter().flat_map(|r| {
+                    [
+                        (r.from(), r.from(), Some("[".into())),
+                        (r.to(), r.to(), Some(format!("]({url})").into())),
+                    ]
+                }),
+            );
+            self.apply_sourced(doc, sel, &tx, Placement::EndOfEdit, Some(InputOrigin::Paste));
+            return;
+        }
         self.paste(doc, sel, &[value], at, count, after);
     }
     pub fn replace_clipboard(&mut self, value: Result<String>) {

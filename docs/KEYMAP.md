@@ -617,6 +617,10 @@ In the desktop editor, supported inline links and image labels in `.md` and `.ma
 
 An image on its own line in a file-backed Markdown buffer, such as `![Diagram](assets/map.png)`, gets a two-line grayscale thumbnail above its source line. Local images must be PNGs at paths relative to the document. The editor fetches HTTPS images in the background as they come into view and supports PNG, JPEG, and WebP. Loading and failure messages reserve the same two lines as the thumbnail. Use `Space v` for the separate live preview in your web browser.
 
+### Markdown paste
+
+Select plain text on one line in Normal or Select mode and paste a single HTTP or HTTPS URL to turn the selection into a link. This works in Markdown files and unnamed drafts. Code, existing links and images keep ordinary paste behavior. Use `Ctrl-Shift-V` on desktop or your terminal's paste shortcut.
+
 ### Other editor commands
 
 | Key or command | Where | Action |

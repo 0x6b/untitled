@@ -13,6 +13,45 @@ use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
 use super::{Editor, session::Session};
 
+pub(super) fn paste_destination(
+    text: &str,
+    doc: &helix_core::Rope,
+    sel: &Selection,
+    url: &str,
+) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    if !(scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
+        || rest.starts_with('/')
+        || url.contains(['<', '>', '\\'])
+        || url.contains(char::is_whitespace)
+        || url.contains(char::is_control)
+        || reqwest::Url::parse(url).is_err()
+    {
+        return None;
+    }
+    let ranges: Vec<_> =
+        sel.iter().map(|r| doc.char_to_byte(r.from())..doc.char_to_byte(r.to())).collect();
+    for range in &ranges {
+        let label = &text[range.clone()];
+        if label.trim().is_empty()
+            || label.contains(['\n', '\r', '[', ']', '\\'])
+            || text[..range.start].ends_with('!')
+        {
+            return None;
+        }
+    }
+    for (event, span) in Parser::new(text).into_offset_iter() {
+        if matches!(
+            event,
+            Event::Code(_) | Event::Start(Tag::CodeBlock(_) | Tag::Link { .. } | Tag::Image { .. })
+        ) && ranges.iter().any(|r| r.start < span.end && span.start < r.end)
+        {
+            return None;
+        }
+    }
+    Some(if url.contains(['(', ')']) { format!("<{url}>") } else { url.to_owned() })
+}
+
 fn target_at(text: &str, byte: usize) -> Option<String> {
     Parser::new(text)
         .into_offset_iter()

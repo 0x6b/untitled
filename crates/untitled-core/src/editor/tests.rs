@@ -387,6 +387,44 @@ fn input_origins_follow_review_and_manual_edits_through_history() {
 }
 
 #[test]
+fn url_paste_wraps_a_mouse_selection_without_retyping_the_label() {
+    let mut e = Editor { path: "note.MD".into(), wrap_cols: 60, ..Default::default() };
+    e.replace(0, 0, "参考資料です");
+    e.press_text(0, 6, 1);
+    e.drag_text(0, 0);
+    e.release_text(true);
+    e.clipboard_paste("https://example.org/a)b".into());
+    assert_eq!(e.buffer.text.as_str(), "[参考資料](<https://example.org/a)b>)です");
+    assert_eq!(e.buffer.input_origin(1), Some(InputOrigin::Typed));
+    assert_eq!(e.buffer.input_origin(15), Some(InputOrigin::Paste));
+    e.key(K::Char('u'));
+    assert_eq!(e.buffer.text.as_str(), "参考資料です");
+    assert_eq!(e.external_selection(), 0..12);
+}
+
+#[test]
+fn url_paste_requires_a_plain_markdown_selection_and_a_single_web_url() {
+    let url = "https://example.org";
+    for (path, text, selection, value, expected) in [
+        ("", "ab", 0..1, url, "[a](https://example.org)b"),
+        ("a.md", "ab", 0..0, url, "https://example.orgab"),
+        ("a.json", "ab", 0..2, url, "ahttps://example.orgb"),
+        ("a.md", "`ab`", 1..3, url, "`ahttps://example.orgb`"),
+        ("a.md", "[ab](x)", 1..3, url, "[ahttps://example.orgb](x)"),
+        ("a.md", "ab", 0..2, "https://x y", "ahttps://x yb"),
+    ] {
+        let mut e = Editor {
+            path: path.into(),
+            buffer: Buffer { text: text.to_owned().into(), ..Default::default() },
+            ..Default::default()
+        };
+        e.set_external_selection(selection);
+        e.clipboard_paste(value.into());
+        assert_eq!(e.buffer.text.as_str(), expected, "{path}: {text}");
+    }
+}
+
+#[test]
 fn clipboard_paste_inserts_at_each_caret_and_keeps_the_register() {
     let mut e = Editor {
         buffer: Buffer {
