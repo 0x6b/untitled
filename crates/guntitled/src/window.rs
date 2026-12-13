@@ -493,6 +493,9 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                                 if i == focused && v.marked.is_some() {
                                     continue;
                                 }
+                                if !w.is_window_active() {
+                                    e.finish_image_label(false);
+                                }
                                 match e.sync_with_disk(!w.is_window_active()) {
                                     Ok(updated) => changed |= updated,
                                     Err(err) => {
@@ -706,6 +709,7 @@ impl Workspace {
     // Start the timer on the first change, not the last: continuous typing
     // must not postpone recovery indefinitely.
     fn changed(&mut self, cx: &mut Context<Self>) {
+        self.session.active().check_image_label();
         self.save_again = true;
         if self.autosave.is_none() {
             self.autosave = Some(cx.spawn(async |view, cx| {
@@ -741,6 +745,9 @@ impl Workspace {
         cx.notify();
     }
     fn checkpoint(&mut self, cx: &mut Context<Self>) -> bool {
+        for editor in &mut self.session.tabs {
+            editor.finish_image_label(false);
+        }
         self.autosave.take();
         if let Err(e) = self.session.persist(&self.file) {
             failure("session.checkpoint_failed", &e);
@@ -1279,14 +1286,13 @@ impl Workspace {
                 self.zoom(step, cx);
             }
             GuiCommand::ClipboardPaste => {
-                if let Ok(text) = clipboard(cx, &mut self.clipboard, None) {
-                    self.session.active().clipboard_paste(text);
-                }
+                crate::inline_images::paste(self.session.active(), cx.read_from_clipboard());
                 self.changed(cx);
             }
         }
     }
     fn close_tab(&mut self, index: usize, keep_open: bool, w: &mut Window, cx: &mut Context<Self>) {
+        self.session.tabs[index].finish_image_label(false);
         self.autosave.take();
         let active = self.session.panes[self.session.focus] == index;
         if let Err(e) = self.session.close_tab_at(index, &self.file, keep_open) {

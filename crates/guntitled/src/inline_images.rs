@@ -7,14 +7,106 @@ use std::{
     time::Duration,
 };
 
-use gpui::{App, Asset, RenderImage};
+use gpui::{App, Asset, ClipboardEntry, ClipboardItem, RenderImage};
+use jiff::ZonedDateTime;
 use percent_encoding::percent_decode_str;
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
 use reqwest::{Client, Url, redirect::Policy};
+use tempfile::NamedTempFile;
 use tokio::{runtime::Runtime, sync::Semaphore};
+use untitled_core::editor::{Editor, is_markdown};
 
 pub const HEIGHT: usize = 2;
 const MAX_BYTES: usize = 16 * 1024 * 1024;
+
+pub fn paste(editor: &mut Editor, item: Option<ClipboardItem>) {
+    if let Some(text) = item.as_ref().and_then(ClipboardItem::text) {
+        editor.clipboard_paste(text);
+        return;
+    }
+    if editor.mode().status_label().is_none() || editor.japanese_active_clause().is_some() {
+        return;
+    }
+    if !editor.path.is_absolute() || !is_markdown(&editor.path) {
+        editor.msg = "Save as Markdown before pasting an image".into();
+        return;
+    }
+    let stamp = ZonedDateTime::now().strftime("%Y-%m-%d_%H-%M-%S").to_string();
+    if let Err(err) = clipboard_image(item).and_then(|image| save_image(editor, &image, &stamp)) {
+        editor.msg = format!("Paste image: {err}");
+    }
+}
+
+fn clipboard_image(item: Option<ClipboardItem>) -> io::Result<image::DynamicImage> {
+    if let Some(ClipboardEntry::Image(image)) = item.as_ref().and_then(|i| i.entries().first()) {
+        let mut reader = image::ImageReader::new(Cursor::new(image.bytes())).with_guessed_format()?;
+        let mut limits = image::Limits::default();
+        limits.max_alloc = Some(128 * 1024 * 1024);
+        reader.limits(limits);
+        return reader.decode().map_err(io::Error::other);
+    }
+    // GPUI handles encoded images but not Windows bitmap-only (DIB) clipboards.
+    #[cfg(windows)]
+    if let Ok(data) = arboard::Clipboard::new().and_then(|mut c| c.get_image())
+        && let Some(rgba) = image::RgbaImage::from_raw(
+            data.width as u32, data.height as u32, data.bytes.into_owned(),
+        )
+    {
+        return Ok(rgba.into());
+    }
+    Err(io::Error::other("No clipboard image"))
+}
+
+fn save_image(editor: &mut Editor, image: &image::DynamicImage, stamp: &str) -> io::Result<()> {
+    let dir = editor.path.with_file_name("images");
+    std::fs::create_dir_all(&dir)?;
+    let mut file = NamedTempFile::new_in(&dir)?;
+    image.write_to(file.as_file_mut(), image::ImageFormat::Png).map_err(io::Error::other)?;
+    editor.paste_image(file.into_temp_path(), stamp)
+}
+
+#[test]
+fn same_second_pastes_keep_both_png_files_beside_the_document() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("note.md");
+    let stamp = "2026-12-13_14-32-05";
+    for (width, suffix) in [(3, ""), (5, "-2")] {
+        let image = image::DynamicImage::new_rgba8(width, 2);
+        let mut editor = Editor::default();
+        editor.path = path.clone();
+        save_image(&mut editor, &image, stamp)?;
+        editor.finish_image_label(true);
+        let link = editor.buffer.text.as_str();
+        assert_eq!(link, format!("![](./images/{stamp}{suffix}.png)"));
+        let Some((_, ImageSource::Local(file))) = links(link, root.path()).next() else {
+            panic!("expected an inline thumbnail");
+        };
+        assert_eq!(image::image_dimensions(file).unwrap(), (width, 2));
+    }
+    let first = root.path().join(format!("images/{stamp}.png"));
+    assert_eq!(image::image_dimensions(first).unwrap(), (3, 2));
+    Ok(())
+}
+
+#[test]
+fn failed_image_paste_does_not_insert_a_broken_link() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut editor = Editor::default();
+    let mut bytes = Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(3, 2).write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes.into_inner());
+    paste(&mut editor, Some(ClipboardItem::new_image(&image)));
+    assert!(editor.msg.contains("Save as Markdown"));
+    assert!(editor.buffer.text.is_empty());
+
+    editor.path = root.path().join("note.md");
+    std::fs::write(root.path().join("images"), "existing file")?;
+    paste(&mut editor, Some(ClipboardItem::new_image(&image)));
+    assert!(editor.msg.starts_with("Paste image:"));
+    assert!(editor.buffer.text.is_empty());
+    assert_eq!(std::fs::read_to_string(root.path().join("images"))?, "existing file");
+    Ok(())
+}
 
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub enum ImageSource {
@@ -36,10 +128,7 @@ impl ImageLinks {
         }
         self.path = path.to_owned();
         self.version = Some(version.clone());
-        self.links = if path.is_absolute()
-            && path.extension().is_some_and(|ext| {
-                ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown")
-            }) {
+        self.links = if path.is_absolute() && is_markdown(path) {
             links(text, path.parent().unwrap()).collect()
         } else {
             Vec::new()

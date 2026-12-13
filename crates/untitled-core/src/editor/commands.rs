@@ -2,6 +2,7 @@ use action::{Action, Action::*, Binding};
 use buffer::{Placement, SelectionForm, UndoStep};
 
 use super::*;
+pub(super) mod image;
 mod matching;
 pub(super) mod newline;
 mod selection;
@@ -500,14 +501,16 @@ impl Editor {
         if text.is_empty() {
             return;
         }
-        // Keep the original selection snapshot on the first edit of Insert mode.
-        if matches!(self.input, InputState::Insert(InsertState::Grouped)) {
+        // Keep image labels in the paste undo group, including IME commits.
+        if self.pasted_image.is_none() && matches!(self.input, InputState::Insert(InsertState::Grouped)) {
             self.input = InputState::Insert(InsertState::Fresh);
         }
         let doc = self.buffer.document();
         let targets = self.buffer.selection(&doc);
         self.type_at(doc, targets, text);
-        self.input = InputState::Insert(InsertState::Fresh);
+        if self.pasted_image.is_none() {
+            self.input = InputState::Insert(InsertState::Fresh);
+        }
     }
     pub fn clipboard_paste(&mut self, value: String) {
         if value.is_empty() {
@@ -811,6 +814,9 @@ impl Editor {
         self.apply_sourced(doc, sel, &tx, Placement::Transaction, origin);
     }
     fn insert_action(&mut self, action: Action, grouped: bool) {
+        if matches!(action, NormalMode) {
+            self.finish_image_label(false);
+        }
         let doc = self.buffer.document();
         let t = doc.slice(..);
         let mut sel = self.buffer.selection(&doc);
@@ -910,6 +916,9 @@ impl Editor {
         }
     }
     pub(super) fn insert_key(&mut self, k: K, grouped: bool) {
+        if matches!(k, K::Tab | K::Enter) && self.finish_image_label(true) {
+            return;
+        }
         if let Some(action) = Action::bound(Binding::Insert(k)) {
             self.insert_action(action, grouped);
             return;

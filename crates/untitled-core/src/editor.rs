@@ -211,6 +211,8 @@ pub struct Editor {
     pub rows: usize,
     #[serde(skip)]
     mouse_anchor: Option<(usize, bool)>, // byte offset, dragged
+    #[serde(skip)]
+    pasted_image: Option<commands::image::PastedImage>,
     #[serde(rename = "mode")]
     input: InputState,
     #[cfg(feature = "ime")]
@@ -265,6 +267,7 @@ impl Editor {
         self.input.mode()
     }
     pub fn set_mode(&mut self, mode: Mode) {
+        self.finish_image_label(false);
         #[cfg(feature = "ime")]
         if mode != Mode::Insert {
             self.japanese = None;

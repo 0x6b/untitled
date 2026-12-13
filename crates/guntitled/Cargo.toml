@@ -11,6 +11,7 @@ textlint = ["dep:textlint-v8"]
 
 [dependencies]
 clap.workspace = true
+jiff.workspace = true
 untitled-core = { path = "../untitled-core", default-features = false }
 untitled-ghosttext = { path = "../untitled-ghosttext" }
 untitled-openai = { path = "../untitled-openai" }
@@ -49,6 +50,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["NSEven
 raw-window-handle = "0.6"
 
 [target.'cfg(windows)'.dependencies]
+arboard = "3.7"
 raw-window-handle = "0.6"
 widestring = "1"
 windows-sys = { version = "0.101", features = ["Win32_UI_Input_Ime", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

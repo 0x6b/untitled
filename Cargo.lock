@@ -152,9 +152,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aeb9553e62312c8756a5979254fc6d7da8bbeb5986a1e17037fab932f7037917"
 dependencies = [
  "clipboard-win",
+ "image",
  "log",
  "objc2",
  "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-foundation",
  "parking_lot",
  "percent-encoding",
@@ -3203,6 +3206,7 @@ checksum = "12101ecc8225ea6d675bc70263074eab6169079621c2186fe0c66590b2df9681"
 name = "guntitled"
 version = "0.5.0"
 dependencies = [
+ "arboard",
  "async-channel 2.5.0",
  "axum",
  "base64 0.22.1",
@@ -3215,6 +3219,7 @@ dependencies = [
  "image",
  "imara-diff",
  "interprocess",
+ "jiff",
  "objc2",
  "objc2-app-kit",
  "percent-encoding",

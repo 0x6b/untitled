@@ -623,6 +623,10 @@ An image on its own line in a file-backed Markdown buffer, such as `![Diagram](a
 
 Select plain text on one line in Normal or Select mode and paste a single HTTP or HTTPS URL to turn the selection into a link. This works in Markdown files and unnamed drafts. Code, existing links and images keep ordinary paste behavior. Use `Ctrl-Shift-V` on desktop or your terminal's paste shortcut.
 
+On desktop, paste a screenshot with `Ctrl-Shift-V` in a saved Markdown file. The editor creates `images` beside the document and inserts a link such as `![](./images/2026-12-13_14-32-05.png)`. The name uses local time at paste. If it already exists, the editor adds `-2`, `-3`, and so on. Undo removes the link and leaves the PNG on disk.
+
+With a single cursor, paste starts Insert mode inside `[]`. Type alt text and press `Enter` or `Tab` to move past the link, or `Esc` to return to Normal mode. Leaving the brackets also finishes the label. The editor appends the initial label to the filename, for example `2026-12-13_14-32-05-港の灯台.png`. It uses up to 64 characters, replacing spaces and punctuation other than `-` and `_` with hyphens. Leave the label empty to keep the timestamp alone. Later edits to the alt text never rename the file.
+
 ### Other editor commands
 
 | Key or command | Where | Action |
