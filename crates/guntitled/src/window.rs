@@ -1,3 +1,4 @@
+mod chat;
 mod chat_store;
 
 #[cfg(target_os = "linux")]
@@ -367,6 +368,7 @@ struct FileBrowserResize {
 struct Workspace {
     endpoint: Endpoint,
     previews: Previews,
+    chat: Option<chat::Chat>,
     file_browser: Option<FileBrowser>,
     file_browser_focus: FocusHandle,
     file_browser_width: Option<f32>,
@@ -587,6 +589,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                         Workspace {
                             endpoint,
                             previews: Default::default(),
+                            chat: None,
                             file_browser: None,
                             file_browser_focus: cx.focus_handle(),
                             file_browser_width,
@@ -747,6 +750,11 @@ impl Workspace {
         cx.notify();
     }
     fn checkpoint(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.chat.as_mut().is_some_and(|chat| !chat.flush()) {
+            self.session.active().msg = "Chat not saved".into();
+            cx.notify();
+            return false;
+        }
         for editor in &mut self.session.tabs {
             editor.finish_image_label(false);
         }
@@ -1066,6 +1074,10 @@ impl Workspace {
     }
 
     fn toggle_file_browser(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(chat) = &mut self.chat {
+            if chat.marked.is_some() { return; }
+            chat.visible = false;
+        }
         if self.file_browser.take().is_some() {
             self.finish_file_browser_resize(cx);
             self.handle.focus(w);
@@ -1202,6 +1214,7 @@ impl Workspace {
                 self.return_to_browser(self.session.panes[self.session.focus], cx)
             }
             GuiCommand::ToggleFiles => self.toggle_file_browser(w, cx),
+            GuiCommand::Chat => self.toggle_chat(w, cx),
             GuiCommand::ToggleTerminal => {
                 if let Err(err) = self.toggle_terminal(cx) {
                     self.session.active().msg = format!("Terminal: {err}");
@@ -1294,6 +1307,11 @@ impl Workspace {
         }
     }
     fn close_tab(&mut self, index: usize, keep_open: bool, w: &mut Window, cx: &mut Context<Self>) {
+        if self.session.tabs.len() == 1 && self.chat.as_mut().is_some_and(|chat| !chat.flush()) {
+            self.session.active().msg = "Chat not saved".into();
+            cx.notify();
+            return;
+        }
         self.session.tabs[index].finish_image_label(false);
         self.autosave.take();
         let active = self.session.panes[self.session.focus] == index;
@@ -1342,12 +1360,25 @@ impl Workspace {
         }
         let key = &ev.keystroke;
         let mods = key.modifiers;
+        if key.key == "f8" && mods == Modifiers::default() {
+            if !ev.is_held { self.toggle_chat(w, cx); }
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         if key.key == "f9" && mods == Modifiers::default() {
             if !ev.is_held {
                 self.toggle_file_browser(w, cx);
             }
             w.prevent_default();
             cx.stop_propagation();
+            return;
+        }
+        if self.chat_focused(w) {
+            if self.chat_key(ev, w, cx) {
+                w.prevent_default();
+                cx.stop_propagation();
+            }
             return;
         }
         if self.file_browser.is_some() && self.file_browser_focus.is_focused(w) {
@@ -1915,13 +1946,15 @@ impl Render for Workspace {
         let viewport_width = f32::from(sz.width);
         let sidebar_max = (viewport_width - FILE_BROWSER_SPLITTER).max(0.) * 0.6;
         let sidebar_min = 120_f32.min(sidebar_max);
-        let sidebar_width = self.file_browser.as_ref().map_or(0., |_| {
+        let chat = self.chat.as_mut().filter(|c| c.visible);
+        let has_sidebar = self.file_browser.is_some() || chat.is_some();
+        let sidebar_width = if has_sidebar {
             self.file_browser_resize.as_ref().map(|resize| resize.width)
                 .or(self.file_browser_width)
-                .unwrap_or((viewport_width * 0.28).min(240.))
+                .unwrap_or_else(|| if chat.is_some() { 420. } else { (viewport_width * 0.28).min(240.) })
                 .clamp(sidebar_min, sidebar_max)
-        });
-        let sidebar_space = if self.file_browser.is_some() { sidebar_width + FILE_BROWSER_SPLITTER } else { 0. };
+        } else { 0. };
+        let sidebar_space = if has_sidebar { sidebar_width + FILE_BROWSER_SPLITTER } else { 0. };
         let tab_space = tab_height(line_height);
         if let Some(title) = s.tabs[index].changed_window_title(&mut self.title_path) {
             w.set_window_title(&title);
@@ -2195,7 +2228,9 @@ impl Render for Workspace {
                     FileOrder::Modified => "Sort: Modified",
                     FileOrder::Created => "Sort: Created",
                 }))
-        });
+        }).or_else(|| chat.map(|chat| chat.panel(
+            &self.file_browser_focus, sidebar_width, cell_width, theme, w, cx,
+        )));
         let stacked = s.split && s.horizontal;
         let mut panes = div().relative().flex().flex_1().min_h_0().min_w_0().when(stacked, Styled::flex_col);
         let count = if s.split { 2 } else { 1 };
@@ -3224,8 +3259,8 @@ impl Render for Workspace {
                     v.shift_tap = Some(false);
                 }
             }))
-            .on_modifiers_changed(cx.listener(|v, ev: &ModifiersChangedEvent, _, cx| {
-                v.modifiers_changed(ev, cx);
+            .on_modifiers_changed(cx.listener(|v, ev: &ModifiersChangedEvent, w, cx| {
+                if !v.chat_focused(w) { v.modifiers_changed(ev, cx); }
             }))
             .on_key_down(cx.listener(move |v, ev, w, cx| {
                 v.motion[v.session.focus] = None;
@@ -3546,27 +3581,36 @@ impl Render for Workspace {
 }
 
 impl Workspace {
-    fn filter_input(&self, w: &Window) -> Option<&FileBrowser> {
-        self.file_browser.as_ref().filter(|browser| {
-            self.file_browser_focus.is_focused(w) && browser.editing_filter.is_some()
-        })
+    fn sidebar_input(&self, w: &Window) -> Option<(&Editor, Option<&Range<usize>>)> {
+        if !self.file_browser_focus.is_focused(w) { return None; }
+        if let Some(chat) = self.chat.as_ref().filter(|c| c.visible) {
+            return Some((&chat.prompt, chat.marked.as_ref()));
+        }
+        let browser = self.file_browser.as_ref()?;
+        Some((browser.editing_filter.as_deref()?, browser.marked.as_ref()))
     }
 
-    fn replace_filter(&mut self, range: Option<Range<usize>>, text: &str, mark: bool, w: &Window, cx: &mut Context<Self>) -> bool {
-        if self.filter_input(w).is_none() {
-            return false;
-        }
-        let browser = self.file_browser.as_mut().unwrap();
-        let prompt = browser.editing_filter.as_mut().unwrap();
+    fn replace_sidebar(&mut self, range: Option<Range<usize>>, text: &str, mark: bool, w: &Window, cx: &mut Context<Self>) -> bool {
+        let Some((prompt, marked)) = self.sidebar_input(w) else { return false };
         let query = &prompt.cmd;
         let range = range.map(|r| byte(query, r.start)..byte(query, r.end))
-            .or_else(|| browser.marked.take()).unwrap_or_else(|| {
+            .or_else(|| marked.cloned()).unwrap_or_else(|| {
                 let head = prompt.prompt_pos();
                 head..head
             });
         let start = range.start;
+        if let Some(chat) = self.chat.as_mut().filter(|c| c.visible) {
+            if chat.composing() {
+                chat.prompt.prompt_replace(range, text);
+                chat.marked = (mark && !text.is_empty()).then_some(start..start + text.len());
+                chat.save_draft();
+                cx.notify();
+            }
+            return true;
+        }
+        let browser = self.file_browser.as_mut().unwrap();
         let text = text.replace(char::is_control, "");
-        prompt.prompt_replace(range, &text);
+        browser.editing_filter.as_mut().unwrap().prompt_replace(range, &text);
         browser.marked = (mark && !text.is_empty()).then_some(start..start + text.len());
         browser.selected = 0;
         browser.scroll.scroll_to_item(0);
@@ -3635,9 +3679,8 @@ impl EntityInputHandler for Workspace {
         w: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
-        if let Some(browser) = self.filter_input(w) {
-            let head = browser.editing_filter.as_ref().unwrap().prompt_pos();
-            let n = browser.query()[..head]
+        if let Some((prompt, _)) = self.sidebar_input(w) {
+            let n = prompt.cmd[..prompt.prompt_pos()]
                 .encode_utf16().count();
             return Some(UTF16Selection { range: n..n, reversed: false });
         }
@@ -3662,16 +3705,16 @@ impl EntityInputHandler for Workspace {
         w: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
-        let s = self.filter_input(w).map_or_else(|| self.input().0, FileBrowser::query);
+        let s = self.sidebar_input(w).map_or_else(|| self.input().0, |(p, _)| p.cmd.as_str());
         let a = byte(s, r.start);
         let b = byte(s, r.end);
         *actual = Some(s[..a].encode_utf16().count()..s[..b].encode_utf16().count());
         Some(s[a..b].into())
     }
     fn marked_text_range(&self, w: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        if let Some(browser) = self.filter_input(w) {
-            let s = browser.query();
-            return browser.marked.as_ref()
+        if let Some((prompt, marked)) = self.sidebar_input(w) {
+            let s = &prompt.cmd;
+            return marked
                 .map(|r| s[..r.start].encode_utf16().count()..s[..r.end].encode_utf16().count());
         }
         let (s, _) = self.input();
@@ -3683,7 +3726,12 @@ impl EntityInputHandler for Workspace {
             .map(|r| s[..r.start].encode_utf16().count()..s[..r.end].encode_utf16().count())
     }
     fn unmark_text(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.filter_input(w).is_some() {
+        if self.chat_focused(w) {
+            self.chat.as_mut().unwrap().marked = None;
+            cx.notify();
+            return;
+        }
+        if self.sidebar_input(w).is_some() {
             self.file_browser.as_mut().unwrap().marked = None;
             cx.notify();
             return;
@@ -3703,7 +3751,7 @@ impl EntityInputHandler for Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.replace_filter(r.clone(), text, false, w, cx) {
+        if self.replace_sidebar(r.clone(), text, false, w, cx) {
             return;
         }
         if self.terminal_focus {
@@ -3745,7 +3793,7 @@ impl EntityInputHandler for Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.replace_filter(r.clone(), text, true, w, cx) {
+        if self.replace_sidebar(r.clone(), text, true, w, cx) {
             return;
         }
         if self.terminal_focus {
@@ -3784,7 +3832,7 @@ impl EntityInputHandler for Workspace {
         w: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        if self.filter_input(w).is_some() {
+        if self.sidebar_input(w).is_some() {
             return Some(bounds);
         }
         let (cell_width, line_height) = self.cell_metrics(w);

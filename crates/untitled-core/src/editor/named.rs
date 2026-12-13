@@ -60,6 +60,7 @@ commands!(GuiCommand {
     Preview: "open-preview",
     Browser: "focus-browser-field",
     ToggleFiles: "toggle-file-browser",
+    Chat: "chat",
     ToggleTerminal: "toggle-terminal",
     Review: "review",
     Lint: "lint",
