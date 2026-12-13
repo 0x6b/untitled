@@ -433,7 +433,7 @@ impl Editor {
                 return self
                     .candidates(limit)
                     .map(|(name, sel)| {
-                        let label = completion_label(name, width);
+                        let label = completion_label(name, width, gui);
                         let start = width + 2;
                         let keys = label.get(start..).map_or(0..0, |suffix| {
                             start..start + suffix.find(" (").unwrap_or(suffix.len())

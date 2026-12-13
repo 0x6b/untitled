@@ -27,6 +27,34 @@ fn command_completion_aligns_shortcuts_with_the_longest_visible_name() {
 }
 
 #[test]
+fn command_completion_shows_shortcuts_for_the_active_frontend() {
+    let mut e = Editor { input: Mode::Command.into(), ..Default::default() };
+    let mac = cfg!(target_os = "macos");
+    for (name, gui, expected) in [
+        ("new", true, if mac { "Space n / Cmd-t" } else { "Space n / Ctrl-t" }),
+        ("new", false, "Space n"),
+        ("reopen-closed-tab", true, if mac { "Cmd-Shift-t" } else { "Ctrl-Shift-t" }),
+        ("chat", true, "F8"),
+        ("toggle-file-browser", true, "F9"),
+        ("toggle-terminal", true, "F12"),
+        ("vsplit", true, "Ctrl-w v / Space w v"),
+        ("hsplit", true, "Ctrl-w s / Space w s"),
+        ("only", true, "Ctrl-w o / Space w o"),
+        ("goto-next-buffer", true, "gn / Ctrl-Tab"),
+        ("goto-previous-buffer", false, "gp / Ctrl-Shift-Tab"),
+        ("zoom-in", true, "Ctrl-+ / Ctrl-="),
+        ("zoom-out", true, "Ctrl--"),
+        ("goto-next-finding", true, "Alt-n"),
+        ("goto-previous-finding", true, "Alt-p"),
+        ("paste-from-clipboard", true, "Ctrl-Shift-v"),
+    ] {
+        e.completions = [name.to_owned()].into();
+        let (line, _, range) = e.menu_rows(1, gui).pop().unwrap();
+        assert_eq!(&line[range], expected, "{name}");
+    }
+}
+
+#[test]
 fn goto_command_and_numeric_shorthand_move_to_logical_lines() {
     let text = "長い行abc\r\nsecond\r\nthird\r\n";
     let mut e = Editor {

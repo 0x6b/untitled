@@ -73,7 +73,7 @@ commands!(GuiCommand {
     ClipboardPaste: "paste-from-clipboard",
 });
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PrefixCommand {
     Builtin(Builtin),
     Workspace(WorkspaceCommand),
@@ -83,6 +83,30 @@ pub enum PrefixCommand {
 }
 
 impl PrefixCommand {
+    const SHORTCUTS: &'static [(K, KeyModifiers, Self)] = {
+        use KeyModifiers as M;
+        const PRIMARY: M = if cfg!(target_os = "macos") { M::SUPER } else { M::CONTROL };
+        &[
+            (K::F(8), M::NONE, Self::Gui(GuiCommand::Chat)),
+            (K::F(9), M::NONE, Self::Gui(GuiCommand::ToggleFiles)),
+            (K::F(12), M::NONE, Self::Gui(GuiCommand::ToggleTerminal)),
+            (K::Char('t'), PRIMARY, Self::Builtin(Builtin::New)),
+            (K::Char('t'), PRIMARY.union(M::SHIFT), Self::Gui(GuiCommand::ReopenClosedTab)),
+            (K::Char('n'), M::ALT, Self::Gui(GuiCommand::NextReview)),
+            (K::Char('p'), M::ALT, Self::Gui(GuiCommand::PreviousReview)),
+            (K::Char('+'), M::CONTROL, Self::Gui(GuiCommand::ZoomIn)),
+            (K::Char('='), M::CONTROL, Self::Gui(GuiCommand::ZoomIn)),
+            (K::Char('-'), M::CONTROL, Self::Gui(GuiCommand::ZoomOut)),
+            (K::Char('v'), M::CONTROL.union(M::SHIFT), Self::Gui(GuiCommand::ClipboardPaste)),
+            (K::Tab, M::CONTROL, Self::Workspace(WorkspaceCommand::NextBuffer)),
+            (K::Tab, M::CONTROL.union(M::SHIFT), Self::Workspace(WorkspaceCommand::PreviousBuffer)),
+        ]
+    };
+
+    pub fn shortcut(key: K, mods: KeyModifiers) -> Option<Self> {
+        Self::SHORTCUTS.iter().find(|b| b.0 == key && b.1 == mods).map(|b| b.2)
+    }
+
     fn bindings(prefix: Pending) -> &'static [(char, Self, &'static str)] {
         match prefix {
             Pending::Space => &[
@@ -149,7 +173,7 @@ impl Builtin {
     }
 }
 
-pub(super) fn completion_label(name: &str, width: usize) -> String {
+pub(super) fn completion_label(name: &str, width: usize, gui: bool) -> String {
     if let Some(action) = Action::parse(name) {
         let keys = action
             .bindings()
@@ -164,42 +188,39 @@ pub(super) fn completion_label(name: &str, width: usize) -> String {
         .or_else(|| WorkspaceCommand::lookup(name).map(PrefixCommand::Workspace))
         .or_else(|| SpaceCommand::lookup(name).map(PrefixCommand::Editor))
         .or_else(|| GuiCommand::lookup(name).map(PrefixCommand::Gui));
-    if let Some(command) = command {
-        match command {
-            PrefixCommand::Gui(GuiCommand::NextReview) => return format!("{name:width$}  Alt-n"),
-            PrefixCommand::Gui(GuiCommand::PreviousReview) => {
-                return format!("{name:width$}  Alt-p");
-            }
-            PrefixCommand::Gui(GuiCommand::ClipboardPaste) => {
-                return format!("{name:width$}  Ctrl-Shift-v");
-            }
-            _ => {}
-        }
-        for (prefix, label) in
-            [(Pending::Space, "Space "), (Pending::Window, "Ctrl-w"), (Pending::Goto, "g")]
-        {
-            if let Some((key, _, _)) =
-                PrefixCommand::bindings(prefix).iter().find(|b| b.1 == command)
-            {
-                let alternate = match command {
-                    PrefixCommand::Workspace(WorkspaceCommand::NextBuffer) => " / Ctrl-Tab",
-                    PrefixCommand::Workspace(WorkspaceCommand::PreviousBuffer) => {
-                        " / Ctrl-Shift-Tab"
-                    }
-                    _ => "",
-                };
-                return format!("{name:width$}  {label}{key}{alternate}");
+    let Some(command) = command else { return name.to_owned() };
+    let mut keys = Vec::new();
+    for (prefix, label) in
+        [(Pending::Space, "Space "), (Pending::Window, "Ctrl-w "), (Pending::Goto, "g")]
+    {
+        for &(key, bound, _) in PrefixCommand::bindings(prefix) {
+            if bound == command {
+                keys.push(format!("{label}{key}"));
+                if prefix == Pending::Window {
+                    keys.push(format!("Space w {key}"));
+                }
             }
         }
     }
-    let keys = match name {
-        "toggle-terminal" => "F12",
-        "zoom-in" => "Ctrl-+ / Ctrl-=",
-        "zoom-out" => "Ctrl--",
-        "toggle-task" => "Enter (inside task marker)",
-        _ => return name.to_owned(),
-    };
-    format!("{name:width$}  {keys}")
+    for &(key, mods, bound) in PrefixCommand::SHORTCUTS {
+        if bound != command || !(gui || matches!(bound, PrefixCommand::Workspace(_))) {
+            continue;
+        }
+        let mut label = String::new();
+        for (modifier, text) in [
+            (KeyModifiers::SUPER, "Cmd-"), (KeyModifiers::CONTROL, "Ctrl-"),
+            (KeyModifiers::ALT, "Alt-"), (KeyModifiers::SHIFT, "Shift-"),
+        ] {
+            if mods.contains(modifier) {
+                label.push_str(text);
+            }
+        }
+        keys.push(format!("{label}{key}"));
+    }
+    if command == PrefixCommand::Builtin(Builtin::ToggleTask) {
+        keys.push("Enter (inside task marker)".into());
+    }
+    if keys.is_empty() { name.to_owned() } else { format!("{name:width$}  {}", keys.join(" / ")) }
 }
 
 pub(super) fn names() -> impl Iterator<Item = &'static str> {

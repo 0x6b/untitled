@@ -93,12 +93,44 @@ fn tab_height(line_height: f32) -> f32 {
     }
 }
 
-fn japanese_keystroke(key: &Keystroke) -> (KeyCode, KeyModifiers) {
+fn key_modifiers(key: &Keystroke) -> KeyModifiers {
     let mut mods = KeyModifiers::NONE;
     mods.set(KeyModifiers::SHIFT, key.modifiers.shift);
     mods.set(KeyModifiers::CONTROL, key.modifiers.control);
     mods.set(KeyModifiers::ALT, key.modifiers.alt);
     mods.set(KeyModifiers::SUPER, key.modifiers.platform);
+    mods
+}
+
+fn shortcut(key: &Keystroke) -> Option<PrefixCommand> {
+    let mut mods = key_modifiers(key);
+    let code = match key.key.as_str() {
+        "tab" => KeyCode::Tab,
+        name if name.len() == 1 => {
+            let c = name.as_bytes()[0] as char;
+            // Layouts differ on whether Shift is reported for symbols such as '+'.
+            if c.is_ascii_punctuation() {
+                mods.remove(KeyModifiers::SHIFT);
+            }
+            KeyCode::Char(if mods.contains(KeyModifiers::ALT) { c } else { c.to_ascii_lowercase() })
+        }
+        name => KeyCode::F(name.strip_prefix('f')?.parse().ok()?),
+    };
+    let command = PrefixCommand::shortcut(code, mods)?;
+    if key.modifiers.function
+        && !matches!(
+            command,
+            PrefixCommand::Workspace(_)
+                | PrefixCommand::Gui(GuiCommand::ZoomIn | GuiCommand::ZoomOut | GuiCommand::ClipboardPaste)
+        )
+    {
+        return None;
+    }
+    Some(command)
+}
+
+fn japanese_keystroke(key: &Keystroke) -> (KeyCode, KeyModifiers) {
+    let mods = key_modifiers(key);
     let code = match key.key.as_str() {
         "f2" => KeyCode::F(2),
         "f13" => KeyCode::F(13),
@@ -1355,20 +1387,16 @@ impl Workspace {
         }
     }
     fn key(&mut self, ev: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        use PrefixCommand::Gui;
+
         if self.shift_tap.is_some() {
             self.shift_tap = Some(false);
         }
         let key = &ev.keystroke;
-        let mods = key.modifiers;
-        if key.key == "f8" && mods == Modifiers::default() {
-            if !ev.is_held { self.toggle_chat(w, cx); }
-            w.prevent_default();
-            cx.stop_propagation();
-            return;
-        }
-        if key.key == "f9" && mods == Modifiers::default() {
+        let binding = shortcut(key);
+        if let Some(Gui(command @ (GuiCommand::Chat | GuiCommand::ToggleFiles))) = binding {
             if !ev.is_held {
-                self.toggle_file_browser(w, cx);
+                self.run_gui(command, w, cx);
             }
             w.prevent_default();
             cx.stop_propagation();
@@ -1388,24 +1416,16 @@ impl Workspace {
             }
             return;
         }
-        if key.key.eq_ignore_ascii_case("t")
-            && mods
-                == (Modifiers {
-                    control: !cfg!(target_os = "macos"),
-                    platform: cfg!(target_os = "macos"),
-                    shift: mods.shift,
-                    ..Default::default()
-                })
-        {
+        let reopen = binding == Some(Gui(GuiCommand::ReopenClosedTab));
+        if reopen || binding == Some(PrefixCommand::Builtin(Builtin::New)) {
             if !ev.is_held {
-                self.open_tab(mods.shift, cx);
+                self.open_tab(reopen, cx);
             }
             w.prevent_default();
             cx.stop_propagation();
             return;
         }
-        if key.key == "f12"
-            && key.modifiers == Modifiers::default()
+        if binding == Some(Gui(GuiCommand::ToggleTerminal))
             && self.marked.is_none()
             && (self.terminal_focus
                 || self.session.tabs[self.session.panes[self.session.focus]]
@@ -1476,18 +1496,11 @@ impl Workspace {
                 return;
             }
         }
-        if key.modifiers.control && !key.modifiers.alt && !key.modifiers.platform {
-            let command = match key.key.as_str() {
-                "+" | "=" => Some(GuiCommand::ZoomIn),
-                "-" => Some(GuiCommand::ZoomOut),
-                _ => None,
-            };
-            if let Some(command) = command {
-                self.run_gui(command, w, cx);
-                w.prevent_default();
-                cx.stop_propagation();
-                return;
-            }
+        if let Some(Gui(command @ (GuiCommand::ZoomIn | GuiCommand::ZoomOut))) = binding {
+            self.run_gui(command, w, cx);
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
         }
         let s = &mut self.session;
         let index = s.panes[s.focus];
@@ -1495,33 +1508,28 @@ impl Workspace {
         if self.marked.is_some() {
             return;
         }
-        if matches!(mode, Mode::Normal | Mode::Select)
-            && key.modifiers == (Modifiers { alt: true, ..Default::default() })
-            && matches!(key.key.as_str(), "n" | "p" | "a" | "d")
-        {
-            match key.key.as_str() {
-                "n" => self.run_gui(GuiCommand::NextReview, w, cx),
-                "p" => self.run_gui(GuiCommand::PreviousReview, w, cx),
-                _ if !ev.is_held && !self.terminal_visible => {
-                    if let Some(review) = &mut self.review {
-                        review.decide(s.active(), key.key == "a");
-                        self.changed(cx);
-                    }
-                }
-                _ => {}
+        if matches!(mode, Mode::Normal | Mode::Select) {
+            if let Some(Gui(command @ (GuiCommand::NextReview | GuiCommand::PreviousReview))) = binding
+            {
+                self.run_gui(command, w, cx);
+                w.prevent_default();
+                cx.stop_propagation();
+                return;
             }
-            w.prevent_default();
-            cx.stop_propagation();
-            return;
+            if key.modifiers == (Modifiers { alt: true, ..Default::default() })
+                && matches!(key.key.as_str(), "a" | "d")
+            {
+                if !ev.is_held && !self.terminal_visible && let Some(review) = &mut self.review {
+                    review.decide(s.active(), key.key == "a");
+                    self.changed(cx);
+                }
+                w.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
         }
-        if key.key == "tab"
-            && key.modifiers.control
-            && !key.modifiers.alt
-            && !key.modifiers.platform
-        {
-            let mut mods = KeyModifiers::CONTROL;
-            mods.set(KeyModifiers::SHIFT, key.modifiers.shift);
-            s.window_key(KeyCode::Tab, mods);
+        if let Some(PrefixCommand::Workspace(command)) = binding {
+            s.run_workspace(command);
             w.prevent_default();
             cx.stop_propagation();
             self.changed(cx);
@@ -1565,12 +1573,7 @@ impl Workspace {
             self.changed(cx);
             return;
         }
-        if key.modifiers.control
-            && key.modifiers.shift
-            && !key.modifiers.alt
-            && !key.modifiers.platform
-            && key.key.eq_ignore_ascii_case("v")
-        {
+        if binding == Some(Gui(GuiCommand::ClipboardPaste)) {
             self.run_gui(GuiCommand::ClipboardPaste, w, cx);
             w.prevent_default();
             cx.stop_propagation();

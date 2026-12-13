@@ -692,9 +692,13 @@ impl Session {
         self.horizontal = horizontal;
     }
     pub fn window_key(&mut self, key: K, mods: KeyModifiers) -> bool {
-        if matches!(key, K::Tab | K::BackTab) && mods - KeyModifiers::SHIFT == KeyModifiers::CONTROL
-        {
-            self.cycle_tab(key == K::Tab && !mods.contains(KeyModifiers::SHIFT));
+        let shortcut = if key == K::BackTab {
+            PrefixCommand::shortcut(K::Tab, mods | KeyModifiers::SHIFT)
+        } else {
+            PrefixCommand::shortcut(key, mods)
+        };
+        if let Some(PrefixCommand::Workspace(command)) = shortcut {
+            self.run_workspace(command);
             return true;
         }
         let e = self.active();
