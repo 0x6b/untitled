@@ -1,3 +1,5 @@
+mod chat_store;
+
 #[cfg(target_os = "linux")]
 use std::env::args_os;
 #[cfg(target_os = "linux")]

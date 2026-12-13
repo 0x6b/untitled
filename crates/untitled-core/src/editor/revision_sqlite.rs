@@ -91,6 +91,10 @@ impl Journal {
 }
 
 impl Editor {
+    pub fn persistent_document_id(&self) -> Option<&str> {
+        document_id(self)
+    }
+
     pub(super) fn mark_disk_revision(&mut self) {
         if !self.path.as_os_str().is_empty()
             && let Some(journal) = &mut self.buffer.journal

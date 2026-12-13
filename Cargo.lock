@@ -3227,6 +3227,7 @@ dependencies = [
  "pulldown-cmark 0.13.6",
  "raw-window-handle",
  "rio-vt",
+ "rusqlite",
  "serde_json",
  "tempfile",
  "textlint-v8",
