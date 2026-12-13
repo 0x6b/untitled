@@ -2363,15 +2363,23 @@ impl Render for Workspace {
                     image_rows.0.push(InlineImage { row, left, width: width.min(available), state });
                 }
             }
+            let heading_at = |row| {
+                if rows - reserved <= IMAGE_HEIGHT + 1 {
+                    return None;
+                }
+                labels.sticky_heading(boundary(cells.row_start(row)))
+            };
+            let height = |row| rows - usize::from(heading_at(row).is_some());
             while top < panel_line
-                && image_rows.row_top(panel_line + 1) - image_rows.row_top(top) > rows - reserved
+                && image_rows.row_top(panel_line + 1) - image_rows.row_top(top) > height(top) - reserved
             {
                 top += 1;
             }
             let top_y = image_rows.row_top(top);
-            let target_rows = image_rows.row_at(top_y + rows - 1) + 1 - top;
+            let target_rows = image_rows.row_at(top_y + height(top) - 1) + 1 - top;
             if compact {
                 e.top = original.at(boundary(cells.row_start(top))).row;
+                e.rows = height(top);
             } else if display.is_none() {
                 e.top = top;
                 e.rows = target_rows;
@@ -2382,6 +2390,9 @@ impl Render for Workspace {
             } else {
                 (top, 0.)
             };
+            let sticky = heading_at(top);
+            let sticky_rows = usize::from(sticky.is_some());
+            let rows = rows - sticky_rows;
             let top_y = image_rows.row_top(top);
             let rows = image_rows.row_at(top_y + rows + clipped.ceil() as usize - 1) + 1 - top;
             let painted_top = if compact { original.at(boundary(cells.row_start(top))).row } else { top };
@@ -2869,7 +2880,33 @@ impl Render for Workspace {
                             v.session.active().release_text(false);
                         }
                     }),
-                )
+                );
+            let body = div().flex().flex_col().flex_1().min_h_0()
+                .when_some(sticky, |pane, (at, title)| {
+                    pane.child(div().flex_none().h(px(line_height)).truncate()
+                        .pl(inset + px(margin as f32 * cell_width)).pr_3()
+                        .bg(rgb(theme["ui.statusline"].bg.unwrap()))
+                        .text_color(rgb(theme["ui.statusline.details"].fg.unwrap()))
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(rgb(theme["ui.cursorline"].bg.unwrap())))
+                        .child(title.to_owned())
+                        .on_mouse_down(MouseButton::Left, cx.listener(move |v, _, w, cx| {
+                            cx.stop_propagation();
+                            if v.marked.is_some() || v.session.tabs[tab].mode().status_label().is_none() {
+                                return;
+                            }
+                            v.session.active().cancel_japanese();
+                            v.session.focus = p;
+                            v.terminal_focus = false;
+                            v.handle.focus(w);
+                            let editor = v.session.active();
+                            editor.set_external_selection(at..at);
+                            editor.top = editor.buffer.index.layout(&editor.buffer.text, editor.wrap_cols).at(at).row;
+                            v.motion[p] = None;
+                            v.changed(cx);
+                        })))
+                })
+                .child(body)
                 .on_scroll_wheel(cx.listener(move |v, ev: &ScrollWheelEvent, _, cx| {
                     if ev.modifiers.control || v.marked.is_some() {
                         return;
@@ -2966,7 +3003,7 @@ impl Render for Workspace {
                             menu = menu
                                 .left(inset + px(cell_width * col as f32))
                                 .top(px(line_height
-                                    * (image_rows.row_top(panel_line + 1) - top_y) as f32))
+                                    * (sticky_rows + image_rows.row_top(panel_line + 1) - top_y) as f32))
                                 .w(px(cell_width * width as f32))
                                 .rounded_md()
                                 .border_1()

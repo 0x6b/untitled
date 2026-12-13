@@ -1,6 +1,6 @@
 use std::{ops::Range, path::Path, rc::Rc};
 
-use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
+use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use unicode_segmentation::UnicodeSegmentation;
 use untitled_core::layout::RowIndex;
 
@@ -10,6 +10,7 @@ pub struct LinkLabels {
     pub text: String,
     pub index: RowIndex,
     labels: Vec<Label>,
+    headings: Vec<(Range<usize>, String)>,
 }
 
 struct Label {
@@ -22,10 +23,7 @@ struct Label {
 
 impl LinkLabels {
     pub fn update(&mut self, path: &Path, version: &Rc<()>, text: &str) {
-        let markdown = path.extension().is_some_and(|ext| {
-            ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown")
-        });
-        if !markdown {
+        if !untitled_core::editor::is_markdown(path) {
             *self = Self::default();
             return;
         }
@@ -34,6 +32,8 @@ impl LinkLabels {
         }
         self.version = Some(version.clone());
         self.labels.clear();
+        self.headings.clear();
+        let mut title = None;
         self.text.clear();
         self.index = RowIndex::default();
         let mut copied = 0;
@@ -41,6 +41,18 @@ impl LinkLabels {
             Parser::new_ext(text, Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS)
                 .into_offset_iter()
         {
+            match (&event, &mut title) {
+                (Event::Start(Tag::Heading { level, .. }), _) => {
+                    title = Some(format!("{} ", "#".repeat(*level as usize)));
+                }
+                (Event::End(TagEnd::Heading(_)), _) => {
+                    self.headings.push((source, title.take().unwrap()));
+                    continue;
+                }
+                (Event::Text(s) | Event::Code(s), Some(t)) => t.push_str(s),
+                (Event::SoftBreak | Event::HardBreak, Some(t)) => t.push(' '),
+                _ => {}
+            }
             let prefix = match event {
                 Event::Start(Tag::Link { link_type: LinkType::Inline, .. }) => 0,
                 Event::Start(Tag::Image { link_type: LinkType::Inline, .. }) => 1,
@@ -71,6 +83,12 @@ impl LinkLabels {
 
     pub fn is_empty(&self) -> bool {
         self.labels.is_empty()
+    }
+
+    pub fn sticky_heading(&self, top: usize) -> Option<(usize, &str)> {
+        let i = self.headings.partition_point(|(span, _)| span.start <= top);
+        let (span, title) = self.headings.get(i.checked_sub(1)?)?;
+        (span.end <= top && !title.is_empty()).then_some((span.start, title))
     }
 
     pub fn source_at(&self, at: usize) -> usize {
@@ -134,4 +152,19 @@ impl LinkLabels {
             at
         }
     }
+}
+
+#[test]
+fn sticky_heading_tracks_only_the_last_fully_scrolled_heading() {
+    let mut labels = LinkLabels::default();
+    let text = "章\n===\n本文\n## [次](url) `節`\n```\n# fake\n```\n終";
+    labels.update(Path::new("note.md"), &Rc::new(()), text);
+    assert_eq!(labels.sticky_heading(0), None);
+    assert_eq!(labels.sticky_heading(text.find("本文").unwrap()), Some((0, "# 章")));
+    let second = text.find("##").unwrap();
+    assert_eq!(labels.sticky_heading(second), None);
+    assert_eq!(labels.sticky_heading(second + 4), None);
+    assert_eq!(labels.sticky_heading(text.find('終').unwrap()), Some((second, "## 次 節")));
+    labels.update(Path::new("note.md"), &Rc::new(()), "本文");
+    assert_eq!(labels.sticky_heading(3), None);
 }

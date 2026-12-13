@@ -615,6 +615,8 @@ The expanded preview follows the `j` / `k` selection and shows up to the first 8
 
 In the desktop editor, supported inline links and image labels in `.md` and `.markdown` files appear as `[label]` in Normal mode when no text is selected. The display hides the destination without changing the file. Switch to Insert or Select mode to see the source, or press `Space o` to open the link under the cursor.
 
+Once a heading scrolls out of view, its title stays at the top of the pane on a single dimmed line. The number of `#` marks shows its level. Click it to return to the heading. Only the most recent heading appears, even in nested sections.
+
 An image on its own line in a file-backed Markdown buffer, such as `![Diagram](assets/map.png)`, gets a two-line grayscale thumbnail above its source line. Local images must be PNGs at paths relative to the document. The editor fetches HTTPS images in the background as they come into view and supports PNG, JPEG, and WebP. Loading and failure messages reserve the same two lines as the thumbnail. Use `Space v` for the separate live preview in your web browser.
 
 ### Markdown paste
