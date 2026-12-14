@@ -189,7 +189,7 @@ impl Chat {
                 }
                 if view
                     .update(cx, |v, cx| {
-                        let chat = v.chat.as_mut().unwrap();
+                        let chat = v.sidebar.chat.as_mut().unwrap();
                         if chat.awaiting_reply() {
                             chat.thread.messages.push(Message {
                                 role: Role::Assistant,
@@ -211,7 +211,7 @@ impl Chat {
             }
             let result = worker.await;
             let _ = view.update(cx, |v, cx| {
-                let chat = v.chat.as_mut().unwrap();
+                let chat = v.sidebar.chat.as_mut().unwrap();
                 chat.request = None;
                 chat.notice = result.err().unwrap_or_default();
                 cx.notify();
@@ -222,13 +222,13 @@ impl Chat {
 
 impl Workspace {
     pub(super) fn chat_focused(&self, w: &Window) -> bool {
-        self.chat.as_ref().is_some_and(|c| c.visible) && self.file_browser_focus.is_focused(w)
+        self.sidebar.chat.as_ref().is_some_and(|c| c.visible) && self.sidebar.focus.is_focused(w)
     }
 
     pub(super) fn toggle_chat(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.marked.is_some()
             || self
-                .file_browser
+                .sidebar.browser
                 .as_ref()
                 .is_some_and(|b| b.marked.is_some())
             || self
@@ -239,21 +239,21 @@ impl Workspace {
             return;
         }
         if self.chat_focused(w) {
-            let chat = self.chat.as_mut().unwrap();
+            let chat = self.sidebar.chat.as_mut().unwrap();
             if chat.marked.is_some() {
                 return;
             }
             chat.visible = false;
             self.handle.focus(w);
         } else {
-            if self.chat.is_none() {
+            if self.sidebar.chat.is_none() {
                 let document = self
                     .session
                     .active()
                     .persistent_document_id()
                     .map(str::to_owned);
                 match Chat::open(&self.file.with_file_name("chat.sqlite"), document) {
-                    Ok(chat) => self.chat = Some(chat),
+                    Ok(chat) => self.sidebar.chat = Some(chat),
                     Err(_) => {
                         self.session.active().msg = "Cannot open chat.sqlite".into();
                         cx.notify();
@@ -261,10 +261,10 @@ impl Workspace {
                     }
                 }
             }
-            self.file_browser = None;
+            self.sidebar.browser = None;
             self.terminal_focus = false;
-            self.chat.as_mut().unwrap().visible = true;
-            self.file_browser_focus.focus(w);
+            self.sidebar.chat.as_mut().unwrap().visible = true;
+            self.sidebar.focus.focus(w);
         }
         cx.notify();
     }
@@ -276,7 +276,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> bool {
         use KeyModifiers as M;
-        let chat = self.chat.as_mut().unwrap();
+        let chat = self.sidebar.chat.as_mut().unwrap();
         if chat.marked.is_some() {
             return false;
         }
@@ -656,7 +656,7 @@ impl Chat {
                 MouseButton::Left,
                 cx.listener(|v, _, w, cx| {
                     if v.marked.is_none() {
-                        v.file_browser_focus.focus(w);
+                        v.sidebar.focus.focus(w);
                         cx.notify();
                     }
                 }),
