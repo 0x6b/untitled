@@ -134,7 +134,7 @@ index 6e289f7..90723ec 100644
 +	background-repeat: no-repeat !important;
  }
 diff --git a/source/ghost-text.js b/source/ghost-text.js
-index f20770d..1deb525 100644
+index f20770d..1c312f9 100644
 --- a/source/ghost-text.js
 +++ b/source/ghost-text.js
 @@ -4,12 +4,101 @@ import optionsStorage from './options-storage.js';
@@ -457,7 +457,7 @@ index f20770d..1deb525 100644
 +		// A route change or a temporary DOM removal does not mean the socket was lost.
 +		if (!this.syncPaused) {
 +			this.syncPaused = true;
-+			notify('warn', 'Sync paused. Return to the connected field or start GhostText on the new one.');
++			notify('log', 'Sync paused. Return to the connected field or start GhostText on the new one.');
 +		}
 +		return false;
 +	}
