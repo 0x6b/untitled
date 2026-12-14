@@ -1,0 +1,15 @@
+[package]
+name = "untitled-search"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+
+[dependencies]
+grep-matcher = "0.1"
+grep-regex = "0.1"
+grep-searcher = "0.1"
+ignore = "0.4"
+unicode-segmentation = "1.13"
+
+[dev-dependencies]
+tempfile = "3"

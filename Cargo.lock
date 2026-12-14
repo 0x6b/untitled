@@ -9460,9 +9460,6 @@ dependencies = [
  "dirs 7.0.0",
  "dprint-plugin-json",
  "dprint-plugin-markdown-ja",
- "grep-matcher",
- "grep-regex",
- "grep-searcher",
  "helix-core",
  "ignore",
  "jiff",
@@ -9487,6 +9484,7 @@ dependencies = [
  "unicode-segmentation",
  "untitled-ime",
  "untitled-layout",
+ "untitled-search",
  "uuid",
  "zed-reqwest",
 ]
@@ -9532,6 +9530,18 @@ dependencies = [
  "serde",
  "serde_json",
  "zed-reqwest",
+]
+
+[[package]]
+name = "untitled-search"
+version = "0.6.0"
+dependencies = [
+ "grep-matcher",
+ "grep-regex",
+ "grep-searcher",
+ "ignore",
+ "tempfile",
+ "unicode-segmentation",
 ]
 
 [[package]]

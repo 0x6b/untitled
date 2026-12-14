@@ -7,6 +7,7 @@ members = [
     "crates/untitled-ghosttext",
     "crates/untitled-openai",
     "crates/untitled-layout",
+    "crates/untitled-search",
 ]
 resolver = "3"
 exclude = ["vendor/simdutf"]

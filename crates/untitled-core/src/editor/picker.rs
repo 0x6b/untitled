@@ -291,7 +291,7 @@ impl Picker {
                     Source::Files(_) => "No matching files",
                     Source::Buffers => "No matching buffers",
                     Source::Headings { .. } => "No matching headings",
-                    Source::Search(search) => search.status,
+                    Source::Search(search) => search.status(),
                 },
                 false,
             )];
@@ -535,13 +535,12 @@ impl Session {
                     }
                 }
                 Source::Search(search) => {
-                    if let Some(hit) = search.results.get(p.selected) {
-                        let (path, line, column) = (hit.path.clone(), hit.line, hit.column);
+                    if let Some((path, position)) = search.results.get(p.selected).cloned() {
                         self.active().close_picker();
                         if let Err(err) = self.add(Some(path)) {
                             self.active().msg = err.to_string();
                         } else {
-                            self.active().jump_to_position(Position::new(line, column));
+                            self.active().jump_to_position(position);
                         }
                     }
                 }
@@ -566,13 +565,10 @@ impl Session {
             }
             let mut picker = self.tabs[i].picker.take().unwrap();
             let Source::Search(search) = &mut picker.source else { unreachable!() };
-            if search.poll(&self.tabs) {
-                for hit in &search.results[picker.names.len()..] {
-                    picker.hits.push((Reverse(0), picker.names.len()));
-                    picker.names.push(hit.label.clone());
-                }
-                changed = true;
-            }
+            changed |= search.poll(&self.tabs, |label| {
+                picker.hits.push((Reverse(0), picker.names.len()));
+                picker.names.push(label);
+            });
             self.tabs[i].picker = Some(picker);
         }
         changed
