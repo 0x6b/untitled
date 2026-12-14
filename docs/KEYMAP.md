@@ -629,7 +629,7 @@ Press `F9` or run `:toggle-file-browser` to show or hide the right sidebar. It s
 
 The preview follows the `j` / `k` selection and shows up to the first 8 KiB of the file. It uses the editor's syntax colors for `.md` and `.markdown` files and shows other files as plain text. Folders have no preview.
 
-Scroll with the mouse wheel over the preview. It overlays the right half of the editor without changing the document's wrapping or scroll position. The preview closes when focus leaves the sidebar.
+Scroll with the mouse wheel over the preview. It covers the rightmost 70% of the editor without changing the document's wrapping or scroll position. The preview closes when focus leaves the sidebar.
 
 ### Markdown display
 

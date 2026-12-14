@@ -2202,7 +2202,7 @@ impl Render for Workspace {
                 let text = file.map_or_else(|| StyledText::new("Select a file with j/k"), |p| {
                     StyledText::new(p.text.clone()).with_highlights(markdown::highlights(&p.spans, theme))
                 });
-                overlay = Some(div().absolute().top_0().right_0().h_full().w(relative(0.5))
+                overlay = Some(div().absolute().top_0().right_0().h_full().w(relative(0.7))
                     .flex().flex_col().occlude().overflow_hidden()
                     .border_l_1().border_color(browser_border)
                     .bg(rgb(inactive.bg.unwrap())).text_color(rgb(inactive.fg.unwrap()))
