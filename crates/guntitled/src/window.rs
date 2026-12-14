@@ -1,5 +1,6 @@
 mod chat;
 mod chat_store;
+mod markdown;
 
 #[cfg(target_os = "linux")]
 use std::env::args_os;
