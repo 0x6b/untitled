@@ -1796,9 +1796,32 @@ enum FileOrder {
     Created,
 }
 
+struct BrowserEntry {
+    path: PathBuf,
+    directory: bool,
+    text: OnceCell<bool>,
+    folded_name: OnceCell<Box<str>>,
+}
+
+impl BrowserEntry {
+    fn matches(&self, query: &str) -> bool {
+        if !query.is_empty() {
+            let name = self.folded_name.get_or_init(|| {
+                self.path.file_name().unwrap().to_string_lossy().to_lowercase().into_boxed_str()
+            });
+            if !name.contains(query) {
+                return false;
+            }
+        }
+        self.directory || *self.text.get_or_init(|| {
+            fs::File::open(&self.path).ok().is_some_and(|mut file| text_file_prefix(&mut file).is_some())
+        })
+    }
+}
+
 struct FileBrowser {
     dir: PathBuf,
-    entries: Result<Vec<(bool, PathBuf, OnceCell<bool>)>>,
+    entries: Result<Vec<BrowserEntry>>,
     order: FileOrder,
     scroll: ScrollHandle,
     selected: usize,
@@ -1871,7 +1894,12 @@ impl FileBrowser {
                     let kind = entry.file_type().ok()?;
                     let directory = kind.is_dir() || kind.is_symlink() && path.is_dir();
                     (directory || kind.is_file() || kind.is_symlink() && path.is_file())
-                        .then_some((directory, path, OnceCell::new()))
+                        .then_some(BrowserEntry {
+                            path,
+                            directory,
+                            text: OnceCell::new(),
+                            folded_name: OnceCell::new(),
+                        })
                 })
                 .collect()
         });
@@ -1894,14 +1922,14 @@ impl FileBrowser {
     fn sort(&mut self, order: FileOrder) {
         self.order = order;
         if let Ok(entries) = &mut self.entries {
-            entries.sort_unstable_by(|(a_dir, a, _), (b_dir, b, _)| {
-                b_dir.cmp(a_dir).then_with(|| a.cmp(b))
+            entries.sort_unstable_by(|a, b| {
+                b.directory.cmp(&a.directory).then_with(|| a.path.cmp(&b.path))
             });
             if !matches!(order, FileOrder::Name) {
                 // Keep directories and equal or unavailable timestamps in name order.
-                let first_file = entries.partition_point(|(directory, _, _)| *directory);
-                entries[first_file..].sort_by_cached_key(|(_, path, _)| {
-                    Reverse(std::fs::metadata(path).ok().and_then(|metadata| match order {
+                let first_file = entries.partition_point(|entry| entry.directory);
+                entries[first_file..].sort_by_cached_key(|entry| {
+                    Reverse(fs::metadata(&entry.path).ok().and_then(|metadata| match order {
                         FileOrder::Modified => metadata.modified().ok(),
                         FileOrder::Created => metadata.created().ok(),
                         FileOrder::Name => None,
@@ -1917,18 +1945,29 @@ impl FileBrowser {
 
     fn visible(&self) -> impl Iterator<Item = (bool, &Path)> {
         let query = self.query().to_lowercase();
-        self.dir.parent().filter(|_| query.is_empty()).map(|path| (true, path)).into_iter().chain(
-            self.entries.iter().flatten().filter(move |(directory, path, text)| {
-                (query.is_empty()
-                    || path.file_name().unwrap().to_string_lossy().to_lowercase().contains(&query))
-                    && (*directory || *text.get_or_init(|| {
-                        std::fs::File::open(path).ok().is_some_and(|mut file| {
-                            text_file_prefix(&mut file).is_some()
-                        })
-                    }))
-            }).map(|(directory, path, _)| (*directory, path.as_path())),
-        )
+        let parent = self.dir.parent().filter(|_| query.is_empty()).map(|path| (true, path));
+        let entries = self.entries.iter().flatten()
+            .filter(move |entry| entry.matches(&query))
+            .map(|entry| (entry.directory, entry.path.as_path()));
+        parent.into_iter().chain(entries)
     }
+}
+
+#[core::prelude::v1::test]
+fn browser_filters_names_before_inspecting_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let note = dir.path().join("Ａ猫.md");
+    let other = dir.path().join("B.md");
+    fs::write(&note, "猫").unwrap();
+    fs::write(&other, "\0").unwrap();
+    let mut browser = FileBrowser::read(dir.path().into(), FileOrder::Name);
+    assert_eq!(browser.visible().next(), Some((true, dir.path().parent().unwrap())));
+    browser.filter = "ａ猫".into();
+    assert_eq!(browser.visible().collect::<Vec<_>>(), [(false, note.as_path())]);
+    fs::write(&other, "now text").unwrap();
+    browser.sort(FileOrder::Modified);
+    browser.filter = "b".into();
+    assert_eq!(browser.visible().collect::<Vec<_>>(), [(false, other.as_path())]);
 }
 
 impl Render for Workspace {
