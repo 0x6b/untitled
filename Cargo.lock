@@ -3204,7 +3204,7 @@ checksum = "12101ecc8225ea6d675bc70263074eab6169079621c2186fe0c66590b2df9681"
 
 [[package]]
 name = "guntitled"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "arboard",
  "async-channel 2.5.0",
@@ -9437,7 +9437,7 @@ checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
 
 [[package]]
 name = "untitled"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "clap",
  "crossterm",
@@ -9449,7 +9449,7 @@ dependencies = [
 
 [[package]]
 name = "untitled-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "arboard",
  "blake3",
@@ -9491,7 +9491,7 @@ dependencies = [
 
 [[package]]
 name = "untitled-ghosttext"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "async-channel 2.5.0",
  "axum",
@@ -9503,7 +9503,7 @@ dependencies = [
 
 [[package]]
 name = "untitled-ime"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "crossterm",
  "flate2",
@@ -9517,7 +9517,7 @@ dependencies = [
 
 [[package]]
 name = "untitled-openai"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "serde",
  "serde_json",

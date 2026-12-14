@@ -22,7 +22,7 @@ Load the generated `distribution/` directory, not `source/`. There is no browser
 
 Build in a disposable environment without credentials if possible. `npm ci --ignore-scripts` uses the upstream lockfile and skips install scripts, but the build itself runs dependency code. Review `npm audit` and the generated `distribution/manifest.json` before loading the extension.
 
-The patched extension sends the full page URL on connection only when the editor advertises support for it. The tab label shows just the hostname. The opt-in SQLite history spike retains the URL, including query and fragment, in its local database; the regular JSON session does not retain it.
+The patched extension sends the full page URL on connection only when the editor advertises support for it. The tab label shows just the hostname. Untitled saves the full URL, including the query string and fragment, alongside the draft in its unencrypted local session database (`session-v3.sqlite`).
 
 ## Chrome: load unpacked
 

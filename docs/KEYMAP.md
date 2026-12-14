@@ -8,7 +8,7 @@ This reference adds a **untitled support** column to the [Helix keymap](https://
 
 In either frontend, pressing a prefix such as `Space`, `Ctrl-w`, `m`, `g`, or `z` shows the available next keys above the focused pane's status line. Press the next key directly, or `Esc` to cancel. Pickers and command or path completions use the same area; only selectable candidates are highlighted.
 
-Press `Tab` to show command or path completions. Command names match by prefix, substring, or fuzzy match, in that order. In an open candidate list, `Down` or `Tab` selects the next entry; `Up` or `Shift-Tab` selects the previous one. Both directions wrap.
+Press `Tab` to show command or path completions. Command names match by prefix, substring, or fuzzy match, in that order. Command completions show shortcuts for the editor you're using (terminal or desktop). In an open candidate list, `Down` or `Tab` selects the next entry; `Up` or `Shift-Tab` selects the previous one. Both directions wrap.
 
 `Ctrl-Tab` and `Ctrl-Shift-Tab` switch to the next and previous editor tabs, like `gn` and `gp`. In the terminal frontend these shortcuts require a terminal that sends modified Tab keys distinctly.
 
@@ -595,6 +595,8 @@ On Linux the file is `$XDG_DATA_HOME/untitled/ime-dictionary.tsv` (`~/.local/sha
 ### Desktop chat
 
 Press `F8` or run `:chat` to open or focus Chat in the file browser's sidebar. Set `OPENAI_API_KEY` before launching the GUI. Chat uses `gpt-5.4` by default; `OPENAI_CHAT_MODEL` overrides it independently of Review.
+
+Drafts and messages use the editor's Markdown syntax colors. While you read a message, the counter at the bottom shows its position in the conversation (for example, `2/5`). If a reply is still streaming, you read a snapshot. Return to the draft and press `Tab` again to see the latest text.
 
 | Key | Action |
 | --- | --- |
