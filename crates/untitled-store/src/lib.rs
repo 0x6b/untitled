@@ -1,0 +1,361 @@
+//! Session checkpoints and persistent revision history.
+
+use std::{
+    collections::BTreeMap,
+    fs,
+    future::Future,
+    io::{Error, Result},
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicI64, Ordering::Relaxed},
+    },
+};
+
+use toasty::{Db, Executor, Model, models};
+use toasty_driver_sqlite::Sqlite;
+
+use serde::{Serialize, de::DeserializeOwned};
+use untitled_history::Revision;
+#[derive(Model)]
+struct Workspace {
+    #[key]
+    id: i64,
+    state: Vec<u8>,
+    created_at: i64,
+    updated_at: i64,
+}
+
+#[derive(Model)]
+pub struct Document {
+    #[key]
+    pub id: String,
+    pub current: i64,
+    pub active_tip: i64,
+    pub undo_len: i64,
+    pub disk: i64,
+    pub disk_undo_len: i64,
+    pub last: i64,
+    pub closed: bool,
+    pub state: Vec<u8>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Model)]
+struct FileBinding {
+    #[key]
+    path: String,
+    document: String,
+    created_at: i64,
+    updated_at: i64,
+}
+
+async fn file_binding(db: &mut dyn Executor, path: &Path) -> Result<Option<FileBinding>> {
+    FileBinding::filter_by_path(serde_json::to_string(path)?)
+        .first()
+        .exec(db)
+        .await
+        .map_err(Error::other)
+}
+
+#[derive(Model)]
+#[key(partition = document, local = id)]
+struct Node {
+    document: String,
+    id: i64,
+    parent: i64,
+    delta: Vec<u8>,
+    created_at: i64,
+    updated_at: i64,
+}
+
+fn run<T>(future: impl Future<Output = Result<T>>) -> Result<T> {
+    tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(future)
+}
+
+async fn connect(path: &Path) -> Result<Db> {
+    if !path.try_exists()? {
+        return Err(Error::new(std::io::ErrorKind::NotFound, "Session database is missing"));
+    }
+    open_database(path).await
+}
+
+async fn open_database(path: &Path) -> Result<Db> {
+    Db::builder()
+        .models(models!(Workspace, Document, Node, FileBinding))
+        .build(Sqlite::open(path))
+        .await
+        .map_err(Error::other)
+}
+
+pub type Graph = BTreeMap<i64, Revision>;
+
+async fn graph(db: &mut dyn Executor, document: &str) -> Result<Graph> {
+    let rows = Node::filter(Node::fields().document().eq(document))
+        .exec(db)
+        .await
+        .map_err(Error::other)?;
+    rows.into_iter()
+        .map(|n| {
+            if n.parent < 0 || n.parent >= n.id {
+                return Err(invalid_graph());
+            }
+            let mut revision: Revision = serde_json::from_slice(&n.delta)?;
+            revision.ids = (n.id, n.parent);
+            revision.timestamps = (n.created_at, n.updated_at);
+            Ok((n.id, revision))
+        })
+        .collect()
+}
+
+pub fn invalid_graph() -> Error {
+    Error::other("Invalid SQLite revision path")
+}
+
+pub struct Checkpoint<T> {
+    pub document: String,
+    pub current: i64,
+    pub disk: i64,
+    pub disk_undo_len: usize,
+    pub last: i64,
+    pub watermark: Arc<AtomicI64>,
+    pub active_tip: i64,
+    pub undo_len: usize,
+    pub closed: bool,
+    pub path: PathBuf,
+    pub state: T,
+    pub revisions: Vec<Revision>,
+}
+
+pub fn has_binding(database: &Path, path: &Path) -> Result<bool> {
+    run(async {
+        let mut db = connect(database).await?;
+        Ok(file_binding(&mut db, path).await?.is_some())
+    })
+}
+
+pub fn revisions(database: &Path, id: &str) -> Result<Graph> {
+    run(async {
+        let mut db = connect(database).await?;
+        graph(&mut db, id).await
+    })
+}
+
+pub fn document(path: &Path, id: &str) -> Result<(Document, Graph)> {
+    run(async {
+        let mut db = connect(path).await?;
+        let mut tx = db.transaction().await.map_err(Error::other)?;
+        let doc = Document::get_by_id(&mut tx, id).await.map_err(Error::other)?;
+        let graph = graph(&mut tx, id).await?;
+        tx.commit().await.map_err(Error::other)?;
+        Ok((doc, graph))
+    })
+}
+
+pub fn bound_document(database: &Path, path: &Path) -> Result<Option<(Document, Graph)>> {
+    run(async {
+        let mut db = connect(database).await?;
+        let mut tx = db.transaction().await.map_err(Error::other)?;
+        let Some(binding) = file_binding(&mut tx, path).await? else { return Ok(None) };
+        let doc = Document::get_by_id(&mut tx, &binding.document).await.map_err(Error::other)?;
+        let graph = graph(&mut tx, &doc.id).await?;
+        tx.commit().await.map_err(Error::other)?;
+        Ok(Some((doc, graph)))
+    })
+}
+
+pub fn save<T: Serialize>(
+    path: &Path,
+    workspace: &impl Serialize,
+    documents: Vec<Checkpoint<T>>,
+    discard: Option<String>,
+) -> Result<()> {
+    run(async {
+        let mut db = connect(path).await?;
+        let mut tx = db.transaction().await.map_err(Error::other)?;
+        let now = jiff::Timestamp::now().as_millisecond();
+        for Checkpoint {
+            document,
+            current,
+            disk,
+            disk_undo_len,
+            last,
+            watermark,
+            active_tip,
+            undo_len,
+            closed,
+            path,
+            state,
+            revisions,
+        } in &documents
+        {
+            let saved = watermark.load(Relaxed);
+            let mut new = Vec::new();
+            let mut update = None;
+            for r in revisions {
+                let (id, parent) = r.ids;
+                if id > saved {
+                    new.push((id, parent, r.timestamps, serde_json::to_vec(r)?));
+                } else if id == saved && saved != 0 {
+                    update = Some((r.timestamps.1, serde_json::to_vec(r)?));
+                }
+            }
+            if let Some((updated_at, delta)) = update {
+                Node::filter(
+                    Node::fields().document().eq(document).and(Node::fields().id().eq(saved)),
+                )
+                .update()
+                .delta(delta)
+                .updated_at(updated_at)
+                .exec(&mut tx)
+                .await
+                .map_err(Error::other)?;
+            }
+            let mut new = new.into_iter().peekable();
+            while new.peek().is_some() {
+                let mut batch = Node::create_many();
+                for (id, parent, (created_at, updated_at), delta) in new.by_ref().take(128) {
+                    batch = batch.item(
+                        Node::create()
+                            .document(document)
+                            .id(id)
+                            .parent(parent)
+                            .delta(delta)
+                            .created_at(created_at)
+                            .updated_at(updated_at),
+                    );
+                }
+                batch.exec(&mut tx).await.map_err(Error::other)?;
+            }
+            Document::upsert_by_id(document)
+                .current(*current)
+                .active_tip(*active_tip)
+                .undo_len(*undo_len as i64)
+                .disk(*disk)
+                .disk_undo_len(*disk_undo_len as i64)
+                .last(*last)
+                .closed(*closed)
+                .state(serde_json::to_vec(state)?)
+                .on_create(|c| c.created_at(now))
+                .updated_at(now)
+                .exec(&mut tx)
+                .await
+                .map_err(Error::other)?;
+            if !path.as_os_str().is_empty() {
+                match file_binding(&mut tx, path).await? {
+                    Some(binding) if binding.document == *document => (),
+                    Some(_) => {
+                        return Err(Error::other("File already has a different SQLite history"));
+                    }
+                    None => {
+                        FileBinding::create()
+                            .path(serde_json::to_string(path)?)
+                            .document(document)
+                            .created_at(now)
+                            .updated_at(now)
+                            .exec(&mut tx)
+                            .await
+                            .map_err(Error::other)?;
+                    }
+                }
+            }
+        }
+        if let Some(id) = discard {
+            Document::filter_by_id(id).delete().exec(&mut tx).await.map_err(Error::other)?;
+        }
+        Workspace::upsert_by_id(0)
+            .state(serde_json::to_vec(workspace)?)
+            .on_create(|c| c.created_at(now))
+            .updated_at(now)
+            .exec(&mut tx)
+            .await
+            .map_err(Error::other)?;
+        tx.commit().await.map_err(Error::other)
+    })?;
+    for Checkpoint { last, watermark, .. } in documents {
+        watermark.store(last, Relaxed);
+    }
+    Ok(())
+}
+pub fn load<W: DeserializeOwned, T>(
+    path: &Path,
+    tab_ids: impl FnOnce(&mut W) -> Vec<String>,
+    restore: impl Fn(Document, &Graph, &Path) -> Result<T>,
+) -> Result<Option<(W, Vec<T>)>> {
+    if !path.try_exists()? {
+        // Publish only a complete schema. Never replace an existing database.
+        let temp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?.into_temp_path();
+        run(async {
+            let db = open_database(&temp).await?;
+            db.push_schema().await.map_err(Error::other)
+        })?;
+        fs::OpenOptions::new().write(true).open(&temp)?.sync_all()?;
+        temp.persist_noclobber(path).map_err(|err| err.error)?;
+        return Ok(None);
+    }
+    run(async {
+        let mut db = connect(path).await?;
+        let mut tx = db.transaction().await.map_err(Error::other)?;
+        let row = Workspace::filter_by_id(0).first().exec(&mut tx).await.map_err(Error::other)?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let mut staged: W = serde_json::from_slice(&row.state)?;
+        let tabs = tab_ids(&mut staged);
+        let mut editors = Vec::with_capacity(tabs.len());
+        for id in tabs {
+            let doc = Document::get_by_id(&mut tx, &id).await.map_err(Error::other)?;
+            editors.push(restore(doc, &graph(&mut tx, &id).await?, path)?);
+        }
+        tx.commit().await.map_err(Error::other)?;
+        Ok(Some((staged, editors)))
+    })
+}
+#[cfg(feature = "inspection")]
+pub mod inspection {
+    use super::*;
+    /// List closed document identities. Scratch numbers are display labels only.
+    pub fn closed_documents(path: &Path) -> Result<Vec<String>> {
+        run(async {
+            let mut db = connect(path).await?;
+            let docs = Document::filter(Document::fields().closed().eq(true))
+                .exec(&mut db)
+                .await
+                .map_err(Error::other)?;
+            Ok(docs.into_iter().map(|doc| doc.id).collect())
+        })
+    }
+
+    pub fn timestamps(
+        db: &Path,
+        id: &str,
+        canonical_file: &Path,
+        revision: i64,
+    ) -> Result<[(i64, i64); 4]> {
+        run(async {
+            let mut connection = connect(db).await?;
+            let ws = Workspace::get_by_id(&mut connection, 0).await.map_err(Error::other)?;
+            let doc = Document::get_by_id(&mut connection, id).await.map_err(Error::other)?;
+            let binding = file_binding(&mut connection, canonical_file).await?.unwrap();
+            let revisions = graph(&mut connection, id).await?;
+            Ok([
+                revisions[&revision].timestamps,
+                (ws.created_at, ws.updated_at),
+                (doc.created_at, doc.updated_at),
+                (binding.created_at, binding.updated_at),
+            ])
+        })
+    }
+    pub fn contains(db: &Path, id: &str) -> Result<bool> {
+        run(async {
+            let mut connection = connect(db).await?;
+            let doc = Document::filter_by_id(id)
+                .first()
+                .exec(&mut connection)
+                .await
+                .map_err(Error::other)?;
+            Ok(doc.is_some())
+        })
+    }
+}

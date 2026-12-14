@@ -9470,9 +9470,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "toasty",
- "toasty-driver-sqlite",
- "tokio",
  "tree-sitter",
  "tree-sitter-md",
  "unicode-segmentation",
@@ -9481,6 +9478,7 @@ dependencies = [
  "untitled-ime",
  "untitled-layout",
  "untitled-search",
+ "untitled-store",
  "untitled-syntax",
  "uuid",
  "zed-reqwest",
@@ -9558,6 +9556,20 @@ dependencies = [
  "ignore",
  "tempfile",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "untitled-store"
+version = "0.6.0"
+dependencies = [
+ "jiff",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toasty",
+ "toasty-driver-sqlite",
+ "tokio",
+ "untitled-history",
 ]
 
 [[package]]

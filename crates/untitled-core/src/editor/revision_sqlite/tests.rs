@@ -91,21 +91,7 @@ fn timestamps_distinguish_group_edits_from_checkpoints() -> Result<()> {
     sleep(Duration::from_millis(10));
     session.persist(&db)?;
 
-    let read = || {
-        run(async {
-            let mut connection = connect(&db).await?;
-            let ws = Workspace::get_by_id(&mut connection, 0).await.map_err(Error::other)?;
-            let doc = Document::get_by_id(&mut connection, &id).await.map_err(Error::other)?;
-            let binding = file_binding(&mut connection, &canonical_file).await?.unwrap();
-            let revisions = graph(&mut connection, &id).await?;
-            Ok([
-                revisions[&2].timestamps,
-                (ws.created_at, ws.updated_at),
-                (doc.created_at, doc.updated_at),
-                (binding.created_at, binding.updated_at),
-            ])
-        })
-    };
+    let read = || store::inspection::timestamps(&db, &id, &canonical_file, 2);
     let first = read()?;
     assert!((first_edit..=end_first_edit).contains(&first[0].0));
     assert_eq!(first[0].0, first[0].1);
@@ -422,16 +408,7 @@ fn closing_scratch_discards_only_unedited_empty_tabs() -> Result<()> {
         let late_save = s.prepare_sqlite_checkpoint(&db)?;
         close(&mut s, &db)?;
         late_save()?;
-        run(async {
-            let mut connection = connect(&db).await?;
-            let doc = Document::filter_by_id(&id)
-                .first()
-                .exec(&mut connection)
-                .await
-                .map_err(Error::other)?;
-            assert!(doc.is_none());
-            Ok(())
-        })?;
+        assert!(!store::inspection::contains(&db, &id)?);
     }
 
     let mut s = Session::restore(&db)?;

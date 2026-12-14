@@ -12,9 +12,7 @@ ime = ["dep:untitled-ime"]
 untitled-format = { path = "../untitled-format" }
 untitled-syntax = { path = "../untitled-syntax" }
 untitled-history = { path = "../untitled-history" }
-tokio = { version = "1", features = ["rt"] }
-toasty = { version = "=0.12.0", default-features = false }
-toasty-driver-sqlite = "=0.12.0"
+untitled-store = { path = "../untitled-store" }
 uuid = { version = "1", features = ["serde", "v4"] }
 clap.workspace = true
 untitled-ime = { path = "../untitled-ime", optional = true }
@@ -40,3 +38,6 @@ untitled-layout.workspace = true
 tree-sitter = "0.27.2"
 tree-sitter-md = "0.5.4"
 notify = "9"
+
+[dev-dependencies]
+untitled-store = { path = "../untitled-store", features = ["inspection"] }
