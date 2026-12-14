@@ -9477,6 +9477,7 @@ dependencies = [
  "tree-sitter-md",
  "unicode-segmentation",
  "untitled-format",
+ "untitled-history",
  "untitled-ime",
  "untitled-layout",
  "untitled-search",
@@ -9504,6 +9505,16 @@ dependencies = [
  "serde_json",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "untitled-history"
+version = "0.6.0"
+dependencies = [
+ "helix-core",
+ "serde",
+ "unicode-segmentation",
+ "untitled-layout",
 ]
 
 [[package]]

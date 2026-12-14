@@ -39,7 +39,8 @@ use std::rc::Weak;
 use action::{Action, Binding};
 pub use buffer::TrackedRanges;
 pub use picker::text_file_prefix;
-use buffer::{HistoryDirection, Revision, Spans};
+pub use untitled_history::InputOrigin;
+use untitled_history::{HistoryDirection, Revision, Spans};
 use commands::{MatchKey, newline::Markdown};
 use crossterm::event::{KeyCode as K, KeyModifiers};
 use helix_core::Rope;
@@ -176,13 +177,6 @@ impl Serialize for InputState {
         self.mode().serialize(s)
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum InputOrigin {
-    Typed,
-    Paste,
-    Review,
-}
-
 #[derive(Default, Serialize, Deserialize)]
 pub struct Buffer {
     #[serde(skip)]

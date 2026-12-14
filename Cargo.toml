@@ -10,6 +10,7 @@ members = [
     "crates/untitled-search",
     "crates/untitled-format",
     "crates/untitled-syntax",
+    "crates/untitled-history",
 ]
 resolver = "3"
 exclude = ["vendor/simdutf"]
