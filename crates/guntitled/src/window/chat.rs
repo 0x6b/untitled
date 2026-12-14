@@ -4,6 +4,7 @@ use super::{
 };
 use untitled_core::theme::{Theme, highlight_scopes};
 use untitled_layout::RowIndex;
+use untitled_openai::{Message, Role};
 
 type Spans = Vec<(Range<usize>, usize)>;
 
@@ -135,7 +136,7 @@ impl Chat {
 
     // Freeze the message while navigating so streaming cannot move the selection.
     fn read(&mut self, position: usize) {
-        let Some((_, text)) = self.thread.messages.get(position) else {
+        let Some(Message { content: text, .. }) = self.thread.messages.get(position) else {
             return;
         };
         let mut editor = Box::<Editor>::default();
@@ -153,7 +154,7 @@ impl Chat {
         self.thread
             .messages
             .last()
-            .is_some_and(|(role, _)| role == "user")
+            .is_some_and(|m| m.role == Role::User)
     }
 
     fn send(&mut self, cx: &mut Context<Workspace>) {
@@ -161,9 +162,10 @@ impl Chat {
             return;
         }
         if !self.prompt.cmd.trim().is_empty() {
-            self.thread
-                .messages
-                .push(("user".into(), take(&mut self.thread.draft)));
+            self.thread.messages.push(Message {
+                role: Role::User,
+                content: take(&mut self.thread.draft),
+            });
             self.prompt.prompt_replace(0..self.prompt.cmd.len(), "");
             self.persist();
         }
@@ -189,11 +191,12 @@ impl Chat {
                     .update(cx, |v, cx| {
                         let chat = v.chat.as_mut().unwrap();
                         if chat.awaiting_reply() {
-                            chat.thread
-                                .messages
-                                .push(("assistant".into(), String::new()));
+                            chat.thread.messages.push(Message {
+                                role: Role::Assistant,
+                                content: String::new(),
+                            });
                         }
-                        chat.thread.messages.last_mut().unwrap().1.push_str(&chunk);
+                        chat.thread.messages.last_mut().unwrap().content.push_str(&chunk);
                         chat.message_spans.truncate(chat.thread.messages.len() - 1);
                         chat.persist();
                         if chat.composing() {
@@ -503,7 +506,7 @@ impl Chat {
                     let first = thread
                         .messages
                         .first()
-                        .map_or(&thread.draft, |m| &m.1)
+                        .map_or(&thread.draft, |m| &m.content)
                         .trim();
                     let name = first
                         .lines()
@@ -558,13 +561,17 @@ impl Chat {
                     body = body.child(label().child("New conversation"))
                         .child(div().px(px(14.)).child("Only this conversation is sent to OpenAI. Editor text is never attached automatically."));
                 }
-                for (i, (role, text)) in self.thread.messages.iter().enumerate() {
+                for (i, message) in self.thread.messages.iter().enumerate() {
+                    let text = &message.content;
                     if i == self.message_spans.len() {
                         self.message_spans
                             .push(highlight_scopes(text, 0..text.len()));
                     }
                     let spans = &self.message_spans[i];
-                    body = body.child(label().child(if role == "user" { "You" } else { "OpenAI" }));
+                    body = body.child(label().child(match message.role {
+                        Role::User => "You",
+                        Role::Assistant => "OpenAI",
+                    }));
                     let layout = RowIndex::default().layout(text, cols);
                     for i in 0..=layout.last_row() {
                         body = body.child(row().child(styled_row(

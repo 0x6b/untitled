@@ -10,7 +10,7 @@ use reqwest::{
     blocking::{Client, Response},
     redirect::Policy,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, from_str, json};
 
 const RESPONSES: &str = "https://api.openai.com/v1/responses";
@@ -117,12 +117,22 @@ fn chat_model() -> String {
         .unwrap_or_else(|| "gpt-5.4".into())
 }
 
-/// Stream a reply to the supplied (role, text) pairs outside the UI thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    User,
+    Assistant,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Message {
+    pub role: Role,
+    pub content: String,
+}
+
+/// Stream a reply to the supplied conversation outside the UI thread.
 /// Returning false from `delta` stops the request without an error.
-pub fn chat(
-    messages: &[(String, String)],
-    mut delta: impl FnMut(&str) -> bool,
-) -> Result<(), String> {
+pub fn chat(messages: &[Message], mut delta: impl FnMut(&str) -> bool) -> Result<(), String> {
     let key = api_key("Chat")?;
     let response = post(
         RESPONSES,
@@ -132,12 +142,8 @@ pub fn chat(
     read_chat(BufReader::new(response), &mut delta)
 }
 
-fn chat_request(model: &str, messages: &[(String, String)]) -> Value {
-    let input: Vec<_> = messages
-        .iter()
-        .map(|(role, text)| json!({"role": role, "content": text}))
-        .collect();
-    json!({"model": model, "input": input, "stream": true, "store": false})
+fn chat_request(model: &str, messages: &[Message]) -> Value {
+    json!({"model": model, "input": messages, "stream": true, "store": false})
 }
 
 fn read_chat(reader: impl BufRead, mut delta: impl FnMut(&str) -> bool) -> Result<(), String> {
@@ -229,9 +235,18 @@ mod tests {
     #[test]
     fn chat_streams_only_the_supplied_conversation_without_storage() {
         let messages = [
-            ("user".into(), "Hello".into()),
-            ("assistant".into(), "Hi!".into()),
-            ("user".into(), "日本語で".into()),
+            Message {
+                role: Role::User,
+                content: "Hello".into(),
+            },
+            Message {
+                role: Role::Assistant,
+                content: "Hi!".into(),
+            },
+            Message {
+                role: Role::User,
+                content: "日本語で".into(),
+            },
         ];
         assert_eq!(
             chat_request("test-model", &messages),

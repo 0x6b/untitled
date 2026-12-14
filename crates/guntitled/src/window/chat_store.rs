@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use rusqlite::{Connection, Result, params};
+use untitled_openai::{Message, Role};
 
 pub struct Store(Connection);
 
@@ -9,7 +10,25 @@ pub struct Thread {
     pub id: i64,
     pub document: Option<String>,
     pub draft: String,
-    pub messages: Vec<(String, String)>,
+    pub messages: Vec<Message>,
+}
+
+fn read_message(row: &rusqlite::Row<'_>) -> Result<Message> {
+    let role = match row.get_ref(0)?.as_str()? {
+        "user" => Role::User,
+        "assistant" => Role::Assistant,
+        _ => {
+            return Err(rusqlite::Error::FromSqlConversionFailure(
+                0,
+                rusqlite::types::Type::Text,
+                "invalid message role".into(),
+            ));
+        }
+    };
+    Ok(Message {
+        role,
+        content: row.get(1)?,
+    })
 }
 
 impl Store {
@@ -49,7 +68,7 @@ impl Store {
                     document: row.get(1)?,
                     draft: row.get(2)?,
                     messages: messages
-                        .query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))?
+                        .query_map([id], read_message)?
                         .collect::<Result<_>>()?,
                 })
             })?
@@ -82,8 +101,12 @@ impl Store {
                      body = excluded.body
                  WHERE role != excluded.role OR body != excluded.body",
             )?;
-            for (position, (role, body)) in thread.messages.iter().enumerate().skip(last as usize) {
-                write.execute(params![id, position as i64, role, body])?;
+            for (position, message) in thread.messages.iter().enumerate().skip(last as usize) {
+                let role = match message.role {
+                    Role::User => "user",
+                    Role::Assistant => "assistant",
+                };
+                write.execute(params![id, position as i64, role, message.content])?;
             }
         }
         tx.commit()?;
@@ -104,8 +127,14 @@ mod tests {
         let mut chat = Thread {
             document: Some("日本語.md".into()),
             messages: vec![
-                ("user".into(), "こんにちは🌍".into()),
-                ("assistant".into(), "返".into()),
+                Message {
+                    role: Role::User,
+                    content: "こんにちは🌍".into(),
+                },
+                Message {
+                    role: Role::Assistant,
+                    content: "返".into(),
+                },
             ],
             ..Thread::default()
         };
@@ -123,8 +152,11 @@ mod tests {
         let loaded = store.load()?;
         assert_eq!(loaded[0], other);
         assert_eq!(loaded[1], chat);
-        chat.messages[1].1.push_str("事");
-        chat.messages.push(("user".into(), "続けて".into()));
+        chat.messages[1].content.push_str("事");
+        chat.messages.push(Message {
+            role: Role::User,
+            content: "続けて".into(),
+        });
         let before = store.0.total_changes();
         store.save(&mut chat)?;
         assert_eq!(store.0.total_changes() - before, 3);
@@ -134,10 +166,17 @@ mod tests {
     }
 
     #[test]
-    fn invalid_role_rolls_back_new_thread() -> Result<()> {
+    fn failed_message_write_rolls_back_new_thread() -> Result<()> {
         let mut store = Store::open(Path::new(":memory:"))?;
+        store.0.execute_batch(
+            "CREATE TRIGGER fail BEFORE INSERT ON messages
+            BEGIN SELECT RAISE(ABORT, 'write failed'); END;",
+        )?;
         let mut chat = Thread {
-            messages: vec![("invalid".into(), String::new())],
+            messages: vec![Message {
+                role: Role::User,
+                content: "hello".into(),
+            }],
             ..Thread::default()
         };
         assert!(store.save(&mut chat).is_err());
