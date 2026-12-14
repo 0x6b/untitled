@@ -39,7 +39,7 @@ pub(super) struct Chat {
 impl Chat {
     fn open(path: &Path, document: Option<String>) -> rusqlite::Result<Self> {
         let store = Store::open(path)?;
-        let thread = store.load()?.into_iter().next().unwrap_or_else(|| Thread {
+        let thread = store.latest()?.unwrap_or_else(|| Thread {
             document,
             ..Default::default()
         });

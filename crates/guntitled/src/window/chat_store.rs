@@ -53,15 +53,23 @@ impl Store {
         Ok(Self(db))
     }
 
+    pub fn latest(&self) -> Result<Option<Thread>> {
+        Ok(self.threads(1)?.pop())
+    }
+
     pub fn load(&self) -> Result<Vec<Thread>> {
+        self.threads(-1)
+    }
+
+    fn threads(&self, limit: i64) -> Result<Vec<Thread>> {
         let mut threads = self
             .0
-            .prepare("SELECT id, document, draft FROM threads ORDER BY updated DESC")?;
+            .prepare("SELECT id, document, draft FROM threads ORDER BY updated DESC LIMIT ?")?;
         let mut messages = self
             .0
             .prepare("SELECT role, body FROM messages WHERE thread_id = ? ORDER BY position")?;
         threads
-            .query_map([], |row| {
+            .query_map([limit], |row| {
                 let id = row.get(0)?;
                 Ok(Thread {
                     id,
@@ -152,6 +160,7 @@ mod tests {
         let loaded = store.load()?;
         assert_eq!(loaded[0], other);
         assert_eq!(loaded[1], chat);
+        assert_eq!(store.latest()?.as_ref(), Some(&other));
         chat.messages[1].content.push_str("事");
         chat.messages.push(Message {
             role: Role::User,
@@ -161,6 +170,7 @@ mod tests {
         store.save(&mut chat)?;
         assert_eq!(store.0.total_changes() - before, 3);
         assert_eq!(chat.id, id);
+        assert_eq!(store.latest()?.as_ref(), Some(&chat));
         assert_eq!(store.load()?, [chat, other]);
         Ok(())
     }
@@ -181,7 +191,20 @@ mod tests {
         };
         assert!(store.save(&mut chat).is_err());
         assert_eq!(chat.id, 0);
-        assert!(store.load()?.is_empty());
+        assert!(store.latest()?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn latest_skips_unrelated_messages_but_history_validates_roles() -> Result<()> {
+        let store = Store::open(Path::new(":memory:"))?;
+        store.0.execute_batch(
+            "PRAGMA ignore_check_constraints = ON;
+            INSERT INTO threads VALUES (1, NULL, '', 1), (2, NULL, 'new', 2);
+            INSERT INTO messages VALUES (1, 0, 'invalid', 'old');",
+        )?;
+        assert_eq!(store.latest()?.unwrap().draft, "new");
+        assert!(store.load().is_err());
         Ok(())
     }
 }
