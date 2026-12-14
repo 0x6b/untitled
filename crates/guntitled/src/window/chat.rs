@@ -2,7 +2,12 @@ use super::{
     chat_store::{Store, Thread},
     *,
 };
-use untitled_core::{layout::RowIndex, theme::Theme};
+use untitled_core::{
+    layout::RowIndex,
+    theme::{Theme, highlight_scopes},
+};
+
+type Spans = Vec<(Range<usize>, usize)>;
 
 enum Screen {
     Compose,
@@ -14,6 +19,7 @@ enum Screen {
     Read {
         position: usize,
         editor: Box<Editor>,
+        spans: Spans,
     },
 }
 
@@ -23,6 +29,7 @@ pub(super) struct Chat {
     pub prompt: Editor,
     store: Store,
     thread: Thread,
+    message_spans: Vec<Spans>,
     screen: Screen,
     scroll: ScrollHandle,
     request: Option<Task<()>>,
@@ -43,6 +50,7 @@ impl Chat {
             prompt: Editor::default(),
             store,
             thread: Thread::default(),
+            message_spans: Vec::new(),
             screen: Screen::Compose,
             scroll: ScrollHandle::new(),
             request: None,
@@ -59,6 +67,7 @@ impl Chat {
         self.prompt.rows = 6;
         self.prompt.cmd.clone_from(&thread.draft);
         self.thread = thread;
+        self.message_spans.clear();
         self.screen = Screen::Compose;
         self.notice.clear();
         self.scroll.scroll_to_bottom();
@@ -134,7 +143,12 @@ impl Chat {
         let mut editor = Box::<Editor>::default();
         editor.buffer.text = text.clone().into();
         editor.buffer.normalize();
-        self.screen = Screen::Read { position, editor };
+        let spans = highlight_scopes(text, 0..text.len());
+        self.screen = Screen::Read {
+            position,
+            editor,
+            spans,
+        };
     }
 
     fn awaiting_reply(&self) -> bool {
@@ -182,6 +196,7 @@ impl Chat {
                                 .push(("assistant".into(), String::new()));
                         }
                         chat.thread.messages.last_mut().unwrap().1.push_str(&chunk);
+                        chat.message_spans.truncate(chat.thread.messages.len() - 1);
                         chat.persist();
                         if chat.composing() {
                             chat.scroll.scroll_to_bottom();
@@ -314,7 +329,9 @@ impl Workspace {
                 }
                 _ => (),
             },
-            Screen::Read { position, editor } => match key.key.as_str() {
+            Screen::Read {
+                position, editor, ..
+            } => match key.key.as_str() {
                 "escape" | "tab" => {
                     chat.screen = Screen::Compose;
                     chat.scroll.scroll_to_bottom();
@@ -384,6 +401,60 @@ impl Workspace {
         }
         true
     }
+}
+
+fn styled_row(
+    text: &str,
+    line: Range<usize>,
+    spans: &[(Range<usize>, usize)],
+    theme: &Theme,
+    selection: Option<Range<usize>>,
+) -> StyledText {
+    let offset = line.start;
+    let mut value = text[line].trim_end_matches(['\r', '\n']).to_owned();
+    let end = offset + value.len();
+    // Reserve a cell for a selected newline, but not at a soft wrap.
+    if selection.is_some() && (end == text.len() || text[end..].starts_with(['\r', '\n'])) {
+        value.push(' ');
+    }
+    let row = offset..offset + value.len();
+    StyledText::new(value).with_highlights(row_highlights(row, spans, theme, selection))
+}
+
+fn row_highlights<'a>(
+    row: Range<usize>,
+    spans: &'a [(Range<usize>, usize)],
+    theme: &'a Theme,
+    selection: Option<Range<usize>>,
+) -> impl Iterator<Item = (Range<usize>, HighlightStyle)> + 'a {
+    let offset = row.start;
+    let syntax = |part: Range<usize>| {
+        let first = spans.partition_point(|(r, _)| r.end <= part.start);
+        markdown::highlights(&spans[first..], theme)
+            .take_while(move |(r, _)| part.start < part.end && r.start < part.end)
+            .map(move |(r, style)| {
+                (
+                    r.start.max(part.start) - offset..r.end.min(part.end) - offset,
+                    style,
+                )
+            })
+    };
+    // GPUI expects sorted, non-overlapping runs. Selection takes precedence over syntax.
+    let range = selection.unwrap_or(row.end..row.end);
+    let start = range.start.clamp(offset, row.end);
+    let stop = range.end.clamp(offset, row.end);
+    let style = theme["ui.selection.primary"];
+    let selected = (start < stop).then_some((
+        start - offset..stop - offset,
+        HighlightStyle {
+            color: Some(rgb(style.fg.unwrap()).into()),
+            background_color: Some(rgb(style.bg.unwrap()).into()),
+            ..Default::default()
+        },
+    ));
+    syntax(offset..start)
+        .chain(selected)
+        .chain(syntax(stop..row.end))
 }
 
 impl Chat {
@@ -461,7 +532,11 @@ impl Chat {
                     rows += 1;
                 }
             }
-            Screen::Read { position, editor } => {
+            Screen::Read {
+                position,
+                editor,
+                spans,
+            } => {
                 let role = if self.thread.messages[*position].0 == "user" {
                     "You"
                 } else {
@@ -472,25 +547,16 @@ impl Chat {
                 let text = &editor.buffer.text;
                 let layout = editor.buffer.index.layout(text, cols);
                 let range = editor.buffer.primary_range();
-                let selection = theme["ui.selection.primary"];
                 self.scroll
                     .scroll_to_item(layout.at(editor.buffer.head).row);
                 for i in 0..=layout.last_row() {
-                    let line = layout.visible_bytes(i, 1);
-                    let mut value = text[line.clone()].trim_end_matches(['\r', '\n']).to_owned();
-                    value.push(' ');
-                    let start = range.start.saturating_sub(line.start);
-                    let end = range.end.saturating_sub(line.start).min(value.len());
-                    let highlight = (start < end).then_some((
-                        start..end,
-                        HighlightStyle {
-                            color: Some(rgb(selection.fg.unwrap()).into()),
-                            background_color: Some(rgb(selection.bg.unwrap()).into()),
-                            ..Default::default()
-                        },
-                    ));
-                    body =
-                        body.child(row().child(StyledText::new(value).with_highlights(highlight)));
+                    body = body.child(row().child(styled_row(
+                        text,
+                        layout.visible_bytes(i, 1),
+                        spans,
+                        theme,
+                        Some(range.clone()),
+                    )));
                 }
             }
             Screen::Compose => {
@@ -501,17 +567,22 @@ impl Chat {
                     body = body.child(label().child("New conversation"))
                         .child(div().px(px(14.)).child("Only this conversation is sent to OpenAI. Editor text is never attached automatically."));
                 }
-                for (role, text) in &self.thread.messages {
+                for (i, (role, text)) in self.thread.messages.iter().enumerate() {
+                    if i == self.message_spans.len() {
+                        self.message_spans
+                            .push(highlight_scopes(text, 0..text.len()));
+                    }
+                    let spans = &self.message_spans[i];
                     body = body.child(label().child(if role == "user" { "You" } else { "OpenAI" }));
                     let layout = RowIndex::default().layout(text, cols);
                     for i in 0..=layout.last_row() {
-                        body = body.child(
-                            row().child(
-                                text[layout.visible_bytes(i, 1)]
-                                    .trim_end_matches(['\r', '\n'])
-                                    .to_owned(),
-                            ),
-                        );
+                        body = body.child(row().child(styled_row(
+                            text,
+                            layout.visible_bytes(i, 1),
+                            spans,
+                            theme,
+                            None,
+                        )));
                     }
                 }
                 if self.request.is_some() {
@@ -529,14 +600,15 @@ impl Chat {
                         .saturating_sub(self.prompt.cmd.len() + '▏'.len_utf8());
                 let cursor = layout.at(caret).row;
                 let first = cursor.saturating_sub(5);
+                let spans = highlight_scopes(&value, 0..value.len());
                 for i in first..=(first + 5).min(layout.last_row()) {
-                    bottom = bottom.child(
-                        row().min_h_5().child(
-                            value[layout.visible_bytes(i, 1)]
-                                .trim_end_matches(['\r', '\n'])
-                                .to_owned(),
-                        ),
-                    );
+                    bottom = bottom.child(row().min_h_5().child(styled_row(
+                        &value,
+                        layout.visible_bytes(i, 1),
+                        &spans,
+                        theme,
+                        None,
+                    )));
                 }
                 if focused {
                     for (name, active, _) in self.prompt.menu_rows(5, true) {
@@ -602,7 +674,34 @@ impl Chat {
 
 #[cfg(test)]
 mod tests {
-    use super::{Chat, Editor, Screen, Thread};
+    use super::{Chat, Editor, Screen, Thread, highlight_scopes, row_highlights};
+    use untitled_core::theme::Appearance;
+
+    #[test]
+    fn selection_splits_wrapped_inline_code_at_utf8_boundaries() {
+        let text = "`春夏秋冬雪`";
+        let spans = highlight_scopes(text, 0..text.len());
+        for theme in [
+            Appearance::Light.theme(false),
+            Appearance::Dark.theme(false),
+        ] {
+            let runs: Vec<_> = row_highlights(4..13, &spans, theme, Some(7..10)).collect();
+            let parts: Vec<_> = runs.iter().map(|(r, _)| &text[4..13][r.clone()]).collect();
+            assert_eq!(parts, ["夏", "秋", "冬"]);
+            let code = theme["markup.raw"].fg.unwrap();
+            assert_eq!(runs[0].1.color, Some(gpui::rgb(code).into()));
+            assert_eq!(runs[2].1, runs[0].1);
+            let selected = theme["ui.selection.primary"];
+            assert_eq!(
+                runs[1].1.background_color,
+                Some(gpui::rgb(selected.bg.unwrap()).into())
+            );
+            assert_eq!(
+                runs[1].1.color,
+                Some(gpui::rgb(selected.fg.unwrap()).into())
+            );
+        }
+    }
 
     #[test]
     fn quote_only_the_selection_and_restore_the_unsent_draft() {
