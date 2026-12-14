@@ -1,0 +1,9 @@
+[package]
+name = "untitled-layout"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+
+[dependencies]
+unicode-segmentation = "1.13"
+unicode-width = "0.2"

@@ -2,10 +2,8 @@ use super::{
     chat_store::{Store, Thread},
     *,
 };
-use untitled_core::{
-    layout::RowIndex,
-    theme::{Theme, highlight_scopes},
-};
+use untitled_core::theme::{Theme, highlight_scopes};
+use untitled_layout::RowIndex;
 
 type Spans = Vec<(Range<usize>, usize)>;
 

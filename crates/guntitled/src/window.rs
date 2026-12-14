@@ -41,12 +41,12 @@ use untitled_core::{
         named::{Builtin, GuiCommand, Outcome, PrefixCommand},
         session::{Session, session_path, startup_clock, startup_weather},
     },
-    layout::whitespace_mark,
     runtime_log,
     runtime_log::failure,
     theme::{highlight_file_scopes, highlight_scopes},
     watch::{DiskWatch, refresh},
 };
+use untitled_layout::whitespace_mark;
 use untitled_ghosttext::{
     Bridge, Connection, MAX_RECONNECT_ATTEMPTS, Selection, SubmitResult, Update as GhostUpdate,
     Update,

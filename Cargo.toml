@@ -1,5 +1,13 @@
 [workspace]
-members = ["crates/untitled-core", "crates/untitled", "crates/guntitled", "crates/untitled-ime", "crates/untitled-ghosttext", "crates/untitled-openai"]
+members = [
+    "crates/untitled-core",
+    "crates/untitled",
+    "crates/guntitled",
+    "crates/untitled-ime",
+    "crates/untitled-ghosttext",
+    "crates/untitled-openai",
+    "crates/untitled-layout",
+]
 resolver = "3"
 exclude = ["vendor/simdutf"]
 
@@ -12,6 +20,7 @@ version = "0.6.0"
 license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
+untitled-layout = { path = "crates/untitled-layout" }
 clap = { version = "4.5", features = ["derive", "env"] }
 jiff = "1.1"
 

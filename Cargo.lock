@@ -3238,6 +3238,7 @@ dependencies = [
  "unicode-width 0.2.3",
  "untitled-core",
  "untitled-ghosttext",
+ "untitled-layout",
  "untitled-openai",
  "uuid",
  "widestring",
@@ -9445,6 +9446,7 @@ dependencies = [
  "unicode-segmentation",
  "unicode-width 0.2.3",
  "untitled-core",
+ "untitled-layout",
 ]
 
 [[package]]
@@ -9483,8 +9485,8 @@ dependencies = [
  "tree-sitter-md",
  "tree-sitter-toml-ng",
  "unicode-segmentation",
- "unicode-width 0.2.3",
  "untitled-ime",
+ "untitled-layout",
  "uuid",
  "zed-reqwest",
 ]
@@ -9513,6 +9515,14 @@ dependencies = [
  "tempfile",
  "unicode-normalization",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "untitled-layout"
+version = "0.6.0"
+dependencies = [
+ "unicode-segmentation",
+ "unicode-width 0.2.3",
 ]
 
 [[package]]

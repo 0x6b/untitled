@@ -21,9 +21,9 @@ use untitled_core::{
         Editor, Mode, Pending, is_json,
         session::{Session, startup_clock},
     },
-    layout::whitespace_mark,
     theme::{Theme, highlight_file_scopes},
 };
+use untitled_layout::whitespace_mark;
 
 #[derive(Default)]
 struct Colors {

@@ -37,7 +37,7 @@ crossterm = "0.29"
 jiff.workspace = true
 reqwest = { package = "zed-reqwest", version = "=0.12.15-zed", default-features = false, features = ["blocking", "rustls-tls-native-roots"] }
 unicode-segmentation = "1.13"
-unicode-width = "0.2"
+untitled-layout.workspace = true
 tree-sitter = "0.27.2"
 tree-sitter-highlight = "0.27.2"
 tree-sitter-json = "0.24.8"

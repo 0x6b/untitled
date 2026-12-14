@@ -9,6 +9,7 @@ default = ["ime"]
 ime = ["untitled-core/ime"]
 
 [dependencies]
+untitled-layout.workspace = true
 clap.workspace = true
 untitled-core = { path = "../untitled-core", default-features = false }
 crossterm = { version = "0.29", features = ["osc52"] }

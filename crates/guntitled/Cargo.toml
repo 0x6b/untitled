@@ -10,6 +10,7 @@ ime = ["untitled-core/ime", "dep:block2", "dep:objc2-app-kit"]
 textlint = ["dep:textlint-v8"]
 
 [dependencies]
+untitled-layout.workspace = true
 clap.workspace = true
 jiff.workspace = true
 untitled-core = { path = "../untitled-core", default-features = false }

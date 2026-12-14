@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::{Buffer, InputOrigin};
-use crate::layout::{Cell, Layout};
+use untitled_layout::{Cell, Layout};
 
 pub type TrackedRanges = RefCell<Vec<Option<ops::Range<usize>>>>;
 

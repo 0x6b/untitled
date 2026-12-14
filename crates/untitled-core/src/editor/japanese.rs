@@ -7,7 +7,7 @@ use untitled_ime::JapaneseInput;
 #[cfg(feature = "ime")]
 use super::session::user_dictionary_path;
 use super::{Editor, Mode, session::Session};
-use crate::layout::{Layout, RowIndex};
+use untitled_layout::{Layout, RowIndex};
 
 /// Display-only IME insertions. Document offsets never include the preedit.
 pub struct JapaneseDisplay {

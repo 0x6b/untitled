@@ -47,7 +47,7 @@ use unicode_segmentation::UnicodeSegmentation;
 #[cfg(feature = "ime")]
 use untitled_ime::JapaneseInput;
 
-use crate::layout::{Cell, Layout, RowIndex};
+use untitled_layout::{Cell, Layout, RowIndex};
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 pub enum Mode {

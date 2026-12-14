@@ -2,7 +2,7 @@ use std::{ops::Range, path::Path, rc::Rc};
 
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use unicode_segmentation::UnicodeSegmentation;
-use untitled_core::layout::RowIndex;
+use untitled_layout::RowIndex;
 
 #[derive(Default)]
 pub struct LinkLabels {
