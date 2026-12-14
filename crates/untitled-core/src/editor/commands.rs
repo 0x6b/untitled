@@ -14,12 +14,11 @@ mod shell;
 use std::{
     borrow::Cow,
     collections::BTreeSet,
-    io::{Error, Result},
+    io::Result,
     iter::repeat,
     mem,
     mem::take,
     ops,
-    path::Path,
     sync::LazyLock,
 };
 
@@ -44,7 +43,6 @@ use helix_core::{
     textobject::{TextObject, textobject_word},
 };
 use regex_cursor::{engines::meta::Regex, regex_automata::util::syntax::Config};
-use serde_json::{Value, from_str};
 #[cfg(feature = "ime")]
 use session::user_dictionary_path;
 
@@ -274,9 +272,7 @@ impl Editor {
     pub fn format_buffer(&mut self, include_tables: bool) {
         let json = is_json(&self.path);
         let output = if json {
-            let config = dprint_plugin_json::configuration::ConfigurationBuilder::new().build();
-            dprint_plugin_json::format_text(&self.path, &self.buffer.text, &config)
-                .map_err(|e| Error::other(format!("Format failed: {e}")))
+            untitled_format::json(&self.path, &self.buffer.text)
         } else {
             self.formatted_markdown(include_tables)
         };
@@ -290,24 +286,11 @@ impl Editor {
         }
     }
     pub fn formatted_markdown(&self, include_tables: bool) -> Result<Option<String>> {
-        use dprint_plugin_markdown_ja::configuration::{ConfigurationBuilder, TextWrap};
         #[cfg(feature = "ime")]
         if user_dictionary_path().is_ok_and(|path| path == self.path) {
             return Ok(None);
         }
-        let config = ConfigurationBuilder::new()
-            .text_wrap(TextWrap::Never)
-            .skip_table_formatting(!include_tables)
-            .build();
-        let json = dprint_plugin_json::configuration::ConfigurationBuilder::new().build();
-        dprint_plugin_markdown_ja::format_text(&self.buffer.text, &config, |tag, code, _| {
-            if tag.eq_ignore_ascii_case("json") && from_str::<Value>(code).is_ok() {
-                Ok(dprint_plugin_json::format_text(Path::new("block.json"), code, &json)?)
-            } else {
-                Ok(None)
-            }
-        })
-        .map_err(|e| Error::other(format!("Format failed: {e}")))
+        untitled_format::markdown(&self.buffer.text, include_tables)
     }
     pub fn apply_format(&mut self, output: &str) {
         let doc = self.buffer.document();

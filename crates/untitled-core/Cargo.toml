@@ -9,14 +9,14 @@ default = ["ime"]
 ime = ["dep:untitled-ime"]
 
 [dependencies]
+untitled-format = { path = "../untitled-format" }
+untitled-syntax = { path = "../untitled-syntax" }
 tokio = { version = "1", features = ["rt"] }
 toasty = { version = "=0.12.0", default-features = false }
 toasty-driver-sqlite = "=0.12.0"
 uuid = { version = "1", features = ["serde", "v4"] }
 clap.workspace = true
 untitled-ime = { path = "../untitled-ime", optional = true }
-dprint-plugin-markdown-ja = { git = "https://github.com/0x6b/dprint-plugin-markdown-ja", rev = "0c6b68f944f46365b235ec3db7b3646a666863c2" }
-dprint-plugin-json = "=0.23.0"
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 helix-core = { git = "https://github.com/0x6b/helix", rev = "72f8a20c4f8f0e2f2fc1a2c56cf4b7ccc524a62d" }
@@ -37,9 +37,5 @@ reqwest = { package = "zed-reqwest", version = "=0.12.15-zed", default-features 
 unicode-segmentation = "1.13"
 untitled-layout.workspace = true
 tree-sitter = "0.27.2"
-tree-sitter-highlight = "0.27.2"
-tree-sitter-json = "0.24.8"
 tree-sitter-md = "0.5.4"
-tree-sitter-toml-ng = "0.7.0"
-toml = "1"
 notify = "9"

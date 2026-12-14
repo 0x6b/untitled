@@ -9458,8 +9458,6 @@ dependencies = [
  "clap",
  "crossterm",
  "dirs 7.0.0",
- "dprint-plugin-json",
- "dprint-plugin-markdown-ja",
  "helix-core",
  "ignore",
  "jiff",
@@ -9475,18 +9473,25 @@ dependencies = [
  "toasty",
  "toasty-driver-sqlite",
  "tokio",
- "toml 1.2.3+spec-1.1.0",
  "tree-sitter",
- "tree-sitter-highlight",
- "tree-sitter-json",
  "tree-sitter-md",
- "tree-sitter-toml-ng",
  "unicode-segmentation",
+ "untitled-format",
  "untitled-ime",
  "untitled-layout",
  "untitled-search",
+ "untitled-syntax",
  "uuid",
  "zed-reqwest",
+]
+
+[[package]]
+name = "untitled-format"
+version = "0.6.0"
+dependencies = [
+ "dprint-plugin-json",
+ "dprint-plugin-markdown-ja",
+ "serde_json",
 ]
 
 [[package]]
@@ -9542,6 +9547,19 @@ dependencies = [
  "ignore",
  "tempfile",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "untitled-syntax"
+version = "0.6.0"
+dependencies = [
+ "serde",
+ "toml 1.2.3+spec-1.1.0",
+ "tree-sitter",
+ "tree-sitter-highlight",
+ "tree-sitter-json",
+ "tree-sitter-md",
+ "tree-sitter-toml-ng",
 ]
 
 [[package]]

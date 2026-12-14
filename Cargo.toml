@@ -8,6 +8,8 @@ members = [
     "crates/untitled-openai",
     "crates/untitled-layout",
     "crates/untitled-search",
+    "crates/untitled-format",
+    "crates/untitled-syntax",
 ]
 resolver = "3"
 exclude = ["vendor/simdutf"]
