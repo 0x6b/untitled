@@ -965,12 +965,19 @@ impl Workspace {
                         {
                             field.can_submit = can_submit;
                         }
-                        let mut text_changed = false;
+                        let mut draft_changed = false;
+                        if let Some(source) = &mut editor.ghosttext_source
+                            && let Some(current) = &source.page_url
+                            && let Some(url) = update.redirected_page_url(current)
+                        {
+                            source.page_url = Some(url.to_owned());
+                            draft_changed = true;
+                        }
                         if let Some(text) = update.text {
                             if text != *editor.buffer.text {
                                 editor.accept_disk_text(text);
                                 editor.msg = "GhostText updated from browser".into();
-                                text_changed = true;
+                                draft_changed = true;
                             }
                             last = editor.buffer.text.clone();
                         }
@@ -989,7 +996,7 @@ impl Workspace {
                         }
                         if update.activate {
                             v.activate_ghosttext_tab(index, w, cx);
-                        } else if text_changed {
+                        } else if draft_changed {
                             v.changed(cx);
                         } else {
                             cx.notify();

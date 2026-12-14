@@ -134,7 +134,7 @@ index 6e289f7..90723ec 100644
 +	background-repeat: no-repeat !important;
  }
 diff --git a/source/ghost-text.js b/source/ghost-text.js
-index f20770d..33d435f 100644
+index f20770d..4223841 100644
 --- a/source/ghost-text.js
 +++ b/source/ghost-text.js
 @@ -4,12 +4,101 @@ import optionsStorage from './options-storage.js';
@@ -284,7 +284,7 @@ index f20770d..33d435f 100644
  		this.field = wrapField(field);
  		this.field.dataset.gtField = '';
  		this.send = this.send.bind(this);
-@@ -115,40 +240,135 @@ class GhostTextField {
+@@ -115,40 +240,180 @@ class GhostTextField {
  		}
  
  		this.state = 'active';
@@ -298,9 +298,12 @@ index f20770d..33d435f 100644
 +		this.openPort(false);
 +	}
 +
++	sameField() {
++		return this.element.isConnected && this.connectedUrl.href === location.href;
++	}
++
 +	openPort(resume) {
-+		const sameField = () => this.element.isConnected && this.connectedUrl.href === location.href;
-+		if (!sameField()) {
++		if (!this.sameField()) {
 +			this.deactivate();
 +			return;
 +		}
@@ -315,7 +318,7 @@ index f20770d..33d435f 100644
 +			clearTimeout(this.connectionTimer);
 +			this.port = undefined;
 +			port.disconnect();
-+			const delay = this.canResume && sameField() ? reconnectDelays[this.reconnectAttempts++] : undefined;
++			const delay = this.canResume && this.sameField() ? reconnectDelays[this.reconnectAttempts++] : undefined;
 +			if (delay === undefined) {
 +				this.deactivate();
 +				return;
@@ -347,7 +350,7 @@ index f20770d..33d435f 100644
  			if (packet.message) {
 -				this.receive({data: packet.message});
 +				if (JSON.parse(packet.message).accepted === true) {
-+					if (!sameField() || this.field.value !== this.lastSent?.[0]) {
++					if (!this.sameField() || this.field.value !== this.lastSent?.[0]) {
 +						this.deactivate();
 +						return;
 +					}
@@ -372,13 +375,14 @@ index f20770d..33d435f 100644
 -				if (options.notifyOnConnect) {
 -					notify('log', 'Connected! You can switch to your editor');
 +				const [saved, favicon] = await Promise.all([this.savedSubmitButton(), faviconPng(packet.faviconUrl)]);
-+				if (this.port !== port || !sameField()) {
++				if (this.port !== port || !this.sameField()) {
 +					return;
  				}
  
 -				this.field.addEventListener('input', this.send);
 -				this.field.dataset.gtField = 'enabled';
-+				this.hasSavedSubmit = saved !== undefined;
++				this.savedSubmit = saved;
++				this.supportsPageUrl = packet.supportsPageUrl;
 +				if (!resume && options.notifyOnConnect) {
 +					notify('log', 'Connected! You can switch to your editor');
 +				}
@@ -421,7 +425,36 @@ index f20770d..33d435f 100644
 +		}
 +	}
 +
-+	send(event, handshake) {
++	followSavedPage(url, saved) {
++		const previous = this.savedSubmit;
++		if (this.sameField() || !this.element.isConnected || this.submitButton || !previous?.pattern
++			|| url.href !== location.href || url.origin !== this.connectedUrl.origin
++			|| !saved?.pattern || saved.path !== previous.path || !matchesSubmitUrl(this.connectedUrl, saved)
++			|| !sameIdentity(previous.scope, saved.scope) || !sameIdentity(previous.field, saved.field)
++			|| !sameIdentity(previous.button, saved.button) || !this.resolveButton(saved)) {
++			return;
++		}
++
++		this.connectedUrl = url;
++		if (this.supportsPageUrl) {
++			this.port.postMessage(JSON.stringify({page_url: url.href}));
++		}
++	}
++
++	checkPage(shouldSubmit = false) {
++		if (this.sameField()) {
++			return true;
++		}
++
++		if (shouldSubmit) {
++			this.port.postMessage(JSON.stringify({submit_result: 'unavailable'}));
++		}
++		this.deactivate();
++		notify('warn', 'The page changed. Reconnect GhostText to the current field.');
++		return false;
++	}
++
++	async send(event, handshake) {
 +		if (!handshake && this.field.dataset.gtField !== 'enabled') {
 +			return;
 +		}
@@ -432,10 +465,22 @@ index f20770d..33d435f 100644
 +		if (event?.type === 'selectionchange' && this.field !== document.activeElement) {
 +			return;
 +		}
++		if (!this.sameField() && this.savedSubmit?.pattern && !this.submitButton) {
++			const port = this.port;
++			const url = new URL(location.href);
++			const saved = await this.savedSubmitButton(url);
++			if (this.port !== port || url.href !== location.href) {
++				return;
++			}
++			this.followSavedPage(url, saved);
++		}
++		if (!this.checkPage()) {
++			return;
++		}
  
  		if (this.field.value === undefined) {
  			console.log('field value is undefined');
-@@ -156,10 +376,18 @@ class GhostTextField {
+@@ -156,10 +421,18 @@ class GhostTextField {
  			return;
  		}
  
@@ -451,11 +496,11 @@ index f20770d..33d435f 100644
  			url: location.host, // TODO: move to first fetch
 +			...handshake,
 +			can_focus: true,
-+			can_submit: Boolean(this.submitButton || this.hasSavedSubmit || (this.field === this.element && this.element.form)),
++			can_submit: Boolean(this.submitButton || this.savedSubmit !== undefined || (this.field === this.element && this.element.form)),
  			syntax: '', // TODO: move to first fetch
  			text: this.field.value,
  			selections: [
-@@ -171,8 +399,28 @@ class GhostTextField {
+@@ -171,8 +444,27 @@ class GhostTextField {
  		}));
  	}
  
@@ -472,32 +517,35 @@ index f20770d..33d435f 100644
 +
 +		const shouldSubmit = packet.submit === true && typeof packet.text === 'string';
 +		const port = this.port;
-+		const saved = shouldSubmit && !this.submitButton ? await this.savedSubmitButton() : undefined;
++		const url = new URL(location.href);
++		const saved = !this.submitButton && (shouldSubmit || !this.sameField()) ? await this.savedSubmitButton(url) : undefined;
 +		if (this.state !== 'active' || this.port !== port) {
 +			return;
 +		}
-+
-+		if (shouldSubmit && this.connectedUrl.href !== location.href) {
-+			notify('warn', 'The page changed. Reconnect GhostText to the current field.');
-+			port.postMessage(JSON.stringify({submit_result: 'unavailable'}));
++		this.followSavedPage(url, saved);
++		if (!this.checkPage(shouldSubmit) || url.href !== location.href) {
 +			return;
 +		}
  
  		if ('text' in packet && this.field.value !== packet.text) {
  			this.field.value = packet.text;
-@@ -197,6 +445,213 @@ class GhostTextField {
+@@ -197,6 +489,228 @@ class GhostTextField {
  			this.field.selectionEnd = packet.selections[0].end;
  			// TODO: Pass the whole selections array instead and have the field deal with it, they could support multiple selections
  		}
++		// The page's input handlers can navigate without replacing the field.
++		if (this.port !== port || !this.checkPage(shouldSubmit)) {
++			return;
++		}
++
 +		// Native selectionchange arrives asynchronously, also for remote changes.
 +		this.lastSent = [this.field.value, this.field.selectionStart, this.field.selectionEnd];
-+		if (shouldSubmit && this.state === 'active' && this.port === port) {
++		if (shouldSubmit) {
 +			this.submit(saved);
 +		}
 +	}
 +
-+	async savedSubmitButton() {
-+		const url = this.connectedUrl;
++	async savedSubmitButton(url = this.connectedUrl) {
 +		try {
 +			const rules = await readSubmitBindings(submitStorageKey(url));
 +			const field = this.element;
@@ -574,6 +622,10 @@ index f20770d..33d435f 100644
 +			}
 +
 +			await chrome.storage.local.set({[key]: updated});
++			if (!forget && pattern && this.submitButton?.button === button && this.connectedUrl === url) {
++				this.savedSubmit = updated.at(-1);
++				this.submitButton = undefined;
++			}
 +			notify('log', forget ? 'Remembered send rules removed. The button is set for this connection only.'
 +				: 'Send button remembered. Use Ctrl+Enter in Untitled.');
 +		} catch {
@@ -638,6 +690,21 @@ index f20770d..33d435f 100644
 +		notify('log', 'Click the send button to bind it without submitting, or press Esc to cancel.', startTimeout);
 +	}
 +
++	resolveButton(saved) {
++		const field = this.element;
++		const owner = formOwner(field);
++		const scopes = saved?.scope ? matchingElements(document, saved.scope) : [];
++		const scope = scopes.length === 1 ? scopes[0] : undefined;
++		const root = saved?.scope === null ? document : scope;
++		const fields = root ? matchingElements(root, saved.field) : [];
++		const buttons = root ? matchingElements(root, saved.button) : [];
++		if (fields.length === 1 && fields[0] === field && buttons.length === 1
++			&& (scope ? (!owner || owner === scope) && formOwner(buttons[0]) === owner
++				: saved.pairShape && submitPairShape(field, buttons[0]) === saved.pairShape)) {
++			return buttons[0];
++		}
++	}
++
 +	submit(saved) {
 +		const field = this.element;
 +		const form = this.field === field && field.isConnected && !field.matches(':disabled') && field.form;
@@ -668,18 +735,10 @@ index f20770d..33d435f 100644
 +				HTMLElement.prototype.click.call(button);
 +				result = 'requested';
 +			}
-+		} else if (saved !== undefined) {
-+			const scopes = saved?.scope ? matchingElements(document, saved.scope) : [];
-+			const scope = scopes.length === 1 ? scopes[0] : undefined;
-+			const root = saved?.scope === null ? document : scope;
-+			const fields = root ? matchingElements(root, saved.field) : [];
-+			const buttons = root ? matchingElements(root, saved.button) : [];
-+			const owner = formOwner(field);
-+			if (field.isConnected && !field.matches(':disabled') && fields.length === 1 && fields[0] === field
-+				&& buttons.length === 1 && submitButtonAvailable(buttons[0])
-+				&& (scope ? (!owner || owner === scope) && formOwner(buttons[0]) === owner
-+					: saved.pairShape && submitPairShape(field, buttons[0]) === saved.pairShape)) {
-+				HTMLElement.prototype.click.call(buttons[0]);
++		} else if (saved !== undefined || this.savedSubmit !== undefined) {
++			const button = this.resolveButton(saved);
++			if (field.isConnected && !field.matches(':disabled') && submitButtonAvailable(button)) {
++				HTMLElement.prototype.click.call(button);
 +				result = 'requested';
 +			} else {
 +				notify('warn', 'Could not use the remembered send button. Bind it again with Alt+Shift+S.');
@@ -699,13 +758,13 @@ index f20770d..33d435f 100644
  	}
  
  	async deactivate(wasSuccessful = true) {
-@@ -205,10 +660,20 @@ class GhostTextField {
+@@ -205,10 +719,20 @@ class GhostTextField {
  		}
  
  		this.state = 'inactive';
 +		this.buttonPicker?.abort();
 +		this.submitButton = undefined;
-+		this.hasSavedSubmit = false;
++		this.savedSubmit = undefined;
  		console.log('Disabling field');
  		activeFields.delete(this);
 -		this.port.disconnect();
@@ -721,7 +780,7 @@ index f20770d..33d435f 100644
  		this.field.kill?.();
  		this.field.dataset.gtField = '';
  
-@@ -224,12 +689,12 @@ class GhostTextField {
+@@ -224,12 +748,12 @@ class GhostTextField {
  		}
  	}
  
@@ -737,7 +796,7 @@ index f20770d..33d435f 100644
  		}
  	}
  
-@@ -295,6 +760,8 @@ function notify(type, message, timeout = getMessageDisplayTime(message)) {
+@@ -295,6 +819,8 @@ function notify(type, message, timeout = getMessageDisplayTime(message)) {
  
  function startGT() {
  	clearTimeout(timeoutHandle);
@@ -746,7 +805,7 @@ index f20770d..33d435f 100644
  
  	registerElements();
  	console.info(knownElements.size + ' fields on the page');
-@@ -303,15 +770,10 @@ function startGT() {
+@@ -303,15 +829,10 @@ function startGT() {
  		return;
  	}
  
@@ -765,7 +824,7 @@ index f20770d..33d435f 100644
  		return;
  	}
  
-@@ -332,7 +794,10 @@ function startGT() {
+@@ -332,7 +853,10 @@ function startGT() {
  	}
  
  	clearTimeout(timeoutHandle);
@@ -777,7 +836,7 @@ index f20770d..33d435f 100644
  }
  
  function stopGT() {
-@@ -344,6 +809,23 @@ function stopGT() {
+@@ -344,6 +868,23 @@ function stopGT() {
  globalThis.startGT = startGT;
  globalThis.stopGT = stopGT;
  

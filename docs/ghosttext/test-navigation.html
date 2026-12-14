@@ -1,0 +1,147 @@
+<!doctype html>
+<!-- Copy into patched GhostText's source/ and serve that directory over localhost. -->
+<meta charset="utf-8">
+<form id="chat"><textarea id="message"></textarea><button>Send</button><button id="custom" type="button">Custom</button></form>
+<pre>Running…</pre>
+<script type="importmap">
+{"imports": {
+  "./options-storage.js": "data:text/javascript,export default {getAll: async () => ({})}",
+  "./humane-ghosttext.js": "data:text/javascript,export default {remove(){},log(){return this}}"
+}}
+</script>
+<script type="module">
+const field = document.querySelector('textarea');
+const output = document.querySelector('pre');
+const submissions = [];
+field.form.onsubmit = event => {
+    event.preventDefault();
+    submissions.push(field.value);
+};
+
+let port;
+let connected;
+const nextPort = () => new Promise(resolve => { connected = resolve; });
+window.chrome ??= {};
+chrome.extension = {inIncognitoContext: false};
+const rules = [];
+chrome.storage = {local: {async get(key) {
+    return {['submitBindings:' + location.origin]: structuredClone(rules)};
+}}};
+chrome.runtime = {
+    async sendMessage({code}) { return code === 'focus-tab'; },
+    connect() {
+        port = {
+            sent: [],
+            onMessage: {addListener(fn) { port.receive = fn; }},
+            onDisconnect: {addListener(fn) { port.lost = fn; }},
+            postMessage(data) { this.sent.push(JSON.parse(data)); },
+            disconnect() { this.closed = true; },
+        };
+        connected();
+        return port;
+    },
+};
+async function message(packet) {
+    await port.receive({message: JSON.stringify(packet)});
+    await new Promise(resolve => setTimeout(resolve, 0));
+}
+async function handshake() {
+    await port.receive({ready: true, supportsPageUrl: true, supportsResume: true});
+    await message({accepted: true});
+    return port.sent[0];
+}
+function check(ok, label) {
+    if (!ok) {
+        output.textContent = `FAIL: ${label}`;
+        throw new Error(label);
+    }
+}
+
+history.replaceState(null, '', '/chat/new');
+const first = nextPort();
+await import('./ghost-text.js');
+await first;
+const initial = await handshake();
+const resumed = nextPort();
+port.lost();
+await resumed;
+const retry = await handshake();
+check(retry.resume && retry.field_id === initial.field_id, 'retry the same field');
+await message({text: 'draft'});
+await message({submit: true, text: 'final'});
+check(submissions.join() === 'final', 'submit current text once after resume');
+
+history.pushState(null, '', '?conversation=other');
+await message({text: 'stale draft'});
+await message({submit: true, text: 'stale submission'});
+check(submissions.length === 1, 'never submit across navigation');
+check(field.value === 'final' && port.closed, 'stop stale sync before overwriting the new page');
+
+startGT();
+const fresh = await handshake();
+check(!fresh.resume && fresh.field_id !== initial.field_id && fresh.page_url === location.href, 'fresh connection');
+await message({submit: true, text: 'new page'});
+check(submissions.join() === 'final,new page', 'submit after explicit reconnection');
+field.oninput = () => history.replaceState(null, '', '#another');
+await message({submit: true, text: 'changes URL during input'});
+check(submissions.length === 2 && port.closed, 'recheck navigation after input handlers');
+check(port.sent.at(-1).submit_result === 'unavailable', 'reject the interrupted submission');
+
+startGT();
+await handshake();
+history.pushState(null, '', '/different');
+field.value = 'private to the new page';
+field.dispatchEvent(new Event('input'));
+check(port.closed && port.sent.length === 1, 'never sync the new page into the old draft');
+
+history.replaceState(null, '', '/chat/new');
+field.oninput = null;
+startGT();
+await handshake();
+let prompts = 0;
+window.confirm = () => { prompts++; return false; };
+await message({submit: true, text: 'native'});
+history.replaceState(null, '', '/chat/12345');
+await message({submit: true, text: 'wrong native destination'});
+check(port.closed && submissions.length === 3 && field.value === 'native', 'native forms require the exact URL');
+
+const custom = document.querySelector('#custom');
+const clicks = [];
+custom.onclick = () => clicks.push(field.value);
+const identity = el => ({tag: el.localName, type: el.type ?? null, attribute: 'id', value: el.id});
+const rule = {path: '/chat/*', pattern: true, search: '', hash: '',
+    scope: identity(field.form), field: identity(field), button: identity(custom)};
+rules.push(rule);
+history.replaceState(null, '', '/chat/new');
+startGT();
+await handshake();
+await message({submit: true, text: 'first'});
+history.replaceState(null, '', '/chat/12345');
+await message({text: 'draft for second'});
+check(field.value === 'draft for second' && !port.closed, 'sync after new to ID');
+await message({submit: true, text: 'second'});
+await message({text: 'next draft'});
+history.pushState(null, '', '/chat/67890');
+await message({submit: true, text: 'third'});
+check(!prompts && clicks.join() === 'first,second,third', 'only the registered button, without confirmation');
+check(port.sent.filter(packet => packet.page_url).length === 3, 'report each new URL once');
+const again = nextPort();
+port.lost();
+await again;
+const latest = await handshake();
+check(latest.resume && latest.page_url === location.href, 'resume on the updated URL');
+for (const path of ['/chat/1/2', '/chat/1#other', '/chat/1?other', '/other/1']) {
+    history.pushState(null, '', path);
+    await message({submit: true, text: 'do not send'});
+    check(port.closed && field.value === 'third', `outside the rule: ${path}`);
+    history.replaceState(null, '', '/chat/67890');
+    startGT();
+    await handshake();
+}
+custom.after(custom.cloneNode());
+history.pushState(null, '', '/chat/99999');
+await message({submit: true, text: 'ambiguous'});
+check(port.closed && field.value === 'third', 'ambiguous buttons block transfer');
+check(submissions.length === 3 && clicks.length === 3 && !prompts, 'no fallback or confirmation');
+output.textContent = 'PASS';
+</script>

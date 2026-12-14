@@ -68,7 +68,11 @@ If a nearby container has no usable identifier and neither element belongs to a 
 
 To overwrite a saved choice, pick a button again and enter the same path or pattern. An exact path can override a pattern for one page. Enter `forget` to remove this field's saved rules that match the current URL, including any matching pattern. The newly picked button remains available until disconnect.
 
-When reusing a saved choice, GhostText clicks only a unique, visible, enabled match within the identified form or local container of the connected field. If the saved choice is unavailable, GhostText does not try another button or fall back to native form submission. Use `Alt-Shift-S` to pick again. After a URL change, reconnect to the field on the new page. The older connection cannot submit to it. A connection-only choice can still recover a replaced button by matching its identity and form owner within the original container. No new extension permissions are required.
+When reusing a saved choice, GhostText clicks only a unique, visible, enabled match within the identified form or local container of the connected field. If the saved choice is unavailable, GhostText does not try another button or fall back to native form submission. Use `Alt-Shift-S` to pick again. A connection-only choice can still recover a replaced button by matching its identity and form owner within the original container. No new extension permissions are required.
+
+If you save `/chat/*`, the same connection can follow `/chat/new` → `/chat/123` → `/chat/456` without prompting. Both URLs must match the same saved wildcard rule, and GhostText must still identify the connected field and its button uniquely. The editor uses the updated URL for reconnects.
+
+**This also applies when you switch conversations yourself.** Check the current conversation before sending. Use an exact path to restrict the connection to one conversation. Native forms and buttons picked for one connection only also require the original URL. Outside the allowed scope, focus the field and invoke GhostText again.
 
 This cannot submit through keyboard-only controls or sites that require a trusted click. It does not send uncommitted IME text. Use **Browser ↗** to finish manually when needed. The status reports a submission request, not confirmation that the site accepted it.
 

@@ -106,6 +106,31 @@ pub enum SubmitResult {
 }
 
 impl Update {
+    pub fn redirected_page_url(&self, current: &str) -> Option<&str> {
+        let next = self.page_url.as_deref()?;
+        let current = url::Url::parse(current).ok()?;
+        let page = url::Url::parse(next).ok()?;
+        if page.origin() != current.origin()
+            || page.query() != current.query()
+            || page.fragment() != current.fragment()
+        {
+            return None;
+        }
+        // A saved wildcard can cover part of any one path segment.
+        let mut before = current.path_segments()?;
+        let mut changed = false;
+        for segment in page.path_segments()? {
+            let old = before.next()?;
+            if segment != old {
+                if changed || old.is_empty() || segment.is_empty() {
+                    return None;
+                }
+                changed = true;
+            }
+        }
+        (changed && before.next().is_none()).then_some(next)
+    }
+
     pub fn editor_state(text: Option<String>, selection: Selection) -> Self {
         Self {
             text,
@@ -278,6 +303,32 @@ mod tests {
     use serde_json::from_value;
 
     use super::*;
+
+    #[test]
+    fn submit_redirect_changes_only_one_path_segment() {
+        let update: Update =
+            from_value(json!({"page_url": "https://example.org/chat/123"})).unwrap();
+        for path in ["new", "456"] {
+            assert_eq!(
+                update.redirected_page_url(&format!("https://example.org/chat/{path}")),
+                Some("https://example.org/chat/123")
+            );
+        }
+        assert_eq!(
+            update.redirected_page_url("https://example.org/other/123"),
+            Some("https://example.org/chat/123")
+        );
+        for current in [
+            "https://other.org/chat/new",
+            "https://example.org/other/new",
+            "https://example.org/chat/new/more",
+            "https://example.org/chat/",
+            "https://example.org/chat/new?draft",
+            "https://example.org/chat/new#other",
+        ] {
+            assert_eq!(update.redirected_page_url(current), None);
+        }
+    }
 
     #[test]
     fn submission_carries_the_current_text_and_is_opt_in() {
