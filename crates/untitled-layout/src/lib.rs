@@ -21,19 +21,31 @@ impl Cell<'_> {
         if self.line == current { current + 1 } else { self.line.abs_diff(current) }
     }
 }
-pub fn whitespace_mark(c: &Cell<'_>, text: &str) -> Option<String> {
+pub fn whitespace_mark(c: &Cell<'_>, text: &str) -> Option<&'static str> {
     let byte = text.as_bytes().get(c.at)?;
     if *byte == b'\n' || (*byte == b'\r' && text.as_bytes().get(c.at + 1) == Some(&b'\n')) {
-        return Some("↵".into());
+        return Some("↵");
     }
     if *byte == b'\t' {
-        return Some(format!("{:<width$}", '→', width = c.width));
+        return Some(["→", "→ ", "→  ", "→   "][c.width - 1]);
     }
     let col = c.indent?;
     (col >= 2
         && col.is_multiple_of(2)
         && matches!(text.as_bytes().get(c.at + 1), Some(b' ' | b'\t')))
-    .then(|| "┆".into())
+    .then_some("┆")
+}
+
+#[test]
+fn whitespace_tracks_tab_stops_wraps_and_line_endings() {
+    let marks = |text: &str, cols| {
+        RowIndex::default().layout(text, cols).cells_from_row(0)
+            .map(|c| whitespace_mark(&c, text)).collect::<Vec<_>>()
+    };
+    assert_eq!(marks("\t\r\n    \n", 8), [Some("→   "), Some("↵"), None, None, Some("┆"), None, Some("↵"), None]);
+    assert_eq!(marks("a\t", 3), [None, Some("→  "), None]);
+    assert_eq!(marks("猫\t", 4), [None, Some("→ "), None]);
+    assert_eq!(marks("\t", 1), [Some("→"), None]);
 }
 
 #[derive(Clone, Copy)]

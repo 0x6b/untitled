@@ -2690,7 +2690,7 @@ impl Render for Workspace {
                 let mut glyph = div()
                     .flex_none()
                     .w(px(cell_width * c.width as f32))
-                    .child(mark.as_deref().unwrap_or(c.glyph).to_owned());
+                    .child(mark.map_or_else(|| SharedString::from(c.glyph.to_owned()), SharedString::from));
                 if !composing && mark.is_some() {
                     glyph = glyph.text_color(rgb(theme["ui.virtual.indent-guide"].fg.unwrap()));
                 } else if !composing

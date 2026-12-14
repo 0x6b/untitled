@@ -277,7 +277,7 @@ fn draw(
                 !(ed.mode() == Mode::Insert && *primary && ed.buffer.primary_range().is_empty())
             })
             .map(|p| theme[if p { "ui.selection.primary" } else { "ui.selection" }])
-            .or_else(|| mark.as_ref().map(|_| theme["ui.virtual.indent-guide"]))
+            .or_else(|| mark.map(|_| theme["ui.virtual.indent-guide"]))
             .or_else(|| {
                 spans
                     .get(spans.partition_point(|(r, _)| r.end <= byte))
@@ -296,7 +296,7 @@ fn draw(
         if style.underline {
             queue!(out, SetAttribute(Attribute::Underlined))?;
         }
-        queue!(out, Print(mark.as_deref().unwrap_or(c.glyph)))?;
+        queue!(out, Print(mark.unwrap_or(c.glyph)))?;
     }
     let mut clock_deadline = None;
     if display.is_none()
