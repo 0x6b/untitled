@@ -72,7 +72,9 @@ When reusing a saved choice, GhostText clicks only a unique, visible, enabled ma
 
 If you save `/chat/*`, the same connection can follow `/chat/new` → `/chat/123` → `/chat/456` without prompting. Both URLs must match the same saved wildcard rule, and GhostText must still identify the connected field and its button uniquely. The editor uses the updated URL for reconnects.
 
-**This also applies when you switch conversations yourself.** Check the current conversation before sending. Use an exact path to restrict the connection to one conversation. Native forms and buttons picked for one connection only also require the original URL. Outside the allowed scope, focus the field and invoke GhostText again.
+**This also applies when you switch conversations yourself.** Check the current conversation before sending. Use an exact path to restrict the connection to one conversation. Native forms and buttons picked for one connection only also require the original URL.
+
+**Sync paused** means the connection is still open, but GhostText cannot verify the current field or URL. It skips updates in both directions and never queues a submission. When the original field returns or the saved rule matches again, the next edit or `Ctrl-Enter` works on the same connection. To switch to a different field or a URL outside the rule, focus the field and invoke GhostText again.
 
 This cannot submit through keyboard-only controls or sites that require a trusted click. It does not send uncommitted IME text. Use **Browser ↗** to finish manually when needed. The status reports a submission request, not confirmation that the site accepted it.
 

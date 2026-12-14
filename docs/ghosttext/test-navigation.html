@@ -61,9 +61,14 @@ history.replaceState(null, '', '/chat/new');
 const first = nextPort();
 await import('./ghost-text.js');
 await first;
-const initial = await handshake();
+await port.receive({ready: true, supportsPageUrl: true, supportsResume: true});
+const initial = port.sent[0];
+field.value = 'typed while connecting';
+field.dispatchEvent(new Event('input'));
+await message({accepted: true});
+check(!port.closed && port.sent.at(-1).text === field.value, 'keep typing during the first handshake');
 const resumed = nextPort();
-port.lost();
+await port.receive({close: true});
 await resumed;
 const retry = await handshake();
 check(retry.resume && retry.field_id === initial.field_id, 'retry the same field');
@@ -71,20 +76,35 @@ await message({text: 'draft'});
 await message({submit: true, text: 'final'});
 check(submissions.join() === 'final', 'submit current text once after resume');
 
+const live = port;
+const form = field.form;
+field.remove();
+await message({submit: true, text: 'detached'});
+check(!port.closed && field.value === 'final' && submissions.length === 1, 'pause while detached');
+form.prepend(field);
+await message({text: 'reattached'});
+check(field.value === 'reattached' && port === live, 'resume on the original element');
+
 history.pushState(null, '', '?conversation=other');
 await message({text: 'stale draft'});
 await message({submit: true, text: 'stale submission'});
 check(submissions.length === 1, 'never submit across navigation');
-check(field.value === 'final' && port.closed, 'stop stale sync before overwriting the new page');
+check(field.value === 'reattached' && !port.closed, 'pause without disconnecting on navigation');
+history.replaceState(null, '', '/chat/new');
+await message({text: 'returned'});
+check(field.value === 'returned' && port === live, 'resume after returning without a new handshake');
 
+history.pushState(null, '', '?conversation=other');
+field.focus();
 startGT();
+check(live.closed && port !== live, 'explicitly connect to another page');
 const fresh = await handshake();
 check(!fresh.resume && fresh.field_id !== initial.field_id && fresh.page_url === location.href, 'fresh connection');
 await message({submit: true, text: 'new page'});
 check(submissions.join() === 'final,new page', 'submit after explicit reconnection');
 field.oninput = () => history.replaceState(null, '', '#another');
 await message({submit: true, text: 'changes URL during input'});
-check(submissions.length === 2 && port.closed, 'recheck navigation after input handlers');
+check(submissions.length === 2 && !port.closed, 'recheck navigation after input handlers');
 check(port.sent.at(-1).submit_result === 'unavailable', 'reject the interrupted submission');
 
 startGT();
@@ -92,7 +112,7 @@ await handshake();
 history.pushState(null, '', '/different');
 field.value = 'private to the new page';
 field.dispatchEvent(new Event('input'));
-check(port.closed && port.sent.length === 1, 'never sync the new page into the old draft');
+check(!port.closed && !port.sent.some(packet => packet.text === field.value), 'never sync the new page into the old draft');
 
 history.replaceState(null, '', '/chat/new');
 field.oninput = null;
@@ -103,7 +123,8 @@ window.confirm = () => { prompts++; return false; };
 await message({submit: true, text: 'native'});
 history.replaceState(null, '', '/chat/12345');
 await message({submit: true, text: 'wrong native destination'});
-check(port.closed && submissions.length === 3 && field.value === 'native', 'native forms require the exact URL');
+check(!port.closed && submissions.length === 3 && field.value === 'native', 'native forms require the exact URL');
+stopGT();
 
 const custom = document.querySelector('#custom');
 const clicks = [];
@@ -133,15 +154,24 @@ check(latest.resume && latest.page_url === location.href, 'resume on the updated
 for (const path of ['/chat/1/2', '/chat/1#other', '/chat/1?other', '/other/1']) {
     history.pushState(null, '', path);
     await message({submit: true, text: 'do not send'});
-    check(port.closed && field.value === 'third', `outside the rule: ${path}`);
+    check(!port.closed && field.value === 'third', `outside the rule: ${path}`);
     history.replaceState(null, '', '/chat/67890');
-    startGT();
-    await handshake();
 }
-custom.after(custom.cloneNode());
+const duplicate = custom.cloneNode();
+custom.after(duplicate);
 history.pushState(null, '', '/chat/99999');
 await message({submit: true, text: 'ambiguous'});
-check(port.closed && field.value === 'third', 'ambiguous buttons block transfer');
+check(!port.closed && field.value === 'third', 'ambiguous buttons block transfer');
 check(submissions.length === 3 && clicks.length === 3 && !prompts, 'no fallback or confirmation');
+duplicate.remove();
+await message({submit: true, text: 'recovered'});
+check(clicks.join() === 'first,second,third,recovered' && !port.closed, 'retry only the next explicit submission');
+const reconnect = nextPort();
+port.lost();
+await reconnect;
+await port.receive({ready: true, supportsPageUrl: true, supportsResume: true});
+field.value = 'changed while resuming';
+await message({accepted: true});
+check(port.closed && port.sent.length === 1 && field.value === 'changed while resuming', 'preserve both drafts on resume conflict');
 output.textContent = 'PASS';
 </script>

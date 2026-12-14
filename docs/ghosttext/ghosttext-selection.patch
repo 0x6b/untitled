@@ -134,7 +134,7 @@ index 6e289f7..90723ec 100644
 +	background-repeat: no-repeat !important;
  }
 diff --git a/source/ghost-text.js b/source/ghost-text.js
-index f20770d..4223841 100644
+index f20770d..1deb525 100644
 --- a/source/ghost-text.js
 +++ b/source/ghost-text.js
 @@ -4,12 +4,101 @@ import optionsStorage from './options-storage.js';
@@ -284,7 +284,7 @@ index f20770d..4223841 100644
  		this.field = wrapField(field);
  		this.field.dataset.gtField = '';
  		this.send = this.send.bind(this);
-@@ -115,40 +240,180 @@ class GhostTextField {
+@@ -115,40 +240,188 @@ class GhostTextField {
  		}
  
  		this.state = 'active';
@@ -350,7 +350,7 @@ index f20770d..4223841 100644
  			if (packet.message) {
 -				this.receive({data: packet.message});
 +				if (JSON.parse(packet.message).accepted === true) {
-+					if (!this.sameField() || this.field.value !== this.lastSent?.[0]) {
++					if (!this.sameField() || (resume && this.field.value !== this.lastSent?.[0])) {
 +						this.deactivate();
 +						return;
 +					}
@@ -358,6 +358,10 @@ index f20770d..4223841 100644
 +					this.canResume = true;
 +					this.reconnectAttempts = 0;
 +					ready();
++					// A new tab starts from the browser. Catch edits made while waiting for acceptance.
++					if (!resume) {
++						this.send();
++					}
 +				} else if (this.field.dataset.gtField === 'enabled') {
 +					this.receive({data: packet.message});
 +				}
@@ -443,14 +447,18 @@ index f20770d..4223841 100644
 +
 +	checkPage(shouldSubmit = false) {
 +		if (this.sameField()) {
++			this.syncPaused = false;
 +			return true;
 +		}
 +
 +		if (shouldSubmit) {
 +			this.port.postMessage(JSON.stringify({submit_result: 'unavailable'}));
 +		}
-+		this.deactivate();
-+		notify('warn', 'The page changed. Reconnect GhostText to the current field.');
++		// A route change or a temporary DOM removal does not mean the socket was lost.
++		if (!this.syncPaused) {
++			this.syncPaused = true;
++			notify('warn', 'Sync paused. Return to the connected field or start GhostText on the new one.');
++		}
 +		return false;
 +	}
 +
@@ -480,7 +488,7 @@ index f20770d..4223841 100644
  
  		if (this.field.value === undefined) {
  			console.log('field value is undefined');
-@@ -156,10 +421,18 @@ class GhostTextField {
+@@ -156,10 +429,18 @@ class GhostTextField {
  			return;
  		}
  
@@ -500,7 +508,7 @@ index f20770d..4223841 100644
  			syntax: '', // TODO: move to first fetch
  			text: this.field.value,
  			selections: [
-@@ -171,8 +444,27 @@ class GhostTextField {
+@@ -171,8 +452,27 @@ class GhostTextField {
  		}));
  	}
  
@@ -529,7 +537,7 @@ index f20770d..4223841 100644
  
  		if ('text' in packet && this.field.value !== packet.text) {
  			this.field.value = packet.text;
-@@ -197,6 +489,228 @@ class GhostTextField {
+@@ -197,6 +497,228 @@ class GhostTextField {
  			this.field.selectionEnd = packet.selections[0].end;
  			// TODO: Pass the whole selections array instead and have the field deal with it, they could support multiple selections
  		}
@@ -758,7 +766,7 @@ index f20770d..4223841 100644
  	}
  
  	async deactivate(wasSuccessful = true) {
-@@ -205,10 +719,20 @@ class GhostTextField {
+@@ -205,10 +727,20 @@ class GhostTextField {
  		}
  
  		this.state = 'inactive';
@@ -780,7 +788,7 @@ index f20770d..4223841 100644
  		this.field.kill?.();
  		this.field.dataset.gtField = '';
  
-@@ -224,12 +748,12 @@ class GhostTextField {
+@@ -224,12 +756,12 @@ class GhostTextField {
  		}
  	}
  
@@ -796,7 +804,7 @@ index f20770d..4223841 100644
  		}
  	}
  
-@@ -295,6 +819,8 @@ function notify(type, message, timeout = getMessageDisplayTime(message)) {
+@@ -295,6 +827,8 @@ function notify(type, message, timeout = getMessageDisplayTime(message)) {
  
  function startGT() {
  	clearTimeout(timeoutHandle);
@@ -805,7 +813,7 @@ index f20770d..4223841 100644
  
  	registerElements();
  	console.info(knownElements.size + ' fields on the page');
-@@ -303,15 +829,10 @@ function startGT() {
+@@ -303,15 +837,10 @@ function startGT() {
  		return;
  	}
  
@@ -824,7 +832,7 @@ index f20770d..4223841 100644
  		return;
  	}
  
-@@ -332,7 +853,10 @@ function startGT() {
+@@ -332,7 +861,10 @@ function startGT() {
  	}
  
  	clearTimeout(timeoutHandle);
@@ -836,7 +844,7 @@ index f20770d..4223841 100644
  }
  
  function stopGT() {
-@@ -344,6 +868,23 @@ function stopGT() {
+@@ -344,6 +876,23 @@ function stopGT() {
  globalThis.startGT = startGT;
  globalThis.stopGT = stopGT;
  
