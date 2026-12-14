@@ -267,11 +267,7 @@ impl Session {
                     self.active().msg = err.to_string();
                 }
             }
-            Builtin::Only => {
-                self.panes[0] = self.panes[self.focus];
-                self.focus = 0;
-                self.split = false;
-            }
+            Builtin::Only => self.panes = Panes::Single(self.panes.active()),
             Builtin::QuitAll => return Outcome::QuitAll,
             Builtin::Write | Builtin::WriteQuit if !arg.is_empty() && self.sqlite_history.is_some() => {
                 if let Err(err) = self.prepare_save_as(arg) {
@@ -310,7 +306,10 @@ impl Session {
         use WorkspaceCommand::*;
         match command {
             NextBuffer | PreviousBuffer => self.cycle_tab(command == NextBuffer),
-            Hsplit | Vsplit => self.split_to(self.panes[self.focus], command == Hsplit),
+            Hsplit | Vsplit => {
+                let axis = if command == Hsplit { Axis::Horizontal } else { Axis::Vertical };
+                self.panes.split_to(self.panes.active(), axis);
+            }
             Buffers => self.start_buffer_picker(),
             GlobalSearch => {
                 if let Err(err) = self.active().start_global_search() {

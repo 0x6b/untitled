@@ -524,7 +524,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                         cx.observe_window_appearance(w, |_, _, cx| cx.notify()).detach();
                         cx.observe_window_activation(w, |v: &mut Workspace, w, cx| {
                             v.shift_tap = None;
-                            let focused = v.session.panes[v.session.focus];
+                            let focused = v.session.panes.active();
                             let mut changed = false;
                             for (i, e) in v.session.tabs.iter_mut().enumerate() {
                                 if i == focused && v.marked.is_some() {
@@ -849,7 +849,7 @@ impl Workspace {
         self.cell_preedit = None;
         self.terminal_focus = false;
         self.session.active().cancel_japanese();
-        self.session.panes[self.session.focus] = index;
+        self.session.panes.select(index);
         cx.activate(true);
         w.activate_window();
         self.handle.focus(w);
@@ -914,7 +914,7 @@ impl Workspace {
             }
             self.session.active().cancel_japanese();
             self.session.add(None).unwrap();
-            self.session.panes[self.session.focus]
+            self.session.panes.active()
         };
         let editor = &mut self.session.tabs[index];
         editor.ghosttext_connected = true;
@@ -1019,8 +1019,7 @@ impl Workspace {
                             });
                             v.ghosttext_reconnect.insert(key, expiry);
                         }
-                        let visible = if v.session.split { 2 } else { 1 };
-                        if !v.session.panes[..visible].contains(&index) {
+                        if !v.session.panes.tabs().contains(&index) {
                             v.session.active().msg = "GhostText disconnected".into();
                         }
                         return false;
@@ -1251,7 +1250,7 @@ impl Workspace {
                 cx.notify();
             }
             GuiCommand::Browser => {
-                self.return_to_browser(self.session.panes[self.session.focus], cx)
+                self.return_to_browser(self.session.panes.active(), cx)
             }
             GuiCommand::ToggleFiles => self.toggle_file_browser(w, cx),
             GuiCommand::Chat => self.toggle_chat(w, cx),
@@ -1354,7 +1353,7 @@ impl Workspace {
         }
         self.session.tabs[index].finish_image_label(false);
         self.autosave.take();
-        let active = self.session.panes[self.session.focus] == index;
+        let active = self.session.panes.active() == index;
         if let Err(e) = self.session.close_tab_at(index, &self.file, keep_open) {
             self.session.active().msg = format!("Close failed: {e}");
         } else if self.session.tabs.is_empty() {
@@ -1436,7 +1435,7 @@ impl Workspace {
         if binding == Some(Gui(GuiCommand::ToggleTerminal))
             && self.marked.is_none()
             && (self.terminal_focus
-                || self.session.tabs[self.session.panes[self.session.focus]]
+                || self.session.tabs[self.session.panes.active()]
                     .japanese_active_clause()
                     .is_none())
             && self.terminal.as_ref().is_none_or(|t| t.preedit.is_empty())
@@ -1511,7 +1510,7 @@ impl Workspace {
             return;
         }
         let s = &mut self.session;
-        let index = s.panes[s.focus];
+        let index = s.panes.active();
         let mode = s.tabs[index].mode();
         if self.marked.is_some() {
             return;
@@ -1706,13 +1705,13 @@ impl Workspace {
                     return;
                 }
                 Outcome::Close { keep_open } => {
-                    let index = s.panes[s.focus];
+                    let index = s.panes.active();
                     self.close_tab(index, keep_open, w, cx);
                     return;
                 }
             }
         } else {
-            let pane = s.focus;
+            let pane = s.panes.focus();
             let editor = s.active();
             let horizontal = mode == Mode::Normal && editor.pending() == Pending::None
                 && editor.external_selection().is_empty();
@@ -2004,7 +2003,7 @@ impl Render for Workspace {
         let mut image_assets = HashMap::new();
         self.previews.sync(&self.session.tabs);
         let s = &mut self.session;
-        let index = s.panes[s.focus];
+        let index = s.panes.active();
         let sz = w.viewport_size();
         let viewport_width = f32::from(sz.width);
         let sidebar_max = (viewport_width - FILE_BROWSER_SPLITTER).max(0.) * 0.6;
@@ -2036,7 +2035,7 @@ impl Render for Workspace {
         if previous.map(|(_, w)| w) != Some(width) {
             // The scroll handle gets its new viewport bounds during prepaint.
             cx.on_next_frame(w, |v, _, cx| {
-                v.tab_strip.scroll_to_item(v.session.panes[v.session.focus]);
+                v.tab_strip.scroll_to_item(v.session.panes.active());
                 cx.notify();
             });
         }
@@ -2055,8 +2054,8 @@ impl Render for Workspace {
                 if steps != 0 {
                     v.tab_scroll -= steps as f32;
                     v.session.active().cancel_japanese();
-                    let index = &mut v.session.panes[v.session.focus];
-                    *index = (*index as isize - steps).rem_euclid(n as isize) as usize;
+                    let index = v.session.panes.active() as isize;
+                    v.session.panes.select((index - steps).rem_euclid(n as isize) as usize);
                     v.terminal_focus = false;
                     v.changed(cx);
                 }
@@ -2132,7 +2131,7 @@ impl Render for Workspace {
                             v.cell_preedit = None;
                             v.terminal_focus = false;
                             v.session.active().cancel_japanese();
-                            v.session.panes[v.session.focus] = i;
+                            v.session.panes.select(i);
                             v.handle.focus(w);
                             v.changed(cx);
                         }),
@@ -2293,9 +2292,9 @@ impl Render for Workspace {
         }).or_else(|| chat.map(|chat| chat.panel(
             &self.file_browser_focus, sidebar_width, cell_width, theme, w, cx,
         )));
-        let stacked = s.split && s.horizontal;
+        let stacked = s.panes.horizontal();
         let mut panes = div().relative().flex().flex_1().min_h_0().min_w_0().when(stacked, Styled::flex_col);
-        let count = if s.split { 2 } else { 1 };
+        let count = s.panes.tabs().len();
         let review = self
             .review
             .as_mut()
@@ -2338,13 +2337,13 @@ impl Render for Workspace {
         let mut clock_refresh = None;
         let mut keyboard_caret = None;
         for p in 0..count {
-            let tab = s.panes[p];
+            let tab = s.panes.tabs()[p];
             let e = &mut s.tabs[tab];
             static WIDE_GLYPHS: &[(char, char)] = include!(concat!(env!("OUT_DIR"), "/wide.rs"));
             e.buffer.index.set_wide_glyphs(WIDE_GLYPHS);
             e.buffer.index.set_wrap_indent(WRAP_INDENT);
             e.rows = rows;
-            let menu_rows = if p == s.focus && !self.terminal_focus {
+            let menu_rows = if p == s.panes.focus() && !self.terminal_focus {
                 e.menu_rows(rows, true)
             } else {
                 Vec::new()
@@ -2356,7 +2355,7 @@ impl Render for Workspace {
             let cursorlines: HashSet<_> =
                 e.buffer.spans.cursors(&original).map(|(c, _)| c.line).collect();
             e.top = e.top.min(head.row).max((head.row + 1).saturating_sub(rows));
-            let ime = p == s.focus && !self.terminal_focus && e.japanese_enabled();
+            let ime = p == s.panes.focus() && !self.terminal_focus && e.japanese_enabled();
             let display = ime.then(|| e.japanese_display(&original)).flatten();
             let labels = &mut self.link_labels[p];
             labels.update(&e.path, &e.buffer.text_version, &e.buffer.text);
@@ -2568,7 +2567,7 @@ impl Render for Workspace {
             let marks = review
                 .filter(|r| r.owns(&e.buffer))
                 .map_or_else(Vec::new, Review::marks);
-            let divider = s.split && !stacked && p == 1;
+            let divider = !stacked && p == 1;
             let inset = if divider { px(12.) } else { px(13.) };
             let new_row = || div().flex().flex_none().pl(inset).h(px(line_height));
             let finish_row = |line: Div, row| {
@@ -2648,7 +2647,7 @@ impl Render for Workspace {
                     if let Some(local) = local {
                         let active = clause.is_none_or(|r| r.contains(&local));
                         Some(if active { "ui.menu.selected" } else { "ui.menu" })
-                    } else if p == s.focus && !(moving_block && c.at == primary.start) {
+                    } else if p == s.panes.focus() && !(moving_block && c.at == primary.start) {
                         e.buffer.highlight_with_carets(byte, e.mode() != Mode::Insert).map(
                             |primary| if primary { "ui.selection.primary" } else { "ui.selection" },
                         )
@@ -2668,7 +2667,7 @@ impl Render for Workspace {
                     line = new_row();
                     row = c.row;
                 }
-                if p == s.focus && c.row_start && cursorlines.contains(&c.line) {
+                if p == s.panes.focus() && c.row_start && cursorlines.contains(&c.line) {
                     line = line.bg(rgb(theme[if c.line == head.line {
                         "ui.cursorline"
                     } else {
@@ -2774,7 +2773,7 @@ impl Render for Workspace {
                     });
                     glyph = glyph.text_color(ink);
                 }
-                if p == s.focus
+                if p == s.panes.focus()
                     && let Some(primary) = if display.is_some() && c.at == caret.at {
                         Some(true)
                     } else if !composing {
@@ -2911,7 +2910,7 @@ impl Render for Workspace {
                 }
             };
             let press_text_at = text_at.clone();
-            let ime_caret = (p == s.focus).then(|| self.ime_caret.clone());
+            let ime_caret = (p == s.panes.focus()).then(|| self.ime_caret.clone());
             let caret_offset = point(
                 px((margin + caret.col) as f32 * cell_width),
                 px((image_rows.text_top(caret.row) as isize - top_y as isize) as f32 * line_height),
@@ -2940,10 +2939,10 @@ impl Render for Workspace {
                             cx.stop_propagation();
                             return;
                         }
-                        if v.session.focus != p {
+                        if v.session.panes.focus() != p {
                             v.session.active().cancel_japanese();
                         }
-                        v.session.focus = p;
+                        v.session.panes.focus_on(p);
                         v.terminal_focus = false;
                         v.handle.focus(w);
                         let editor = v.session.active();
@@ -2956,7 +2955,7 @@ impl Render for Workspace {
                     }),
                 )
                 .on_mouse_move(cx.listener(move |v, ev: &MouseMoveEvent, _, cx| {
-                    if ev.pressed_button == Some(MouseButton::Left) && v.session.focus == p {
+                    if ev.pressed_button == Some(MouseButton::Left) && v.session.panes.focus() == p {
                         let (row, col, _) = cell_at(ev.position);
                         let editor = v.session.active();
                         let (row, col) = text_at(editor, row, col);
@@ -2969,7 +2968,7 @@ impl Render for Workspace {
                 .on_mouse_up(
                     MouseButton::Left,
                     cx.listener(move |v, _, _, cx| {
-                        if v.session.focus == p {
+                        if v.session.panes.focus() == p {
                             v.session.active().release_text(true);
                             v.changed(cx);
                         }
@@ -2978,7 +2977,7 @@ impl Render for Workspace {
                 .on_mouse_up_out(
                     MouseButton::Left,
                     cx.listener(move |v, _, _, _| {
-                        if v.session.focus == p {
+                        if v.session.panes.focus() == p {
                             v.session.active().release_text(false);
                         }
                     }),
@@ -2998,7 +2997,7 @@ impl Render for Workspace {
                                 return;
                             }
                             v.session.active().cancel_japanese();
-                            v.session.focus = p;
+                            v.session.panes.focus_on(p);
                             v.terminal_focus = false;
                             v.handle.focus(w);
                             let editor = v.session.active();
@@ -3018,7 +3017,7 @@ impl Render for Workspace {
                     let rows = v.wheel_rows[p] as isize;
                     if rows != 0 {
                         v.wheel_rows[p] -= rows as f32;
-                        let editor = &mut v.session.tabs[v.session.panes[p]];
+                        let editor = &mut v.session.tabs[v.session.panes.tabs()[p]];
                         let old = editor.top;
                         editor.scroll_rows(rows, EOF_PADDING);
                         if old != editor.top {
@@ -3033,7 +3032,7 @@ impl Render for Workspace {
                 }));
             let status = if e.mode().status_label().is_none() {
                 e.command_line()
-            } else if p == s.focus
+            } else if p == s.panes.focus()
                 && let Some(preedit) = &self.cell_preedit
             {
                 preedit.clone()
@@ -3061,7 +3060,7 @@ impl Render for Workspace {
                     },
                 )
             });
-            let bar_style = if p == s.focus { theme["ui.statusline"] } else { inactive };
+            let bar_style = if p == s.panes.focus() { theme["ui.statusline"] } else { inactive };
             panes = panes.child(
                 div()
                     .flex_col()
@@ -3079,7 +3078,7 @@ impl Render for Workspace {
                             v.cell_preedit = None;
                             v.terminal_focus = false;
                             v.session.active().cancel_japanese();
-                            v.session.focus = p;
+                            v.session.panes.focus_on(p);
                             v.handle.focus(w);
                             v.changed(cx);
                         }),
@@ -3146,7 +3145,7 @@ impl Render for Workspace {
                             .text_color(rgb(bar_style.fg.unwrap()))
                             .when_some(e.mode().status_label(), |bar, (label, style)| {
                                 let style = theme[style];
-                                bar.child(if p == s.focus {
+                                bar.child(if p == s.panes.focus() {
                                     div()
                                         .flex_none()
                                         .bg(rgb(style.bg.unwrap()))
@@ -3325,12 +3324,12 @@ impl Render for Workspace {
                 if !v.chat_focused(w) { v.modifiers_changed(ev, cx); }
             }))
             .on_key_down(cx.listener(move |v, ev, w, cx| {
-                v.motion[v.session.focus] = None;
+                v.motion[v.session.panes.focus()] = None;
                 v.key(ev, w, cx);
                 // Compare with the painted frame so key repeats continue from mid-flight.
                 if let Some((pane, pos, version, head, mode)) = &keyboard_caret
-                    && *pane == v.session.focus
-                    && let Some(editor) = v.session.tabs.get(v.session.panes[*pane])
+                    && *pane == v.session.panes.focus()
+                    && let Some(editor) = v.session.tabs.get(v.session.panes.tabs()[*pane])
                     && editor.mode() == *mode && editor.buffer.head != *head
                     && Rc::ptr_eq(version, &editor.buffer.text_version)
                 {
@@ -3688,7 +3687,7 @@ impl Workspace {
         if let Some(s) = &self.cell_preedit {
             return (s, s.len());
         }
-        let e = &self.session.tabs[self.session.panes[self.session.focus]];
+        let e = &self.session.tabs[self.session.panes.active()];
         if e.mode().status_label().is_none() {
             (&e.cmd, e.prompt_pos())
         } else {
@@ -3706,7 +3705,7 @@ impl Workspace {
             .map(|r| byte(s, r.start)..byte(s, r.end))
             .or(self.marked.clone())
             .or_else(|| {
-                let e = &self.session.tabs[self.session.panes[self.session.focus]];
+                let e = &self.session.tabs[self.session.panes.active()];
                 (e.mode() == Mode::Insert).then(|| e.buffer.primary_range())
             })
             .unwrap_or(head..head);
@@ -3747,7 +3746,7 @@ impl EntityInputHandler for Workspace {
             return Some(UTF16Selection { range: n..n, reversed: false });
         }
         let (s, i) = self.input();
-        let e = &self.session.tabs[self.session.panes[self.session.focus]];
+        let e = &self.session.tabs[self.session.panes.active()];
         if !self.terminal_focus && self.cell_preedit.is_none() && e.mode() == Mode::Insert {
             let r = e.buffer.primary_range();
             let start = s[..r.start].encode_utf16().count();

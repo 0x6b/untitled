@@ -484,7 +484,7 @@ impl Session {
                 }
             })
             .collect();
-        let index = self.panes[self.focus];
+        let index = self.panes.active();
         let mut picker = Picker::new(
             Source::Buffers,
             names,
@@ -531,7 +531,7 @@ impl Session {
                 Source::Buffers => {
                     if let Some(&(_, i)) = p.hits.get(p.selected) {
                         self.active().close_picker();
-                        self.panes[self.focus] = i;
+                        self.panes.select(i);
                     }
                 }
                 Source::Search(search) => {

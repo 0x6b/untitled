@@ -18,7 +18,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 use untitled_core::{
     editor::{
-        Editor, Mode, Pending, is_json,
+        Editor, Mode, Pending, is_json, panes::Panes,
         session::{Session, startup_clock},
     },
     theme::{Theme, highlight_file_scopes},
@@ -43,7 +43,7 @@ struct TabBar {
 }
 type PreeditHits = Vec<Vec<(usize, usize)>>;
 type TextRect = (u16, u16, u16, u16, Option<PreeditHits>);
-type Shape = (u16, u16, bool, bool, [usize; 2]);
+type Shape = (u16, u16, bool, Panes);
 
 pub(crate) struct Frame {
     pub(crate) tab_hits: Vec<(Range<usize>, usize)>,
@@ -63,7 +63,7 @@ fn color(n: u32) -> Color {
 }
 // Keep the active tab visible even when the whole strip won't fit.
 fn tab_bar(session: &Session, width: usize, theme: &Theme) -> Result<TabBar> {
-    let active = session.panes[session.focus];
+    let active = session.panes.active();
     let labels: Vec<_> = session
         .tabs
         .iter()
@@ -508,8 +508,8 @@ impl Renderer {
         if h == 0 {
             execute!(out, cursor::Hide)?;
         }
-        let split = session.split && if session.horizontal { h >= 4 } else { w >= 8 };
-        let shape = (w, h, split, session.horizontal, session.panes);
+        let split = session.panes.tabs().len() == 2 && if session.panes.horizontal() { h >= 4 } else { w >= 8 };
+        let shape = (w, h, split, session.panes);
         if self.layout != Some(shape) {
             for pane in &mut self.panes {
                 pane.previous.clear();
@@ -518,11 +518,11 @@ impl Renderer {
         }
         let mut text_rects = [const { None }; 2];
         let mut clock_deadline = None;
-        for p in [1 - session.focus, session.focus] {
-            if h == 0 || (!split && p != session.focus) {
+        for p in [1 - session.panes.focus(), session.panes.focus()] {
+            if h == 0 || (!split && p != session.panes.focus()) {
                 continue;
             }
-            let rect = match (split, session.horizontal, p) {
+            let rect = match (split, session.panes.horizontal(), p) {
                 (false, _, _) => (0, 0, w, h),
                 (true, true, 0) => (0, 0, w, h / 2),
                 (true, true, _) => (0, h / 2, w, h - h / 2),
@@ -531,11 +531,11 @@ impl Renderer {
             };
             let rect = (rect.0, rect.1 + 1, rect.2, rect.3);
             let (text_rows, hits, clock) = draw(
-                &mut session.tabs[session.panes[p]],
+                &mut session.tabs[session.panes.tabs()[p]],
                 out,
                 &mut self.panes[p],
                 theme,
-                p == session.focus,
+                p == session.panes.focus(),
                 rect,
                 weather,
             )?;

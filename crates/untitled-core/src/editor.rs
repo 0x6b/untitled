@@ -5,6 +5,8 @@ mod completion;
 mod japanese;
 mod link;
 pub mod named;
+pub mod panes;
+use panes::{Axis, Panes};
 mod picker;
 mod project_search;
 mod prompt;

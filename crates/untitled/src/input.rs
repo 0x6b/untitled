@@ -89,7 +89,7 @@ impl Input {
                 *last_click = None;
                 session.active().release_text(false);
                 let n = session.tabs.len();
-                let current = session.panes[session.focus];
+                let current = session.panes.active();
                 let clicked = || {
                     tab_hits
                         .iter()
@@ -107,7 +107,7 @@ impl Input {
                 };
                 if target != current {
                     session.active().cancel_japanese();
-                    session.panes[session.focus] = target;
+                    session.panes.select(target);
                 }
                 checkpoint.schedule();
                 return Action::None;
@@ -117,21 +117,21 @@ impl Input {
                 if !(x..x + w).contains(&m.column) || !(y..y + h).contains(&m.row) {
                     continue;
                 }
-                if session.tabs[session.panes[p]].mode().status_label().is_none() {
+                if session.tabs[session.panes.tabs()[p]].mode().status_label().is_none() {
                     break;
                 }
-                if m.kind == MouseEventKind::Down(MouseButton::Left) && p != session.focus {
+                if m.kind == MouseEventKind::Down(MouseButton::Left) && p != session.panes.focus() {
                     session.active().cancel_japanese();
                 }
-                let ed = &mut session.tabs[session.panes[p]];
+                let ed = &mut session.tabs[session.panes.tabs()[p]];
                 let row = usize::from(m.row - y);
                 let col = usize::from(m.column - x)
                     .saturating_sub(usize::from(w).saturating_sub(ed.wrap_cols));
                 match m.kind {
                     MouseEventKind::Down(MouseButton::Left) => {
-                        session.focus = p;
+                        session.panes.focus_on(p);
                         let now = Instant::now();
-                        let cell = (p, session.panes[p], m.row, m.column);
+                        let cell = (p, session.panes.tabs()[p], m.row, m.column);
                         let count = last_click
                             .filter(|&(prev, time, _)| {
                                 prev == cell && now - time <= Duration::from_millis(400)
@@ -152,11 +152,11 @@ impl Input {
                         };
                         ed.press_text(row, col, count);
                     }
-                    MouseEventKind::Drag(MouseButton::Left) if p == session.focus => {
+                    MouseEventKind::Drag(MouseButton::Left) if p == session.panes.focus() => {
                         *last_click = None;
                         ed.drag_text(row, col);
                     }
-                    MouseEventKind::Up(MouseButton::Left) if p == session.focus => {
+                    MouseEventKind::Up(MouseButton::Left) if p == session.panes.focus() => {
                         ed.release_text(true);
                     }
                     MouseEventKind::ScrollUp => ed.scroll_rows(-3, 0),

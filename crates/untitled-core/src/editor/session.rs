@@ -408,11 +408,8 @@ pub struct Session<T = Editor> {
     #[serde(default)]
     pub appearance: Appearance,
     pub tabs: Vec<T>,
-    pub panes: [usize; 2],
-    pub focus: usize,
-    pub split: bool,
-    #[serde(default)]
-    pub horizontal: bool,
+    #[serde(flatten)]
+    pub panes: Panes,
     #[serde(skip)]
     pub(super) closed_tabs: Vec<T>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -560,9 +557,6 @@ impl<T> Session<T> {
             zoom_steps: self.zoom_steps,
             appearance: self.appearance,
             panes: self.panes,
-            focus: self.focus,
-            split: self.split,
-            horizontal: self.horizontal,
             closed_tabs: Vec::new(),
             closed_ids: self.closed_ids.clone(),
             sqlite_history: self.sqlite_history.clone(),
@@ -571,12 +565,6 @@ impl<T> Session<T> {
     }
 }
 impl Session {
-    pub(super) fn split_to(&mut self, target: usize, horizontal: bool) {
-        self.panes = [self.panes[self.focus], target];
-        self.focus = 1;
-        self.split = true;
-        self.horizontal = horizontal;
-    }
     pub fn window_key(&mut self, key: K, mods: KeyModifiers) -> bool {
         let shortcut = if key == K::BackTab {
             PrefixCommand::shortcut(K::Tab, mods | KeyModifiers::SHIFT)
@@ -631,8 +619,7 @@ impl Session {
         let count = self.active().navigation().map_or(1, |nav| take(nav).count.max(1));
         let n = self.tabs.len();
         let step = count % n;
-        let index = &mut self.panes[self.focus];
-        *index = (*index + if forward { step } else { n - step }) % n;
+        self.panes.select((self.panes.active() + if forward { step } else { n - step }) % n);
     }
     pub fn picker_open(&mut self, key: K, mods: KeyModifiers) -> bool {
         if self.active().mode() != Mode::Files {
@@ -646,16 +633,16 @@ impl Session {
         let Some(path) = self.active().picked_path() else {
             return true;
         };
-        let old = self.panes[self.focus];
+        let old = self.panes.active();
         if let Err(err) = self.add(Some(path)) {
             self.active().msg = err.to_string();
             return true;
         }
-        let target = self.panes[self.focus];
-        self.panes[self.focus] = old;
+        let target = self.panes.active();
+        self.panes.select(old);
         if split {
             self.active().close_picker();
-            self.split_to(target, key == K::Char('s'));
+            self.panes.split_to(target, if key == K::Char('s') { Axis::Horizontal } else { Axis::Vertical });
         }
         true
     }
@@ -669,8 +656,7 @@ impl Session {
             super::revision_sqlite::load_session(path)?
         };
         if !s.tabs.iter_mut().all(Editor::validate_history)
-            || (!s.tabs.is_empty() && s.panes.iter().any(|&p| p >= s.tabs.len()))
-            || s.focus > usize::from(s.split)
+            || (!s.tabs.is_empty() && s.panes.tabs().iter().any(|&p| p >= s.tabs.len()))
         {
             return Err(Error::other("Invalid session; original preserved"));
         }
@@ -741,7 +727,7 @@ impl Session {
     }
     pub(super) fn prepare_save_as(&self, arg: &str) -> Result<()> {
         let path = absolute(arg.as_ref())?;
-        let from = &self.tabs[self.panes[self.focus]].path;
+        let from = &self.tabs[self.panes.active()].path;
         if *from == path {
             return Ok(());
         }
@@ -754,7 +740,7 @@ impl Session {
         Ok(())
     }
     pub fn active(&mut self) -> &mut Editor {
-        &mut self.tabs[self.panes[self.focus]]
+        &mut self.tabs[self.panes.active()]
     }
     #[cfg(feature = "ime")]
     pub(super) fn register_word(
@@ -825,7 +811,7 @@ impl Session {
             });
             self.tabs.len() - 1
         };
-        self.panes[self.focus] = idx;
+        self.panes.select(idx);
         let editor = &self.tabs[idx];
         if !editor.path.as_os_str().is_empty() {
             self.closed_tabs.retain(|closed| closed.path != editor.path);
@@ -868,17 +854,17 @@ impl Session {
         }
         self.last_scratch_number += 1;
         editor.scratch_number = self.last_scratch_number;
-        self.panes[self.focus] = self.tabs.len();
+        self.panes.select(self.tabs.len());
         self.tabs.push(editor);
     }
     pub fn close_tab(&mut self, file: &Path, keep_open: bool) -> Result<()> {
-        self.close_tab_at(self.panes[self.focus], file, keep_open)
+        self.close_tab_at(self.panes.active(), file, keep_open)
     }
     pub fn close_tab_at(&mut self, index: usize, file: &Path, keep_open: bool) -> Result<()> {
         use super::revision_sqlite::{ClosedTab, document_id, save_session};
 
         self.tabs[index].cache()?;
-        let (panes, focus, split) = (self.panes, self.focus, self.split);
+        let panes = self.panes;
         let closed = self.close(index);
         let previous_number = self.last_scratch_number;
         if self.tabs.is_empty() {
@@ -911,7 +897,7 @@ impl Session {
                 self.tabs.clear();
             }
             self.tabs.insert(index, closed);
-            (self.panes, self.focus, self.split) = (panes, focus, split);
+            self.panes = panes;
             return Err(err);
         }
         if sqlite {
@@ -922,15 +908,7 @@ impl Session {
     }
     fn close(&mut self, index: usize) -> Editor {
         let closed = self.tabs.remove(index);
-        for p in &mut self.panes {
-            if *p >= index {
-                *p = p.saturating_sub(1);
-            }
-        }
-        if self.tabs.len() < 2 {
-            self.focus = 0;
-            self.split = false;
-        }
+        self.panes.closed(index, self.tabs.len());
         closed
     }
 }
@@ -998,7 +976,7 @@ fn closing_last_draft_persists_a_fresh_buffer() -> Result<()> {
     let mut s = Session::default();
     s.add(None)?;
     s.add(None)?;
-    s.panes[0] = 0;
+    s.panes.select(0);
     s.close_tab(&file, true)?;
     assert_eq!(s.active().title(), "[scratch 2]");
     s.active().key(K::Char('i'));
@@ -1062,9 +1040,8 @@ fn ghosttext_checkpoints_restore_only_the_current_text_as_a_scratch() -> Result<
     s.add(None)?;
     s.active().clipboard_paste("ordinary draft".into());
     s.add(None)?;
-    s.split = true;
-    s.panes = [0, 1];
-    s.focus = 1;
+    s.panes = Panes::Single(0);
+    s.panes.split_to(1, Axis::Vertical);
     let e = s.active();
     e.ghosttext_connected = true;
     e.ghosttext_source = Some(GhostTextSource {
@@ -1084,7 +1061,7 @@ fn ghosttext_checkpoints_restore_only_the_current_text_as_a_scratch() -> Result<
             s.persist(&file)?;
         }
         let mut restored = Session::restore(&file)?;
-        assert_eq!((restored.panes, restored.focus, restored.split), ([0, 1], 1, true));
+        assert_eq!(restored.panes, s.panes);
         assert_eq!(restored.tabs[0].buffer.text.as_str(), "ordinary draft");
         let e = restored.active();
         assert_eq!(e.buffer.text.as_str(), text);
@@ -1567,15 +1544,14 @@ fn restore_draft_and_history_without_overwriting_external_changes() -> Result<()
     }
     s.active().key(K::Esc);
     s.active().key(K::Char('u'));
-    s.panes = [0, 1];
-    s.split = true;
-    s.focus = 1;
+    s.panes = Panes::Single(0);
+    s.panes.split_to(1, Axis::Vertical);
     let stage = s.stage_checkpoint(session.clone());
     s.close(1); // A worker must serialize the captured state, not this later change.
     stage()?.persist(&session)?;
     write(&source, "external")?;
     let mut s = Session::restore(&session)?;
-    assert_eq!((s.tabs.len(), s.panes, s.focus, s.split), (2, [0, 1], 1, true));
+    assert_eq!((s.tabs.len(), s.panes.tabs(), s.panes.focus()), (2, &[0, 1][..], 1));
     s.active().key(K::Char('U'));
     let draft = s.active();
     assert_eq!((draft.buffer.text.as_str(), draft.buffer.head), ("日本語", 6));
@@ -1585,7 +1561,7 @@ fn restore_draft_and_history_without_overwriting_external_changes() -> Result<()
     s.active().key(K::Esc);
     s.active().key(K::Char('U'));
     assert_eq!(s.active().buffer.text.as_str(), "別");
-    s.focus = 0;
+    s.panes.focus_on(0);
     assert!(s.active().path.as_os_str().is_empty());
     assert_eq!(s.active().buffer.text.as_str(), "az");
     s.active().key(K::Char('u'));
