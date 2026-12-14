@@ -17,7 +17,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           env-vars: GPUI_FXC_PATH
-      - run: cargo +stable-aarch64-pc-windows-msvc test --locked -p untitled-ime -p untitled-core -p untitled-ghosttext -p guntitled
+      - run: cargo +stable-aarch64-pc-windows-msvc test --locked --workspace --exclude untitled
       - name: Build distribution executable
         shell: pwsh
         run: |
