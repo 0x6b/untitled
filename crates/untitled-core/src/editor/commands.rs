@@ -1547,8 +1547,9 @@ impl Editor {
                 });
             }
             Undo | Redo => {
+                let direction = if action == Undo { HistoryDirection::Undo } else { HistoryDirection::Redo };
                 for _ in 0..n {
-                    if !self.buffer.history(action == Undo) {
+                    if !self.buffer.history(direction) {
                         break;
                     }
                     self.set_mode(Mode::Normal);

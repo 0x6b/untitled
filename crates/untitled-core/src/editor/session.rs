@@ -268,8 +268,8 @@ impl Editor {
         let boundary = |s: &str, i| i == s.len() || s.grapheme_indices(true).any(|(at, _)| at == i);
         let valid = boundary(&self.buffer.text, self.buffer.head)
             && self.buffer.spans.valid(&self.buffer.text)
-            && Revision::valid_stack(self.buffer.undo.make_contiguous(), &self.buffer.text, true)
-            && Revision::valid_stack(self.buffer.redo.make_contiguous(), &self.buffer.text, false);
+            && Revision::valid_stack(self.buffer.undo.make_contiguous(), &self.buffer.text, HistoryDirection::Undo)
+            && Revision::valid_stack(self.buffer.redo.make_contiguous(), &self.buffer.text, HistoryDirection::Redo);
         if valid {
             self.buffer.history_bytes = self
                 .buffer

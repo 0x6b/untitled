@@ -94,11 +94,13 @@ struct Edit {
     removed: String,
     inserted: String,
 }
-impl Edit {
-    fn sides(&self, undo: bool) -> (&str, &str) {
-        if undo { (&self.inserted, &self.removed) } else { (&self.removed, &self.inserted) }
-    }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum HistoryDirection {
+    Undo,
+    Redo,
+}
 
+impl Edit {
     // Older journals stored the entire destination text for each step.
     fn between(old: &str, new: &str) -> Self {
         let at = old
@@ -149,10 +151,10 @@ impl Revision {
         // before comparing them with the primary selection in the pre-edit text.
         let mut before = doc.clone();
         let mut undo = ChangeSet::new(doc.slice(..));
-        for edit in self.ordered(true) {
-            let from = before.byte_to_char(edit.at);
-            let to = before.byte_to_char(edit.at + edit.inserted.len());
-            let removed = (!edit.removed.is_empty()).then(|| edit.removed.as_str().into());
+        for (at, old, new) in self.ordered(HistoryDirection::Undo) {
+            let from = before.byte_to_char(at);
+            let to = before.byte_to_char(at + old.len());
+            let removed = (!new.is_empty()).then(|| new.into());
             let step = ChangeSet::from_change(&before, (from, to, removed));
             step.apply(&mut before);
             undo = undo.compose(step);
@@ -175,18 +177,21 @@ impl Revision {
             + (self.origins.len() + self.next_origins.len())
                 * size_of::<(ops::Range<usize>, InputOrigin)>()
     }
-    fn ordered(&self, undo: bool) -> impl Iterator<Item = &Edit> {
-        (0..self.edits.len())
-            .map(move |i| &self.edits[if undo { self.edits.len() - 1 - i } else { i }])
+    fn ordered(&self, direction: HistoryDirection) -> impl Iterator<Item = (usize, &str, &str)> {
+        let mut edits = self.edits.iter();
+        std::iter::from_fn(move || match direction {
+            HistoryDirection::Undo => edits.next_back().map(|e| (e.at, e.inserted.as_str(), e.removed.as_str())),
+            HistoryDirection::Redo => edits.next().map(|e| (e.at, e.removed.as_str(), e.inserted.as_str())),
+        })
     }
-    pub fn valid_stack(stack: &mut [Self], current: &str, undo: bool) -> bool {
+    pub fn valid_stack(stack: &mut [Self], current: &str, direction: HistoryDirection) -> bool {
         if stack.is_empty() {
             return true;
         }
         let mut text = current.to_owned();
         for revision in stack.iter_mut().rev() {
             if let Some(target) = revision.text.take() {
-                let edit = if undo {
+                let edit = if direction == HistoryDirection::Undo {
                     Edit::between(&target, &text)
                 } else {
                     swap(&mut revision.spans, &mut revision.next);
@@ -194,7 +199,7 @@ impl Revision {
                 };
                 revision.edits = Arc::new(vec![edit]);
             }
-            let (from, to) = if undo {
+            let (from, to) = if direction == HistoryDirection::Undo {
                 (&revision.next, &revision.spans)
             } else {
                 (&revision.spans, &revision.next)
@@ -202,12 +207,11 @@ impl Revision {
             if !from.valid(&text) {
                 return false;
             }
-            for edit in revision.ordered(undo) {
-                let (old, new) = edit.sides(undo);
-                if !text.get(edit.at..).is_some_and(|s| s.starts_with(old)) {
+            for (at, old, new) in revision.ordered(direction) {
+                if !text.get(at..).is_some_and(|s| s.starts_with(old)) {
                     return false;
                 }
-                text.replace_range(edit.at..edit.at + old.len(), new);
+                text.replace_range(at..at + old.len(), new);
             }
             if !to.valid(&text) {
                 return false;
@@ -494,34 +498,36 @@ impl Buffer {
         self.trim_history();
         self.dirty = self.text.as_str() != self.baseline.as_deref().map_or("", String::as_str);
     }
-    pub(super) fn history(&mut self, undo: bool) -> bool {
-        let entry = if undo { self.undo.pop_back() } else { self.redo.pop_back() };
-        let Some(entry) = entry else { return false };
+    pub(super) fn history(&mut self, direction: HistoryDirection) -> bool {
+        let (source, destination) = match direction {
+            HistoryDirection::Undo => (&mut self.undo, &mut self.redo),
+            HistoryDirection::Redo => (&mut self.redo, &mut self.undo),
+        };
+        let Some(entry) = source.pop_back() else { return false };
+        let (id, spans, origins) = match direction {
+            HistoryDirection::Undo => (entry.ids.1, &entry.spans, &entry.origins),
+            HistoryDirection::Redo => (entry.ids.0, &entry.next, &entry.next_origins),
+        };
         if let Some(journal) = &mut self.journal {
-            journal.current = if undo { entry.ids.1 } else { entry.ids.0 };
+            journal.current = id;
         }
         let text = Arc::make_mut(&mut self.text);
         let tracked = self.tracked_ranges.upgrade();
         let mut tracked = tracked.as_ref().map(|ranges| ranges.borrow_mut());
-        for edit in entry.ordered(undo) {
-            let (old, new) = edit.sides(undo);
-            let end = edit.at + old.len();
+        for (at, old, new) in entry.ordered(direction) {
+            let end = at + old.len();
             if let Some(ranges) = &mut tracked {
-                map_tracked_ranges(ranges, edit.at, old.len(), new.len());
+                map_tracked_ranges(ranges, at, old.len(), new.len());
             }
-            text.replace_range(edit.at..end, new);
-            self.index.update(text, &[(edit.at, end, edit.at + new.len())]);
+            text.replace_range(at..end, new);
+            self.index.update(text, &[(at, end, at + new.len())]);
         }
         self.rope.take();
         self.markdown = Default::default();
         self.text_version = Default::default();
-        self.spans = if undo { &entry.spans } else { &entry.next }.clone();
-        self.origins = if undo { &entry.origins } else { &entry.next_origins }.clone();
-        if undo {
-            self.redo.push_back(entry);
-        } else {
-            self.undo.push_back(entry);
-        }
+        self.spans = spans.clone();
+        self.origins = origins.clone();
+        destination.push_back(entry);
         self.normalize();
         self.dirty = self.text.as_str() != self.baseline.as_deref().map_or("", String::as_str);
         true

@@ -17,7 +17,7 @@ use toasty::{Db, Executor, Model, models};
 use toasty_driver_sqlite::Sqlite;
 
 use super::{
-    Editor, Mode, Revision,
+    Editor, HistoryDirection, Mode, Revision,
     session::{CheckpointTab, Session},
 };
 
@@ -651,11 +651,11 @@ fn replay_redo(editor: &mut Editor, redo: VecDeque<Revision>) -> Result<()> {
     if !Revision::valid_stack(
         editor.buffer.redo.make_contiguous(),
         &editor.buffer.text,
-        false,
+        HistoryDirection::Redo,
     ) {
         return Err(invalid_graph());
     }
-    while editor.buffer.history(false) {}
+    while editor.buffer.history(HistoryDirection::Redo) {}
     Ok(())
 }
 
@@ -685,11 +685,11 @@ fn recover_revision(path: &Path, id: &str, target: i64) -> Result<String> {
         if !Revision::valid_stack(
             editor.buffer.undo.make_contiguous(),
             &editor.buffer.text,
-            true,
+            HistoryDirection::Undo,
         ) {
             return Err(invalid_graph());
         }
-        while editor.buffer.history(true) {}
+        while editor.buffer.history(HistoryDirection::Undo) {}
         editor.buffer.undo.clear();
         replay_redo(&mut editor, redo)?;
         tx.commit().await.map_err(Error::other)?;
