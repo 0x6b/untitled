@@ -8,7 +8,7 @@
 
 use std::{
     cmp::Ordering,
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, hash_map::Entry},
     rc::Rc,
 };
 
@@ -63,9 +63,8 @@ impl Cand {
         }
     }
 
-    /// data の ruby をつなげたもの
-    pub(super) fn ruby(&self) -> String {
-        self.data.iter().map(|e| e.ruby.as_str()).collect()
+    pub(super) fn matches_reading(&self, reading: &str) -> bool {
+        self.data.iter().flat_map(|e| e.ruby.bytes()).eq(reading.bytes())
     }
 }
 
@@ -107,13 +106,17 @@ fn get_unique(candidates: impl IntoIterator<Item = Cand>, seen: &HashSet<String>
         if seen.contains(&key) {
             continue;
         }
-        if let Some(&i) = index.get(&key) {
-            if result[i].value < c.value || result[i].ruby_count < c.ruby_count {
-                result[i] = c;
+        match index.entry(key) {
+            Entry::Occupied(entry) => {
+                let prev = &mut result[*entry.get()];
+                if prev.value < c.value || prev.ruby_count < c.ruby_count {
+                    *prev = c;
+                }
             }
-        } else {
-            index.insert(key, result.len());
-            result.push(c);
+            Entry::Vacant(entry) => {
+                entry.insert(result.len());
+                result.push(c);
+            }
         }
     }
     result
@@ -272,22 +275,12 @@ fn unicode_candidates(reading: &str) -> Vec<Cand> {
 
 /// 3 番目までに最低でも 1 つ、(誤り訂正ではなく) 入力に完全一致する候補が入るようにする。
 /// 4 番目以降にあればそれを 3 番目に上げ、無ければ全文候補全体から探して挟む。
-fn ensure_reading_match(result: &mut Vec<Cand>, whole_sentence: &[Cand], reading_katakana: &str) {
-    if result.iter().take(3).any(|c| c.ruby() == reading_katakana) {
-        return;
-    }
-    let found = result
-        .iter()
-        .skip(3)
-        .position(|c| c.ruby() == reading_katakana)
-        .map(|p| p + 3);
-    if let Some(i) = found {
-        let c = result.remove(i);
-        let at = result.len().min(2);
-        result.insert(at, c);
-    } else if let Some(c) = whole_sentence.iter().find(|c| c.ruby() == reading_katakana) {
-        let at = result.len().min(2);
-        result.insert(at, c.clone());
+fn ensure_reading_match(result: &mut Vec<Cand>, fallback: Option<Cand>, reading: &str) {
+    let position = result.iter().position(|c| c.matches_reading(reading));
+    match (position, fallback) {
+        (Some(i), _) if i >= 3 => result[2..=i].rotate_right(1),
+        (None, Some(c)) => result.insert(result.len().min(2), c),
+        _ => (),
     }
 }
 
@@ -302,18 +295,19 @@ pub fn process(dict: &Dictionary, lattice: &ScoredLattice, reading_katakana: &st
     // 文章全体を変換した場合の候補上位 5 件
     let whole_sentence_unique =
         get_unique(clause_result.iter().map(|d| process_clause_candidate(dict, d)), &empty_seen);
-    let full_candidates = min_count(whole_sentence_unique.clone(), 5, by_value_desc);
+    // 上位から漏れた場合に備え、ソート前の最初の完全一致だけを残す。
+    let fallback = whole_sentence_unique
+        .iter()
+        .find(|c| c.matches_reading(reading_katakana))
+        .cloned();
+    let full_candidates = min_count(whole_sentence_unique, 5, by_value_desc);
 
     // 文節のみ変換するパターン
-    let unique_first_clause =
-        get_unique(clause_result.iter().map(first_clause_candidate), &empty_seen);
     let mut seen: HashSet<String> =
         full_candidates.iter().map(|c| canonical_key(&c.text)).collect();
-    let first_clause_candidates =
-        min_count(get_unique(unique_first_clause, &seen), 5, by_ruby_then_value);
-    for c in &first_clause_candidates {
-        seen.insert(canonical_key(&c.text));
-    }
+    let unique_first_clause = get_unique(clause_result.iter().map(first_clause_candidate), &seen);
+    let first_clause_candidates = min_count(unique_first_clause, 5, by_ruby_then_value);
+    seen.extend(first_clause_candidates.iter().map(|c| canonical_key(&c.text)));
 
     // 文字列の長さごとに並べ、その中で評価の高いものから順に並べる
     let word_candidates = {
@@ -328,9 +322,7 @@ pub fn process(dict: &Dictionary, lattice: &ScoredLattice, reading_katakana: &st
         let additional = additional_candidates(reading_katakana);
         let mut candidates = get_unique(dic_candidates.chain(additional), &seen);
         sort_stable(&mut candidates, by_ruby_then_value);
-        for c in &candidates {
-            seen.insert(canonical_key(&c.text));
-        }
+        seen.extend(candidates.iter().map(|c| canonical_key(&c.text)));
         // 賢く変換するパターン。途中に挟む
         let wise = get_unique(special_candidates(reading_katakana), &seen);
         let at = candidates.len().min(5);
@@ -339,7 +331,7 @@ pub fn process(dict: &Dictionary, lattice: &ScoredLattice, reading_katakana: &st
     };
 
     let mut result = full_candidates;
-    ensure_reading_match(&mut result, &whole_sentence_unique, reading_katakana);
+    ensure_reading_match(&mut result, fallback, reading_katakana);
     result.extend(first_clause_candidates);
     result.extend(word_candidates);
     result
@@ -382,8 +374,8 @@ mod tests {
 
     #[test]
     fn unique_skips_empty_text_and_seen() {
-        let seen: HashSet<String> = ["a".to_string()].into_iter().collect();
-        let list = vec![cand("", "ア", -1.0), cand("a", "ア", -1.0), cand("c", "ア", -1.0)];
+        let seen = HashSet::from(["が".to_owned()]);
+        let list = vec![cand("", "ア", -1.0), cand("か\u{3099}", "ガ", -1.0), cand("c", "ア", -1.0)];
         let u = get_unique(list, &seen);
         assert_eq!(u.len(), 1);
         assert_eq!(u[0].text, "c");
@@ -517,7 +509,7 @@ mod tests {
     fn reading_match_is_kept_when_already_in_top3() {
         let mut r = vec![cand("x", "イ", -1.0), cand("y", "アイ", -2.0), cand("z", "ウ", -3.0)];
         let before = texts(&r).join(",");
-        ensure_reading_match(&mut r, &[], "アイ");
+        ensure_reading_match(&mut r, None, "アイ");
         assert_eq!(texts(&r).join(","), before);
     }
 
@@ -530,22 +522,22 @@ mod tests {
             cand("d", "イ", -4.0),
             cand("e", "アイ", -5.0),
         ];
-        ensure_reading_match(&mut r, &[], "アイ");
+        ensure_reading_match(&mut r, None, "アイ");
         assert_eq!(texts(&r), vec!["a", "b", "e", "c", "d"]);
     }
 
     #[test]
     fn missing_reading_match_is_taken_from_whole_sentence() {
         let mut r = vec![cand("a", "イ", -1.0), cand("b", "イ", -2.0), cand("c", "イ", -3.0)];
-        ensure_reading_match(&mut r, &[cand("m", "アイ", -9.0)], "アイ");
+        ensure_reading_match(&mut r, Some(cand("m", "アイ", -9.0)), "アイ");
         assert_eq!(texts(&r), vec!["a", "b", "m", "c"]);
         let mut r = vec![cand("a", "イ", -1.0)];
-        ensure_reading_match(&mut r, &[cand("w", "アイ", -9.0)], "アイ");
+        ensure_reading_match(&mut r, Some(cand("w", "アイ", -9.0)), "アイ");
         // 1 件しかないときは末尾 (min(endIndex, 2))
         assert_eq!(texts(&r), vec!["a", "w"]);
         // どこにも無ければ何もしない
         let mut r = vec![cand("a", "イ", -1.0)];
-        ensure_reading_match(&mut r, &[], "アイ");
+        ensure_reading_match(&mut r, None, "アイ");
         assert_eq!(texts(&r), vec!["a"]);
     }
 

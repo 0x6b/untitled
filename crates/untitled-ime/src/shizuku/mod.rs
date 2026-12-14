@@ -72,7 +72,7 @@ pub(super) fn reading_score(reading: &str, boundaries: &[usize]) -> (usize, f32)
         let best = core
             .convert_all(reading)
             .into_iter()
-            .find(|c| !c.clause_ends.is_empty() && c.ruby() == katakana);
+            .find(|c| !c.clause_ends.is_empty() && c.matches_reading(&katakana));
         let Some(best) = best else { return (0, f32::NEG_INFINITY) };
         // A word spanning ん and the following kana supports the interpretation better
         // than separate words that happen to score well next to each other.
@@ -104,7 +104,7 @@ pub(super) fn convert_with_clauses(
         core.convert_all(reading)
             .into_iter()
             // The editor confirms the whole preedit, not only its first clause.
-            .filter(|c| c.ruby() == katakana && !c.text.chars().any(char::is_control))
+            .filter(|c| c.matches_reading(&katakana) && !c.text.chars().any(char::is_control))
             .take(30)
             .collect::<Vec<_>>()
     });
