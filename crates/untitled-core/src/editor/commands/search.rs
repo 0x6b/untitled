@@ -30,16 +30,13 @@ impl Editor {
         self.msg = format!("Search: {}", self.last_search);
     }
     pub fn preview_search(&mut self) {
-        let Some((origin, mode)) = &self.search_origin else {
+        let InputState::Search(preview) = &self.input else {
             return;
         };
-        let extend = *mode == Mode::Select;
-        self.buffer.spans = origin.clone();
+        self.buffer.spans.clone_from(&preview.origin);
         self.buffer.normalize();
         self.msg.clear();
-        if !self.cmd.is_empty() {
-            self.search_matches(&self.cmd.clone(), self.reverse_search, extend, 1);
-        }
+        self.search_matches(preview.reverse, preview.mode == Mode::Select, 1);
     }
 
     pub fn finish_search(&mut self, accept: bool) {
@@ -47,7 +44,8 @@ impl Editor {
             self.cmd = self.last_search.clone();
         }
         self.preview_search();
-        if let Some((origin, mode)) = self.search_origin.take() {
+        if let InputState::Search(preview) = &mut self.input {
+            let SearchPreview { mode, origin, .. } = std::mem::take(preview);
             self.set_mode(mode);
             if accept && self.msg.is_empty() {
                 self.last_search = self.cmd.clone();
@@ -63,26 +61,26 @@ impl Editor {
 
     pub(super) fn search_matches(
         &mut self,
-        query: &str,
         reverse: bool,
         extend: bool,
         count: usize,
     ) {
+        let query = if self.mode() == Mode::Search { &self.cmd } else { &self.last_search };
         if query.is_empty() {
             return;
         }
-        let re = Regex::builder()
-            .syntax(
-                Config::new()
-                    .multi_line(true)
-                    .case_insensitive(!query.chars().any(char::is_uppercase)),
-            )
-            .build(query);
-        let re = match re {
-            Ok(re) => re,
-            Err(err) => {
-                self.msg = format!("Invalid regex: {err}");
-                return;
+        let re = match &self.search_regex {
+            Some((pattern, re)) if pattern == query => re,
+            _ => {
+                let config = Config::new().multi_line(true)
+                    .case_insensitive(!query.chars().any(char::is_uppercase));
+                match Regex::builder().syntax(config).build(query) {
+                    Ok(re) => &self.search_regex.insert((query.clone(), re)).1,
+                    Err(err) => {
+                        self.msg = format!("Invalid regex: {err}");
+                        return;
+                    }
+                }
             }
         };
         let doc = self.buffer.document();

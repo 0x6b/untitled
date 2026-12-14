@@ -336,7 +336,7 @@ pub enum Outcome {
 impl Editor {
     pub fn finish_command(&mut self) {
         self.cmd.clear();
-        self.completions.clear();
+        self.completion = None;
         self.prompt_cursor = None;
         self.msg.clear();
         self.set_mode(Mode::Normal);

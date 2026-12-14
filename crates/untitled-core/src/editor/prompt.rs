@@ -41,7 +41,7 @@ impl Editor {
         if let Some(files) = &mut self.picker {
             files.filter(&self.cmd);
         }
-        self.completions.clear();
+        self.completion = None;
         if self.mode() == Mode::Search {
             self.preview_search();
         }
@@ -90,7 +90,7 @@ impl Editor {
             self.prompt_replace(pos.min(dest)..pos.max(dest), "");
         } else {
             self.prompt_cursor = (dest < self.cmd.len()).then_some(dest);
-            self.completions.clear();
+            self.completion = None;
         }
         true
     }

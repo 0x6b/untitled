@@ -1,6 +1,7 @@
 pub mod action;
 mod buffer;
 mod commands;
+mod completion;
 mod japanese;
 mod link;
 pub mod named;
@@ -110,6 +111,13 @@ enum InsertState {
     Grouped,
 }
 
+#[derive(Default)]
+struct SearchPreview {
+    origin: Spans,
+    mode: Mode,
+    reverse: bool,
+}
+
 #[derive(Deserialize)]
 #[serde(from = "Mode")]
 enum InputState {
@@ -121,7 +129,7 @@ enum InputState {
     Pattern,
     Keep,
     Remove,
-    Search,
+    Search(SearchPreview),
     Shell(bool),
 }
 impl Default for InputState {
@@ -140,7 +148,7 @@ impl From<Mode> for InputState {
             Mode::Pattern => Self::Pattern,
             Mode::Keep => Self::Keep,
             Mode::Remove => Self::Remove,
-            Mode::Search => Self::Search,
+            Mode::Search => Self::Search(Default::default()),
             Mode::Shell(b) => Self::Shell(b),
         }
     }
@@ -156,7 +164,7 @@ impl InputState {
             Self::Pattern => Mode::Pattern,
             Self::Keep => Mode::Keep,
             Self::Remove => Mode::Remove,
-            Self::Search => Mode::Search,
+            Self::Search(_) => Mode::Search,
             Self::Shell(b) => Mode::Shell(*b),
         }
     }
@@ -228,15 +236,9 @@ pub struct Editor {
     #[serde(skip)]
     pub disk_conflict: bool,
     #[serde(skip)]
-    pub completions: Vec<String>,
+    completion: Option<completion::Completion>,
     #[serde(skip)]
-    completion_start: usize,
-    #[serde(skip)]
-    completion_index: Option<usize>,
-    #[serde(skip)]
-    search_origin: Option<(Spans, Mode)>,
-    #[serde(skip)]
-    reverse_search: bool,
+    search_regex: Option<(String, regex_cursor::engines::meta::Regex)>,
     #[serde(skip)]
     last_search: String,
     pub cmd: String,
@@ -267,12 +269,15 @@ impl Editor {
         self.input.mode()
     }
     pub fn set_mode(&mut self, mode: Mode) {
+        self.set_input(mode.into());
+    }
+    fn set_input(&mut self, input: InputState) {
         self.finish_image_label(false);
         #[cfg(feature = "ime")]
-        if mode != Mode::Insert {
+        if input.mode() != Mode::Insert {
             self.japanese = None;
         }
-        self.input = mode.into();
+        self.input = input;
     }
     pub(crate) fn navigation(&mut self) -> Option<&mut Navigation> {
         match &mut self.input {
@@ -294,7 +299,7 @@ impl Editor {
             Mode::Pattern => "select: ",
             Mode::Keep => "keep: ",
             Mode::Remove => "remove: ",
-            Mode::Search if self.reverse_search => "?",
+            Mode::Search if matches!(&self.input, InputState::Search(s) if s.reverse) => "?",
             Mode::Search => "/",
             _ => ":",
         };
@@ -312,15 +317,6 @@ impl Editor {
             && !self.last_search.is_empty()
             && self.japanese_preedit().is_none())
         .then_some(self.last_search.as_str())
-    }
-    fn candidates(&self, limit: usize) -> impl Iterator<Item = (&str, bool)> {
-        let start = self.completion_index.unwrap_or(0) / limit.max(1) * limit;
-        self.completions
-            .iter()
-            .enumerate()
-            .skip(start)
-            .take(limit)
-            .map(move |(i, name)| (name.as_str(), Some(i) == self.completion_index))
     }
     /// Each row carries its label, selection state, and the byte range of its key binding.
     pub fn menu_rows(&mut self, rows: usize, gui: bool) -> Vec<(String, bool, Range<usize>)> {
@@ -423,7 +419,7 @@ impl Editor {
             Pending::Match(MatchKey::Find(_, _)) => &["Type the character to find"],
             Pending::Replace => &["Type the replacement character"],
             _ => {
-                if self.completion_start != 0 {
+                if self.completion.as_ref().is_some_and(|menu| menu.start != 0) {
                     return self
                         .candidates(limit)
                         .map(|(name, sel)| (name.to_owned(), sel, 0..0))
@@ -496,7 +492,7 @@ impl Editor {
             | InputState::Pattern
             | InputState::Keep
             | InputState::Remove
-            | InputState::Search
+            | InputState::Search(_)
             | InputState::Shell(_) => self.mode(),
         };
         if mode == Mode::Files {
@@ -523,7 +519,7 @@ impl Editor {
         if self.completion_key(k, &[]) {
             return true;
         }
-        self.completions.clear();
+        self.completion = None;
         if self.prompt_key(k, KeyModifiers::NONE) {
             return true;
         }

@@ -7,7 +7,11 @@ use super::*;
 fn command_completion_aligns_shortcuts_with_the_longest_visible_name() {
     let mut e = Editor {
         input: Mode::Command.into(),
-        completions: [
+        ..Default::default()
+    };
+    e.apply_candidates(
+        0,
+        [
             "open-preview",
             "toggle-task",
             "toggle-input-origins",
@@ -15,8 +19,8 @@ fn command_completion_aligns_shortcuts_with_the_longest_visible_name() {
         ]
         .map(str::to_owned)
         .into(),
-        ..Default::default()
-    };
+        false,
+    );
     let rows = e.menu_rows(3, true);
     assert_eq!(rows[0].0, "open-preview          Space v");
     assert_eq!(rows[1].0, "toggle-task           Enter (inside task marker)");
@@ -48,7 +52,7 @@ fn command_completion_shows_shortcuts_for_the_active_frontend() {
         ("goto-previous-finding", true, "Alt-p"),
         ("paste-from-clipboard", true, "Ctrl-Shift-v"),
     ] {
-        e.completions = [name.to_owned()].into();
+        e.apply_candidates(0, vec![name.to_owned()], false);
         let (line, _, range) = e.menu_rows(1, gui).pop().unwrap();
         assert_eq!(&line[range], expected, "{name}");
     }

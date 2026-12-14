@@ -1248,14 +1248,16 @@ impl Editor {
                 return;
             }
             Search | Rsearch => {
-                self.reverse_search = action == Rsearch;
-                self.search_origin = Some((self.buffer.spans.clone(), self.mode()));
                 self.cmd.clear();
-                self.set_mode(Mode::Search);
+                self.set_input(InputState::Search(SearchPreview {
+                    origin: self.buffer.spans.clone(),
+                    mode: self.mode(),
+                    reverse: action == Rsearch,
+                }));
                 return;
             }
             SearchNext | SearchPrev => {
-                self.search_matches(&self.last_search.clone(), action == SearchPrev, extend, n);
+                self.search_matches(action == SearchPrev, extend, n);
                 return;
             }
             SearchSelectionDetectWordBoundaries => self.search_selection(&doc, &sel, true),
