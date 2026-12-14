@@ -15,7 +15,7 @@ use std::{
 use super::{
     dict::Dictionary,
     elem::{CID_PROPER_NOUN, Elem, MID_BOS_EOS, MID_GENERAL, canonical_key},
-    lattice::{CandidateData, Lattice},
+    lattice::{CandidateData, ScoredLattice},
     wise::to_hiragana,
 };
 
@@ -292,7 +292,7 @@ fn ensure_reading_match(result: &mut Vec<Cand>, whole_sentence: &[Cand], reading
 }
 
 /// `processResult`。`reading_katakana` は読み全体 (カタカナ化済み)。
-pub fn process(dict: &Dictionary, lattice: &Lattice, reading_katakana: &str) -> Vec<Cand> {
+pub fn process(dict: &Dictionary, lattice: &ScoredLattice, reading_katakana: &str) -> Vec<Cand> {
     let clause_result = lattice.candidate_data();
     let empty_seen: HashSet<String> = HashSet::new();
     if clause_result.is_empty() {
@@ -348,7 +348,7 @@ pub fn process(dict: &Dictionary, lattice: &Lattice, reading_katakana: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::{
-        super::{KkcCore, lattice::LookupCache},
+        super::{KkcCore, lattice::{Lattice, LookupCache}},
         *,
     };
 
@@ -567,8 +567,7 @@ mod tests {
         let dict = Dictionary::open_default().unwrap();
         // ノードが無い (EOS に繋がらない) ラティス
         let mut cache = LookupCache::new();
-        let mut l = Lattice::build(&dict, &mut cache, &[], &Default::default());
-        l.run(&dict, 9, None);
+        let l = Lattice::build(&dict, &mut cache, &[], &Default::default()).run(&dict, 9, None);
         let r = process(&dict, &l, "キョウ");
         let texts: Vec<&str> = r.iter().map(|c| c.text.as_str()).collect();
         assert_eq!(texts, vec!["キョウ", "きょう"]);
