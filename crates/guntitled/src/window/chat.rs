@@ -482,14 +482,13 @@ impl Chat {
             .min_h_0()
             .pb_3();
         let mut bottom = div().flex_none();
-        let title;
+        let mut counter = None;
         match &mut self.screen {
             Screen::History {
                 threads,
                 selected: current,
                 related,
             } => {
-                title = "Conversations".to_owned();
                 if threads.is_empty() {
                     body = body.child(row().mt_3().child("No conversations yet"));
                 }
@@ -537,12 +536,7 @@ impl Chat {
                 editor,
                 spans,
             } => {
-                let role = if self.thread.messages[*position].0 == "user" {
-                    "You"
-                } else {
-                    "OpenAI"
-                };
-                title = format!("{role} · {}/{}", *position + 1, self.thread.messages.len());
+                counter = Some(format!("{}/{}", *position + 1, self.thread.messages.len()));
                 editor.wrap_cols = cols;
                 let text = &editor.buffer.text;
                 let layout = editor.buffer.index.layout(text, cols);
@@ -561,7 +555,6 @@ impl Chat {
             }
             Screen::Compose => {
                 self.prompt.wrap_cols = cols;
-                title = "Chat".to_owned();
                 bottom = bottom.border_t_1().border_color(border).py_1();
                 if self.thread.messages.is_empty() {
                     body = body.child(label().child("New conversation"))
@@ -663,10 +656,17 @@ impl Chat {
                     }
                 }),
             )
-            .child(row().border_b_1().border_color(border).child(title))
             .child(body)
-            .when(!notice.is_empty(), |d| {
-                d.child(div().px_3().child(notice.to_owned()))
+            .when(counter.is_some() || !notice.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .px_3()
+                        .gap_2()
+                        .child(div().flex_1().min_w_0().child(notice.to_owned()))
+                        .children(counter),
+                )
             })
             .child(bottom)
     }
