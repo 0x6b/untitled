@@ -37,14 +37,14 @@ use tempfile::NamedTempFile;
 use untitled_core::{
     clipboard::RichClipboard,
     editor::{
-        Editor, GhostTextSource, InputOrigin, Mode, Pending, is_json, text_file_prefix,
+        Editor, GhostTextSource, InputOrigin, Mode, Pending, is_json, is_markdown, text_file_prefix,
         named::{Builtin, GuiCommand, Outcome, PrefixCommand},
         session::{Session, session_path, startup_clock, startup_weather},
     },
     layout::whitespace_mark,
     runtime_log,
     runtime_log::failure,
-    theme::highlight_file_scopes,
+    theme::{highlight_file_scopes, highlight_scopes},
     watch::{DiskWatch, refresh},
 };
 use untitled_ghosttext::{
@@ -1811,30 +1811,52 @@ struct FileBrowser {
 
 struct FilePreview {
     path: PathBuf,
-    lines: Vec<SharedString>,
-    text: Option<SharedString>,
+    text: SharedString,
+    spans: Vec<(Range<usize>, usize)>,
 }
 
 impl FilePreview {
-    fn read(path: PathBuf, expanded: bool) -> Self {
+    fn read(path: PathBuf) -> Self {
         let bytes = fs::File::open(&path).ok().and_then(|mut file| {
             let mut bytes = text_file_prefix(&mut file)?;
-            if expanded && bytes.len() == 512 {
+            if bytes.len() == 512 {
                 file.take(8192 - 512).read_to_end(&mut bytes).ok()?;
             }
             Some(bytes)
         });
-        let content = String::from_utf8_lossy(bytes.as_deref().unwrap_or_default());
-        let lines = content.lines().take(3)
-            .map(|line| SharedString::from(line.replace(char::is_control, " ")))
-            .collect();
-        let text = expanded.then(|| match bytes.as_deref() {
+        let mut spans = Vec::new();
+        let text = match bytes.as_deref() {
             None => "Preview unavailable".into(),
             Some([]) => "Empty file".into(),
-            _ => SharedString::from(content.replace("\r\n", "\n")
-                .replace(|c: char| c != '\n' && c.is_control(), " ")),
-        });
-        Self { path, lines, text }
+            Some(bytes) => {
+                let text = String::from_utf8_lossy(bytes).replace("\r\n", "\n")
+                    .replace(|c: char| c != '\n' && c.is_control(), " ");
+                if is_markdown(&path) {
+                    spans = highlight_scopes(&text, 0..text.len());
+                }
+                text.into()
+            }
+        };
+        Self { path, text, spans }
+    }
+}
+
+#[core::prelude::v1::test]
+fn preview_highlights_only_markdown_at_displayed_byte_offsets() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["notes.md", "notes.MARKDOWN", "notes.txt"] {
+        let path = dir.path().join(name);
+        fs::write(&path, "日本語\r\n\r\n`code`").unwrap();
+        let preview = FilePreview::read(path);
+        assert_eq!(preview.text.as_ref(), "日本語\n\n`code`");
+        if name == "notes.txt" {
+            assert!(preview.spans.is_empty());
+        } else {
+            let theme = untitled_core::theme::Appearance::Light.theme(false);
+            let at = preview.text.find("code").unwrap();
+            let (_, scope) = preview.spans.iter().find(|(r, _)| r.contains(&at)).unwrap();
+            assert_eq!(theme.syntax[*scope].fg, theme["markup.raw"].fg);
+        }
     }
 }
 
@@ -1891,15 +1913,6 @@ impl FileBrowser {
 
     fn query(&self) -> &str {
         self.editing_filter.as_ref().map_or(&self.filter, |prompt| &prompt.cmd)
-    }
-
-    fn preview(&mut self, path: Option<PathBuf>) -> Option<&FilePreview> {
-        if self.preview.as_ref().map(|p| &p.path) != path.as_ref()
-            || self.expanded && self.preview.as_ref().is_some_and(|p| p.text.is_none())
-        {
-            self.preview = path.map(|path| FilePreview::read(path, self.expanded));
-        }
-        self.preview.as_ref()
     }
 
     fn visible(&self) -> impl Iterator<Item = (bool, &Path)> {
@@ -2170,7 +2183,7 @@ impl Render for Workspace {
             let mut preview_path = None;
             for (i, (directory, path)) in browser.visible().take(limit).enumerate() {
                 let selected = if focused { i == browser.selected } else { !directory && path == s.tabs[index].path };
-                if selected && !directory {
+                if browser.expanded && selected && !directory {
                     preview_path = Some(path.to_owned());
                 }
                 entries = entries.child(row(directory, path, selected));
@@ -2178,13 +2191,17 @@ impl Render for Workspace {
             if let Err(err) = &browser.entries {
                 entries = entries.child(div().px_3().child(format!("Cannot read folder: {err}")));
             }
-            let expanded = browser.expanded;
-            let file = browser.preview(preview_path);
-            if expanded {
+            if browser.preview.as_ref().map(|p| &p.path) != preview_path.as_ref() {
+                browser.preview = preview_path.map(FilePreview::read);
+            }
+            if browser.expanded {
+                let file = browser.preview.as_ref();
                 let title = file.map_or_else(|| "Preview".into(), |p| {
                     p.path.file_name().unwrap().to_string_lossy().replace(char::is_control, "�")
                 });
-                let text = file.and_then(|p| p.text.clone()).unwrap_or_else(|| "Select a file with j/k".into());
+                let text = file.map_or_else(|| StyledText::new("Select a file with j/k"), |p| {
+                    StyledText::new(p.text.clone()).with_highlights(markdown::highlights(&p.spans, theme))
+                });
                 overlay = Some(div().absolute().top_0().right_0().h_full().w(relative(0.5))
                     .flex().flex_col().occlude().overflow_hidden()
                     .border_l_1().border_color(browser_border)
@@ -2198,11 +2215,6 @@ impl Render for Workspace {
                     .child(div().flex_none().px_3().truncate().border_t_1().border_color(browser_border)
                         .child("Preview  ·  j/k  ·  Esc to close")));
             }
-            let preview = div().mt_auto().flex_none().h(px(3. * line_height + 2.)).px_3().overflow_hidden()
-                .border_t_1().border_b_1().border_color(browser_border)
-                .children(file.into_iter().flat_map(|p| &p.lines).map(|line| {
-                    div().h(px(line_height)).truncate().child(line.clone())
-                }));
             div()
                 .id("file-browser")
                 .track_focus(&self.file_browser_focus)
@@ -2233,12 +2245,12 @@ impl Render for Workspace {
                         .text_color(rgb(style.fg.unwrap())).child(label)
                 }))
                 .child(entries)
-                .child(preview)
-                .child(div().flex_none().px_3().truncate().child(match browser.order {
-                    FileOrder::Name => "Sort: Name",
-                    FileOrder::Modified => "Sort: Modified",
-                    FileOrder::Created => "Sort: Created",
-                }))
+                .child(div().mt_auto().flex_none().px_3().truncate()
+                    .border_t_1().border_color(browser_border).child(match browser.order {
+                        FileOrder::Name => "Sort: Name",
+                        FileOrder::Modified => "Sort: Modified",
+                        FileOrder::Created => "Sort: Created",
+                    }))
         }).or_else(|| chat.map(|chat| chat.panel(
             &self.file_browser_focus, sidebar_width, cell_width, theme, w, cx,
         )));

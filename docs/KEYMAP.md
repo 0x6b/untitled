@@ -622,14 +622,14 @@ Press `F9` or run `:toggle-file-browser` to show or hide the right sidebar. It s
 | `l` / `Enter`, or click an entry | Enter the folder or open the file in an editor tab. |
 | `h` / `o` | Go to the parent folder / open the current folder in the system file manager. |
 | `/` | Filter names as you type by case-insensitive substring. Use `F2` to toggle built-in Japanese input. `Enter` applies the filter after any pending composition is confirmed; `Esc` cancels filter editing. |
-| `p` outside filter editing | Toggle the expanded read-only preview. |
-| `Esc` outside filter editing | Close the expanded preview first, leaving the filter in place. If the preview is closed, clear the filter or close the sidebar when there is no filter. |
+| `p` outside filter editing | Toggle the read-only preview. |
+| `Esc` outside filter editing | Close the preview first, leaving the filter in place. If the preview is closed, clear the filter or close the sidebar when there is no filter. |
 | `s` | Cycle from name order to newest modified, then newest created, then back to name. Folders always come first in name order. |
 | Drag the sidebar's left divider | Resize the sidebar. The editor restores the saved width after restarting. |
 
-The area below the list previews up to the first three lines of the selected file from its first 512 bytes. Folders have no preview.
+The preview follows the `j` / `k` selection and shows up to the first 8 KiB of the file. It uses the editor's syntax colors for `.md` and `.markdown` files and shows other files as plain text. Folders have no preview.
 
-The expanded preview follows the `j` / `k` selection and shows up to the first 8 KiB of the file. Scroll it with the mouse wheel over the preview. It overlays the right half of the editor without changing the document's wrapping or scroll position. The preview closes when focus leaves the sidebar.
+Scroll with the mouse wheel over the preview. It overlays the right half of the editor without changing the document's wrapping or scroll position. The preview closes when focus leaves the sidebar.
 
 ### Markdown display
 
