@@ -117,13 +117,14 @@ impl Input {
                 if !(x..x + w).contains(&m.column) || !(y..y + h).contains(&m.row) {
                     continue;
                 }
-                if session.tabs[session.panes.tabs()[p]].mode().status_label().is_none() {
+                let Some(&tab) = session.panes.tabs().get(p) else { continue };
+                if session.tabs[tab].mode().status_label().is_none() {
                     break;
                 }
                 if m.kind == MouseEventKind::Down(MouseButton::Left) && p != session.panes.focus() {
                     session.active().cancel_japanese();
                 }
-                let ed = &mut session.tabs[session.panes.tabs()[p]];
+                let ed = &mut session.tabs[tab];
                 let row = usize::from(m.row - y);
                 let col = usize::from(m.column - x)
                     .saturating_sub(usize::from(w).saturating_sub(ed.wrap_cols));
@@ -131,7 +132,7 @@ impl Input {
                     MouseEventKind::Down(MouseButton::Left) => {
                         session.panes.focus_on(p);
                         let now = Instant::now();
-                        let cell = (p, session.panes.tabs()[p], m.row, m.column);
+                        let cell = (p, tab, m.row, m.column);
                         let count = last_click
                             .filter(|&(prev, time, _)| {
                                 prev == cell && now - time <= Duration::from_millis(400)

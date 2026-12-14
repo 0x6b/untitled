@@ -2573,7 +2573,8 @@ impl Render for Workspace {
                     let rows = v.wheel_rows[p] as isize;
                     if rows != 0 {
                         v.wheel_rows[p] -= rows as f32;
-                        let editor = &mut v.session.tabs[v.session.panes.tabs()[p]];
+                        let Some(&tab) = v.session.panes.tabs().get(p) else { return };
+                        let editor = &mut v.session.tabs[tab];
                         let old = editor.top;
                         editor.scroll_rows(rows, EOF_PADDING);
                         if old != editor.top {
@@ -2885,7 +2886,7 @@ impl Render for Workspace {
                 // Compare with the painted frame so key repeats continue from mid-flight.
                 if let Some((pane, pos, version, head, mode)) = &keyboard_caret
                     && *pane == v.session.panes.focus()
-                    && let Some(editor) = v.session.tabs.get(v.session.panes.tabs()[*pane])
+                    && let Some(editor) = v.session.tabs.get(v.session.panes.active())
                     && editor.mode() == *mode && editor.buffer.head != *head
                     && Rc::ptr_eq(version, &editor.buffer.text_version)
                 {
