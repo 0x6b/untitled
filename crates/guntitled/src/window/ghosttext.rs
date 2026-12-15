@@ -107,6 +107,7 @@ impl Workspace {
         editor.ghosttext_connected = true;
         if !resume {
             editor.ghosttext_source = Some(GhostTextSource { host, page_url, field_id });
+            editor.set_mode(Mode::Insert);
             editor.accept_disk_text(text);
             if let Some(selection) = selection {
                 editor.set_external_selection(selection.to_bytes(editor.buffer.text()));
