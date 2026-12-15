@@ -15,6 +15,7 @@ pub mod session;
 #[cfg(test)]
 mod tests;
 use std::{
+    borrow::Cow,
     cell::OnceCell,
     collections::VecDeque,
     hash::{Hash, Hasher},
@@ -53,6 +54,25 @@ use unicode_segmentation::UnicodeSegmentation;
 use untitled_ime::JapaneseInput;
 
 use untitled_layout::{Cell, Layout, RowIndex};
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct MenuRow {
+    pub label: Cow<'static, str>,
+    pub selected: bool,
+    pub binding: Option<Range<usize>>,
+}
+
+impl MenuRow {
+    fn plain(label: impl Into<Cow<'static, str>>, selected: bool) -> Self {
+        Self { label: label.into(), selected, binding: None }
+    }
+
+    fn hint(label: impl Into<Cow<'static, str>>) -> Self {
+        let label = label.into();
+        let binding = label.find("  ").map(|end| 0..end);
+        Self { label, selected: false, binding }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 pub enum Mode {
@@ -341,7 +361,7 @@ impl Editor {
         .then_some(self.last_search.as_str())
     }
     /// Each row carries its label, selection state, and the byte range of its key binding.
-    pub fn menu_rows(&mut self, rows: usize, gui: bool) -> Vec<(String, bool, Range<usize>)> {
+    pub fn menu_rows(&mut self, rows: usize, gui: bool) -> Vec<MenuRow> {
         #[cfg(feature = "ime")]
         if let Some(ime) = &self.japanese
             && ime.active_clause().is_some()
@@ -352,7 +372,7 @@ impl Editor {
             }
             return lines
                 .into_iter()
-                .map(|(label, selected)| (label, selected, 0..0))
+                .map(|(label, selected)| MenuRow::plain(label, selected))
                 .collect();
         }
         let limit = rows.min(8);
@@ -360,13 +380,12 @@ impl Editor {
             let mut lines: Vec<_> = picker
                 .preview_lines()
                 .take(rows - limit)
-                .map(|line| (line.to_owned(), false, 0..0))
+                .map(|line| MenuRow::plain(line.to_owned(), false))
                 .collect();
             lines.extend(
                 picker
                     .lines(limit)
-                    .into_iter()
-                    .map(|(name, sel)| (name.to_owned(), sel, 0..0)),
+                    .map(|(name, sel)| MenuRow::plain(name.to_owned(), sel)),
             );
             return lines;
         }
@@ -412,10 +431,7 @@ impl Editor {
                             .then(|| hint(&(GotoLastModification, "Last edit"))),
                     )
                     .take(rows)
-                    .map(|line| {
-                        let end = line.find("  ").unwrap_or(0);
-                        (line, false, 0..end)
-                    })
+                    .map(MenuRow::hint)
                     .collect();
             }
             Pending::Match(MatchKey::Menu) => &[
@@ -444,29 +460,24 @@ impl Editor {
                 if self.completion.as_ref().is_some_and(|menu| menu.start != 0) {
                     return self
                         .candidates(limit)
-                        .map(|(name, sel)| (name.to_owned(), sel, 0..0))
+                        .map(|(name, sel)| MenuRow::plain(name.to_owned(), sel))
                         .collect();
                 }
                 let width = self.candidates(limit).map(|(name, _)| name.len()).max().unwrap_or(0);
                 return self
                     .candidates(limit)
-                    .map(|(name, sel)| {
+                    .map(|(name, selected)| {
                         let label = completion_label(name, width, gui);
                         let start = width + 2;
-                        let keys = label.get(start..).map_or(0..0, |suffix| {
+                        let binding = label.get(start..).filter(|s| !s.is_empty()).map(|suffix| {
                             start..start + suffix.find(" (").unwrap_or(suffix.len())
                         });
-                        (label, sel, keys)
+                        MenuRow { label: label.into(), selected, binding }
                     })
                     .collect();
             }
         };
-        hints
-            .iter()
-            .copied()
-            .take(rows)
-            .map(|hint| (hint.to_owned(), false, 0..hint.find("  ").unwrap_or(0)))
-            .collect()
+        hints.iter().copied().take(rows).map(MenuRow::hint).collect()
     }
     pub fn status_details(&self, head: &Cell<'_>, cells: &Layout<'_>, full: bool) -> String {
         let row = head.line + 1;

@@ -1041,9 +1041,9 @@ fn project_search_updates_for_literal_queries_and_visits_live_text() -> Result<(
         sleep(Duration::from_millis(10));
     }
     assert!(!s.project_search_running());
-    assert_eq!(s.active().menu_rows(1, false), [("first.md:1:1  ·  [猫]".to_owned(), true, 0..0)]);
+    assert_eq!(s.active().menu_rows(1, false), [MenuRow::plain("first.md:1:1  ·  [猫]", true)]);
     assert!(s.active().picker_nav(K::End));
-    assert_eq!(s.active().menu_rows(1, false), [("notes.md:2:3  ·  e\u{301}犬[猫]".to_owned(), true, 0..0)]);
+    assert_eq!(s.active().menu_rows(1, false), [MenuRow::plain("notes.md:2:3  ·  e\u{301}犬[猫]", true)]);
     assert!(s.workspace_picker_key(K::Enter));
     assert_eq!(s.tabs.len(), 2);
     let active = s.active();

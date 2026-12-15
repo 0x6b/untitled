@@ -496,10 +496,10 @@ impl Sidebar {
                             }).absolute().top_0().left_0().size_full())
                         }))
                 })
-                .children(candidates.into_iter().map(|(label, selected, _)| {
-                    let style = theme[if selected { "ui.menu.selected" } else { "ui.menu" }];
+                .children(candidates.into_iter().map(|candidate| {
+                    let style = theme[if candidate.selected { "ui.menu.selected" } else { "ui.menu" }];
                     div().flex_none().px_3().truncate().bg(rgb(style.bg.unwrap()))
-                        .text_color(rgb(style.fg.unwrap())).child(label)
+                        .text_color(rgb(style.fg.unwrap())).child(candidate.label.into_owned())
                 }))
                 .child(entries)
                 .child(div().mt_auto().flex_none().px_3().truncate()

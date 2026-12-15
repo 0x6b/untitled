@@ -17,7 +17,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 use untitled_core::{
     editor::{
-        Editor, Mode, Pending, TextVersion, is_json, panes::Panes,
+        Editor, MenuRow, Mode, Pending, TextVersion, is_json, panes::Panes,
         session::Session,
     },
     startup,
@@ -321,7 +321,7 @@ fn draw(
     }
     if ime {
         if panel_height > 0 {
-            let width = (lines.iter().map(|(label, _, _)| label.width()).max().unwrap() + 4)
+            let width = (lines.iter().map(|row| row.label.width()).max().unwrap() + 4)
                 .min(w - margin);
             let col = (margin + start.col).min(w - width) as u16;
             let first = (panel_row + 1).saturating_sub(top);
@@ -339,7 +339,7 @@ fn draw(
                     let (left, right) = if i == 0 { ('╭', '╮') } else { ('╰', '╯') };
                     queue!(row, Print(format!("{left}{}{right}", "─".repeat(width - 2))))?;
                 } else {
-                    let (label, selected, _) = &lines[i - 1];
+                    let MenuRow { label, selected, .. } = &lines[i - 1];
                     let style = theme[if *selected { "ui.menu.selected" } else { "ui.menu" }];
                     queue!(
                         row,
@@ -369,7 +369,7 @@ fn draw(
             }
         }
     } else {
-        for (i, (name, selected, keys)) in lines.into_iter().enumerate() {
+        for (i, MenuRow { label, selected, binding }) in lines.into_iter().enumerate() {
             let y = menu_top + i;
             gutters[y].clear();
             let row = &mut body[y];
@@ -384,19 +384,19 @@ fn draw(
                 erase(w)
             )?;
             let mut used = 0;
-            for (offset, g) in name.grapheme_indices(true) {
+            for (offset, g) in label.grapheme_indices(true) {
                 used += g.width();
                 if used > w {
                     break;
                 }
-                if !keys.is_empty() && offset == keys.start {
+                if binding.as_ref().is_some_and(|keys| offset == keys.start) {
                     queue!(row, SetAttribute(Attribute::Bold))?;
-                } else if !keys.is_empty() && offset == keys.end {
+                } else if binding.as_ref().is_some_and(|keys| offset == keys.end) {
                     queue!(row, SetAttribute(Attribute::NormalIntensity))?;
                 }
                 queue!(row, Print(g))?;
             }
-            if !keys.is_empty() {
+            if binding.is_some() {
                 queue!(row, SetAttribute(Attribute::NormalIntensity))?;
             }
         }

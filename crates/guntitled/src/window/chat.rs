@@ -596,14 +596,14 @@ impl Chat {
                     )));
                 }
                 if focused {
-                    for (name, active, _) in self.prompt.menu_rows(5, true) {
+                    for candidate in self.prompt.menu_rows(5, true) {
                         bottom = bottom.child(
                             row()
-                                .when(active, |d| {
+                                .when(candidate.selected, |d| {
                                     d.bg(rgb(selected.bg.unwrap()))
                                         .text_color(rgb(selected.fg.unwrap()))
                                 })
-                                .child(name),
+                                .child(candidate.label.into_owned()),
                         );
                     }
                     let view = cx.entity();

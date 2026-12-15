@@ -39,7 +39,7 @@ use tempfile::NamedTempFile;
 use untitled_core::{
     clipboard::RichClipboard,
     editor::{
-        DocumentId, Editor, GhostTextSource, InputOrigin, Mode, Pending, TextVersion,
+        DocumentId, Editor, GhostTextSource, InputOrigin, MenuRow, Mode, Pending, TextVersion,
         is_json, is_markdown, text_file_prefix,
         named::{Builtin, GuiCommand, Outcome, PrefixCommand},
         session::{LastTab, Session, session_path},
@@ -2757,7 +2757,7 @@ impl Render for Workspace {
                         if let Some(anchor) = anchor {
                             let width = menu_rows
                                 .iter()
-                                .map(|(label, _, _)| label.chars().count() * 2 + 4)
+                                .map(|row| row.label.chars().count() * 2 + 4)
                                 .max()
                                 .unwrap()
                                 .min(cols);
@@ -2773,7 +2773,7 @@ impl Render for Workspace {
                         } else {
                             menu = menu.left_0().right_0().bottom(px(line_height));
                         }
-                        for (name, selected, keys) in menu_rows {
+                        for MenuRow { label, selected, binding } in menu_rows {
                             let style =
                                 theme[if selected { "ui.menu.selected" } else { "ui.menu" }];
                             menu = menu.child(
@@ -2783,8 +2783,8 @@ impl Render for Workspace {
                                     .when(candidate_panel, |row| row.flex_none().h(px(line_height)))
                                     .when(selected, |row| row.bg(rgb(style.bg.unwrap())))
                                     .text_color(rgb(style.fg.unwrap()))
-                                    .child(StyledText::new(name).with_highlights(
-                                        (!keys.is_empty()).then_some((
+                                    .child(StyledText::new(label).with_highlights(
+                                        binding.map(|keys| (
                                             keys,
                                             HighlightStyle {
                                                 font_weight: Some(FontWeight::BOLD),

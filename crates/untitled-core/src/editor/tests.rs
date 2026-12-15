@@ -22,12 +22,12 @@ fn command_completion_aligns_shortcuts_with_the_longest_visible_name() {
         false,
     );
     let rows = e.menu_rows(3, true);
-    assert_eq!(rows[0].0, "open-preview          Space v");
-    assert_eq!(rows[1].0, "toggle-task           Enter (inside task marker)");
-    assert_eq!(&rows[0].0[rows[0].2.clone()], "Space v");
-    assert_eq!(&rows[1].0[rows[1].2.clone()], "Enter");
-    assert_eq!(rows[0].2.start, rows[1].2.start);
-    assert_eq!(rows[2], ("toggle-input-origins".to_owned(), false, 0..0));
+    assert_eq!(rows[0].label, "open-preview          Space v");
+    assert_eq!(rows[1].label, "toggle-task           Enter (inside task marker)");
+    assert_eq!(&rows[0].label[rows[0].binding.clone().unwrap()], "Space v");
+    assert_eq!(&rows[1].label[rows[1].binding.clone().unwrap()], "Enter");
+    assert_eq!(rows[0].binding.as_ref().unwrap().start, rows[1].binding.as_ref().unwrap().start);
+    assert_eq!(rows[2], MenuRow::plain("toggle-input-origins", false));
 }
 
 #[test]
@@ -53,8 +53,8 @@ fn command_completion_shows_shortcuts_for_the_active_frontend() {
         ("paste-from-clipboard", true, "Ctrl-Shift-v"),
     ] {
         e.apply_candidates(0, vec![name.into()], false);
-        let (line, _, range) = e.menu_rows(1, gui).pop().unwrap();
-        assert_eq!(&line[range], expected, "{name}");
+        let row = e.menu_rows(1, gui).pop().unwrap();
+        assert_eq!(&row.label[row.binding.unwrap()], expected, "{name}");
     }
 }
 
@@ -612,7 +612,7 @@ fn picker_filters_committed_japanese_and_preserves_results_with_ime_on() {
     assert!(
         e.menu_rows(10, true)
             .iter()
-            .any(|(row, _, _)| row.contains("English"))
+            .any(|row| row.label.contains("English"))
     );
     for c in "nihongo".chars() {
         assert!(e.japanese_key(K::Char(c), mods));
@@ -621,13 +621,13 @@ fn picker_filters_committed_japanese_and_preserves_results_with_ime_on() {
     assert!(
         !e.menu_rows(10, true)
             .iter()
-            .any(|(row, _, _)| row.contains("English"))
+            .any(|row| row.label.contains("English"))
     );
     assert!(e.japanese_key(K::Enter, mods));
     assert_eq!(e.cmd, "日本語");
     let rows = e.menu_rows(10, true);
     assert_eq!(rows.len(), 1);
-    assert!(rows[0].0.contains("日本語"));
+    assert!(rows[0].label.contains("日本語"));
     assert!(!e.japanese_key(K::Enter, mods));
     e.key(K::Enter);
     assert!(e.mode() == Mode::Normal);
@@ -835,7 +835,7 @@ fn japanese_candidate_commit_is_one_undo_step_across_carets() {
     assert!(
         e.menu_rows(6, false)
             .iter()
-            .any(|(word, selected, _)| *selected && word.ends_with("返還"))
+            .any(|row| row.selected && row.label.ends_with("返還"))
     );
     assert!(e.japanese_key(K::Enter, KeyModifiers::NONE));
     assert_eq!(e.buffer.text.as_str(), "a!返還猫\r\nb!返還犬");
@@ -1004,7 +1004,7 @@ fn japanese_shift_space_and_transliteration_use_the_same_preedit() {
     assert!(e.japanese_key(K::Char(' '), M::SHIFT));
     assert!(e.japanese_key(K::Char(' '), M::NONE));
     let rows = e.menu_rows(4, false);
-    assert_eq!(rows[0], ("1. 返還".into(), true, 0..0));
+    assert_eq!(rows[0], MenuRow::plain("1. 返還", true));
     assert!(e.japanese_key(K::Char('1'), M::NONE));
     assert_eq!(e.buffer.text.as_str(), "返還");
 }
@@ -1054,7 +1054,7 @@ fn japanese_punctuation_opens_candidates_and_fullwidth_input_stays_halfwidth() {
         assert!(
             e.menu_rows(12, false)
                 .iter()
-                .all(|(label, _, _)| label.ends_with(suffix))
+                .all(|row| row.label.ends_with(suffix))
         );
         assert!(!e.menu_rows(12, false).is_empty());
         assert!(e.japanese_key(K::Esc, M::NONE));

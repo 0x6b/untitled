@@ -276,35 +276,29 @@ impl Picker {
         };
         true
     }
-    pub fn lines(&mut self, max: usize) -> Vec<(&str, bool)> {
-        if max == 0 {
-            return Vec::new();
-        }
-        let start = (self.selected / max) * max;
+    pub fn lines(&mut self, max: usize) -> impl Iterator<Item = (&str, bool)> {
+        let start = (self.selected / max.max(1)) * max;
         self.fill(start + max);
-        if self.len() == 0 {
-            return vec![(
-                match &self.source {
-                    Source::Files(_) => "No matching files",
-                    Source::Buffers => "No matching buffers",
-                    Source::Headings { .. } => "No matching headings",
-                    Source::Search(search) => search.status(),
-                },
-                false,
-            )];
-        }
-        (start..self.len())
-            .take(max)
-            .map(|i| {
-                let label = if let Source::Search(search) = &self.source {
-                    search.results[i].label.as_str()
-                } else {
-                    let (_, j) = self.hits[i];
-                    self.labels.get(&j).and_then(Option::as_deref).unwrap_or(&self.names[j])
-                };
-                (label, i == self.selected)
-            })
-            .collect()
+        let empty = (self.len() == 0).then(|| {
+            let status = match &self.source {
+                Source::Files(_) => "No matching files",
+                Source::Buffers => "No matching buffers",
+                Source::Headings { .. } => "No matching headings",
+                Source::Search(search) => search.status(),
+            };
+            (status, false)
+        });
+        let picker = &*self;
+        let rows = (start..picker.len()).map(move |i| {
+            let label = if let Source::Search(search) = &picker.source {
+                search.results[i].label.as_str()
+            } else {
+                let (_, j) = picker.hits[i];
+                picker.labels.get(&j).and_then(Option::as_deref).unwrap_or(&picker.names[j])
+            };
+            (label, i == picker.selected)
+        });
+        empty.into_iter().chain(rows).take(max)
     }
 }
 
@@ -367,7 +361,7 @@ fn toc_filters_the_draft_and_jumps_to_the_selected_duplicate() {
     }
     let InputState::Picker(picker) = &mut e.input else { panic!("heading picker") };
     assert_eq!(
-        picker.lines(8),
+        picker.lines(8).collect::<Vec<_>>(),
         [
             ("設計", false),
             ("設計 › Windows", false),
@@ -387,8 +381,8 @@ fn toc_filters_the_draft_and_jumps_to_the_selected_duplicate() {
     e.apply_format(&format!("# 前書き\n\n{revised}"));
     e.start_toc();
     let rows = e.menu_rows(8, false);
-    assert_eq!(rows[0].0, "前書き");
-    assert_eq!(rows[1].0, "概要");
+    assert_eq!(rows[0].label, "前書き");
+    assert_eq!(rows[1].label, "概要");
 }
 
 #[test]
@@ -416,7 +410,7 @@ fn picker_respects_ignore_rules_and_preserves_dirty_buffer() -> Result<()> {
     };
     e.start_picker(false)?;
     let InputState::Picker(picker) = &mut e.input else { panic!("file picker") };
-    let rows = picker.lines(8);
+    let rows = picker.lines(8).collect::<Vec<_>>();
     assert_eq!(rows.len(), 5);
     assert!(rows.iter().any(|(s, _)| s.starts_with("README  ·  notes")));
     assert!(rows.iter().any(|(s, _)| s.starts_with("memo.json  ·  {}")));
@@ -440,11 +434,11 @@ fn file_picker_checks_offscreen_paths_when_they_first_match() -> Result<()> {
     }
     let mut e = Editor { path: root.join("draft"), ..Default::default() };
     e.start_picker(false)?;
-    assert_eq!(e.menu_rows(1, false), [("b  ·  first".to_owned(), true, 0..0)]);
+    assert_eq!(e.menu_rows(1, false), [MenuRow::plain("b  ·  first", true)]);
     write(root.join("c"), "now text")?;
     e.clipboard_paste("c".into());
     assert_eq!(e.picked_path(), Some(root.join("c")));
-    assert_eq!(e.menu_rows(1, false), [("c  ·  now text".to_owned(), true, 0..0)]);
+    assert_eq!(e.menu_rows(1, false), [MenuRow::plain("c  ·  now text", true)]);
     e.key(K::Backspace);
     e.key(K::BackTab);
     assert_eq!(e.picked_path(), Some(root.join("d")));
@@ -464,7 +458,7 @@ fn buffer_labels_stay_distinct_when_filtering_by_a_hidden_parent() {
     session.start_buffer_picker();
     let InputState::Picker(picker) = &mut session.active().input else { panic!("buffer picker") };
     assert_eq!(
-        picker.lines(8),
+        picker.lines(8).collect::<Vec<_>>(),
         [
             ("work/docs/README.md", true),
             ("home/docs/README.md", false),
@@ -473,7 +467,7 @@ fn buffer_labels_stay_distinct_when_filtering_by_a_hidden_parent() {
         ]
     );
     picker.filter("archive");
-    assert_eq!(picker.lines(8), [("work/docs/README.md", true)]);
+    assert_eq!(picker.lines(8).collect::<Vec<_>>(), [("work/docs/README.md", true)]);
 }
 
 impl Session {
