@@ -211,16 +211,18 @@ impl Workspace {
                         return false;
                     } else {
                         let selection = editor.external_selection();
-                        let text_changed = editor.buffer.text() != last.as_str();
+                        // Arc equality skips the byte comparison for an unchanged snapshot.
+                        let text = editor.buffer.snapshot();
+                        let text_changed = text != last;
                         if (text_changed || selection != last_selection)
                             && outgoing
                                 .try_send(EditorUpdate::State {
-                                    text: text_changed.then(|| editor.buffer.snapshot()),
-                                    selection: Selection::from_bytes(editor.buffer.text(), selection.clone()),
+                                    text: text_changed.then(|| text.clone()),
+                                    selection: Selection::from_bytes(&text, selection.clone()),
                                 })
                                 .is_ok()
                         {
-                            last = editor.buffer.snapshot();
+                            last = text;
                             last_selection = selection;
                         }
                     }

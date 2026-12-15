@@ -1,22 +1,23 @@
 mod autosave;
-use autosave::Autosave;
-mod colors;
-mod ghosttext;
-mod motion;
-mod tabs;
-mod pane;
-use pane::{Pane, PaneFrame};
-use colors::PaneColors;
-use ghosttext::GhostText;
-use motion::{Motion, MotionOrigin, wheel_steps};
-use tabs::TabStrip;
 mod chat;
 mod chat_store;
+mod colors;
+mod ghosttext;
 mod input;
 mod markdown;
+mod motion;
+mod pane;
 mod sidebar;
+mod tabs;
+
+use autosave::Autosave;
+use colors::PaneColors;
+use ghosttext::GhostText;
 use input::{Composition, ShiftTap};
-use sidebar::{SIDEBAR_SPLITTER, SidebarResize, Sidebar};
+use motion::{Motion, MotionOrigin, wheel_steps};
+use pane::{Pane, PaneFrame};
+use sidebar::{SIDEBAR_SPLITTER, Sidebar, SidebarResize};
+use tabs::TabStrip;
 
 #[cfg(target_os = "linux")]
 use std::env::args_os;
