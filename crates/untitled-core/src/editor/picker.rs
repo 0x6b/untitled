@@ -8,7 +8,6 @@ use std::{
     io::{Read, Result},
     mem::take,
     path::Path,
-    vec::IntoIter,
 };
 
 use helix_core::{Position, Selection, pos_at_coords};
@@ -48,7 +47,8 @@ impl Step {
 #[derive(Default)]
 struct Files {
     root: PathBuf,
-    unchecked: IntoIter<(Reverse<u32>, usize)>,
+    ranked: Vec<(Reverse<u32>, usize)>,
+    next: usize,
     preview: bool,
     cached: Option<(usize, String)>,
 }
@@ -66,6 +66,7 @@ pub struct Picker {
     // A missing entry is uninspected; None is a rejected file.
     labels: HashMap<usize, Option<String>>,
     matcher: Matcher,
+    utf32: Vec<char>,
     // Sort by descending score, then by index in the sorted file list.
     hits: Vec<(Reverse<u32>, usize)>,
     selected: usize,
@@ -166,13 +167,14 @@ impl Picker {
     ) -> Self {
         let mut hits = (0..names.len()).map(|i| (Reverse(0), i)).collect::<Vec<_>>();
         if let Source::Files(files) = &mut source {
-            files.unchecked = take(&mut hits).into_iter();
+            files.ranked = take(&mut hits);
         }
         Self {
             source,
             names,
             labels: HashMap::new(),
             matcher: Matcher::new(config),
+            utf32: Vec::new(),
             hits,
             selected,
             previous,
@@ -187,29 +189,29 @@ impl Picker {
         }
     }
     pub fn filter(&mut self, query: &str) {
-        if let Source::Search(search) = &mut self.source {
-            search.query(query);
-            self.selected = 0;
-            return;
-        }
-        let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
-        let mut buf = Vec::new();
-        self.hits.clear();
-        self.hits
-            .extend(self.names.iter().enumerate().filter_map(|(i, name)| {
-                let score = pattern.score(Utf32Str::new(name, &mut buf), &mut self.matcher)?;
-                Some((Reverse(score), i))
-            }));
-        self.hits.sort_unstable();
-        if let Source::Files(files) = &mut self.source {
-            files.unchecked = take(&mut self.hits).into_iter();
-        }
         self.selected = 0;
+        let ranked = match &mut self.source {
+            Source::Search(search) => return search.query(query),
+            Source::Files(files) => {
+                self.hits.clear();
+                files.next = 0;
+                &mut files.ranked
+            }
+            Source::Buffers | Source::Headings { .. } => &mut self.hits,
+        };
+        let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
+        ranked.clear();
+        ranked.extend(self.names.iter().enumerate().filter_map(|(i, name)| {
+            let score = pattern.score(Utf32Str::new(name, &mut self.utf32), &mut self.matcher)?;
+            Some((Reverse(score), i))
+        }));
+        ranked.sort_unstable();
     }
     fn fill(&mut self, count: usize) {
         let Source::Files(files) = &mut self.source else { return };
         while self.hits.len() < count {
-            let Some(hit @ (_, i)) = files.unchecked.next() else { break };
+            let Some(hit @ (_, i)) = files.ranked.get(files.next).copied() else { break };
+            files.next += 1;
             if self
                 .labels
                 .entry(i)
