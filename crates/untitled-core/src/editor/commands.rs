@@ -64,6 +64,25 @@ enum PasteResult {
     Advance,
 }
 
+fn paste_values<'a>(
+    doc: &Rope,
+    values: &'a [String],
+    count: usize,
+) -> Option<impl Iterator<Item = String> + use<'a>> {
+    let last = values.last()?;
+    let newline = auto_detect_line_ending(doc).map_or("\n", |e| e.as_str());
+    Some(values.iter().chain(repeat(last)).map(move |value| {
+        let mut text = Cow::Borrowed(value.as_str());
+        if value.contains('\r') {
+            text = Cow::Owned(value.replace("\r\n", "\n").replace('\r', "\n"));
+        }
+        if newline != "\n" && text.contains('\n') {
+            text = Cow::Owned(text.replace('\n', newline));
+        }
+        if count == 1 { text.into_owned() } else { text.repeat(count) }
+    }))
+}
+
 static PAIRS: LazyLock<AutoPairs> =
     LazyLock::new(|| AutoPairs::new(&[('(', ')'), ('[', ']'), ('{', '}'), ('"', '"'), ('<', '>')]));
 
@@ -725,11 +744,9 @@ impl Editor {
         count: usize,
         after: PasteResult,
     ) {
-        use helix_core::line_ending::{auto_detect_line_ending, get_line_ending_of_str};
-        let Some(last) = values.last() else { return };
+        use helix_core::line_ending::get_line_ending_of_str;
+        let Some(mut pasted) = paste_values(&doc, values, count) else { return };
         let linewise = values.iter().any(|v| get_line_ending_of_str(v).is_some());
-        let newline = auto_detect_line_ending(&doc).map_or("\n", |e| e.as_str());
-        let mut values = values.iter().chain(repeat(last));
         let mut ranges = SmallVec::new();
         let mut offset = 0;
         let mut tx = Transaction::change_by_selection(&doc, &sel, |r| {
@@ -742,13 +759,7 @@ impl Editor {
                 (false, PasteAt::Before) => r.from(),
                 (false, PasteAt::After) => r.to(),
             };
-            let value = values
-                .next()
-                .unwrap()
-                .replace("\r\n", "\n")
-                .replace('\r', "\n")
-                .replace('\n', newline)
-                .repeat(count);
+            let value = pasted.next().unwrap();
             let start = pos + offset;
             offset += value.chars().count();
             ranges.push(Range::new(start, pos + offset).with_direction(r.direction()));
@@ -1313,19 +1324,9 @@ impl Editor {
                 return;
             }
             ReplaceWithYanked => {
-                let Some(last) = register.last() else { return };
-                let mut values = register.iter().chain(repeat(last));
-                let nl = auto_detect_line_ending(&doc).map_or("\n", |e| e.as_str());
+                let Some(mut values) = paste_values(&doc, register, n) else { return };
                 self.transform_text(doc, sel, Some(InputOrigin::Paste), |s| {
-                    (!s.is_empty()).then(|| {
-                        values
-                            .next()
-                            .unwrap()
-                            .replace("\r\n", "\n")
-                            .replace('\r', "\n")
-                            .replace('\n', nl)
-                            .repeat(n)
-                    })
+                    if s.is_empty() { None } else { values.next() }
                 });
                 return;
             }
@@ -1585,6 +1586,14 @@ mod line_command_tests {
         for c in sequence.chars() {
             e.key(K::Char(c));
         }
+    }
+
+    #[test]
+    fn replace_repeats_the_last_register_and_uses_document_line_endings() {
+        let mut e = editor("a b c\r\n", &[(0, 1), (2, 3), (4, 5)], 1);
+        keys(&mut e, "2");
+        e.run_action(ReplaceWithYanked, &mut vec!["猫\r".into(), "x\r\ny\n".into()]);
+        assert_eq!(e.buffer.text.as_str(), "猫\r\n猫\r\n x\r\ny\r\nx\r\ny\r\n x\r\ny\r\nx\r\ny\r\n\r\n");
     }
 
     #[test]
