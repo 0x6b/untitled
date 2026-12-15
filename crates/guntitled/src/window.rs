@@ -1,3 +1,11 @@
+mod colors;
+mod ghosttext;
+mod motion;
+mod tabs;
+use colors::PaneColors;
+use ghosttext::GhostText;
+use motion::{Motion, MotionOrigin, wheel_steps};
+use tabs::TabStrip;
 mod chat;
 mod chat_store;
 mod input;
@@ -31,8 +39,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use async_channel::{Sender, TryRecvError, TrySendError, unbounded};
-use base64::{Engine, engine::general_purpose::STANDARD};
+use async_channel::unbounded;
 use crossterm::event::{KeyCode, KeyModifiers};
 #[cfg(target_os = "linux")]
 use dirs::cache_dir;
@@ -56,9 +63,6 @@ use untitled_host::{
     watch::DiskWatch,
 };
 use untitled_layout::{Surrogate, Utf16Range, whitespace_mark};
-use untitled_ghosttext::{
-    Bridge, Connection, EditorUpdate, MAX_RECONNECT_ATTEMPTS, Selection, SubmitResult,
-};
 
 #[cfg(all(target_os = "macos", feature = "ime"))]
 use crate::macos_ime;
@@ -272,132 +276,6 @@ fn cached_fonts() -> Result<bool> {
         .exec())
 }
 
-#[derive(Clone, PartialEq, Eq)]
-struct HighlightRequest {
-    document: DocumentId,
-    version: TextVersion,
-    json: bool,
-    visible: Range<usize>,
-}
-
-#[derive(Default)]
-enum HighlightState {
-    #[default]
-    Pending,
-    Computing,
-    Ready,
-}
-
-#[derive(Default)]
-struct PaneColors {
-    requested: Option<HighlightRequest>,
-    state: HighlightState,
-    text: String,
-    spans: Vec<(Range<usize>, usize)>,
-}
-
-impl PaneColors {
-    fn request(&mut self, editor: &Editor, visible: Range<usize>) -> Option<HighlightRequest> {
-        let next = HighlightRequest {
-            document: editor.buffer.document_id().clone(),
-            version: editor.buffer.text_version().clone(),
-            json: is_json(&editor.path),
-            visible: visible.clone(),
-        };
-        if self.requested.as_ref() != Some(&next) {
-            let text = &editor.buffer.text()[visible.clone()];
-            if let Some(old) = &self.requested
-                && old.document == next.document && old.json == next.json
-                && old.visible.start < visible.end && visible.start < old.visible.end
-            {
-                if old.version != next.version {
-                    self.retain_lines(text, old.visible.start, visible.start);
-                } else {
-                    self.spans.retain_mut(|(r, _)| {
-                        r.start = r.start.max(visible.start);
-                        r.end = r.end.min(visible.end);
-                        r.start < r.end
-                    });
-                }
-            } else {
-                self.spans.clear();
-            }
-            self.text.clear();
-            self.text.push_str(text);
-            self.requested = Some(next);
-            if matches!(self.state, HighlightState::Ready) {
-                self.state = HighlightState::Pending;
-            }
-        }
-        if visible.is_empty() || !matches!(self.state, HighlightState::Pending) {
-            return None;
-        }
-        self.state = HighlightState::Computing;
-        self.requested.clone()
-    }
-
-    fn finish(&mut self, request: HighlightRequest, spans: Vec<(Range<usize>, usize)>) {
-        if self.requested.as_ref() == Some(&request) {
-            self.spans = spans;
-            self.state = HighlightState::Ready;
-        } else {
-            self.state = HighlightState::Pending;
-        }
-    }
-
-    fn retain_lines(&mut self, new: &str, mut old_at: usize, mut new_at: usize) {
-        use imara_diff::{Algorithm, Diff, InternedInput};
-        let input = InternedInput::new(self.text.as_str(), new);
-        let diff = Diff::compute(Algorithm::Histogram, &input);
-        let mut old = self.text.split_inclusive('\n').enumerate();
-        let spans = take(&mut self.spans);
-        for (i, line) in new.split_inclusive('\n').enumerate() {
-            if !diff.is_added(i as u32) {
-                for (j, prev) in old.by_ref() {
-                    let from = old_at;
-                    old_at += prev.len();
-                    if diff.is_removed(j as u32) {
-                        continue;
-                    }
-                    let first = spans.partition_point(|(r, _)| r.end <= from);
-                    for (r, style) in spans[first..].iter().take_while(|(r, _)| r.start < old_at) {
-                        self.spans.push((
-                            new_at + (r.start.max(from) - from)
-                                ..new_at + (r.end.min(old_at) - from),
-                            *style,
-                        ));
-                    }
-                    break;
-                }
-            }
-            new_at += line.len();
-        }
-    }
-}
-
-#[core::prelude::v1::test]
-fn highlights_keep_overlapping_colors_and_discard_stale_results() {
-    let mut editor = Editor::default();
-    editor.replace(0, 0, "ab\ncd\n");
-    let mut colors = PaneColors::default();
-    let initial = colors.request(&editor, 0..6).unwrap();
-    colors.finish(initial, vec![(0..2, 1), (3..5, 2)]);
-    assert!(colors.request(&editor, 0..6).is_none());
-    let scrolling = colors.request(&editor, 1..6).unwrap();
-    assert_eq!(colors.spans, [(1..2, 1), (3..5, 2)]);
-    editor.set_external_selection(0..0);
-    editor.replace(0, 1, "x");
-    assert!(colors.request(&editor, 0..6).is_none());
-    colors.finish(scrolling, vec![(1..6, 3)]);
-    assert_eq!(colors.spans, [(3..5, 2)]);
-    let edited = colors.request(&editor, 0..6).unwrap();
-    editor.path = "note.json".into();
-    assert!(colors.request(&editor, 0..6).is_none());
-    colors.finish(edited, vec![(0..6, 4)]);
-    assert!(colors.spans.is_empty());
-    assert!(colors.request(&editor, 0..6).unwrap().json);
-}
-
 fn clipboard(cx: &mut App, rich: &mut RichClipboard, text: Option<String>) -> Result<String> {
     match text {
         Some(text) => {
@@ -411,33 +289,6 @@ fn clipboard(cx: &mut App, rich: &mut RichClipboard, text: Option<String>) -> Re
             .and_then(|item| item.text())
             .ok_or_else(|| Error::other("No clipboard text")),
     }
-}
-
-struct GhostField {
-    outgoing: Sender<EditorUpdate>,
-    can_focus: bool,
-    can_submit: bool,
-    favicon: Option<Arc<RenderImage>>,
-}
-
-fn ghosttext_favicon(encoded: &str) -> Option<Arc<RenderImage>> {
-    if encoded.len() > 8192 {
-        return None;
-    }
-    let png = STANDARD.decode(encoded).ok()?;
-    let mut reader =
-        image::ImageReader::with_format(std::io::Cursor::new(png), image::ImageFormat::Png);
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(32);
-    limits.max_image_height = Some(32);
-    limits.max_alloc = Some(1024 * 1024);
-    reader.limits(limits);
-    let mut rgba = reader.decode().ok()?.into_rgba8();
-    // GPUI expects BGRA pixels.
-    for pixel in rgba.chunks_exact_mut(4) {
-        pixel.swap(0, 2);
-    }
-    Some(Arc::new(RenderImage::new([image::Frame::new(rgba)])))
 }
 
 const PANEL_SPLITTER: f32 = 6.;
@@ -543,9 +394,7 @@ struct Workspace {
     image_assets: HashMap<ThumbnailSource, ThumbnailState>,
     ime_caret: Rc<Cell<Option<Bounds<Pixels>>>>,
     clipboard: RichClipboard,
-    _ghosttext_listener: Option<Task<()>>,
-    ghosttext_fields: HashMap<DocumentId, GhostField>,
-    ghosttext_reconnect: HashMap<DocumentId, Task<()>>,
+    ghosttext: GhostText,
     terminal: TerminalPanel,
     project_search: Option<Task<()>>,
     panel_heights: PanelHeights,
@@ -556,9 +405,7 @@ struct Workspace {
     shift_tap: ShiftTap,
     wheel_rows: [f32; 2],
     motion: [Option<Motion>; 2],
-    tab_scroll: f32,
-    tab_strip: ScrollHandle,
-    revealed_tab: Option<(usize, Pixels)>,
+    tabs: TabStrip,
     zoom_scroll: f32,
     colors: [PaneColors; 2],
     register: Vec<String>,
@@ -722,25 +569,6 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                         })
                         .detach();
                         let mut session = session;
-                        let ghosttext_listener = match Bridge::start() {
-                            Ok(bridge) => Some(cx.spawn_in(w, async move |view, cx| {
-                                while let Some(connection) = bridge.accept().await {
-                                    if view
-                                        .update_in(cx, |v: &mut Workspace, w, cx| {
-                                            v.connect_ghosttext(connection, w, cx);
-                                        })
-                                        .is_err()
-                                    {
-                                        break;
-                                    }
-                                }
-                            })),
-                            Err(err) => {
-                                failure("ghosttext.listen_failed", &err);
-                                session.active().msg = format!("GhostText could not listen: {err}");
-                                None
-                            }
-                        };
                         Workspace {
                             endpoint,
                             previews: Default::default(),
@@ -755,9 +583,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                             image_assets: HashMap::new(),
                             ime_caret: Rc::default(),
                             clipboard: Default::default(),
-                            _ghosttext_listener: ghosttext_listener,
-                            ghosttext_fields: HashMap::new(),
-                            ghosttext_reconnect: HashMap::new(),
+                            ghosttext: GhostText::listen(&mut session, w, cx),
                             terminal: TerminalPanel::default(),
                             project_search: None,
                             panel_heights,
@@ -768,9 +594,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                             shift_tap: ShiftTap::Idle,
                             wheel_rows: [0.; 2],
                             motion: Default::default(),
-                            tab_scroll: 0.,
-                            tab_strip: ScrollHandle::new(),
-                            revealed_tab: None,
+                            tabs: TabStrip::default(),
                             zoom_scroll: 0.,
                             colors: Default::default(),
                             watch,
@@ -965,231 +789,6 @@ impl Workspace {
         }
         cx.notify();
         Ok(())
-    }
-    fn activate_ghosttext_tab(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
-        self.composition = Composition::Idle;
-        self.terminal.blur();
-        self.session.active().cancel_japanese();
-        self.session.panes.select(index);
-        cx.activate(true);
-        w.activate_window();
-        self.handle.focus(w);
-        self.changed(cx);
-    }
-    fn connect_ghosttext(
-        &mut self,
-        connection: Connection,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Connection {
-            text,
-            selection,
-            host,
-            page_url,
-            field_id,
-            resume,
-            resume_attempt,
-            tab_appearance,
-            can_focus,
-            can_submit,
-            incoming,
-            outgoing,
-        } = connection;
-        let field_id = match field_id {
-            Some(id) => match uuid::Uuid::parse_str(&id) {
-                Ok(id) if page_url.is_some() => Some(id),
-                _ => return,
-            },
-            None if !resume => None,
-            None => return,
-        };
-        let existing = field_id.and_then(|id| {
-            self.session.tabs.iter().position(|e| {
-                e.ghosttext_source.as_ref().is_some_and(|s| s.field_id == Some(id))
-            })
-        });
-        let attempt = resume_attempt
-            .map_or_else(String::new, |n| format!(" ({n}/{MAX_RECONNECT_ATTEMPTS})"));
-        let index = if resume {
-            let Some(index) = existing else { return };
-            let editor = &mut self.session.tabs[index];
-            if editor.ghosttext_connected
-                || editor.ghosttext_source.as_ref().unwrap().page_url != page_url
-            {
-                return;
-            }
-            // A reconnect does not establish which side has the newer text.
-            if editor.buffer.text() != text {
-                editor.msg = format!("GhostText reconnect{attempt}: draft text differs");
-                if resume_attempt == Some(MAX_RECONNECT_ATTEMPTS) {
-                    self.ghosttext_reconnect.remove(editor.buffer.document_id());
-                }
-                cx.notify();
-                return;
-            }
-            index
-        } else {
-            if existing.is_some() {
-                return;
-            }
-            self.session.active().cancel_japanese();
-            self.session.add(None).unwrap();
-            self.session.panes.active()
-        };
-        let editor = &mut self.session.tabs[index];
-        editor.ghosttext_connected = true;
-        if !resume {
-            editor.ghosttext_source = Some(GhostTextSource { host, page_url, field_id });
-            editor.accept_disk_text(text);
-            if let Some(selection) = selection {
-                editor.set_external_selection(selection.to_bytes(editor.buffer.text()));
-            }
-        }
-        editor.msg = if resume {
-            format!("GhostText reconnected{attempt}")
-        } else {
-            "GhostText connected".into()
-        };
-        let document = editor.buffer.document_id().clone();
-        self.ghosttext_reconnect.remove(&document);
-        let favicon =
-            tab_appearance.as_ref().and_then(|a| ghosttext_favicon(a.get("favicon")?.as_str()?));
-        self.ghosttext_fields.insert(
-            document.clone(),
-            GhostField { outgoing: outgoing.clone(), can_focus, can_submit, favicon },
-        );
-        let mut last = editor.buffer.snapshot();
-        let mut last_selection = editor.external_selection();
-        if field_id.is_some() {
-            let _ = outgoing.try_send(EditorUpdate::Accept);
-        }
-        if resume {
-            self.changed(cx);
-        } else {
-            self.activate_ghosttext_tab(index, w, cx);
-        }
-
-        cx.spawn_in(w, async move |view, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_millis(40)).await;
-                let running = view.update_in(cx, |v, w, cx| {
-                    let Some(index) = v.session.tabs.iter().position(|e| {
-                        e.ghosttext_connected && &document == e.buffer.document_id()
-                    }) else {
-                        return false;
-                    };
-                    let editor = &mut v.session.tabs[index];
-                    let update = incoming.try_recv();
-                    if let Ok(update) = update {
-                        if let Some(can_submit) = update.can_submit
-                            && let Some(field) = v.ghosttext_fields.get_mut(&document)
-                        {
-                            field.can_submit = can_submit;
-                        }
-                        let mut draft_changed = false;
-                        if let Some(source) = &mut editor.ghosttext_source
-                            && let Some(current) = &source.page_url
-                            && let Some(url) = update.redirected_page_url(current)
-                        {
-                            source.page_url = Some(url.to_owned());
-                            draft_changed = true;
-                        }
-                        if let Some(text) = update.text {
-                            if text != editor.buffer.text() {
-                                editor.accept_disk_text(text);
-                                editor.msg = "GhostText updated from browser".into();
-                                draft_changed = true;
-                            }
-                            last = editor.buffer.snapshot();
-                        }
-                        if let Some(selection) = update.selections.first() {
-                            editor.set_external_selection(selection.to_bytes(editor.buffer.text()));
-                            last_selection = editor.external_selection();
-                        }
-                        if let Some(result) = update.submit_result {
-                            editor.msg = match result {
-                                SubmitResult::Requested => "GhostText: form submission requested",
-                                SubmitResult::Unavailable => {
-                                    "GhostText: no unambiguous form submission available"
-                                }
-                            }
-                            .into();
-                        }
-                        if update.activate {
-                            v.activate_ghosttext_tab(index, w, cx);
-                        } else if draft_changed {
-                            v.changed(cx);
-                        } else {
-                            cx.notify();
-                        }
-                    } else if let Err(TryRecvError::Closed) = update {
-                        editor.ghosttext_connected = false;
-                        editor.msg = "GhostText disconnected".into();
-                        if field_id.is_some() {
-                            let key = document.clone();
-                            let expiry = cx.spawn(async move |view, cx| {
-                                // The browser owns the retries. Bound the indicator by its
-                                // maximum backoff (15.5 s) and five 3 s attempt timeouts.
-                                cx.background_executor().timer(Duration::from_secs(32)).await;
-                                let _ = view.update(cx, |v, cx| {
-                                    v.ghosttext_reconnect.remove(&key);
-                                    cx.notify();
-                                });
-                            });
-                            v.ghosttext_reconnect.insert(document.clone(), expiry);
-                        }
-                        if !v.session.panes.tabs().contains(&index) {
-                            v.session.active().msg = "GhostText disconnected".into();
-                        }
-                        return false;
-                    } else {
-                        let selection = editor.external_selection();
-                        let text_changed = editor.buffer.text() != last.as_str();
-                        if (text_changed || selection != last_selection)
-                            && outgoing
-                                .try_send(EditorUpdate::State {
-                                    text: text_changed.then(|| editor.buffer.snapshot()),
-                                    selection: Selection::from_bytes(editor.buffer.text(), selection.clone()),
-                                })
-                                .is_ok()
-                        {
-                            last = editor.buffer.snapshot();
-                            last_selection = selection;
-                        }
-                    }
-                    true
-                });
-                if !matches!(running, Ok(true)) {
-                    break;
-                }
-            }
-            let _ = view.update_in(cx, |v, _, cx| {
-                v.ghosttext_fields.remove(&document);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-    fn return_to_browser(&mut self, tab: usize, cx: &mut Context<Self>) {
-        let editor = &mut self.session.tabs[tab];
-        let field = self.ghosttext_fields.get(editor.buffer.document_id());
-        if let Some(field) = field.filter(|field| field.can_focus) {
-            let outgoing = field.outgoing.clone();
-            cx.background_executor()
-                .spawn(async move {
-                    let _ = outgoing.send(EditorUpdate::Focus).await;
-                })
-                .detach();
-        } else {
-            editor.msg = if field.is_some() {
-                "GhostText: returning to the browser requires the patched extension"
-            } else {
-                "GhostText: no connected browser field for this tab"
-            }
-            .into();
-        }
-        cx.notify();
     }
     fn open_tab(&mut self, reopen: bool, cx: &mut Context<Self>) {
         if self.composition.is_active() || self.terminal.composing() {
@@ -1422,26 +1021,8 @@ impl Workspace {
             && matches!(self.session.active().mode(), Mode::Normal | Mode::Select | Mode::Insert)
         {
             let editor = self.session.active();
-            if let Some(field) = self.ghosttext_fields.get(editor.buffer.document_id())
-            {
+            if self.ghosttext.submit(editor, self.composition.is_active(), ev.is_held) {
                 if !ev.is_held {
-                    editor.msg = if !field.can_submit {
-                        "GhostText: this connection does not support form submission"
-                    } else if self.composition.is_active() || editor.has_japanese_preedit() {
-                        "GhostText: finish composing before submitting"
-                    } else {
-                        let text = editor.buffer.text();
-                        let selection = Selection::from_bytes(text, editor.external_selection());
-                        match field
-                            .outgoing
-                            .try_send(EditorUpdate::Submit { text: editor.buffer.snapshot(), selection })
-                        {
-                            Ok(()) => "GhostText: requesting form submission…",
-                            Err(TrySendError::Full(_)) => "GhostText: connection busy; try again",
-                            Err(TrySendError::Closed(_)) => "GhostText disconnected",
-                        }
-                    }
-                    .into();
                     cx.notify();
                 }
                 w.prevent_default();
@@ -1671,90 +1252,6 @@ impl Workspace {
         self.changed(cx);
     }
 }
-enum MotionOrigin {
-    Scroll { row: usize, clipped: f32 },
-    Caret { pos: Point<Pixels>, horizontal_row: Option<usize> },
-}
-
-struct Motion {
-    version: TextVersion,
-    start: Instant,
-    from: MotionOrigin,
-}
-
-impl Motion {
-    fn caret(pos: Point<Pixels>, version: TextVersion, horizontal_row: Option<usize>) -> Self {
-        Self { version, start: Instant::now(), from: MotionOrigin::Caret { pos, horizontal_row } }
-    }
-}
-
-impl MotionOrigin {
-    fn caret_frame(&self, target: Point<Pixels>, row: usize, remaining: f32) -> Option<Point<Pixels>> {
-        let Self::Caret { pos, horizontal_row } = self else { return None };
-        // Even a vertical slide would briefly put the caret at the start of the old row.
-        if *pos == target || horizontal_row.is_some_and(|old| old != row) {
-            return None;
-        }
-        Some(target + (*pos - target) * remaining)
-    }
-
-    fn remaining(&self, elapsed: Duration) -> f32 {
-        let ms = elapsed.as_secs_f32() * 1000.;
-        match self {
-            // VS Code starts 10 ms into a 135 ms ease-out, leaving 125 ms to run.
-            Self::Scroll { .. } => ((125. - ms).max(0.) / 135.).powi(3),
-            Self::Caret { .. } => {
-                // CSS ease: cubic-bezier(0.25, 0.1, 0.25, 1). Solve x(t) for
-                // elapsed time with Newton's method, then return 1 - y(t).
-                let time = (ms / 80.).min(1.);
-                let mut t = time;
-                for _ in 0..5 {
-                    let x = t * (0.75 + t * (t - 0.75));
-                    let slope = 0.75 + t * (3. * t - 1.5);
-                    t -= (x - time) / slope;
-                }
-                (1. - t).powi(2) * (1. + 1.7 * t)
-            }
-        }
-    }
-}
-
-#[core::prelude::v1::test]
-fn horizontal_motion_skips_the_sweep_only_across_display_rows() {
-    let pos = point(px(310.), px(10.));
-    let right = MotionOrigin::Caret { pos, horizontal_row: Some(3) };
-    let start = point(px(20.), px(30.));
-    assert_eq!(right.caret_frame(start, 4, 1.), None);
-    assert_eq!(right.caret_frame(start, 4, 0.5), None);
-    let left = MotionOrigin::Caret { pos: start, horizontal_row: Some(4) };
-    assert_eq!(left.caret_frame(pos, 3, 0.5), None);
-    assert_eq!(right.caret_frame(point(px(20.), pos.y), 4, 0.5), None);
-    let next = point(px(30.), px(30.));
-    assert_eq!(left.caret_frame(next, 4, 0.5), Some(point(px(25.), px(30.))));
-    let down = MotionOrigin::Caret { pos, horizontal_row: None };
-    assert_eq!(down.caret_frame(start, 4, 0.5), Some(point(px(165.), px(20.))));
-}
-
-#[core::prelude::v1::test]
-fn caret_and_wheel_follow_vscode_timing() {
-    let caret = MotionOrigin::Caret { pos: Point::default(), horizontal_row: None };
-    let wheel = MotionOrigin::Scroll { row: 0, clipped: 0. };
-    assert_eq!(caret.remaining(Duration::ZERO), 1.);
-    // The midpoint of the Bézier curve is (0.3125, 0.5375).
-    assert!((caret.remaining(Duration::from_millis(25)) - 0.4625).abs() < 0.00001);
-    assert_eq!(caret.remaining(Duration::from_millis(80)), 0.);
-    assert!((wheel.remaining(Duration::ZERO) - 0.793832).abs() < 0.00001);
-    assert!((wheel.remaining(Duration::from_millis(50)) - 0.171468).abs() < 0.00001);
-    assert_eq!(wheel.remaining(Duration::from_millis(125)), 0.);
-}
-
-fn wheel_steps(delta: ScrollDelta, line_height: f32) -> f32 {
-    match delta {
-        ScrollDelta::Lines(d) => d.y.clamp(-1., 1.),
-        ScrollDelta::Pixels(d) => f32::from(d.y) / line_height,
-    }
-}
-
 impl Render for Workspace {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.project_search.is_none() && self.session.project_search_running() {
@@ -1813,155 +1310,8 @@ impl Render for Workspace {
         ));
         let active = theme["ui.bufferline.active"];
         let inactive = theme["ui.statusline.inactive"];
-        let width = w.viewport_size().width;
-        let previous = self.revealed_tab.replace((index, width));
-        if previous.map(|(i, _)| i) != Some(index) {
-            self.tab_strip.scroll_to_item(index);
-        }
-        if previous.map(|(_, w)| w) != Some(width) {
-            // The scroll handle gets its new viewport bounds during prepaint.
-            cx.on_next_frame(w, |v, _, cx| {
-                v.tab_strip.scroll_to_item(v.session.panes.active());
-                cx.notify();
-            });
-        }
-        let tab_wheel =
-            move |v: &mut Self, ev: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>| {
-                let n = v.session.tabs.len();
-                if ev.modifiers.control
-                    || n < 2
-                    || v.composition.is_active()
-                    || v.terminal.composing()
-                {
-                    return;
-                }
-                v.tab_scroll += wheel_steps(ev.delta, line_height);
-                let steps = v.tab_scroll as isize;
-                if steps != 0 {
-                    v.tab_scroll -= steps as f32;
-                    v.session.active().cancel_japanese();
-                    let index = v.session.panes.active() as isize;
-                    v.session.panes.select((index - steps).rem_euclid(n as isize) as usize);
-                    v.terminal.blur();
-                    v.changed(cx);
-                }
-            };
-        let mut bar = div()
-            .id("tab-strip")
-            .overflow_x_scroll()
-            .track_scroll(&self.tab_strip)
-            .flex()
-            .when(CAPTION_TABS, |bar| bar.on_mouse_down(MouseButton::Left, drag_window))
-            .min_w_0()
-            .h(px(tab_height(line_height)))
-            .line_height(px(tab_height(line_height)))
-            .bg(rgb(inactive.bg.unwrap()));
-        bar.style().restrict_scroll_to_axis = Some(true);
-        for (i, e) in s.tabs.iter().enumerate() {
-            let tab = if i == index { active } else { inactive };
-            let title = e.title();
-            let host = title.strip_prefix('👻').filter(|_| e.ghosttext_source.is_some());
-            let fg = rgb(tab.fg.unwrap());
-            let favicon = e.ghosttext_connected.then(|| {
-                self.ghosttext_fields.get(e.buffer.document_id())?.favicon.clone()
-            }).flatten();
-            let has_favicon = favicon.is_some();
-            bar = bar.child(
-                div()
-                    .id(("editor-tab", i))
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .px_3()
-                    .bg(rgb(tab.bg.unwrap()))
-                    .text_color(fg)
-                    .when_some(favicon, |tab, icon| {
-                        tab.flex().items_center().child(img(icon).size(px(16.)).mr_1())
-                    })
-                    .when(host.is_some() && !has_favicon, |tab| {
-                        tab.flex().child(
-                            div()
-                                .relative()
-                                .child(div().when(!e.ghosttext_connected, |d| d.opacity(0.5)).child("👻"))
-                                .when(!e.ghosttext_connected, |icon| {
-                                    icon.child(
-                                        canvas(
-                                            |_, _, _| (),
-                                            move |b, (), w, _| {
-                                                let center = b.center();
-                                                let mut slash = PathBuilder::stroke(px(1.5));
-                                                slash.move_to(center + point(px(-6.), px(6.)));
-                                                slash.line_to(center + point(px(6.), px(-6.)));
-                                                if let Ok(path) = slash.build() {
-                                                    w.paint_path(path, fg);
-                                                }
-                                            },
-                                        )
-                                        .absolute()
-                                        .top_0()
-                                        .left_0()
-                                        .size_full(),
-                                    )
-                                }),
-                        )
-                    })
-                    .child(format!(
-                        "{}{}{}",
-                        host.unwrap_or(&title),
-                        if e.buffer.is_dirty() { " •" } else { "" },
-                        if e.disk_conflict { " [disk!]" } else { "" }
-                    ))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |v, _, w, cx| {
-                            v.composition = Composition::Idle;
-                            v.terminal.blur();
-                            v.session.active().cancel_japanese();
-                            v.session.panes.select(i);
-                            v.handle.focus(w);
-                            v.changed(cx);
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Middle,
-                        cx.listener(move |v, _, w, cx| {
-                            w.prevent_default();
-                            cx.stop_propagation();
-                            v.close_tab(i, LastTab::NewScratch, w, cx);
-                        }),
-                    ),
-            );
-        }
-        let bar = div()
-            .flex()
-            .min_w_0()
-            .when(!CAPTION_TABS, Styled::flex_none)
-            .when(!CAPTION_TABS, |bar| bar.on_scroll_wheel(cx.listener(tab_wheel)))
-            .bg(rgb(inactive.bg.unwrap()))
-            .child(bar)
-            .child(
-                div()
-                    .id("new-scratch-tab")
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .w(px(28.))
-                    .h(px(tab_height(line_height)))
-                    .cursor_pointer()
-                    .text_color(rgb(inactive.fg.unwrap()))
-                    .hover(move |s| {
-                        s.bg(rgb(active.bg.unwrap())).text_color(rgb(active.fg.unwrap()))
-                    })
-                    .child(button_glyph("+"))
-                    .on_click(cx.listener(|v, _, w, cx| {
-                        v.composition = Composition::Idle;
-                        v.terminal.blur();
-                        v.session.active().cancel_japanese();
-                        v.session.builtin(Builtin::New, "");
-                        v.handle.focus(w);
-                        v.changed(cx);
-                    })),
-            );
+        let tab_wheel = TabStrip::wheel(line_height);
+        let bar = self.tabs.render(s, &self.ghosttext, theme, line_height, w, cx);
         let browser_border = rgb(theme["ui.window"].fg.unwrap());
         let (sidebar, overlay) = self.sidebar.panel(
             &s.tabs[index].path, sidebar_width, (cell_width, line_height), theme, w, cx,
@@ -2173,25 +1523,7 @@ impl Render for Workspace {
             let visible = cells.visible_bytes(top, rows);
             let visible = source(visible.start).0..source(visible.end).0;
             let mut hits = (display.is_some() || compact).then(|| vec![Vec::new(); rows]);
-            let colors = &mut self.colors[p];
-            if let Some(request) = colors.request(e, visible) {
-                let text = e.buffer.snapshot();
-                let range = request.visible.clone();
-                let json = request.json;
-                let job = cx
-                    .background_executor()
-                    .spawn(async move { highlight_file_scopes(&text, range, json) });
-                cx.spawn(async move |view, cx| {
-                    let spans = job.await;
-                    let _ = view.update(cx, |v, cx| {
-                        v.colors[p].finish(request, spans);
-                        // If the result was stale, render schedules only the latest request.
-                        cx.notify();
-                    });
-                })
-                .detach();
-            }
-            let spans = &colors.spans;
+            let spans = self.colors[p].visible_spans(p, e, visible, cx);
             let mut mark_at = review.filter(|r| r.owns(&e.buffer)).map(Review::mark_at);
             let divider = !stacked && p == 1;
             let inset = if divider { px(12.) } else { px(13.) };
@@ -2839,9 +2171,7 @@ impl Render for Workspace {
                                 )
                             })
                             .when(
-                                self.ghosttext_fields
-                                    .get(e.buffer.document_id())
-                                    .is_some_and(|field| field.can_focus),
+                                self.ghosttext.can_focus(e),
                                 |bar| {
                                     bar.child(
                                         div()
@@ -2860,8 +2190,7 @@ impl Render for Workspace {
                                 },
                             )
                             .when(
-                                self.ghosttext_reconnect
-                                    .contains_key(e.buffer.document_id()),
+                                self.ghosttext.reconnecting(e),
                                 |bar| bar.child(div().flex_none().pr_2().child("Reconnecting…")),
                             ),
                     ),
