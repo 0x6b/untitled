@@ -14,10 +14,39 @@ pub enum Source {
     Textlint,
 }
 
+#[derive(Clone)]
+pub struct GraphemeRange(Range<usize>);
+
+pub struct Graphemes(Vec<usize>);
+
+impl Graphemes {
+    pub fn new(text: &str) -> Self {
+        Self(text.grapheme_indices(true).map(|(at, _)| at).chain([text.len()]).collect())
+    }
+
+    pub fn exact(&self, range: Range<usize>) -> Option<GraphemeRange> {
+        let valid = range.start <= range.end
+            && self.0.binary_search(&range.start).is_ok()
+            && self.0.binary_search(&range.end).is_ok();
+        valid.then_some(GraphemeRange(range))
+    }
+
+    // A point diagnostic, even at EOF, should mark a visible grapheme if possible.
+    #[cfg(feature = "textlint")]
+    pub fn covering(&self, range: Range<usize>) -> GraphemeRange {
+        let boundaries = &self.0;
+        let start = boundaries.partition_point(|&at| at <= range.start)
+            .saturating_sub(1).min(boundaries.len().saturating_sub(2));
+        let end = boundaries.partition_point(|&at| at < range.end)
+            .max(start + 1).min(boundaries.len() - 1);
+        GraphemeRange(boundaries[start]..boundaries[end])
+    }
+}
+
 pub struct Finding {
-    pub range: Range<usize>,
+    pub range: GraphemeRange,
     pub reason: String,
-    pub fix: Option<(Range<usize>, String)>,
+    pub fix: Option<(GraphemeRange, String)>,
 }
 
 struct Item {
@@ -88,7 +117,7 @@ impl Review {
             );
             return;
         };
-        findings.sort_by_key(|finding| finding.range.start);
+        findings.sort_by_key(|finding| finding.range.0.start);
         let mut ranges = Vec::with_capacity(findings.len() * 2);
         let offset = |range: Range<usize>| scope.start + range.start..scope.start + range.end;
         self.items = findings
@@ -96,12 +125,12 @@ impl Review {
             .map(|finding| {
                 let (edit, fix) = finding
                     .fix
-                    .and_then(|(range, after)| {
+                    .and_then(|(GraphemeRange(range), after)| {
                         let before = selected.get(range.clone())?;
                         (before != after).then(|| (offset(range), (before.to_owned(), after)))
                     })
                     .unzip();
-                ranges.extend([Some(offset(finding.range)), edit]);
+                ranges.extend([Some(offset(finding.range.0)), edit]);
                 Item { reason: finding.reason, fix }
             })
             .collect();
@@ -242,35 +271,26 @@ impl Review {
 }
 
 pub fn resolve_openai(selected: &str, findings: Vec<untitled_openai::Finding>) -> Vec<Finding> {
-    let blocks: Vec<_> = selected.split("\n\n").collect();
     let mut offset = 0;
-    let starts: Vec<_> = blocks
-        .iter()
+    let mut blocks: Vec<_> = selected.split("\n\n")
         .map(|block| {
             let at = offset;
             offset += block.len() + 2;
-            at
+            (at, block, None)
         })
         .collect();
     findings
         .into_iter()
         .filter_map(|finding| {
-            let block = blocks.get(finding.block)?;
-            let mut matches = block
-                .char_indices()
-                .filter(|&(at, _)| block[at..].starts_with(&finding.quote));
-            let (at, _) = matches.next()?;
-            if finding.quote.is_empty() || matches.next().is_some() {
+            let (start, block, boundaries) = blocks.get_mut(finding.block)?;
+            let at = block.find(&finding.quote)?;
+            // First and last also detect overlapping occurrences, e.g. "aa" in "aaa".
+            if finding.quote.is_empty() || block.rfind(&finding.quote) != Some(at) {
                 return None;
             }
-            let end = at + finding.quote.len();
-            if ![at, end].into_iter().all(|pos| {
-                pos == block.len() || block.grapheme_indices(true).any(|(start, _)| start == pos)
-            }) {
-                return None;
-            }
-            let start = starts[finding.block];
-            let range = start + at..start + end;
+            let boundaries = boundaries.get_or_insert_with(|| Graphemes::new(block));
+            let GraphemeRange(local) = boundaries.exact(at..at + finding.quote.len())?;
+            let range = GraphemeRange(*start + local.start..*start + local.end);
             Some(Finding {
                 fix: finding.replacement.map(|text| (range.clone(), text)),
                 range,
@@ -353,6 +373,17 @@ mod tests {
             reason: "指摘".into(),
             replacement: replacement.map(str::to_owned),
         }
+    }
+
+    #[test]
+    fn review_requires_unique_whole_graphemes_in_the_requested_block() {
+        let text = "猫\n\naaa e\u{301}👩‍💻猫";
+        let findings = ["aa", "e", "💻", "", "e\u{301}", "猫"]
+            .map(|quote| fixture(1, quote, Some("変更")));
+        let matches = resolve_openai(text, findings.into());
+        let quotes: Vec<_> = matches.iter().map(|f| &text[f.range.0.clone()]).collect();
+        assert_eq!(quotes, ["e\u{301}", "猫"]);
+        assert_eq!(matches[1].range.0.end, text.len());
     }
 
     #[test]

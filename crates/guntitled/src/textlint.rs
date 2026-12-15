@@ -1,10 +1,9 @@
-use std::{ops::Range, result, sync::LazyLock, thread::spawn};
+use std::{result, sync::LazyLock, thread::spawn};
 
 use async_channel::{Sender, bounded, unbounded};
 use textlint_v8::{LintMessage, Textlint};
-use unicode_segmentation::UnicodeSegmentation;
 
-use crate::review::Finding;
+use crate::review::{Finding, Graphemes};
 
 type Result = result::Result<Vec<Finding>, String>;
 type Request = (String, Sender<(String, Result)>);
@@ -54,15 +53,12 @@ fn resolve(text: &str, messages: Vec<LintMessage>) -> Vec<Finding> {
         }
     }
     bytes.push(Some(text.len()));
-    let to_bytes = |[start, end]: [usize; 2]| -> Option<Range<usize>> {
-        (start <= end).then_some(())?;
-        Some(bytes.get(start).copied().flatten()?..bytes.get(end).copied().flatten()?)
+    let graphemes = Graphemes::new(text);
+    let exact = |[start, end]: [usize; 2]| {
+        let &Some(start) = bytes.get(start)? else { return None };
+        let &Some(end) = bytes.get(end)? else { return None };
+        graphemes.exact(start..end)
     };
-    let graphemes: Vec<_> = text
-        .grapheme_indices(true)
-        .map(|(byte, _)| byte)
-        .chain([text.len()])
-        .collect();
     messages
         .into_iter()
         .filter_map(|message| {
@@ -74,18 +70,10 @@ fn resolve(text: &str, messages: Vec<LintMessage>) -> Vec<Finding> {
             // Expand the display range, but never round a proposed edit.
             let start = bytes.get(start)?.unwrap_or_else(|| bytes[start - 1].unwrap());
             let end = bytes.get(end)?.unwrap_or_else(|| bytes[end + 1].unwrap());
-            // Point diagnostics (including at EOF) need a visible grapheme to mark.
-            let start = graphemes
-                .partition_point(|&at| at <= start)
-                .saturating_sub(1)
-                .min(graphemes.len().saturating_sub(2));
-            let end = graphemes
-                .partition_point(|&at| at < end)
-                .max((start + 1).min(graphemes.len() - 1));
             Some(Finding {
-                range: graphemes[start]..graphemes[end],
+                range: graphemes.covering(start..end),
                 reason: message.message,
-                fix: message.fix.and_then(|fix| Some((to_bytes(fix.range)?, fix.text))),
+                fix: message.fix.and_then(|fix| Some((exact(fix.range)?, fix.text))),
             })
         })
         .collect()
@@ -98,6 +86,35 @@ mod tests {
 
     use super::*;
     use crate::review::{Review, Source};
+
+    #[test]
+    fn partial_graphemes_are_highlighted_but_not_replaced() {
+        use textlint_v8::{LintFix, LintLocation, LintPosition};
+
+        let text = "😀e\u{301}猫";
+        let messages = [[0, 1], [2, 3], [5, 5]].map(|range| LintMessage {
+            rule_id: "test".into(),
+            message: "test".into(),
+            index: range[0],
+            line: 1,
+            column: range[0] + 1,
+            severity: 1,
+            range: range.into(),
+            loc: LintLocation {
+                start: LintPosition { line: 1, column: range[0] + 1 },
+                end: LintPosition { line: 1, column: range[1] + 1 },
+            },
+            fix: Some(LintFix { range, text: "!".into() }),
+        });
+        let findings = resolve(text, messages.into());
+        assert_eq!(findings.iter().map(|f| f.fix.is_some()).collect::<Vec<_>>(), [false, false, true]);
+        let mut editor = Editor::default();
+        editor.replace(0, 0, text);
+        let mut review = Review::start(&mut editor, 0..text.len(), Source::Textlint);
+        review.finish(&mut editor.buffer, text, Ok(findings));
+        let marks: Vec<_> = review.marks().into_iter().map(|(r, _)| &text[r]).collect();
+        assert_eq!(marks, ["😀", "e\u{301}", "猫"]);
+    }
 
     #[test]
     fn lint_jumps_to_diagnostic_and_applies_only_its_distinct_fix() {
