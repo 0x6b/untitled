@@ -18,8 +18,9 @@ use unicode_width::UnicodeWidthStr;
 use untitled_core::{
     editor::{
         Editor, Mode, Pending, TextVersion, is_json, panes::Panes,
-        session::{Session, startup_clock},
+        session::Session,
     },
+    startup,
     theme::{Theme, highlight_file_scopes},
 };
 use untitled_layout::whitespace_mark;
@@ -302,7 +303,7 @@ fn draw(
     if display.is_none()
         && let Some(row) = ed.startup_clock_row(w - margin, menu_top)
     {
-        let (clock, next) = startup_clock();
+        let (clock, next) = startup::clock();
         clock_deadline = Some(Instant::now() + next);
         for (row, line) in [(row, Some(clock.as_str())), (row + 1, weather)] {
             if let Some(line) = line.filter(|line| line.width() <= w - margin) {

@@ -42,10 +42,11 @@ use untitled_core::{
         DocumentId, Editor, GhostTextSource, InputOrigin, Mode, Pending, TextVersion,
         is_json, is_markdown, text_file_prefix,
         named::{Builtin, GuiCommand, Outcome, PrefixCommand},
-        session::{LastTab, Session, session_path, startup_clock, startup_weather},
+        session::{LastTab, Session, session_path},
     },
     runtime_log,
     runtime_log::failure,
+    startup::{self, Weather},
     theme::{highlight_file_scopes, highlight_scopes},
     watch::{self, DiskWatch, refresh},
 };
@@ -567,8 +568,7 @@ struct Workspace {
     cell_preedit: Option<String>,
     autosave: Option<Autosave>,
     startup_clock_refresh: Option<Task<()>>,
-    startup_weather_requested: bool,
-    startup_weather: Option<String>,
+    startup_weather: Weather<()>,
 }
 pub fn run(paths: Vec<PathBuf>) -> Result<()> {
     #[cfg(target_os = "linux")]
@@ -781,8 +781,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                             cell_preedit: None,
                             autosave: None,
                             startup_clock_refresh: None,
-                            startup_weather_requested: false,
-                            startup_weather: None,
+                            startup_weather: Weather::Idle,
                         }
                     });
                     let weak = view.downgrade();
@@ -2517,7 +2516,7 @@ impl Render for Workspace {
                 && display.is_none()
                 && let Some(row) = e.startup_clock_row(cols - margin, rows)
             {
-                let (clock, next) = startup_clock();
+                let (clock, next) = startup::clock();
                 clock_refresh = Some(next);
                 body = body.child(
                     div()
@@ -2533,8 +2532,8 @@ impl Render for Workspace {
                         .child(clock)
                         .children(
                             self.startup_weather
-                                .iter()
-                                .map(|line| div().max_w_full().truncate().child(line.clone())),
+                                .line()
+                                .map(|line| div().max_w_full().truncate().child(line.to_owned())),
                         ),
                 );
             }
@@ -2908,16 +2907,17 @@ impl Render for Workspace {
             );
         }
         if let Some(next) = clock_refresh {
-            if !self.startup_weather_requested {
-                self.startup_weather_requested = true;
-                let fetch = cx.background_executor().spawn(async { startup_weather() });
+            if matches!(self.startup_weather, Weather::Idle) {
+                self.startup_weather = Weather::Fetching(());
+                let fetch = cx.background_executor().spawn(async { startup::fetch_weather() });
                 cx.spawn(async move |view, cx| {
-                    if let Some(line) = fetch.await {
-                        let _ = view.update(cx, |v, cx| {
-                            v.startup_weather = Some(line);
+                    let line = fetch.await;
+                    let _ = view.update(cx, |v, cx| {
+                        v.startup_weather = line.into();
+                        if v.startup_weather.line().is_some() {
                             cx.notify();
-                        });
-                    }
+                        }
+                    });
                 })
                 .detach();
             }

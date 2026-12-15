@@ -9,17 +9,14 @@ use std::ptr::null_mut;
 use std::{
     fs,
     fs::create_dir_all,
-    io::{BufWriter, Error, ErrorKind, Read, Result, Write},
+    io::{BufWriter, Error, ErrorKind, Result, Write},
     mem::{replace, take},
     path::Path,
     sync::Arc,
-    time::Duration,
 };
 
 use blake3::hash;
 use dirs::{cache_dir, data_local_dir, state_dir};
-use jiff::ZonedDateTime;
-use reqwest::{blocking::Client, redirect::Policy};
 use serde::de::DeserializeOwned;
 use serde_json::{from_str, to_writer};
 #[cfg(unix)]
@@ -40,44 +37,6 @@ use super::*;
 use crate::{runtime_log::debug, theme::Appearance};
 
 mod save;
-
-pub fn startup_clock() -> (String, Duration) {
-    let now = ZonedDateTime::now();
-    let next = Duration::from_secs((60 - now.second()) as u64)
-        - Duration::from_nanos(now.subsec_nanosecond() as u64);
-    (now.strftime("%Y-%m-%d (%a) %H:%M").to_string(), next)
-}
-
-pub fn startup_weather() -> Option<String> {
-    let client = Client::builder()
-        .timeout(Duration::from_secs(5))
-        .redirect(Policy::none())
-        .build()
-        .ok()?;
-    let response = client.get("https://wttr.in/?m&format=3").send().ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let mut text = String::new();
-    response.take(513).read_to_string(&mut text).ok()?;
-    weather_line(&text).map(str::to_owned)
-}
-
-fn weather_line(text: &str) -> Option<&str> {
-    let line = text.trim();
-    if text.len() > 512 || !line.ends_with("°C") || line.chars().any(char::is_control) {
-        return None;
-    }
-    if let Some((location, conditions)) = line.split_once(':')
-        && let Some((lat, lon)) = location.split_once(',')
-        && let (Ok(lat), Ok(lon)) = (lat.trim().parse::<f64>(), lon.trim().parse::<f64>())
-        && (-90.0..=90.0).contains(&lat)
-        && (-180.0..=180.0).contains(&lon)
-    {
-        return Some(conditions.trim_start());
-    }
-    Some(line)
-}
 
 fn disk(path: &Path) -> Result<Option<Arc<String>>> {
     match fs::read_to_string(path) {
@@ -232,16 +191,6 @@ impl Editor {
             },
             |s| s.to_string_lossy().into_owned(),
         )
-    }
-    pub fn startup_clock_row(&self, cols: usize, rows: usize) -> Option<usize> {
-        (self.ghosttext_source.is_none()
-            && self.path.as_os_str().is_empty()
-            && self.buffer.text.is_empty()
-            && matches!(self.mode(), Mode::Normal | Mode::Insert)
-            && self.pending() == Pending::None
-            && cols >= "2026-12-05 (Sat) 12:34".len() + 2
-            && rows >= 3)
-            .then_some(rows / 2)
     }
     pub fn changed_window_title(&self, previous: &mut Option<PathBuf>) -> Option<String> {
         if previous.as_ref() == Some(&self.path) {
@@ -881,13 +830,6 @@ impl Drop for PendingClose<'_> {
         self.session.last_scratch_number = self.scratch_number;
         self.session.panes = self.panes;
     }
-}
-
-#[test]
-fn startup_weather_hides_coordinates_but_keeps_named_places() {
-    assert_eq!(weather_line("37.751000,-97.822000: ☁️  +7°C\n"), Some("☁️  +7°C"));
-    assert_eq!(weather_line("Tokyo, Japan: ☀️  +13°C\n"), Some("Tokyo, Japan: ☀️  +13°C"));
-    assert_eq!(weather_line("Tokyo: \x1b[31m+13°C"), None);
 }
 
 #[cfg(feature = "ime")]

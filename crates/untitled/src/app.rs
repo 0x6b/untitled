@@ -14,10 +14,11 @@ use crossterm::{
 use untitled_core::{
     editor::{
         named::Outcome,
-        session::{LastTab, Session, startup_weather},
+        session::{LastTab, Session},
     },
     runtime_log,
     runtime_log::failure,
+    startup::{Weather, fetch_weather},
     watch::{DiskWatch, refresh},
 };
 
@@ -40,9 +41,7 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
     let (_screen, mut out) = Screen::enter()?;
     let mut renderer = Renderer::default();
     let mut title_path = None;
-    let mut weather_requested = false;
-    let mut weather_fetch: Option<JoinHandle<Option<String>>> = None;
-    let mut weather = None;
+    let mut weather: Weather<JoinHandle<Option<String>>> = Weather::Idle;
     let (tx, rx) = channel();
     let mut watch = DiskWatch::new(move |paths| {
         let _ = tx.send(paths);
@@ -58,11 +57,10 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
             execute!(out, SetTitle(title))?;
         }
         checkpoint.update(&mut session, &file);
-        let frame = renderer.draw(&mut session, &mut out, system_dark, weather.as_deref())?;
+        let frame = renderer.draw(&mut session, &mut out, system_dark, weather.line())?;
         let clock_deadline = frame.clock_deadline;
-        if clock_deadline.is_some() && !weather_requested {
-            weather_requested = true;
-            weather_fetch = Some(spawn(startup_weather));
+        if clock_deadline.is_some() && matches!(weather, Weather::Idle) {
+            weather = Weather::Fetching(spawn(fetch_weather));
         }
         let timeout = checkpoint.timeout();
         let until = timeout
@@ -83,11 +81,14 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
             if session.poll_project_search() {
                 continue 'screen;
             }
-            if weather_fetch.as_ref().is_some_and(JoinHandle::is_finished) {
-                weather = weather_fetch.take().unwrap().join().ok().flatten();
-                if weather.is_some() && clock_deadline.is_some() {
-                    continue 'screen;
+            match weather {
+                Weather::Fetching(task) if task.is_finished() => {
+                    weather = task.join().ok().flatten().into();
+                    if weather.line().is_some() && clock_deadline.is_some() {
+                        continue 'screen;
+                    }
                 }
+                _ => (),
             }
             let paths = rx.try_iter().flatten().collect();
             if refresh(&mut session.tabs, &paths) {
