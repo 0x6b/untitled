@@ -110,7 +110,7 @@ impl Editor {
                 return true;
             }
             InputState::Normal(_) | InputState::Select(_) => return false,
-            InputState::Files if mods == M::CONTROL && matches!(k, K::Char('u' | 'd' | 't')) => {
+            InputState::Picker(_) if mods == M::CONTROL && matches!(k, K::Char('u' | 'd' | 't')) => {
                 if k == K::Char('t') {
                     self.toggle_preview();
                     return true;

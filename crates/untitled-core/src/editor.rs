@@ -128,7 +128,8 @@ enum InputState {
     Select(Navigation),
     Insert(InsertState),
     Command,
-    Files,
+    Picker(Box<Picker>),
+    TextPrompt,
     Pattern,
     Keep,
     Remove,
@@ -147,7 +148,8 @@ impl From<Mode> for InputState {
             Mode::Select => Self::Select(Default::default()),
             Mode::Insert => Self::Insert(Default::default()),
             Mode::Command => Self::Command,
-            Mode::Files => Self::Files,
+            // Sidebar filters and chat use the same prompt without a results list.
+            Mode::Files => Self::TextPrompt,
             Mode::Pattern => Self::Pattern,
             Mode::Keep => Self::Keep,
             Mode::Remove => Self::Remove,
@@ -163,7 +165,7 @@ impl InputState {
             Self::Select(_) => Mode::Select,
             Self::Insert(_) => Mode::Insert,
             Self::Command => Mode::Command,
-            Self::Files => Mode::Files,
+            Self::Picker(_) | Self::TextPrompt => Mode::Files,
             Self::Pattern => Mode::Pattern,
             Self::Keep => Mode::Keep,
             Self::Remove => Mode::Remove,
@@ -209,8 +211,6 @@ pub struct Buffer {
 pub struct Editor {
     #[serde(flatten)]
     pub buffer: Buffer,
-    #[serde(skip)]
-    pub picker: Option<Picker>,
     #[serde(skip)]
     pub rows: usize,
     #[serde(skip)]
@@ -288,15 +288,16 @@ impl Editor {
         }
     }
     pub fn command_line(&self) -> String {
-        let prefix = match self.mode() {
-            Mode::Files => self.picker.as_ref().map_or("Files: ", Picker::prefix),
-            Mode::Shell(true) => "insert output: ",
-            Mode::Shell(false) => "pipe: ",
-            Mode::Pattern => "select: ",
-            Mode::Keep => "keep: ",
-            Mode::Remove => "remove: ",
-            Mode::Search if matches!(&self.input, InputState::Search(s) if s.reverse) => "?",
-            Mode::Search => "/",
+        let prefix = match &self.input {
+            InputState::Picker(picker) => picker.prefix(),
+            InputState::TextPrompt => "Files: ",
+            InputState::Shell(true) => "insert output: ",
+            InputState::Shell(false) => "pipe: ",
+            InputState::Pattern => "select: ",
+            InputState::Keep => "keep: ",
+            InputState::Remove => "remove: ",
+            InputState::Search(s) if s.reverse => "?",
+            InputState::Search(_) => "/",
             _ => ":",
         };
         let (left, right) = self.cmd.split_at(self.prompt_pos());
@@ -330,7 +331,7 @@ impl Editor {
                 .collect();
         }
         let limit = rows.min(8);
-        if let Some(picker) = &mut self.picker {
+        if let InputState::Picker(picker) = &mut self.input {
             let mut lines: Vec<_> = picker
                 .preview_lines()
                 .take(rows - limit)
@@ -484,14 +485,15 @@ impl Editor {
                 return true;
             }
             InputState::Command
-            | InputState::Files
+            | InputState::Picker(_)
+            | InputState::TextPrompt
             | InputState::Pattern
             | InputState::Keep
             | InputState::Remove
             | InputState::Search(_)
             | InputState::Shell(_) => self.mode(),
         };
-        if mode == Mode::Files {
+        if matches!(self.input, InputState::Picker(_)) {
             match k {
                 K::Esc => {
                     self.close_picker();

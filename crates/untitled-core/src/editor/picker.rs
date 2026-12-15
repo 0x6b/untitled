@@ -47,8 +47,16 @@ impl Step {
     }
 }
 
+#[derive(Default)]
+struct Files {
+    root: PathBuf,
+    unchecked: IntoIter<(Reverse<u32>, usize)>,
+    preview: bool,
+    cached: Option<(usize, String)>,
+}
+
 enum Source {
-    Files(PathBuf),
+    Files(Files),
     Buffers,
     Headings { offsets: Vec<usize>, version: Rc<()> },
     Search(Search),
@@ -62,11 +70,8 @@ pub struct Picker {
     matcher: Matcher,
     // Sort by descending score, then by index in the sorted file list.
     hits: Vec<(Reverse<u32>, usize)>,
-    unchecked: IntoIter<(Reverse<u32>, usize)>,
     selected: usize,
     previous: Mode,
-    preview: bool,
-    cached: Option<(usize, String)>,
 }
 
 impl Picker {
@@ -88,7 +93,8 @@ impl Picker {
             }
         }
         names.sort_unstable();
-        Ok(Self::new(Source::Files(root), names, previous, 0, Config::DEFAULT.match_paths()))
+        let files = Files { root, ..Default::default() };
+        Ok(Self::new(Source::Files(files), names, previous, 0, Config::DEFAULT.match_paths()))
     }
     fn headings(buffer: &Buffer, previous: Mode) -> Self {
         let text = buffer.text.as_str();
@@ -156,29 +162,24 @@ impl Picker {
         )
     }
     fn new(
-        source: Source,
+        mut source: Source,
         names: Vec<String>,
         previous: Mode,
         selected: usize,
         config: Config,
     ) -> Self {
         let mut hits = (0..names.len()).map(|i| (Reverse(0), i)).collect::<Vec<_>>();
-        let unchecked = if matches!(source, Source::Files(_)) {
-            take(&mut hits).into_iter()
-        } else {
-            Default::default()
-        };
+        if let Source::Files(files) = &mut source {
+            files.unchecked = take(&mut hits).into_iter();
+        }
         Self {
             source,
             names,
             labels: HashMap::new(),
             matcher: Matcher::new(config),
             hits,
-            unchecked,
             selected,
             previous,
-            preview: false,
-            cached: None,
         }
     }
     pub(super) fn prefix(&self) -> &'static str {
@@ -206,19 +207,19 @@ impl Picker {
                 Some((Reverse(score), i))
             }));
         self.hits.sort_unstable();
-        if matches!(self.source, Source::Files(_)) {
-            self.unchecked = take(&mut self.hits).into_iter();
+        if let Source::Files(files) = &mut self.source {
+            files.unchecked = take(&mut self.hits).into_iter();
         }
         self.selected = 0;
     }
     fn fill(&mut self, count: usize) {
-        let Source::Files(root) = &self.source else { return };
+        let Source::Files(files) = &mut self.source else { return };
         while self.hits.len() < count {
-            let Some(hit @ (_, i)) = self.unchecked.next() else { break };
+            let Some(hit @ (_, i)) = files.unchecked.next() else { break };
             if self
                 .labels
                 .entry(i)
-                .or_insert_with(|| file_label(root, &self.names[i]))
+                .or_insert_with(|| file_label(&files.root, &self.names[i]))
                 .is_some()
             {
                 self.hits.push(hit);
@@ -226,18 +227,14 @@ impl Picker {
         }
     }
     pub fn preview_lines(&mut self) -> impl Iterator<Item = &str> {
-        if self.preview {
+        if matches!(&self.source, Source::Files(files) if files.preview) {
             self.fill(self.selected + 1);
         }
-        let id = self
-            .hits
-            .get(self.selected)
-            .map(|&(_, i)| i)
-            .filter(|_| self.preview && matches!(self.source, Source::Files(_)));
-        if self.cached.as_ref().map(|c| c.0) != id {
-            self.cached = id.map(|i| {
-                let Source::Files(root) = &self.source else { unreachable!() };
-                let path = root.join(&self.names[i]);
+        let Source::Files(files) = &mut self.source else { return "".lines().take(4) };
+        let id = self.hits.get(self.selected).map(|&(_, i)| i).filter(|_| files.preview);
+        if files.cached.as_ref().map(|c| c.0) != id {
+            files.cached = id.map(|i| {
+                let path = files.root.join(&self.names[i]);
                 let mut bytes = Vec::new();
                 let read = File::open(path).and_then(|f| f.take(8192).read_to_end(&mut bytes));
                 let text = match read {
@@ -252,7 +249,7 @@ impl Picker {
                 (i, text)
             });
         }
-        self.cached.as_ref().map_or("", |c| c.1.as_str()).lines().take(4)
+        files.cached.as_ref().map_or("", |c| c.1.as_str()).lines().take(4)
     }
     pub fn navigate(&mut self, k: K, page: usize) -> bool {
         if let Some(step) = Step::from_key(k) {
@@ -370,8 +367,9 @@ fn toc_filters_the_draft_and_jumps_to_the_selected_duplicate() {
     for c in [' ', 's'] {
         assert!(e.space_key(K::Char(c), |_| unreachable!()));
     }
+    let InputState::Picker(picker) = &mut e.input else { panic!("heading picker") };
     assert_eq!(
-        e.picker.as_mut().unwrap().lines(8),
+        picker.lines(8),
         [
             ("設計", false),
             ("設計 › Windows", false),
@@ -384,7 +382,7 @@ fn toc_filters_the_draft_and_jumps_to_the_selected_duplicate() {
     e.key(K::Down);
     e.key(K::Enter);
     assert_eq!(e.buffer.head, text.rfind("### 検証").unwrap());
-    assert!(e.picker.is_none() && e.buffer.dirty);
+    assert!(e.mode() == Mode::Normal && e.buffer.dirty);
 }
 
 #[test]
@@ -411,7 +409,8 @@ fn picker_respects_ignore_rules_and_preserves_dirty_buffer() -> Result<()> {
         ..Default::default()
     };
     e.start_picker(false)?;
-    let rows = e.picker.as_mut().unwrap().lines(8);
+    let InputState::Picker(picker) = &mut e.input else { panic!("file picker") };
+    let rows = picker.lines(8);
     assert_eq!(rows.len(), 5);
     assert!(rows.iter().any(|(s, _)| s.starts_with("README  ·  notes")));
     assert!(rows.iter().any(|(s, _)| s.starts_with("memo.json  ·  {}")));
@@ -457,7 +456,7 @@ fn buffer_labels_stay_distinct_when_filtering_by_a_hidden_parent() {
         ..Default::default()
     };
     session.start_buffer_picker();
-    let picker = session.active().picker.as_mut().unwrap();
+    let InputState::Picker(picker) = &mut session.active().input else { panic!("buffer picker") };
     assert_eq!(
         picker.lines(8),
         [
@@ -525,7 +524,7 @@ impl Session {
             self.active().msg.clear();
             self.run_workspace(command);
         } else if key == K::Enter
-            && let Some(p) = &self.active().picker
+            && let InputState::Picker(p) = &self.active().input
         {
             match &p.source {
                 Source::Buffers => {
@@ -553,23 +552,30 @@ impl Session {
     }
 
     pub fn project_search_running(&self) -> bool {
-        self.tabs.iter().any(|e| matches!(&e.picker, Some(Picker { source: Source::Search(search), .. }) if search.running()))
+        self.tabs.iter().any(|tab| {
+            let InputState::Picker(picker) = &tab.input else { return false };
+            matches!(&picker.source, Source::Search(search) if search.running())
+        })
     }
 
     pub fn poll_project_search(&mut self) -> bool {
         let mut changed = false;
+        fn buffer(e: &Editor) -> (&Path, &Arc<String>) {
+            (&e.path, &e.buffer.text)
+        }
+
         for i in 0..self.tabs.len() {
-            if !matches!(&self.tabs[i].picker, Some(Picker { source: Source::Search(search), .. }) if search.running())
-            {
-                continue;
-            }
-            let mut picker = self.tabs[i].picker.take().unwrap();
-            let Source::Search(search) = &mut picker.source else { unreachable!() };
-            changed |= search.poll(&self.tabs, |label| {
+            let (before, rest) = self.tabs.split_at_mut(i);
+            let (tab, after) = rest.split_first_mut().unwrap();
+            let InputState::Picker(picker) = &mut tab.input else { continue };
+            let Source::Search(search) = &mut picker.source else { continue };
+            let buffers = before.iter().map(buffer)
+                .chain([(tab.path.as_path(), &tab.buffer.text)])
+                .chain(after.iter().map(buffer));
+            changed |= search.poll(buffers, |label| {
                 picker.hits.push((Reverse(0), picker.names.len()));
                 picker.names.push(label);
             });
-            self.tabs[i].picker = Some(picker);
         }
         changed
     }
@@ -582,11 +588,15 @@ impl Editor {
         self.buffer.set_selection(&doc, Selection::single(pos, pos));
     }
     pub fn picker_nav(&mut self, k: K) -> bool {
-        self.picker.as_mut().unwrap().navigate(k, self.rows.clamp(1, 8))
+        let InputState::Picker(picker) = &mut self.input else { return false };
+        picker.navigate(k, self.rows.clamp(1, 8))
     }
     pub fn toggle_preview(&mut self) {
-        let files = self.picker.as_mut().unwrap();
-        files.preview = !files.preview;
+        if let InputState::Picker(picker) = &mut self.input
+            && let Source::Files(files) = &mut picker.source
+        {
+            files.preview = !files.preview;
+        }
     }
     pub fn start_picker(&mut self, cwd: bool) -> Result<()> {
         let current = current_dir()?;
@@ -613,20 +623,19 @@ impl Editor {
         self.show_picker(Picker::headings(&self.buffer, self.mode()));
     }
     fn show_picker(&mut self, picker: Picker) {
-        self.picker = Some(picker);
         self.cmd.clear();
         self.prompt_cursor = None;
-        self.set_mode(Mode::Files);
+        self.set_input(InputState::Picker(Box::new(picker)));
     }
     pub fn picked_path(&mut self) -> Option<PathBuf> {
-        let f = self.picker.as_mut()?;
+        let InputState::Picker(f) = &mut self.input else { return None };
         f.fill(f.selected + 1);
         let &(_, i) = f.hits.get(f.selected)?;
-        let Source::Files(root) = &f.source else { return None };
-        Some(root.join(&f.names[i]))
+        let Source::Files(files) = &f.source else { return None };
+        Some(files.root.join(&f.names[i]))
     }
     pub(super) fn jump_to_heading(&mut self) {
-        let Some(f) = &self.picker else { return };
+        let InputState::Picker(f) = &self.input else { return };
         let Source::Headings { offsets, version } = &f.source else { return };
         if !Rc::ptr_eq(version, &self.buffer.text_version) {
             self.close_picker();
@@ -641,8 +650,8 @@ impl Editor {
         self.buffer.set_selection(&doc, Selection::single(pos, pos));
     }
     pub fn close_picker(&mut self) {
-        let previous = self.picker.take().unwrap().previous;
-        self.set_mode(previous);
+        let InputState::Picker(picker) = &self.input else { return };
+        self.set_mode(picker.previous);
         self.cmd.clear();
         self.prompt_cursor = None;
     }

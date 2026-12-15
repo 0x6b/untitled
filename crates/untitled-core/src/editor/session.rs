@@ -1128,8 +1128,8 @@ fn project_search_updates_for_literal_queries_and_visits_live_text() -> Result<(
         sleep(Duration::from_millis(10));
     }
     assert!(!s.project_search_running());
-    let results = s.active().picker.as_mut().unwrap().lines(8);
-    assert_eq!(results, [("notes.md:2:3  ·  e\u{301}犬[猫]", true)]);
+    let results = s.active().menu_rows(8, false);
+    assert_eq!(results, [("notes.md:2:3  ·  e\u{301}犬[猫]".to_owned(), true, 0..0)]);
     assert!(s.workspace_picker_key(K::Enter));
     assert_eq!(s.tabs.len(), 2);
     let active = s.active();

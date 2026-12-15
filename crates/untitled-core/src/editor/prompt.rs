@@ -38,7 +38,7 @@ impl Editor {
         // Insertion can join a following combining mark into the same grapheme.
         let next = self.cmd.grapheme_indices(true).map(|(i, _)| i).find(|&i| i >= end);
         self.prompt_cursor = next;
-        if let Some(files) = &mut self.picker {
+        if let InputState::Picker(files) = &mut self.input {
             files.filter(&self.cmd);
         }
         self.completion = None;

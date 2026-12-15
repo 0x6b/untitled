@@ -1,6 +1,7 @@
 use std::{
     mem::take,
-    path::PathBuf,
+    path::{Path, PathBuf},
+    sync::Arc,
     sync::mpsc::TryRecvError,
     time::{Duration, Instant},
 };
@@ -8,7 +9,6 @@ use std::{
 use helix_core::Position;
 use untitled_search::{Hit, Job};
 
-use super::Editor;
 
 enum State {
     Idle(&'static str),
@@ -54,12 +54,15 @@ impl Search {
         }
     }
 
-    pub fn poll(&mut self, tabs: &[Editor], mut push: impl FnMut(String)) -> bool {
+    pub fn poll<'a>(
+        &mut self,
+        buffers: impl Iterator<Item = (&'a Path, &'a Arc<String>)>,
+        mut push: impl FnMut(String),
+    ) -> bool {
         if let State::Pending { due, query } = &mut self.state {
             if Instant::now() < *due {
                 return false;
             }
-            let buffers = tabs.iter().map(|e| (e.path.as_path(), &e.buffer.text));
             let Ok(job) = Job::start(self.root.clone(), take(query), buffers) else {
                 self.state = State::Idle("Could not start search");
                 return true;
