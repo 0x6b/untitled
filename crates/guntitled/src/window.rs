@@ -206,7 +206,7 @@ fn caption_command(w: &Window, area: WindowControlArea) {
         WindowControlArea::Close => SC_CLOSE,
         WindowControlArea::Drag => return,
     };
-    if let Ok(handle) = w.window_handle()
+    if let Ok(handle) = HasWindowHandle::window_handle(w)
         && let RawWindowHandle::Win32(handle) = handle.as_raw()
     {
         unsafe { PostMessageW(handle.hwnd.get() as _, WM_SYSCOMMAND, command as usize, 0) };
