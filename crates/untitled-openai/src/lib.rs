@@ -146,42 +146,73 @@ fn chat_request(model: &str, messages: &[Message]) -> Value {
     json!({"model": model, "input": messages, "stream": true, "store": false})
 }
 
-fn read_chat(reader: impl BufRead, mut delta: impl FnMut(&str) -> bool) -> Result<(), String> {
-    const INVALID: &str = "OpenAI returned an invalid chat response.";
-    const INCOMPLETE: &str = "OpenAI did not complete the reply.";
-    let mut data = String::new();
-    let mut received_text = false;
-    for line in reader.lines() {
-        let line = line.map_err(|_| "The OpenAI connection was interrupted.")?;
+#[derive(Deserialize)]
+#[serde(tag = "type")]
+enum ChatEvent<'a> {
+    #[serde(rename = "response.output_text.delta")]
+    Text {
+        #[serde(borrow)]
+        delta: std::borrow::Cow<'a, str>,
+    },
+    #[serde(rename = "response.completed")]
+    Completed,
+    #[serde(rename = "response.incomplete")]
+    Incomplete,
+    #[serde(rename = "response.failed", alias = "error")]
+    Failed,
+    #[serde(rename = "response.refusal.delta", alias = "response.refusal.done")]
+    Refused,
+    #[serde(other)]
+    Unknown,
+}
+
+fn read_event(
+    reader: &mut impl BufRead,
+    line: &mut String,
+    data: &mut String,
+) -> std::io::Result<bool> {
+    data.clear();
+    loop {
+        line.clear();
+        if reader.read_line(line)? == 0 {
+            return Ok(false);
+        }
+        let line = line.strip_suffix("\r\n").or_else(|| line.strip_suffix('\n')).unwrap_or(line);
         // SSE joins the data fields of an event with newlines, ignoring other fields.
         if let Some(value) = line.strip_prefix("data:") {
             data.push_str(value);
             data.push('\n');
+        } else if line.is_empty() && !data.is_empty() {
+            return Ok(true);
         }
-        if !line.is_empty() || data.is_empty() {
-            continue;
-        }
+    }
+}
+
+fn read_chat(mut reader: impl BufRead, mut delta: impl FnMut(&str) -> bool) -> Result<(), String> {
+    const INVALID: &str = "OpenAI returned an invalid chat response.";
+    const INCOMPLETE: &str = "OpenAI did not complete the reply.";
+    let mut line = String::new();
+    let mut data = String::new();
+    let mut received_text = false;
+    while read_event(&mut reader, &mut line, &mut data)
+        .map_err(|_| "The OpenAI connection was interrupted.")?
+    {
         if data.trim() == "[DONE]" {
             return Err(INCOMPLETE.into());
         }
-        let event: Value = from_str(&data).map_err(|_| INVALID)?;
-        data.clear();
-        match event["type"].as_str().ok_or(INVALID)? {
-            "response.output_text.delta" => {
-                let text = event["delta"].as_str().ok_or(INVALID)?;
+        match from_str(&data).map_err(|_| INVALID)? {
+            ChatEvent::Text { delta: text } => {
                 received_text |= !text.is_empty();
-                if !delta(text) {
+                if !delta(&text) {
                     return Ok(());
                 }
             }
-            "response.completed" if received_text => return Ok(()),
-            "response.completed" => return Err("OpenAI returned no text.".into()),
-            "response.incomplete" => return Err(INCOMPLETE.into()),
-            "response.failed" | "error" => return Err("OpenAI could not generate a reply.".into()),
-            "response.refusal.delta" | "response.refusal.done" => {
-                return Err("OpenAI declined to answer.".into());
-            }
-            _ => (),
+            ChatEvent::Completed if received_text => return Ok(()),
+            ChatEvent::Completed => return Err("OpenAI returned no text.".into()),
+            ChatEvent::Incomplete => return Err(INCOMPLETE.into()),
+            ChatEvent::Failed => return Err("OpenAI could not generate a reply.".into()),
+            ChatEvent::Refused => return Err("OpenAI declined to answer.".into()),
+            ChatEvent::Unknown => (),
         }
     }
     Err(INCOMPLETE.into())
@@ -278,6 +309,22 @@ mod tests {
     }
 
     #[test]
+    fn chat_ignores_unrelated_deltas_and_decodes_escaped_text() {
+        let stream = concat!(
+            "data: {\"type\":\"other\",\"delta\":{}}\n\n",
+            "data: {\"delta\":\"猫\\n\\u2603\",\"type\":\"response.output_text.delta\"}\n\n",
+            "data: {\"type\":\"response.completed\"}\n\n",
+        );
+        let mut reply = String::new();
+        read_chat(stream.as_bytes(), |text| {
+            reply.push_str(text);
+            true
+        })
+        .unwrap();
+        assert_eq!(reply, "猫\n☃");
+    }
+
+    #[test]
     fn chat_stops_immediately_when_cancelled() {
         let mut calls = 0;
         read_chat(DELTA.repeat(2).as_bytes(), |_| {
@@ -294,12 +341,17 @@ mod tests {
         for ending in [
             "[DONE]",
             "private malformed data",
+            r#"{"type":1}"#,
+            r#"{"type":"response.output_text.delta","delta":null}"#,
+            r#"{"type":"response.output_text.delta"}"#,
+            r#"{"type":"response.refusal.done"}"#,
             r#"{"type":"response.incomplete"}"#,
             r#"{"type":"response.failed","response":{"error":"private"}}"#,
             r#"{"type":"error","message":"private"}"#,
             r#"{"type":"response.refusal.delta","delta":"private"}"#,
         ] {
-            let stream = format!("{DELTA}data: {ending}\n\n");
+            let stream =
+                format!("{DELTA}data: {ending}\n\ndata: {{\"type\":\"response.completed\"}}\n\n");
             let mut partial = String::new();
             let error = read_chat(stream.as_bytes(), |text| {
                 partial.push_str(text);
