@@ -371,27 +371,22 @@ impl Dictionary {
     /// user / memory 辞書は対象外。読みはカタカナ化済みであること (`to_katakana`)。
     pub fn prefix_entries(&self, katakana_reading: &str) -> Result<Vec<Entry>, DictError> {
         let mut out = Vec::new();
-        for (first, node) in self.prefix_nodes(katakana_reading)? {
+        let chars: Vec<_> = katakana_reading.chars().collect();
+        for (first, node) in self.prefix_nodes(&chars)? {
             out.extend(self.node_entries(first, node)?);
         }
         Ok(out)
     }
 
     /// `prefix_entries` が読む (先頭文字, トライのノード) を短い prefix から順に返す。
-    pub fn prefix_nodes(&self, katakana_reading: &str) -> Result<Vec<(char, usize)>, DictError> {
-        let chars: Vec<char> = katakana_reading.chars().collect();
-        let Some(&first) = chars.first() else {
-            return Ok(Vec::new());
+    pub fn prefix_nodes(&self, chars: &[char]) -> Result<impl Iterator<Item = (char, usize)>, DictError> {
+        let root = match chars.first() {
+            Some(&first) => self.trie(first)?.map(|trie| (first, trie)),
+            None => None,
         };
-        let Some(trie) = self.trie(first)? else {
-            return Ok(Vec::new());
-        };
-        let ids: Vec<u8> = chars.iter().map(|&c| self.char_id(c)).collect();
-        Ok(trie
-            .walk(&ids)
-            .into_iter()
-            .map(|(_depth, node)| (first, node))
-            .collect())
+        Ok(root.into_iter().flat_map(move |(first, trie)| {
+            trie.walk(chars.iter().map(|&c| self.char_id(c))).map(move |node| (first, node))
+        }))
     }
 
     /// 品詞連接コスト。`former` は左の語の rcid、`latter` は右の語の lcid。

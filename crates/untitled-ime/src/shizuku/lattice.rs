@@ -49,19 +49,11 @@ impl LookupCache {
 
     /// `substring` (カタカナ化済み・最大 20 文字) の先頭から始まる辞書語すべて (短い順)
     /// を、ノードごとの塊で。
-    fn lookup(&mut self, dict: &Dictionary, substring: &str) -> Vec<Rc<[Found]>> {
-        let nodes = match dict.prefix_nodes(substring) {
-            Ok(n) => n,
-            Err(err) => {
-                log_lookup_failure(&err);
-                return Vec::new();
-            }
-        };
-        let mut out = Vec::with_capacity(nodes.len());
-        for (first, node) in nodes {
+    fn lookup(&mut self, dict: &Dictionary, substring: &[char]) -> impl Iterator<Item = Rc<[Found]>> {
+        let nodes = dict.prefix_nodes(substring).inspect_err(log_lookup_failure);
+        nodes.into_iter().flatten().map(move |(first, node)| {
             if let Some(v) = self.map.get(&(first, node)) {
-                out.push(v.clone());
-                continue;
+                return v.clone();
             }
             // 読めなかったノードも空で覚え、clear まで読み直さない
             let entries = match dict.node_entries(first, node) {
@@ -92,9 +84,8 @@ impl LookupCache {
                 self.map.clear();
             }
             self.map.insert((first, node), found.clone());
-            out.push(found);
-        }
-        out
+            found
+        })
     }
 }
 
@@ -215,14 +206,12 @@ impl Lattice {
         for start in 0..n {
             let from = nodes.len();
             let upper = (start + MAX_LENGTH).min(n);
-            let substring: String = chars[start..upper].iter().collect();
-            let found = cache.lookup(dict, &substring);
-            for f in found.iter().flat_map(|g| g.iter()) {
-                // 読みが切り出した範囲に収まらない語は来ないはずだが、念のため
-                if f.ruby_chars == 0 || start + f.ruby_chars > n {
-                    continue;
+            for group in cache.lookup(dict, &chars[start..upper]) {
+                for f in group.iter() {
+                    if f.ruby_chars > 0 && start + f.ruby_chars <= n {
+                        nodes.push(Node::new(f.elem.clone(), start + f.ruby_chars, false));
+                    }
                 }
-                nodes.push(Node::new(f.elem.clone(), start + f.ruby_chars, false));
             }
             // 機械的に作るエントリ
             let mut segment = String::new();
@@ -482,10 +471,9 @@ mod tests {
             for r in readings.iter().step_by(readings.len() / 80 + 1) {
                 let chars: Vec<char> = to_katakana(r).chars().collect();
                 for start in 0..chars.len() {
-                    let sub: String =
-                        chars[start..(start + MAX_LENGTH).min(chars.len())].iter().collect();
+                    let sub = &chars[start..(start + MAX_LENGTH).min(chars.len())];
                     let want: Vec<_> = dict
-                        .prefix_entries(&sub)
+                        .prefix_entries(&sub.iter().collect::<String>())
                         .unwrap()
                         .into_iter()
                         .map(|e| {
@@ -499,12 +487,10 @@ mod tests {
                             )
                         })
                         .collect();
-                    let got: Vec<_> = cache
-                        .lookup(&dict, &sub)
-                        .iter()
-                        .flat_map(|g| g.iter())
-                        .map(|f| key(&f.elem))
-                        .collect();
+                    let mut got = Vec::new();
+                    for group in cache.lookup(&dict, sub) {
+                        got.extend(group.iter().map(|f| key(&f.elem)));
+                    }
                     assert_eq!(
                         want, got,
                         "窓 {start} の辞書引きが直接引いた結果と違う (limit {limit})"
