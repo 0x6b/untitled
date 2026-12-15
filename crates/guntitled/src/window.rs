@@ -192,6 +192,27 @@ fn button_glyph(label: &'static str) -> impl IntoElement {
     .size_full()
 }
 
+#[cfg(windows)]
+fn caption_command(w: &Window, area: WindowControlArea) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        PostMessageW, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE, WM_SYSCOMMAND,
+    };
+
+    let command = match area {
+        WindowControlArea::Min => SC_MINIMIZE,
+        WindowControlArea::Max if w.is_maximized() => SC_RESTORE,
+        WindowControlArea::Max => SC_MAXIMIZE,
+        WindowControlArea::Close => SC_CLOSE,
+        WindowControlArea::Drag => return,
+    };
+    if let Ok(handle) = w.window_handle()
+        && let RawWindowHandle::Win32(handle) = handle.as_raw()
+    {
+        unsafe { PostMessageW(handle.hwnd.get() as _, WM_SYSCOMMAND, command as usize, 0) };
+    }
+}
+
 fn drag_window(_: &MouseDownEvent, w: &mut Window, _: &mut App) {
     #[cfg(windows)]
     {
@@ -1483,36 +1504,7 @@ impl Render for Workspace {
                                     .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
                                     .on_click(move |_, w, cx| {
                                         #[cfg(windows)]
-                                        {
-                                            use raw_window_handle::{
-                                                HasWindowHandle, RawWindowHandle,
-                                            };
-                                            use windows_sys::Win32::UI::WindowsAndMessaging::{
-                                                PostMessageW, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE,
-                                                SC_RESTORE, WM_SYSCOMMAND,
-                                            };
-
-                                            let command = match area {
-                                                Min => SC_MINIMIZE,
-                                                Max if w.is_maximized() => SC_RESTORE,
-                                                Max => SC_MAXIMIZE,
-                                                Close => SC_CLOSE,
-                                                WindowControlArea::Drag => return,
-                                            };
-                                            if let Ok(handle) = w.window_handle()
-                                                && let RawWindowHandle::Win32(handle) =
-                                                    handle.as_raw()
-                                            {
-                                                unsafe {
-                                                    PostMessageW(
-                                                        handle.hwnd.get() as _,
-                                                        WM_SYSCOMMAND,
-                                                        command as usize,
-                                                        0,
-                                                    )
-                                                };
-                                            }
-                                        }
+                                        caption_command(w, area);
                                         #[cfg(not(windows))]
                                         let _ = w;
                                         cx.stop_propagation();
