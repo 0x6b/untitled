@@ -1578,7 +1578,7 @@ impl Workspace {
 }
 enum MotionOrigin {
     Scroll { row: usize, clipped: f32 },
-    Caret(Point<Pixels>),
+    Caret { pos: Point<Pixels>, horizontal_row: Option<usize> },
 }
 
 struct Motion {
@@ -1588,18 +1588,27 @@ struct Motion {
 }
 
 impl Motion {
-    fn caret(pos: Point<Pixels>, version: Rc<()>) -> Self {
-        Self { version, start: Instant::now(), from: MotionOrigin::Caret(pos) }
+    fn caret(pos: Point<Pixels>, version: Rc<()>, horizontal_row: Option<usize>) -> Self {
+        Self { version, start: Instant::now(), from: MotionOrigin::Caret { pos, horizontal_row } }
     }
 }
 
 impl MotionOrigin {
+    fn caret_frame(&self, target: Point<Pixels>, row: usize, remaining: f32) -> Option<Point<Pixels>> {
+        let Self::Caret { pos, horizontal_row } = self else { return None };
+        // Even a vertical slide would briefly put the caret at the start of the old row.
+        if *pos == target || horizontal_row.is_some_and(|old| old != row) {
+            return None;
+        }
+        Some(target + (*pos - target) * remaining)
+    }
+
     fn remaining(&self, elapsed: Duration) -> f32 {
         let ms = elapsed.as_secs_f32() * 1000.;
         match self {
             // VS Code starts 10 ms into a 135 ms ease-out, leaving 125 ms to run.
             Self::Scroll { .. } => ((125. - ms).max(0.) / 135.).powi(3),
-            Self::Caret(_) => {
+            Self::Caret { .. } => {
                 // CSS ease: cubic-bezier(0.25, 0.1, 0.25, 1). Solve x(t) for
                 // elapsed time with Newton's method, then return 1 - y(t).
                 let time = (ms / 80.).min(1.);
@@ -1616,8 +1625,24 @@ impl MotionOrigin {
 }
 
 #[core::prelude::v1::test]
+fn horizontal_motion_skips_the_sweep_only_across_display_rows() {
+    let pos = point(px(310.), px(10.));
+    let right = MotionOrigin::Caret { pos, horizontal_row: Some(3) };
+    let start = point(px(20.), px(30.));
+    assert_eq!(right.caret_frame(start, 4, 1.), None);
+    assert_eq!(right.caret_frame(start, 4, 0.5), None);
+    let left = MotionOrigin::Caret { pos: start, horizontal_row: Some(4) };
+    assert_eq!(left.caret_frame(pos, 3, 0.5), None);
+    assert_eq!(right.caret_frame(point(px(20.), pos.y), 4, 0.5), None);
+    let next = point(px(30.), px(30.));
+    assert_eq!(left.caret_frame(next, 4, 0.5), Some(point(px(25.), px(30.))));
+    let down = MotionOrigin::Caret { pos, horizontal_row: None };
+    assert_eq!(down.caret_frame(start, 4, 0.5), Some(point(px(165.), px(20.))));
+}
+
+#[core::prelude::v1::test]
 fn caret_and_wheel_follow_vscode_timing() {
-    let caret = MotionOrigin::Caret(Point::default());
+    let caret = MotionOrigin::Caret { pos: Point::default(), horizontal_row: None };
     let wheel = MotionOrigin::Scroll { row: 0, clipped: 0. };
     assert_eq!(caret.remaining(Duration::ZERO), 1.);
     // The midpoint of the Bézier curve is (0.3125, 0.5375).
@@ -2183,7 +2208,7 @@ impl Render for Workspace {
             let mut moving_cursor = None;
             // The normal-mode block also owns a one-character selection. Don't flash
             // a second block at the destination while the cursor is moving.
-            let moving_block = matches!(motion, Some(Motion { from: MotionOrigin::Caret(_), .. }))
+            let moving_block = matches!(motion, Some(Motion { from: MotionOrigin::Caret { .. }, .. }))
                 && e.mode() == Mode::Normal && e.external_selection().is_empty();
             let mut run: Option<(&str, Div)> = None;
             let origin_colors = self.show_input_origins.then(|| {
@@ -2355,10 +2380,8 @@ impl Render for Workspace {
                             px((image_rows.text_top(row) - top_y) as f32 * line_height),
                         );
                         cursor_position = Some(target);
-                        if let Some(Motion { from: MotionOrigin::Caret(from), .. }) = motion
-                            && *from != target
+                        if let Some(pos) = motion.as_ref().and_then(|m| m.from.caret_frame(target, row, remaining))
                         {
-                            let pos = target + (*from - target) * remaining;
                             cursor_position = Some(pos);
                             let width = cell_width * c.width as f32;
                             let (width, height) = match e.mode() {
@@ -2402,7 +2425,7 @@ impl Render for Workspace {
             body = body.child(finish_row(line, row));
             body = body.children(moving_cursor);
             if let Some(pos) = cursor_position {
-                keyboard_caret = Some((p, pos, e.buffer.text_version.clone(), e.buffer.head, e.mode()));
+                keyboard_caret = Some((p, pos, e.buffer.text_version.clone(), e.buffer.head, e.mode(), caret.row));
             }
             if margin > 1 && cells.last_row() + 1 < top + rows {
                 body = body.child(new_row().child(gutter("~".into(), false)));
@@ -2505,7 +2528,7 @@ impl Render for Workspace {
                         let (row, col) = press_text_at(editor, row, col);
                         editor.press_text(row, col, ev.click_count);
                         v.motion[p] = cursor_position.filter(|_| ev.click_count == 1)
-                            .map(|pos| Motion::caret(pos, editor.buffer.text_version.clone()));
+                            .map(|pos| Motion::caret(pos, editor.buffer.text_version.clone(), None));
                         v.changed(cx);
                         cx.stop_propagation();
                     }),
@@ -2884,13 +2907,14 @@ impl Render for Workspace {
                 v.motion[v.session.panes.focus()] = None;
                 v.key(ev, w, cx);
                 // Compare with the painted frame so key repeats continue from mid-flight.
-                if let Some((pane, pos, version, head, mode)) = &keyboard_caret
+                if let Some((pane, pos, version, head, mode, row)) = &keyboard_caret
                     && *pane == v.session.panes.focus()
                     && let Some(editor) = v.session.tabs.get(v.session.panes.active())
                     && editor.mode() == *mode && editor.buffer.head != *head
                     && Rc::ptr_eq(version, &editor.buffer.text_version)
                 {
-                    v.motion[*pane] = Some(Motion::caret(*pos, version.clone()));
+                    let horizontal = matches!(ev.keystroke.key.as_str(), "left" | "right" | "h" | "l");
+                    v.motion[*pane] = Some(Motion::caret(*pos, version.clone(), horizontal.then_some(*row)));
                 }
             }))
             .on_scroll_wheel(cx.listener(move |v, ev: &ScrollWheelEvent, _, cx| {
