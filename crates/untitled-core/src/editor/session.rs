@@ -498,11 +498,7 @@ impl Session {
     }
 
     fn window_key(&mut self, key: K, mods: KeyModifiers) -> Option<Outcome> {
-        let shortcut = if key == K::BackTab {
-            PrefixCommand::shortcut(K::Tab, mods | KeyModifiers::SHIFT)
-        } else {
-            PrefixCommand::shortcut(key, mods)
-        };
+        let shortcut = PrefixCommand::shortcut(key, mods);
         if let Some(outcome) = shortcut.and_then(|command| self.workspace_shortcut(command)) {
             return Some(outcome);
         }

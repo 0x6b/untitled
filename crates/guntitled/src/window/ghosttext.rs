@@ -35,7 +35,6 @@ impl Workspace {
     fn activate_ghosttext_tab(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
         self.composition = Composition::Idle;
         self.terminal.blur();
-        self.session.active().cancel_japanese();
         self.session.panes.select(index);
         cx.activate(true);
         w.activate_window();
@@ -99,7 +98,6 @@ impl Workspace {
             if existing.is_some() {
                 return;
             }
-            self.session.active().cancel_japanese();
             self.session.add(None).unwrap();
             self.session.panes.active()
         };

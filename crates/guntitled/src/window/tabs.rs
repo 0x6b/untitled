@@ -49,7 +49,6 @@ impl TabStrip {
             let steps = v.tabs.wheel as isize;
             if steps != 0 {
                 v.tabs.wheel -= steps as f32;
-                v.session.active().cancel_japanese();
                 let index = v.session.panes.active() as isize;
                 v.session.panes.select((index - steps).rem_euclid(n as isize) as usize);
                 v.terminal.blur();
@@ -149,7 +148,6 @@ impl TabStrip {
                         cx.listener(move |v, _, w, cx| {
                             v.composition = Composition::Idle;
                             v.terminal.blur();
-                            v.session.active().cancel_japanese();
                             v.session.panes.select(i);
                             v.handle.focus(w);
                             v.changed(cx);
@@ -190,8 +188,7 @@ impl TabStrip {
                     .on_click(cx.listener(|v, _, w, cx| {
                         v.composition = Composition::Idle;
                         v.terminal.blur();
-                        v.session.active().cancel_japanese();
-                        v.session.builtin(Builtin::New, "");
+                        v.session.new_scratch();
                         v.handle.focus(w);
                         v.changed(cx);
                     })),

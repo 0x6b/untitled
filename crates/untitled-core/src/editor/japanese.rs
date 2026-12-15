@@ -5,7 +5,7 @@ use crossterm::event::{KeyCode, KeyModifiers};
 use untitled_ime::JapaneseInput;
 
 #[cfg(feature = "ime")]
-use super::session::user_dictionary_path;
+use super::{named::{PrefixCommand, WorkspaceCommand}, session::user_dictionary_path};
 use super::{Editor, Mode, session::Session};
 use untitled_layout::{ByteEdit, Layout, RowIndex};
 
@@ -21,6 +21,16 @@ pub struct JapaneseDisplay {
 
 impl Session {
     pub fn japanese_key(&mut self, key: KeyCode, mods: KeyModifiers) -> bool {
+        // Let the workspace switch tabs without sending the shortcut to the composing editor.
+        #[cfg(feature = "ime")]
+        if !mods.is_empty() && matches!(
+            PrefixCommand::shortcut(key, mods),
+            Some(PrefixCommand::TabNumber(_) | PrefixCommand::Workspace(
+                WorkspaceCommand::NextBuffer | WorkspaceCommand::PreviousBuffer
+            ))
+        ) {
+            return false;
+        }
         #[cfg(feature = "ime")]
         if (key, mods) == (KeyCode::Enter, KeyModifiers::NONE)
             && let Some((reading, spelling)) = self

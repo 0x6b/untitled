@@ -153,6 +153,7 @@ fn japanese_keystroke(key: &Keystroke) -> (KeyCode, KeyModifiers) {
         "f2" => KeyCode::F(2),
         "f13" => KeyCode::F(13),
         "f14" => KeyCode::F(14),
+        "tab" => KeyCode::Tab,
         "space" => KeyCode::Char(' '),
         "enter" => KeyCode::Enter,
         "escape" => KeyCode::Esc,
@@ -763,11 +764,10 @@ impl Workspace {
         if self.composition.is_active() || self.terminal.composing() {
             return;
         }
-        self.session.active().cancel_japanese();
         let result = if reopen {
             self.session.reopen_closed_tab()
         } else {
-            self.session.builtin(Builtin::New, "");
+            self.session.new_scratch();
             Ok(true)
         };
         match result {

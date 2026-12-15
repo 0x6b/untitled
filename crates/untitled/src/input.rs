@@ -107,7 +107,6 @@ impl Input {
                     _ => return Action::None,
                 };
                 if target != current {
-                    session.active().cancel_japanese();
                     session.panes.select(target);
                 }
                 checkpoint.schedule();
@@ -305,6 +304,46 @@ fn clipboard(
         }
     }
     Err(Error::other("Cannot read system clipboard"))
+}
+
+#[cfg(all(test, feature = "ime"))]
+#[test]
+fn tab_shortcuts_keep_candidates_and_live_input_separate() {
+    use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers as M};
+
+    let mut input = Input::default();
+    let mut session = Session::default();
+    let mut checkpoint = Checkpoint::new();
+    let mut press = |session: &mut Session, code, mods| {
+        input.handle(
+            Event::Key(KeyEvent::new(code, mods)),
+            session,
+            Frame { tab_hits: Vec::new(), text_rects: [None, None], clock_deadline: None },
+            &mut std::io::sink(),
+            &mut checkpoint,
+        );
+    };
+    session.new_scratch();
+    press(&mut session, K::F(2), M::NONE);
+    for c in "kanji  ".chars() {
+        press(&mut session, K::Char(c), M::NONE);
+    }
+    let selected = session.active().japanese_preedit().unwrap().into_owned();
+    session.new_scratch();
+    press(&mut session, K::F(2), M::NONE);
+    press(&mut session, K::Char('a'), M::NONE);
+    press(&mut session, K::BackTab, M::CONTROL);
+    assert_eq!(session.panes.active(), 0);
+    assert!(session.active().japanese_active_clause().is_some());
+    press(&mut session, K::Tab, M::CONTROL);
+    assert_eq!(session.panes.active(), 1);
+    assert_eq!(session.active().japanese_preedit().as_deref(), Some("あ"));
+    let primary = if cfg!(target_os = "macos") { M::SUPER } else { M::CONTROL };
+    press(&mut session, K::Char('1'), primary);
+    assert!(session.tabs.iter().all(|e| e.buffer.text().is_empty()));
+    press(&mut session, K::Enter, M::NONE);
+    assert_eq!(session.tabs[0].buffer.text(), selected);
+    assert!(session.tabs[1].buffer.text().is_empty());
 }
 
 #[cfg(all(test, feature = "ime"))]

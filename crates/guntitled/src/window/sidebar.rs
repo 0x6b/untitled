@@ -248,7 +248,6 @@ impl Workspace {
         } else if !self.composition.is_active()
             && !self.terminal.composing()
         {
-            self.session.active().cancel_japanese();
             match self.session.add(Some(path.to_owned())) {
                 Ok(()) => {
                     self.terminal.blur();

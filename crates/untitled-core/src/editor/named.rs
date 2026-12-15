@@ -116,6 +116,9 @@ impl PrefixCommand {
     };
 
     pub fn shortcut(key: K, mods: KeyModifiers) -> Option<Self> {
+        if key == K::BackTab {
+            return Self::shortcut(K::Tab, mods | KeyModifiers::SHIFT);
+        }
         if mods == Self::PRIMARY && let K::Char(digit @ '1'..='9') = key {
             return Some(Self::TabNumber(digit as u8 - b'0'));
         }
@@ -250,14 +253,16 @@ pub(super) fn names() -> impl Iterator<Item = &'static str> {
 }
 
 impl Session {
+    pub fn new_scratch(&mut self) {
+        self.add(None).unwrap();
+        self.active().set_mode(Mode::Insert);
+    }
+
     /// The front end owns checkpointing and closing the window, not command parsing.
     pub fn builtin(&mut self, command: Builtin, arg: &str) -> Outcome {
         self.active().finish_command();
         match command {
-            Builtin::New => {
-                self.add(None).unwrap();
-                self.active().set_mode(Mode::Insert);
-            }
+            Builtin::New => self.new_scratch(),
             #[cfg(feature = "ime")]
             Builtin::UserDictionary => {
                 if let Err(err) =
