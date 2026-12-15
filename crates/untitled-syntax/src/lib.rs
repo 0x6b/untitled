@@ -195,15 +195,13 @@ static GRAMMARS: LazyLock<BTreeMap<&str, HighlightConfiguration>> = LazyLock::ne
     .collect()
 });
 
-// A blank line inside a fence, list or quote is not a restart point. Only
-// split before a completed, unindented paragraph or ATX heading whose only
-// ancestors are document/section (neither carries a highlight style).
+const CHUNK: usize = 32 * 1024;
+
 fn highlight_window(
     text: &str,
     visible: &Range<usize>,
     mut parse: impl FnMut(&str) -> Tree,
 ) -> (Range<usize>, Option<Tree>) {
-    const CHUNK: usize = 32 * 1024;
     if text.len() <= CHUNK {
         return (0..text.len(), None);
     }
@@ -230,6 +228,16 @@ fn highlight_window(
     (start..text.len(), None)
 }
 
+// Callers only descend through document/section, which carry no style.
+// Blank lines inside a fence, list or quote are not restart points.
+fn restart(node: Node, text: &str) -> bool {
+    let at = node.start_byte();
+    matches!(node.kind(), "paragraph" | "atx_heading")
+        && node.end_byte() < text.len()
+        && (text[..at].ends_with("\n\n") || text[..at].ends_with("\n\r\n"))
+        && !text[at..].starts_with(['+', '-'])
+}
+
 fn restart_before_end(parent: Node, text: &str) -> Option<usize> {
     let mut cursor = parent.walk();
     if !cursor.goto_last_child() {
@@ -237,21 +245,11 @@ fn restart_before_end(parent: Node, text: &str) -> Option<usize> {
     }
     loop {
         let node = cursor.node();
-        let at = node.start_byte();
-        match node.kind() {
-            "section" => {
-                if let Some(cut) = restart_before_end(node, text) {
-                    return Some(cut);
-                }
-            }
-            "paragraph" | "atx_heading"
-                if node.end_byte() < text.len()
-                    && (text[..at].ends_with("\n\n") || text[..at].ends_with("\n\r\n"))
-                    && !text[at..].starts_with(['+', '-']) =>
-            {
-                return Some(at);
-            }
-            _ => (),
+        if restart(node, text) {
+            return Some(node.start_byte());
+        }
+        if node.kind() == "section" && let Some(cut) = restart_before_end(node, text) {
+            return Some(cut);
         }
         if !cursor.goto_previous_sibling() {
             return None;
