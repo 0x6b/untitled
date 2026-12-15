@@ -879,15 +879,32 @@ fn hiragana(c: char) -> char {
     if matches!(c, 'ァ'..='ヶ') { char::from_u32(c as u32 - 0x60).unwrap() } else { c }
 }
 
-static ROMAJI: LazyLock<Vec<(&str, &str, &str)>> = LazyLock::new(|| {
-    include_str!("../assets/romaji.tsv")
+struct RomanRule {
+    key: &'static str,
+    kana: &'static str,
+    consumed: usize,
+}
+
+static ROMAJI: LazyLock<[Vec<RomanRule>; 256]> = LazyLock::new(|| {
+    let mut rules = std::array::from_fn(|_| Vec::new());
+    for line in include_str!("../assets/romaji.tsv")
         .lines()
         .filter(|line| !line.starts_with('#'))
-        .map(|line| {
-            let mut fields = line.split('\t');
-            (fields.next().unwrap(), fields.next().unwrap(), fields.next().unwrap_or(""))
-        })
-        .collect()
+        .rev()
+    {
+        let mut fields = line.split('\t');
+        let key = fields.next().unwrap();
+        let kana = fields.next().unwrap();
+        let pending = fields.next().unwrap_or("");
+        // Pending letters remain in the input, e.g. tch consumes t and leaves ch.
+        assert!(key.ends_with(pending) && pending.len() < key.len());
+        let consumed = key.len() - pending.len();
+        rules[key.as_bytes()[0] as usize].push(RomanRule { key, kana, consumed });
+    }
+    for group in &mut rules {
+        group.sort_by_key(|rule| std::cmp::Reverse(rule.key.len()));
+    }
+    rules
 });
 
 fn kana(raw: &str) -> String {
@@ -911,10 +928,9 @@ fn kana(raw: &str) -> String {
 fn roman_to_kana(raw: &str, share_n: bool) -> (String, Vec<usize>) {
     let mut output = String::new();
     let mut boundaries = Vec::new();
-    let mut input = raw.to_owned();
     let mut at = 0;
-    while let Some(c) = input[at..].chars().next() {
-        let rest = &input[at..];
+    while let Some(c) = raw[at..].chars().next() {
+        let rest = &raw[at..];
         if c.is_ascii_uppercase() {
             output.push_str(rest);
             break;
@@ -925,24 +941,18 @@ fn roman_to_kana(raw: &str, share_n: bool) -> (String, Vec<usize>) {
         if ambiguous {
             boundaries.push(output.len() + 'ん'.len_utf8());
         }
-        let token = if share_n && ambiguous {
-            Some(&("n", "ん", ""))
-        } else {
-            ROMAJI
-                .iter()
-                .filter(|(key, _, _)| rest.starts_with(key))
-                .max_by_key(|(key, _, _)| key.len())
-        };
-        if let Some(&(key, kana, pending)) = token {
-            output.push_str(kana);
-            if pending.is_empty() {
-                at += key.len();
-            } else {
-                input.replace_range(at..at + key.len(), pending);
-            }
+        if share_n && ambiguous {
+            output.push('ん');
+            at += 1;
+        } else if let Some(rule) = ROMAJI[raw.as_bytes()[at] as usize]
+            .iter()
+            .find(|rule| rest.starts_with(rule.key))
+        {
+            output.push_str(rule.kana);
+            at += rule.consumed;
         } else {
             output.push(match c {
-                '.' | ',' if at > 0 && input.as_bytes()[at - 1].is_ascii_digit() => c,
+                '.' | ',' if at > 0 && raw.as_bytes()[at - 1].is_ascii_digit() => c,
                 '-' => 'ー',
                 ',' => '、',
                 '.' => '。',
