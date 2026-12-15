@@ -10,6 +10,9 @@ use tree_sitter::{InputEdit, Node, Parser, Tree};
 use tree_sitter_highlight::{HighlightConfiguration, HighlightEvent, Highlighter};
 use tree_sitter_md::INLINE_LANGUAGE;
 
+mod cache;
+pub use cache::HighlightCache;
+
 fn parse_markdown(text: &str, previous: Option<&Tree>) -> Tree {
     thread_local! {
         static PARSER: RefCell<Parser> = {
@@ -195,10 +198,14 @@ static GRAMMARS: LazyLock<BTreeMap<&str, HighlightConfiguration>> = LazyLock::ne
 // A blank line inside a fence, list or quote is not a restart point. Only
 // split before a completed, unindented paragraph or ATX heading whose only
 // ancestors are document/section (neither carries a highlight style).
-fn highlight_window(text: &str, visible: &Range<usize>) -> Range<usize> {
+fn highlight_window(
+    text: &str,
+    visible: &Range<usize>,
+    mut parse: impl FnMut(&str) -> Tree,
+) -> (Range<usize>, Option<Tree>) {
     const CHUNK: usize = 32 * 1024;
     if text.len() <= CHUNK {
-        return 0..text.len();
+        return (0..text.len(), None);
     }
     let mut start = 0;
     let mut size = CHUNK;
@@ -209,10 +216,10 @@ fn highlight_window(text: &str, visible: &Range<usize>) -> Range<usize> {
         };
         let end = probe + newline + 1;
         let slice = &text[start..end];
-        let tree = parse_markdown(slice, None);
+        let tree = if end < visible.end { parse_markdown(slice, None) } else { parse(slice) };
         let boundary = restart_before_end(tree.root_node(), slice).map(|at| start + at);
         match boundary {
-            Some(cut) if cut >= visible.end => return start..cut,
+            Some(cut) if cut >= visible.end => return (start..cut, Some(tree)),
             Some(cut) if cut <= visible.start => {
                 start = cut;
                 size = CHUNK;
@@ -220,7 +227,7 @@ fn highlight_window(text: &str, visible: &Range<usize>) -> Range<usize> {
             _ => size = (end - start).saturating_mul(2),
         }
     }
-    start..text.len()
+    (start..text.len(), None)
 }
 
 fn restart_before_end(parent: Node, text: &str) -> Option<usize> {
@@ -264,8 +271,20 @@ pub fn highlight_file_scopes(
     if visible.is_empty() {
         return Vec::new();
     }
-    let (grammar, window) =
-        if json { ("json", 0..text.len()) } else { ("markdown", highlight_window(text, &visible)) };
+    let (grammar, window) = if json {
+        ("json", 0..text.len())
+    } else {
+        ("markdown", highlight_window(text, &visible, |s| parse_markdown(s, None)).0)
+    };
+    scopes(text, visible, grammar, window)
+}
+
+fn scopes(
+    text: &str,
+    visible: Range<usize>,
+    grammar: &str,
+    window: Range<usize>,
+) -> Vec<(Range<usize>, usize)> {
     let mut highlighter = Highlighter::new();
     let events = highlighter
         .highlight(&GRAMMARS[grammar], &text.as_bytes()[window.clone()], None, None, |name| {

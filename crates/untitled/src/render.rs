@@ -21,12 +21,13 @@ use untitled_core::{
         Editor, MenuRow, Mode, Pending, TextVersion, is_json, panes::Panes,
         session::Session,
     },
-    theme::{Theme, highlight_file_scopes},
+    theme::{HighlightCache, Theme},
 };
 use untitled_layout::whitespace_mark;
 
 #[derive(Default)]
 struct Colors {
+    cache: HighlightCache,
     version: Option<TextVersion>,
     json: bool,
     visible: Range<usize>,
@@ -169,7 +170,7 @@ fn draw(
         || colors.visible != visible
         || colors.version.as_ref() != Some(ed.buffer.text_version())
     {
-        colors.spans = highlight_file_scopes(ed.buffer.text(), visible.clone(), json);
+        colors.spans = colors.cache.highlight(ed.buffer.text(), visible.clone(), json);
         colors.json = json;
         colors.visible = visible;
         colors.version = Some(ed.buffer.text_version().clone());
