@@ -100,12 +100,16 @@ struct Registration {
     input: JapaneseInput,
 }
 
-struct Clause {
+enum Clause {
+    Fixed(String),
+    Convertible(Candidates),
+}
+
+struct Candidates {
     reading: String,
     candidates: Vec<String>,
     selected: usize,
     picked: bool,
-    fixed: bool,
 }
 
 struct Conversion {
@@ -142,7 +146,7 @@ impl JapaneseInput {
 
     fn focused_reading(&self) -> Option<&str> {
         let conversion = self.conversion.as_ref()?;
-        Some(&conversion.clauses[conversion.active].reading)
+        Some(&conversion.active().reading)
     }
 
     pub fn registering(&self) -> bool {
@@ -158,7 +162,7 @@ impl JapaneseInput {
     pub fn finish_registration(&mut self) {
         let field = self.registration.take().unwrap();
         let conversion = self.conversion.as_mut().unwrap();
-        let clause = &mut conversion.clauses[conversion.active];
+        let clause = conversion.active_mut();
         let word = field.text.trim();
         clause.candidates.retain(|candidate| candidate != word);
         clause.candidates.insert(0, word.to_owned());
@@ -261,7 +265,7 @@ impl JapaneseInput {
             };
             if let Some(form) = form {
                 if let Some(conversion) = &mut self.conversion {
-                    let clause = &mut conversion.clauses[conversion.active];
+                    let clause = conversion.active_mut();
                     let text = match form {
                         Form::Hiragana => clause.reading.clone(),
                         Form::Katakana => to_katakana(&clause.reading),
@@ -305,7 +309,7 @@ impl JapaneseInput {
         if let Some(conversion) = &mut self.conversion {
             match (key, mods) {
                 (K::Char(d @ '1'..='9'), KeyModifiers::NONE) => {
-                    let clause = &mut conversion.clauses[conversion.active];
+                    let clause = conversion.active_mut();
                     let (start, limit) = clause.page(rows);
                     let row = (d as usize) - ('1' as usize);
                     if row < limit && start + row < clause.candidates.len() {
@@ -322,7 +326,7 @@ impl JapaneseInput {
                 (K::Up, KeyModifiers::NONE) => {
                     if let Some(i) = conversion.clauses[..conversion.active]
                         .iter()
-                        .rposition(|c| !c.fixed)
+                        .rposition(Clause::is_convertible)
                     {
                         conversion.active = i;
                     }
@@ -330,14 +334,14 @@ impl JapaneseInput {
                 (K::Down, KeyModifiers::NONE) => {
                     if let Some(i) = conversion.clauses[conversion.active + 1..]
                         .iter()
-                        .position(|c| !c.fixed)
+                        .position(Clause::is_convertible)
                     {
                         conversion.active += 1 + i;
                     }
                 }
                 (K::Left | K::Right, KeyModifiers::NONE) => conversion.resize(key == K::Right),
                 (K::Char(' '), KeyModifiers::NONE | KeyModifiers::SHIFT) => {
-                    let clause = &mut conversion.clauses[conversion.active];
+                    let clause = conversion.active_mut();
                     let len = clause.candidates.len();
                     let step = if mods == KeyModifiers::SHIFT { len - 1 } else { 1 };
                     clause.selected = (clause.selected + step) % len;
@@ -481,18 +485,18 @@ impl JapaneseInput {
                 .filter(|run| !run.raw.is_empty()).peekable();
             while let Some(run) = runs.next() {
                 if run.literal {
-                    clauses.push(Clause::fixed(run.raw.clone()));
+                    clauses.push(Clause::Fixed(run.raw.clone()));
                 } else {
                     let conversion = run.convert_run();
                     clauses.extend(conversion.clauses);
                     if runs.peek().is_none() {
                         suffix = conversion.suffix;
                     } else if !conversion.suffix.is_empty() {
-                        clauses.push(Clause::fixed(conversion.suffix));
+                        clauses.push(Clause::Fixed(conversion.suffix));
                     }
                 }
             }
-            self.conversion = Some(if let Some(active) = clauses.iter().position(|c| !c.fixed) {
+            self.conversion = Some(if let Some(active) = clauses.iter().position(Clause::is_convertible) {
                 Conversion { clauses, active, suffix, initial_boundaries: Vec::new() }
             } else {
                 // Shift-Space explicitly requests conversion of an English-only reading.
@@ -529,7 +533,7 @@ impl JapaneseInput {
                 once(date).chain(previous_week).flat_map(date_candidates).collect();
             candidates.retain(|text| text != label && !formats.contains(text));
             candidates.splice(..0, once(label.to_owned()).chain(formats));
-            vec![Clause::with_candidates(stem.into(), candidates, None)]
+            vec![Clause::Convertible(Candidates::new(stem.into(), candidates, None))]
         } else {
             let preferences = read(|history| history.boundaries(stem));
             let (candidates, parts) = convert_with_clauses(stem, &preferences);
@@ -539,11 +543,11 @@ impl JapaneseInput {
                     .map(|(reading, text)| Clause::new(reading, Some(text)))
                     .collect()
             } else {
-                let mut clause = Clause::with_candidates(stem.into(), candidates, None);
+                let mut clause = Candidates::new(stem.into(), candidates, None);
                 if self.english && !clause.candidates.contains(&self.raw) {
                     clause.candidates.push(self.raw.clone());
                 }
-                vec![clause]
+                vec![Clause::Convertible(clause)]
             }
         };
         let mut conversion = Conversion {
@@ -654,7 +658,7 @@ impl JapaneseInput {
         let Some(conversion) = &self.conversion else {
             return Vec::new();
         };
-        let clause = &conversion.clauses[conversion.active];
+        let clause = conversion.active();
         let suffix = if conversion.active + 1 == conversion.clauses.len() {
             conversion.suffix.as_str()
         } else {
@@ -697,10 +701,23 @@ impl Registration {
 impl Clause {
     fn new(reading: String, preferred: Option<String>) -> Self {
         let candidates = convert(&reading);
-        Self::with_candidates(reading, candidates, preferred)
+        Self::Convertible(Candidates::new(reading, candidates, preferred))
     }
 
-    fn with_candidates(
+    fn is_convertible(&self) -> bool {
+        matches!(self, Self::Convertible(_))
+    }
+
+    fn text(&self) -> &str {
+        match self {
+            Self::Fixed(text) => text,
+            Self::Convertible(c) => c.text(),
+        }
+    }
+}
+
+impl Candidates {
+    fn new(
         reading: String,
         mut candidates: Vec<String>,
         preferred: Option<String>,
@@ -710,11 +727,7 @@ impl Clause {
             candidates.insert(0, preferred);
         }
         promote_learned_candidate(&reading, &mut candidates);
-        Self { reading, candidates, selected: 0, picked: false, fixed: false }
-    }
-
-    fn fixed(text: String) -> Self {
-        Self { reading: String::new(), candidates: vec![text], selected: 0, picked: false, fixed: true }
+        Self { reading, candidates, selected: 0, picked: false }
     }
 
     fn text(&self) -> &str {
@@ -741,12 +754,28 @@ fn promote_learned_candidate(reading: &str, candidates: &mut [String]) -> bool {
 }
 
 impl Conversion {
+    fn active(&self) -> &Candidates {
+        let Clause::Convertible(c) = &self.clauses[self.active] else { unreachable!() };
+        c
+    }
+
+    fn active_mut(&mut self) -> &mut Candidates {
+        let Clause::Convertible(c) = &mut self.clauses[self.active] else { unreachable!() };
+        c
+    }
+
+    fn readings(&self) -> impl Iterator<Item = &str> {
+        self.clauses.iter().filter_map(|clause| match clause {
+            Clause::Convertible(c) => Some(c.reading.as_str()),
+            Clause::Fixed(_) => None,
+        })
+    }
+
     fn boundaries(&self) -> impl Iterator<Item = usize> {
-        self.clauses
-            .iter()
+        self.readings()
             .take(self.clauses.len() - 1)
-            .scan(0, |at, clause| {
-                *at += clause.reading.len();
+            .scan(0, |at, reading| {
+                *at += reading.len();
                 Some(*at)
             })
     }
@@ -754,6 +783,7 @@ impl Conversion {
     fn learn(&self, history: &mut History) -> bool {
         let mut changed = false;
         for clause in &self.clauses {
+            let Clause::Convertible(clause) = clause else { continue };
             if clause.picked && is_kana_reading(&clause.reading)
                 // Generated dates are not stable preferences.
                 && !(clause.text().starts_with(|c: char| c.is_ascii_digit())
@@ -763,10 +793,12 @@ impl Conversion {
                 changed = true;
             }
         }
+        if !self.clauses.iter().all(Clause::is_convertible) {
+            return changed;
+        }
         let boundaries: Vec<_> = self.boundaries().collect();
-        if boundaries != self.initial_boundaries && !self.clauses.iter().any(|c| c.fixed) {
-            let reading: String =
-                self.clauses.iter().map(|clause| clause.reading.as_str()).collect();
+        if boundaries != self.initial_boundaries {
+            let reading: String = self.readings().collect();
             if is_kana_reading(&reading) {
                 for &at in &self.initial_boundaries {
                     if !boundaries.contains(&at) {
@@ -786,10 +818,12 @@ impl Conversion {
 
     fn resize(&mut self, grow: bool) {
         let i = self.active;
-        let mut left = self.clauses[i].reading.clone();
-        let next = self.clauses.get(i + 1).filter(|c| !c.fixed);
-        let has_next = next.is_some();
-        let mut right = next.map_or_default(|c| c.reading.clone());
+        let mut left = self.active().reading.clone();
+        let (has_next, mut right) = match self.clauses.get(i + 1) {
+            Some(Clause::Convertible(c)) => (true, c.reading.clone()),
+            _ if grow => return,
+            _ => (false, String::new()),
+        };
         if grow {
             let Some(first) = right.graphemes(true).next() else {
                 return;
@@ -1440,7 +1474,7 @@ mod tests {
                 input.key(K::Char(c), KeyModifiers::NONE, 12);
             }
             assert_eq!(input.preedit().as_deref(), Some(label));
-            let candidates = &input.conversion.as_ref().unwrap().clauses[0].candidates;
+            let candidates = &input.conversion.as_ref().unwrap().active().candidates;
             assert_eq!(candidates[1..3], date_candidates(date));
             assert!(
                 matches!(input.key(K::Char('3'), KeyModifiers::NONE, 12), KeyOutcome::Handled(Some(s)) if s == date.to_string())
@@ -1452,7 +1486,7 @@ mod tests {
         }
         let this_week_offset = -i64::from(today.weekday().to_monday_zero_offset());
         let last_monday = today.checked_add((this_week_offset - 7).days()).unwrap();
-        let candidates = &input.conversion.as_ref().unwrap().clauses[0].candidates;
+        let candidates = &input.conversion.as_ref().unwrap().active().candidates;
         assert_eq!(candidates[0], "月曜");
         assert_eq!(candidates[3..5], date_candidates(last_monday));
         assert!(
