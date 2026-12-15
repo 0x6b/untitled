@@ -6,6 +6,7 @@ use helix_core::{
 };
 
 use super::{Buffer, HistoryDirection, InputOrigin, Revision, Spans};
+use untitled_layout::ByteEdit;
 
 pub type TrackedRanges = RefCell<Vec<Option<ops::Range<usize>>>>;
 
@@ -255,7 +256,7 @@ impl Buffer {
             let revision = self.undo.back_mut().unwrap();
             revision.record(at, &self.text[start..end], inserted);
             out = at + inserted.len();
-            ranges.push((start, end, out));
+            ranges.push(ByteEdit { old: start..end, new_end: out });
             if rebuilt.is_none()
                 && changes.peek().is_none()
                 && let Some(text) = Arc::get_mut(&mut self.text)
@@ -316,7 +317,7 @@ impl Buffer {
                 map_tracked_ranges(ranges, at, old.len(), new.len());
             }
             text.replace_range(at..end, new);
-            self.index.update(text, &[(at, end, at + new.len())]);
+            self.index.update(text, &[ByteEdit { old: at..end, new_end: at + new.len() }]);
         }
         self.rope.take();
         self.markdown = Default::default();

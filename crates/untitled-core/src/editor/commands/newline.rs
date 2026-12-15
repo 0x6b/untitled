@@ -1,5 +1,6 @@
 use tree_sitter::{InputEdit, Node, Parser, Point, Tree};
 use tree_sitter_md::LANGUAGE;
+use untitled_layout::ByteEdit;
 
 use super::*;
 
@@ -15,12 +16,13 @@ impl Markdown {
         &mut self,
         old: &Rope,
         new: &Rope,
-        edits: &[(usize, usize, usize)],
+        edits: &[ByteEdit],
     ) {
         self.expansions.clear();
         let Some(tree) = &mut self.tree else { return };
-        let start = edits[0].0;
-        let &(_, end, after) = edits.last().unwrap();
+        let start = edits[0].old.start;
+        let last = edits.last().unwrap();
+        let (end, after) = (last.old.end, last.new_end);
         let point = |doc: &Rope, byte| {
             let row = doc.byte_to_line(byte);
             Point::new(row, byte - doc.line_to_byte(row))

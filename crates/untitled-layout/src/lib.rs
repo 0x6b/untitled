@@ -3,6 +3,12 @@ use std::{iter::once, ops::Range, ptr::eq, rc::Rc};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
+/// Ranges refer to the original text; ends include all earlier edits in the batch.
+pub struct ByteEdit {
+    pub old: Range<usize>,
+    pub new_end: usize,
+}
+
 // A frame is a layout of the buffer. The last cell is the virtual EOF cursor.
 pub struct Cell<'a> {
     pub at: usize,
@@ -175,20 +181,19 @@ impl RowIndex {
             .min(cols.saturating_sub(2))
     }
 
-    // Each edit supplies its old byte range and its end in the new text.
-    pub fn update(&mut self, new: &str, edits: &[(usize, usize, usize)]) {
+    pub fn update(&mut self, new: &str, edits: &[ByteEdit]) {
         if self.cols == 0 || edits.is_empty() {
             return;
         }
         let rows = Rc::make_mut(&mut self.rows);
         let line_at = |at| rows[rows.partition_point(|r| r.at <= at) - 1].line;
-        let mut edits = edits.iter().copied().peekable();
+        let mut edits = edits.iter().peekable();
         let mut replacement = Vec::new();
         let mut first = None;
         let mut last = 0;
         let (mut bytes, mut lines) = (0isize, 0isize);
-        while let Some((start, mut end, mut new_end)) = edits.next() {
-            let line = line_at(start);
+        while let Some(mut edit) = edits.next() {
+            let line = line_at(edit.old.start);
             let from = rows.partition_point(|r| r.line < line);
             if first.is_some() {
                 replacement.extend(rows[last..from].iter().map(|r| RowStart {
@@ -199,21 +204,16 @@ impl RowIndex {
             }
             first.get_or_insert(from);
             loop {
-                let end_line = line_at(end);
+                let end_line = line_at(edit.old.end);
                 last = rows.partition_point(|r| r.line <= end_line);
                 // Edits on the same logical line must be rewrapped together.
-                if let Some((_, e, n)) =
-                    edits.next_if(|&(s, _, _)| rows.get(last).is_none_or(|r| s < r.at))
-                {
-                    end = e;
-                    new_end = n;
-                } else {
-                    break;
-                }
+                let Some(next) = edits.next_if(|e| rows.get(last).is_none_or(|r| e.old.start < r.at))
+                else { break };
+                edit = next;
             }
             let at = rows[from].at.checked_add_signed(bytes).unwrap();
             let line = line.checked_add_signed(lines).unwrap();
-            bytes = new_end as isize - end as isize;
+            bytes = edit.new_end as isize - edit.old.end as isize;
             let stop = rows
                 .get(last)
                 .map_or(new.len(), |r| r.at.checked_add_signed(bytes).unwrap());

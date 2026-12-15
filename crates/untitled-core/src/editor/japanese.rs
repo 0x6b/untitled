@@ -7,14 +7,14 @@ use untitled_ime::JapaneseInput;
 #[cfg(feature = "ime")]
 use super::session::user_dictionary_path;
 use super::{Editor, Mode, session::Session};
-use untitled_layout::{Layout, RowIndex};
+use untitled_layout::{ByteEdit, Layout, RowIndex};
 
 /// Display-only IME insertions. Document offsets never include the preedit.
 pub struct JapaneseDisplay {
     text: String,
     index: RowIndex,
     cols: usize,
-    edits: Vec<(usize, usize, usize)>,
+    edits: Vec<ByteEdit>,
     pub primary: Range<usize>,
     pub clause: Option<Range<usize>>,
 }
@@ -53,16 +53,13 @@ impl JapaneseDisplay {
 
     /// Map a display byte to the document and, inside a preedit, its local byte offset.
     pub fn source(&self, at: usize) -> (usize, Option<usize>) {
-        let i = self.edits.partition_point(|&(_, _, end)| end <= at);
-        let shift = i.checked_sub(1).map_or(0, |i| {
-            let (_, source, end) = self.edits[i];
-            end - source
-        });
+        let i = self.edits.partition_point(|edit| edit.new_end <= at);
+        let shift = self.edits[..i].last().map_or(0, |edit| edit.new_end - edit.old.end);
         let source = at - shift;
-        if let Some(&(start, _, _)) = self.edits.get(i)
-            && source >= start
+        if let Some(edit) = self.edits.get(i)
+            && source >= edit.old.start
         {
-            (start, Some(source - start))
+            (edit.old.start, Some(source - edit.old.start))
         } else {
             (source, None)
         }
@@ -102,7 +99,7 @@ impl Editor {
             text.push_str(&original.text[previous..cursor.at]);
             let start = text.len();
             text.push_str(&preedit);
-            edits.push((cursor.at, cursor.at, text.len()));
+            edits.push(ByteEdit { old: cursor.at..cursor.at, new_end: text.len() });
             if active {
                 primary = start..text.len();
             }
