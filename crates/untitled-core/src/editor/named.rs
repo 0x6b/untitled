@@ -77,21 +77,26 @@ commands!(GuiCommand {
 pub enum PrefixCommand {
     Builtin(Builtin),
     Workspace(WorkspaceCommand),
+    TabNumber(u8),
     Editor(SpaceCommand),
     Gui(GuiCommand),
     WindowMenu,
 }
 
 impl PrefixCommand {
+    const PRIMARY: KeyModifiers = if cfg!(target_os = "macos") {
+        KeyModifiers::SUPER
+    } else {
+        KeyModifiers::CONTROL
+    };
     const SHORTCUTS: &'static [(K, KeyModifiers, Self)] = {
         use KeyModifiers as M;
-        const PRIMARY: M = if cfg!(target_os = "macos") { M::SUPER } else { M::CONTROL };
         &[
             (K::F(8), M::NONE, Self::Gui(GuiCommand::Chat)),
             (K::F(9), M::NONE, Self::Gui(GuiCommand::ToggleFiles)),
             (K::F(12), M::NONE, Self::Gui(GuiCommand::ToggleTerminal)),
-            (K::Char('t'), PRIMARY, Self::Builtin(Builtin::New)),
-            (K::Char('t'), PRIMARY.union(M::SHIFT), Self::Gui(GuiCommand::ReopenClosedTab)),
+            (K::Char('t'), Self::PRIMARY, Self::Builtin(Builtin::New)),
+            (K::Char('t'), Self::PRIMARY.union(M::SHIFT), Self::Gui(GuiCommand::ReopenClosedTab)),
             (K::Char('n'), M::ALT, Self::Gui(GuiCommand::NextReview)),
             (K::Char('p'), M::ALT, Self::Gui(GuiCommand::PreviousReview)),
             (K::Char('+'), M::CONTROL, Self::Gui(GuiCommand::ZoomIn)),
@@ -104,6 +109,9 @@ impl PrefixCommand {
     };
 
     pub fn shortcut(key: K, mods: KeyModifiers) -> Option<Self> {
+        if mods == Self::PRIMARY && let K::Char(digit @ '1'..='9') = key {
+            return Some(Self::TabNumber(digit as u8 - b'0'));
+        }
         Self::SHORTCUTS.iter().find(|b| b.0 == key && b.1 == mods).map(|b| b.2)
     }
 

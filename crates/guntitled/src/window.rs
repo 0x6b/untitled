@@ -1008,8 +1008,7 @@ impl Workspace {
                 return;
             }
         }
-        if let Some(PrefixCommand::Workspace(command)) = binding {
-            let outcome = s.run_workspace(command);
+        if let Some(outcome) = binding.and_then(|command| s.workspace_shortcut(command)) {
             w.prevent_default();
             cx.stop_propagation();
             self.finish_command(outcome, w, cx);

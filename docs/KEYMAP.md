@@ -12,6 +12,8 @@ Press `Tab` to show command or path completions. Command names match by prefix, 
 
 `Ctrl-Tab` and `Ctrl-Shift-Tab` switch to the next and previous editor tabs, like `gn` and `gp`. In the terminal frontend these shortcuts require a terminal that sends modified Tab keys distinctly.
 
+`Ctrl-1` through `Ctrl-8` select tabs from left to right. If the number exceeds the tab count, the rightmost tab is selected. `Ctrl-9` always selects the rightmost tab. Use `Cmd` instead of `Ctrl` on macOS. These shortcuts also work in Insert mode and in terminals that report the modifier separately.
+
 In the desktop editor, `Ctrl-T` (`Cmd-T` on macOS) opens a new draft. `Ctrl-Shift-T` (`Cmd-Shift-T` on macOS), or `:reopen-closed-tab`, reopens the most recently closed tab. Repeat to reopen older tabs, even after restarting. Named files reopen from disk; unnamed and GhostText drafts reopen with their previous text.
 
 Run a supported named editor action from Normal mode by typing `:` followed by its command name, then Enter. For example, `:goto-next-buffer` is equivalent to `g n`, `:buffer-picker` to `Space b`, and `:symbol-picker` to `Space s`. Actions that need another key or a search pattern still wait for that input. Picker and prompt navigation keys operate inside their respective prompts.

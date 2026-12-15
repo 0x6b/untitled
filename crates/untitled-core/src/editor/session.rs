@@ -481,14 +481,30 @@ impl Session {
         })
     }
 
+    pub fn workspace_shortcut(&mut self, shortcut: PrefixCommand) -> Option<Outcome> {
+        match shortcut {
+            PrefixCommand::Workspace(command) => Some(self.run_workspace(command)),
+            PrefixCommand::TabNumber(number) => {
+                if let Some(nav) = self.active().navigation() {
+                    *nav = Navigation::default();
+                }
+                let last = self.tabs.len() - 1;
+                let index = if number == 9 { last } else { usize::from(number - 1).min(last) };
+                self.panes.select(index);
+                Some(Outcome::Done)
+            }
+            _ => None,
+        }
+    }
+
     fn window_key(&mut self, key: K, mods: KeyModifiers) -> Option<Outcome> {
         let shortcut = if key == K::BackTab {
             PrefixCommand::shortcut(K::Tab, mods | KeyModifiers::SHIFT)
         } else {
             PrefixCommand::shortcut(key, mods)
         };
-        if let Some(PrefixCommand::Workspace(command)) = shortcut {
-            return Some(self.run_workspace(command));
+        if let Some(outcome) = shortcut.and_then(|command| self.workspace_shortcut(command)) {
+            return Some(outcome);
         }
         let e = self.active();
         let nav = e.navigation()?;
@@ -938,6 +954,40 @@ fn reopens_closed_drafts_in_reverse_close_order_without_a_count_limit() -> Resul
     }
     assert!(!session.reopen_closed_tab()?);
     assert!(!Session::restore(&path)?.reopen_closed_tab()?);
+    Ok(())
+}
+
+#[test]
+fn numbered_tabs_follow_strip_order_in_the_focused_pane() -> Result<()> {
+    use KeyModifiers as M;
+
+    let primary = if cfg!(target_os = "macos") { M::SUPER } else { M::CONTROL };
+    let mut s = Session::default();
+    for _ in 0..3 {
+        s.add(None)?;
+    }
+    s.panes.split_to(0, Axis::Vertical);
+    s.active().key(K::Char('i'));
+    for mods in [M::NONE, M::ALT, primary | M::SHIFT, primary | M::ALT] {
+        assert_eq!(s.workspace_key(K::Char('2'), mods), None);
+    }
+    assert_eq!(s.workspace_key(K::Char('0'), primary), None);
+    for (key, index) in [('4', 2), ('2', 1), ('8', 2), ('1', 0), ('9', 2), ('1', 0)] {
+        assert_eq!(s.workspace_key(K::Char(key), primary), Some(Outcome::Done));
+        assert_eq!(s.panes.tabs(), &[2, index]);
+    }
+    assert!(s.active().mode() == Mode::Insert);
+    assert!(s.active().buffer.text.is_empty());
+
+    for _ in 3..10 {
+        s.add(None)?;
+    }
+    for (index, key) in ('1'..='8').enumerate() {
+        s.workspace_key(K::Char(key), primary);
+        assert_eq!(s.panes.active(), index);
+    }
+    s.workspace_key(K::Char('9'), primary);
+    assert_eq!(s.panes.active(), 9);
     Ok(())
 }
 
