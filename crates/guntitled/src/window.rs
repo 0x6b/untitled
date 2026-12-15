@@ -392,6 +392,52 @@ impl PanelHeights {
     }
 }
 
+#[derive(PartialEq)]
+enum Visibility {
+    Hidden,
+    Visible,
+    Focused,
+}
+
+struct RunningTerminal {
+    _output: Task<()>,
+    term: Terminal,
+    visibility: Visibility,
+}
+
+#[derive(Default)]
+struct TerminalPanel(Option<RunningTerminal>);
+
+impl TerminalPanel {
+    fn visible(&self) -> bool {
+        self.0.as_ref().is_some_and(|p| p.visibility != Visibility::Hidden)
+    }
+
+    fn focused(&self) -> Option<&Terminal> {
+        self.0.as_ref().filter(|p| p.visibility == Visibility::Focused).map(|p| &p.term)
+    }
+
+    fn focused_mut(&mut self) -> Option<&mut Terminal> {
+        self.0.as_mut().filter(|p| p.visibility == Visibility::Focused).map(|p| &mut p.term)
+    }
+
+    fn composing(&self) -> bool {
+        self.0.as_ref().is_some_and(|p| !p.term.preedit.is_empty())
+    }
+
+    fn blur(&mut self) {
+        if let Some(p) = &mut self.0 && p.visibility == Visibility::Focused {
+            p.visibility = Visibility::Visible;
+        }
+    }
+
+    fn hide(&mut self) {
+        if let Some(p) = &mut self.0 {
+            p.visibility = Visibility::Hidden;
+        }
+    }
+}
+
 struct Workspace {
     endpoint: Endpoint,
     previews: Previews,
@@ -403,11 +449,8 @@ struct Workspace {
     _ghosttext_listener: Option<Task<()>>,
     ghosttext_fields: HashMap<*const (), GhostField>,
     ghosttext_reconnect: HashMap<*const (), Task<()>>,
-    terminal: Option<Terminal>,
-    terminal_output: Option<Task<()>>,
+    terminal: TerminalPanel,
     project_search: Option<Task<()>>,
-    terminal_visible: bool,
-    terminal_focus: bool,
     panel_heights: PanelHeights,
     panel_resize: Option<PanelResize>,
     show_input_origins: bool,
@@ -574,7 +617,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                                         ));
                                     }
                                     v.session.open_argument(req.path)?;
-                                    v.terminal_focus = false;
+                                    v.terminal.blur();
                                     w.activate_window();
                                     v.handle.focus(w);
                                     v.changed(cx);
@@ -625,11 +668,8 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                             _ghosttext_listener: ghosttext_listener,
                             ghosttext_fields: HashMap::new(),
                             ghosttext_reconnect: HashMap::new(),
-                            terminal: None,
-                            terminal_output: None,
+                            terminal: TerminalPanel::default(),
                             project_search: None,
-                            terminal_visible: false,
-                            terminal_focus: false,
                             panel_heights,
                             panel_resize: None,
                             show_input_origins: false,
@@ -685,7 +725,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                     .update(&mut app.clone(), |v, w, cx| {
                         if !w.is_window_active()
                             || !v.handle.is_focused(w)
-                            || v.terminal_focus
+                            || v.terminal.focused().is_some()
                             || v.marked.is_some()
                         {
                             return false;
@@ -792,26 +832,26 @@ impl Workspace {
         }
     }
     fn toggle_terminal(&mut self, cx: &mut Context<Self>) -> Result<()> {
-        let open = match &mut self.terminal {
-            Some(term) => term.has_exited()?,
-            None => true,
-        };
-        if open {
+        if let Some(panel) = &mut self.terminal.0 && !panel.term.has_exited()? {
+            panel.visibility = match panel.visibility {
+                Visibility::Hidden => Visibility::Focused,
+                _ => Visibility::Hidden,
+            };
+        } else {
             let dir = self.session.active().working_dir()?;
             let (terminal, rx) = Terminal::open(&dir, &self.endpoint)?;
-            self.terminal_output.take();
-            self.terminal = Some(terminal);
-            self.terminal_output = Some(cx.spawn(async move |view, cx| {
+            let output = cx.spawn(async move |view, cx| {
                 while let Ok(bytes) = rx.recv().await {
                     if view
                         .update(cx, |v, cx| {
-                            let term = v.terminal.as_mut().unwrap();
+                            let Some(panel) = &mut v.terminal.0 else { return };
+                            let term = &mut panel.term;
                             term.output(&bytes);
                             for _ in 0..7 {
                                 let Ok(bytes) = rx.try_recv() else { break };
                                 term.output(&bytes);
                             }
-                            if v.terminal_visible {
+                            if v.terminal.visible() {
                                 cx.notify();
                             }
                         })
@@ -821,14 +861,18 @@ impl Workspace {
                     }
                 }
                 let _ = view.update(cx, |v, cx| {
-                    v.terminal.as_mut().unwrap().ended = true;
+                    let Some(panel) = &mut v.terminal.0 else { return };
+                    panel.term.ended = true;
                     cx.notify();
                 });
-            }));
+            });
+            self.terminal.0 = Some(RunningTerminal {
+                term: terminal,
+                _output: output,
+                visibility: Visibility::Focused,
+            });
         }
-        self.terminal_visible = open || !self.terminal_visible;
-        self.terminal_focus = self.terminal_visible;
-        if self.terminal_focus {
+        if self.terminal.focused().is_some() {
             self.session.active().cancel_japanese();
         }
         cx.notify();
@@ -837,7 +881,7 @@ impl Workspace {
     fn activate_ghosttext_tab(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
         self.marked = None;
         self.cell_preedit = None;
-        self.terminal_focus = false;
+        self.terminal.blur();
         self.session.active().cancel_japanese();
         self.session.panes.select(index);
         cx.activate(true);
@@ -1062,7 +1106,7 @@ impl Workspace {
         cx.notify();
     }
     fn open_tab(&mut self, reopen: bool, cx: &mut Context<Self>) {
-        if self.marked.is_some() || self.terminal.as_ref().is_some_and(|t| !t.preedit.is_empty()) {
+        if self.marked.is_some() || self.terminal.composing() {
             return;
         }
         self.session.active().cancel_japanese();
@@ -1074,7 +1118,7 @@ impl Workspace {
         };
         match result {
             Ok(true) => {
-                self.terminal_focus = false;
+                self.terminal.blur();
                 self.cell_preedit = None;
                 self.changed(cx);
             }
@@ -1123,7 +1167,7 @@ impl Workspace {
                 } else {
                     let selected = editor.buffer.text[scope.clone()].to_owned();
                     self.review = Some(Review::start(editor, scope, source));
-                    self.terminal_visible = false;
+                    self.terminal.hide();
                     self.review_request = Some(cx.spawn(async move |view, cx| {
                         let (selected, result) = match source {
                             #[cfg(feature = "textlint")]
@@ -1158,12 +1202,12 @@ impl Workspace {
                 let editor = self.session.active();
                 if let Some(review) = self.review.as_mut().filter(|r| r.owns(&editor.buffer)) {
                     if command == GuiCommand::ToggleReview {
-                        review.visible = self.terminal_visible || !review.visible;
+                        review.visible = self.terminal.visible() || !review.visible;
                     } else {
                         review.step(editor, command == GuiCommand::NextReview);
                     }
                     if review.visible {
-                        self.terminal_visible = false;
+                        self.terminal.hide();
                     }
                 } else {
                     editor.msg = "No review for this document".into();
@@ -1215,7 +1259,7 @@ impl Workspace {
         self.changed(cx);
     }
     fn modifiers_changed(&mut self, ev: &ModifiersChangedEvent, cx: &mut Context<Self>) {
-        if self.terminal_focus || self.marked.is_some() || !self.session.active().japanese_enabled()
+        if self.terminal.focused().is_some() || self.marked.is_some() || !self.session.active().japanese_enabled()
         {
             self.shift_tap = None;
             return;
@@ -1279,19 +1323,18 @@ impl Workspace {
         }
         if binding == Some(Gui(GuiCommand::ToggleTerminal))
             && self.marked.is_none()
-            && (self.terminal_focus
+            && (self.terminal.focused().is_some()
                 || self.session.tabs[self.session.panes.active()]
                     .japanese_active_clause()
                     .is_none())
-            && self.terminal.as_ref().is_none_or(|t| t.preedit.is_empty())
+            && !self.terminal.composing()
         {
             self.run_gui(GuiCommand::ToggleTerminal, w, cx);
             w.prevent_default();
             cx.stop_propagation();
             return;
         }
-        if self.terminal_focus {
-            let term = self.terminal.as_ref().unwrap();
+        if let Some(term) = self.terminal.focused() {
             if term.preedit.is_empty() && term.key(key) {
                 w.prevent_default();
                 cx.stop_propagation();
@@ -1371,7 +1414,7 @@ impl Workspace {
             if key.modifiers == (Modifiers { alt: true, ..Default::default() })
                 && matches!(key.key.as_str(), "a" | "d")
             {
-                if !ev.is_held && !self.terminal_visible && let Some(review) = &mut self.review {
+                if !ev.is_held && !self.terminal.visible() && let Some(review) = &mut self.review {
                     review.decide(s.active(), key.key == "a");
                     self.changed(cx);
                 }
@@ -1734,7 +1777,7 @@ impl Render for Workspace {
                 if ev.modifiers.control
                     || n < 2
                     || v.marked.is_some()
-                    || v.terminal.as_ref().is_some_and(|t| !t.preedit.is_empty())
+                    || v.terminal.composing()
                 {
                     return;
                 }
@@ -1745,7 +1788,7 @@ impl Render for Workspace {
                     v.session.active().cancel_japanese();
                     let index = v.session.panes.active() as isize;
                     v.session.panes.select((index - steps).rem_euclid(n as isize) as usize);
-                    v.terminal_focus = false;
+                    v.terminal.blur();
                     v.changed(cx);
                 }
             };
@@ -1818,7 +1861,7 @@ impl Render for Workspace {
                         cx.listener(move |v, _, w, cx| {
                             v.marked = None;
                             v.cell_preedit = None;
-                            v.terminal_focus = false;
+                            v.terminal.blur();
                             v.session.active().cancel_japanese();
                             v.session.panes.select(i);
                             v.handle.focus(w);
@@ -1860,7 +1903,7 @@ impl Render for Workspace {
                     .on_click(cx.listener(|v, _, w, cx| {
                         v.marked = None;
                         v.cell_preedit = None;
-                        v.terminal_focus = false;
+                        v.terminal.blur();
                         v.session.active().cancel_japanese();
                         v.session.builtin(Builtin::New, "");
                         v.handle.focus(w);
@@ -1877,12 +1920,12 @@ impl Render for Workspace {
         let review = self
             .review
             .as_mut()
-            .filter(|r| !self.terminal_visible && r.visible && r.owns(&s.tabs[index].buffer))
+            .filter(|r| !self.terminal.visible() && r.visible && r.owns(&s.tabs[index].buffer))
             .map(|r| {
                 r.follow_cursor(s.tabs[index].buffer.head);
                 &*r
             });
-        let show_panel = self.terminal_visible || review.is_some();
+        let show_panel = self.terminal.visible() || review.is_some();
         let viewport_height = f32::from(sz.height);
         let available = (viewport_height - tab_space - PANEL_SPLITTER).max(0.);
         // Reserve room for the editor's status line and text in each split. At extreme
@@ -1891,13 +1934,13 @@ impl Render for Workspace {
         let panel_max = available - editor_min.min(available * 0.55);
         let panel_min = (3. * line_height).min(panel_max);
         let panel_height = if show_panel {
-            let saved = if self.terminal_visible {
+            let saved = if self.terminal.visible() {
                 self.panel_heights.terminal
             } else {
                 self.panel_heights.review
             };
             self.panel_resize
-                .filter(|r| r.terminal == self.terminal_visible)
+                .filter(|r| r.terminal == self.terminal.visible())
                 .map(|r| r.height)
                 .or(saved)
                 .unwrap_or(viewport_height * 0.4)
@@ -1922,7 +1965,7 @@ impl Render for Workspace {
             e.buffer.index.set_wide_glyphs(WIDE_GLYPHS);
             e.buffer.index.set_wrap_indent(WRAP_INDENT);
             e.rows = rows;
-            let menu_rows = if p == s.panes.focus() && !self.terminal_focus {
+            let menu_rows = if p == s.panes.focus() && self.terminal.focused().is_none() {
                 e.menu_rows(rows, true)
             } else {
                 Vec::new()
@@ -1934,7 +1977,7 @@ impl Render for Workspace {
             let cursorlines: HashSet<_> =
                 e.buffer.spans.cursors(&original).map(|(c, _)| c.line).collect();
             e.top = e.top.min(head.row).max((head.row + 1).saturating_sub(rows));
-            let ime = p == s.panes.focus() && !self.terminal_focus && e.japanese_enabled();
+            let ime = p == s.panes.focus() && self.terminal.focused().is_none() && e.japanese_enabled();
             let display = ime.then(|| e.japanese_display(&original)).flatten();
             let labels = &mut self.presentation[p];
             labels.update(&e.path, &e.buffer.text_version, &e.buffer.text);
@@ -2519,7 +2562,7 @@ impl Render for Workspace {
                             v.session.active().cancel_japanese();
                         }
                         v.session.panes.focus_on(p);
-                        v.terminal_focus = false;
+                        v.terminal.blur();
                         v.handle.focus(w);
                         let editor = v.session.active();
                         let (row, col) = press_text_at(editor, row, col);
@@ -2574,7 +2617,7 @@ impl Render for Workspace {
                             }
                             v.session.active().cancel_japanese();
                             v.session.panes.focus_on(p);
-                            v.terminal_focus = false;
+                            v.terminal.blur();
                             v.handle.focus(w);
                             let editor = v.session.active();
                             editor.set_external_selection(at..at);
@@ -2653,7 +2696,7 @@ impl Render for Workspace {
                         cx.listener(move |v, _, w, cx| {
                             v.marked = None;
                             v.cell_preedit = None;
-                            v.terminal_focus = false;
+                            v.terminal.blur();
                             v.session.active().cancel_japanese();
                             v.session.panes.focus_on(p);
                             v.handle.focus(w);
@@ -2857,7 +2900,7 @@ impl Render for Workspace {
             }
         }
         let input =
-            self.terminal_focus || !matches!(s.active().mode(), Mode::Normal | Mode::Select);
+            self.terminal.focused().is_some() || !matches!(s.active().mode(), Mode::Normal | Mode::Select);
         let handle = self.handle.clone();
         let view = cx.entity();
         div()
@@ -2881,7 +2924,7 @@ impl Render for Workspace {
                         Ok(()) => {
                             v.marked = None;
                             v.cell_preedit = None;
-                            v.terminal_focus = false;
+                            v.terminal.blur();
                             v.handle.focus(window);
                         }
                         Err(err) => error = Some(format!("Cannot open {}: {err}", path.display())),
@@ -3077,7 +3120,7 @@ impl Render for Workspace {
                     .child(sidebar)
             }))
             .when(show_panel, |d| {
-                let terminal = self.terminal_visible;
+                let terminal = self.terminal.visible();
                 let chrome = theme["ui.statusline.inactive"];
                 let highlight = Hsla::from(rgb(chrome.fg.unwrap()));
                 d.child(
@@ -3107,24 +3150,23 @@ impl Render for Workspace {
                 )
             })
             .when_some(review, |d, r| d.child(r.panel(panel_height, theme)))
-            .when(self.terminal_visible, |d| {
+            .when_some(self.terminal.0.as_mut().filter(|p| p.visibility != Visibility::Hidden), |d, panel| {
                 d.child(
-                    self.terminal
-                        .as_mut()
-                        .unwrap()
+                    panel.term
                         .panel(
                             f32::from(sz.width),
                             panel_height,
                             cell_width,
                             line_height,
-                            self.terminal_focus,
+                            panel.visibility == Visibility::Focused,
                         )
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|v, _, w, cx| {
-                                if v.marked.is_none() {
+                                if v.marked.is_none() && let Some(p) = &mut v.terminal.0
+                                    && p.visibility != Visibility::Hidden {
                                     v.session.active().cancel_japanese();
-                                    v.terminal_focus = true;
+                                    p.visibility = Visibility::Focused;
                                     v.handle.focus(w);
                                     cx.notify();
                                 }
@@ -3221,8 +3263,8 @@ impl Render for Workspace {
 
 impl Workspace {
     fn input(&self) -> (&str, usize) {
-        if self.terminal_focus {
-            let s = &self.terminal.as_ref().unwrap().preedit;
+        if let Some(term) = self.terminal.focused() {
+            let s = &term.preedit;
             return (s, s.len());
         }
         if let Some(s) = &self.cell_preedit {
@@ -3288,7 +3330,7 @@ impl EntityInputHandler for Workspace {
         }
         let (s, i) = self.input();
         let e = &self.session.tabs[self.session.panes.active()];
-        if !self.terminal_focus && self.cell_preedit.is_none() && e.mode() == Mode::Insert {
+        if self.terminal.focused().is_none() && self.cell_preedit.is_none() && e.mode() == Mode::Insert {
             let r = e.buffer.primary_range();
             let start = s[..r.start].encode_utf16().count();
             let reversed = !r.is_empty() && i == r.start;
@@ -3320,7 +3362,7 @@ impl EntityInputHandler for Workspace {
                 .map(|r| s[..r.start].encode_utf16().count()..s[..r.end].encode_utf16().count());
         }
         let (s, _) = self.input();
-        if self.terminal_focus {
+        if self.terminal.focused().is_some() {
             return (!s.is_empty()).then(|| 0..s.encode_utf16().count());
         }
         self.marked
@@ -3338,8 +3380,8 @@ impl EntityInputHandler for Workspace {
             cx.notify();
             return;
         }
-        if self.terminal_focus {
-            self.terminal.as_mut().unwrap().preedit.clear();
+        if let Some(term) = self.terminal.focused_mut() {
+            term.preedit.clear();
             return;
         }
         self.marked = None;
@@ -3356,8 +3398,7 @@ impl EntityInputHandler for Workspace {
         if self.replace_sidebar(r.clone(), text, false, w, cx) {
             return;
         }
-        if self.terminal_focus {
-            let t = self.terminal.as_mut().unwrap();
+        if let Some(t) = self.terminal.focused_mut() {
             t.preedit.clear();
             t.write(text);
             cx.notify();
@@ -3398,8 +3439,8 @@ impl EntityInputHandler for Workspace {
         if self.replace_sidebar(r.clone(), text, true, w, cx) {
             return;
         }
-        if self.terminal_focus {
-            text.clone_into(&mut self.terminal.as_mut().unwrap().preedit);
+        if let Some(term) = self.terminal.focused_mut() {
+            text.clone_into(&mut term.preedit);
             cx.notify();
             return;
         }
@@ -3438,9 +3479,9 @@ impl EntityInputHandler for Workspace {
             return Some(bounds);
         }
         let (cell_width, line_height) = self.cell_metrics(w);
-        if self.terminal_focus {
+        if let Some(term) = self.terminal.focused() {
             let editor_height = w.viewport_size().height * 0.6;
-            let (x, y) = self.terminal.as_ref().unwrap().cursor();
+            let (x, y) = term.cursor();
             return Some(Bounds::new(
                 point(
                     px(8. + x as f32 * cell_width),

@@ -226,7 +226,7 @@ impl Workspace {
             self.finish_sidebar_resize(cx);
             self.handle.focus(w);
         } else if self.marked.is_none()
-            && !self.terminal.as_ref().is_some_and(|t| !t.preedit.is_empty())
+            && !self.terminal.composing()
         {
             let dir = self.session.active().path.parent().map_or_else(std::env::current_dir, |dir| {
                 Ok(dir.to_owned())
@@ -246,13 +246,13 @@ impl Workspace {
             self.sidebar.focus.focus(w);
             cx.notify();
         } else if self.marked.is_none()
-            && !self.terminal.as_ref().is_some_and(|t| !t.preedit.is_empty())
+            && !self.terminal.composing()
         {
             self.session.active().cancel_japanese();
             match self.session.add(Some(path.to_owned())) {
                 Ok(()) => {
                     self.cell_preedit = None;
-                    self.terminal_focus = false;
+                    self.terminal.blur();
                     self.handle.focus(w);
                     self.changed(cx);
                 }
@@ -478,7 +478,7 @@ impl Sidebar {
                 .flex().flex_col().flex_none().w(px(sidebar_width)).min_h_0().overflow_hidden()
                 .bg(rgb(inactive.bg.unwrap())).text_color(rgb(inactive.fg.unwrap()))
                 .on_mouse_down(MouseButton::Left, cx.listener(|v, _, w, cx| {
-                    if v.marked.is_none() && !v.terminal.as_ref().is_some_and(|t| !t.preedit.is_empty()) {
+                    if v.marked.is_none() && !v.terminal.composing() {
                         v.sidebar.focus.focus(w);
                         cx.notify();
                     }

@@ -231,10 +231,7 @@ impl Workspace {
                 .sidebar.browser
                 .as_ref()
                 .is_some_and(|b| b.marked.is_some())
-            || self
-                .terminal
-                .as_ref()
-                .is_some_and(|t| !t.preedit.is_empty())
+            || self.terminal.composing()
         {
             return;
         }
@@ -262,7 +259,7 @@ impl Workspace {
                 }
             }
             self.sidebar.browser = None;
-            self.terminal_focus = false;
+            self.terminal.blur();
             self.sidebar.chat.as_mut().unwrap().visible = true;
             self.sidebar.focus.focus(w);
         }
