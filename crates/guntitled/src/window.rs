@@ -213,6 +213,22 @@ fn caption_command(w: &Window, area: WindowControlArea) {
     }
 }
 
+fn caption_mouse_down(event: &MouseDownEvent, w: &mut Window, cx: &mut App) {
+    if w.is_fullscreen() {
+        return;
+    }
+    if event.click_count == 2 {
+        w.prevent_default();
+        // GPUI's Windows zoom only maximizes, so use the caption button's toggle.
+        #[cfg(windows)]
+        caption_command(w, WindowControlArea::Max);
+        #[cfg(not(windows))]
+        w.zoom_window();
+    } else {
+        drag_window(event, w, cx);
+    }
+}
+
 fn drag_window(_: &MouseDownEvent, w: &mut Window, _: &mut App) {
     #[cfg(windows)]
     {
@@ -1420,6 +1436,11 @@ impl Render for Workspace {
                 }
             }))
             .child({
+                let caption_space = div()
+                    .flex_1()
+                    .min_w(px(32.))
+                    .h(px(tab_height(line_height)))
+                    .on_mouse_down(MouseButton::Left, caption_mouse_down);
                 if cfg!(target_os = "macos") {
                     div()
                         .flex()
@@ -1430,13 +1451,7 @@ impl Render for Workspace {
                         // AppKit draws the traffic lights over the content at the leading edge.
                         .child(div().flex_none().w(px(86.)).h_full())
                         .child(bar)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(32.))
-                                .h_full()
-                                .on_mouse_down(MouseButton::Left, drag_window),
-                        )
+                        .child(caption_space)
                         .into_any_element()
                 } else if cfg!(windows) {
                     use WindowControlArea::{Close, Max, Min};
@@ -1473,13 +1488,7 @@ impl Render for Workspace {
                                         .child(img(ICON.clone()).size(px(16.))),
                                 )
                                 .child(bar)
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(32.))
-                                        .h_full()
-                                        .on_mouse_down(MouseButton::Left, drag_window),
-                                ),
+                                .child(caption_space),
                         )
                         .children(
                             [
@@ -1522,7 +1531,7 @@ impl Render for Workspace {
                         )
                         .into_any_element()
                 } else {
-                    bar.into_any_element()
+                    bar.child(caption_space).into_any_element()
                 }
             })
             .child(div().flex().flex_1().min_h_0().child(panes.children(overlay)).when_some(sidebar, |body, sidebar| {
