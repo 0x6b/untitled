@@ -1,6 +1,103 @@
 use super::*;
 use untitled_core::theme::Theme;
 
+#[derive(Default, PartialEq)]
+struct CellStyle {
+    background: Option<&'static str>,
+    syntax: Option<usize>,
+    cursor: Option<bool>,
+    composing: bool,
+    review: Option<bool>,
+    origin: Option<InputOrigin>,
+}
+
+// Join only for painting, after recording each cell's hit target. A cursor or
+// input-origin gradient needs its own cell even when its neighbors match.
+fn paint_cells<'a>(
+    text: &'a str,
+    cells: impl Iterator<Item = (untitled_layout::Cell<'a>, CellStyle)>,
+) -> impl Iterator<Item = (untitled_layout::Cell<'a>, CellStyle)> {
+    let mut cells = cells.peekable();
+    let punctuation = |c: &untitled_layout::Cell<'_>| {
+        c.glyph.len() == 1 && c.glyph.as_bytes()[0].is_ascii_punctuation()
+    };
+    std::iter::from_fn(move || {
+        let (mut c, style) = cells.next()?;
+        if punctuation(&c) && !style.composing && style.cursor.is_none() && style.origin.is_none() {
+            while cells.next_if(|(next, other)| {
+                next.row == c.row && *other == style && punctuation(next)
+            }).is_some() {
+                c.width += 1;
+            }
+            c.glyph = &text[c.at..c.at + c.width];
+        }
+        Some((c, style))
+    })
+}
+
+#[core::prelude::v1::test]
+fn ligatures_preserve_columns_and_stop_at_wraps_and_cell_styles() {
+    let text = "猫!=a->b=>cd==";
+    let layout = untitled_layout::RowIndex::default().layout(text, 6);
+    let cells = layout.cells_from_row(0).map(|c| {
+        let mut style = CellStyle::default();
+        match c.at {
+            10 => style.cursor = Some(true),
+            13 => style.background = Some("ui.selection"),
+            _ => {}
+        }
+        (c, style)
+    });
+    let painted = paint_cells(text, cells)
+        .map(|(c, _)| (c.glyph, c.col, c.width)).collect::<Vec<_>>();
+    assert_eq!(painted, [
+        ("猫", 0, 2), ("!=", 2, 2), ("a", 4, 1), ("-", 5, 1),
+        (">", 0, 1), ("b", 1, 1), ("=", 2, 1), (">", 3, 1),
+        ("c", 4, 1), ("d", 5, 1), ("=", 0, 1), ("=", 1, 1), (" ", 2, 1),
+    ]);
+}
+
+fn operators(text: &str, cell_width: f32, line_height: f32) -> impl IntoElement + use<> {
+    static FEATURES: LazyLock<FontFeatures> =
+        LazyLock::new(|| FontFeatures(Arc::new(vec![("dlig".into(), 1)])));
+    // cosmic-text shapes each possible line segment separately, including
+    // after `!` and `-`. Keep the operator together only in the paint string.
+    let columns = text.len();
+    let separator = if cfg!(target_os = "linux") { "\u{2060}" } else { "" };
+    let stride = 1 + separator.len();
+    let mut joined = String::with_capacity(columns * stride);
+    for ch in text.chars() {
+        if !joined.is_empty() {
+            joined.push_str(separator);
+        }
+        joined.push(ch);
+    }
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, cx| {
+            let style = window.text_style();
+            let size = style.font_size.to_pixels(window.rem_size());
+            let mut run = style.to_run(joined.len());
+            run.font.features = FEATURES.clone();
+            let mut line = window.text_system().shape_line(joined.into(), size, &[run], None);
+            // Warpnine advances by 0.6 em, but the editor grid is 9/16 em.
+            let mut runs = line.runs.clone();
+            for glyph in runs.iter_mut().flat_map(|run| &mut run.glyphs) {
+                glyph.position.x = px((glyph.index / stride) as f32 * cell_width);
+            }
+            *line = Arc::new(LineLayout {
+                font_size: size,
+                width: px(columns as f32 * cell_width),
+                ascent: line.ascent,
+                descent: line.descent,
+                runs,
+                len: line.len(),
+            });
+            let _ = line.paint(bounds.origin, px(line_height), window, cx);
+        },
+    ).size_full()
+}
+
 #[derive(Default)]
 pub(super) struct Pane {
     pub(super) presentation: MarkdownPresentation,
@@ -268,7 +365,7 @@ impl Workspace {
             ]
             .map(|(start, end)| (rgb(theme[start].fg.unwrap()), rgb(theme[end].fg.unwrap())))
         });
-        for c in cells.cells_from_row(top).take_while(|c| c.row < top + rows) {
+        let styled = cells.cells_from_row(top).take_while(|c| c.row < top + rows).map(|c| {
             let (byte, local) = source(c.at);
             let composing = local.is_some();
             if let Some(hits) = &mut hits {
@@ -286,6 +383,30 @@ impl Workspace {
                     None
                 };
             let run_style = run_style.or_else(|| (compact && labels.contains(c.at)).then_some("ui.menu"));
+            let cursor = if p != s.panes.focus() {
+                None
+            } else if display.is_some() && c.at == caret.at {
+                Some(true)
+            } else if !composing {
+                cursors.get(&(if compact { c.at } else { byte })).copied()
+                    .filter(|primary| !primary || display.is_none())
+            } else {
+                None
+            };
+            let syntax = spans.get(spans.partition_point(|(r, _)| r.end <= byte))
+                .filter(|(range, _)| range.contains(&byte)).map(|(_, style)| *style);
+            let mut style = CellStyle { background: run_style, syntax, cursor, composing, ..Default::default() };
+            if run_style.is_none() && !composing {
+                style.review = mark_at.as_mut().and_then(|mark| mark(byte));
+                if origin_colors.is_some() {
+                    style.origin = e.buffer.input_origin(byte).filter(|o| *o != InputOrigin::Typed);
+                }
+            }
+            (c, style)
+        });
+        for (c, paint) in paint_cells(cells.text, styled) {
+            let run_style = paint.background;
+            let composing = paint.composing;
             if run
                 .as_ref()
                 .is_some_and(|(style, _)| c.row != row || Some(*style) != run_style)
@@ -317,18 +438,16 @@ impl Workspace {
                 line = line.child(div().flex_none().w(px(cell_width * c.col as f32)));
             }
             let mark = whitespace_mark(&c, cells.text);
-            let mut glyph = div()
-                .flex_none()
-                .w(px(cell_width * c.width as f32))
-                .child(mark.map_or_else(|| SharedString::from(c.glyph.to_owned()), SharedString::from));
+            let mut glyph = div().flex_none().w(px(cell_width * c.width as f32));
+            glyph = if c.glyph.len() > 1 && c.glyph.is_ascii() && mark.is_none() {
+                glyph.child(operators(c.glyph, cell_width, line_height))
+            } else {
+                glyph.child(mark.map_or_else(|| SharedString::from(c.glyph.to_owned()), SharedString::from))
+            };
             if !composing && mark.is_some() {
                 glyph = glyph.text_color(rgb(theme["ui.virtual.indent-guide"].fg.unwrap()));
-            } else if !composing
-                && let Some((range, style)) =
-                    spans.get(spans.partition_point(|(r, _)| r.end <= byte))
-                && range.contains(&byte)
-            {
-                let style = theme.syntax[*style];
+            } else if !composing && let Some(style) = paint.syntax {
+                let style = theme.syntax[style];
                 if let Some(fg) = style.fg {
                     glyph = glyph.text_color(rgb(fg));
                 }
@@ -345,7 +464,7 @@ impl Workspace {
             if run_style.is_none() && !composing {
                 if mark.is_none()
                     && let Some(colors) = origin_colors
-                    && let Some((start, end)) = (match e.buffer.input_origin(byte) {
+                    && let Some((start, end)) = (match paint.origin {
                         Some(InputOrigin::Paste) => Some(colors[0]),
                         Some(InputOrigin::Review) => Some(colors[1]),
                         _ => None,
@@ -361,7 +480,7 @@ impl Workspace {
                         a: 1.,
                     });
                 }
-                if let Some(active) = mark_at.as_mut().and_then(|mark| mark(byte)) {
+                if let Some(active) = paint.review {
                     let style = theme[if active { "review.active" } else { "review.mark" }];
                     if let Some(bg) = style.bg {
                         glyph = glyph.bg(rgb(bg));
@@ -403,18 +522,7 @@ impl Workspace {
                 });
                 glyph = glyph.text_color(ink);
             }
-            if p == s.panes.focus()
-                && let Some(primary) = if display.is_some() && c.at == caret.at {
-                    Some(true)
-                } else if !composing {
-                    cursors
-                        .get(&(if compact { c.at } else { byte }))
-                        .copied()
-                        .filter(|primary| !primary || display.is_none())
-                } else {
-                    None
-                }
-            {
+            if let Some(primary) = paint.cursor {
                 let style = theme[if primary { "ui.cursor.primary" } else { "ui.cursor" }];
                 let ink = if ime && e.mode() == Mode::Insert {
                     rgb(theme["ui.menu.selected"].bg.unwrap())
