@@ -54,8 +54,7 @@ use untitled_core::{
 };
 use untitled_layout::{Surrogate, Utf16Range, whitespace_mark};
 use untitled_ghosttext::{
-    Bridge, Connection, MAX_RECONNECT_ATTEMPTS, Selection, SubmitResult, Update as GhostUpdate,
-    Update,
+    Bridge, Connection, EditorUpdate, MAX_RECONNECT_ATTEMPTS, Selection, SubmitResult,
 };
 
 #[cfg(all(target_os = "macos", feature = "ime"))]
@@ -412,7 +411,7 @@ fn clipboard(cx: &mut App, rich: &mut RichClipboard, text: Option<String>) -> Re
 }
 
 struct GhostField {
-    outgoing: Sender<GhostUpdate>,
+    outgoing: Sender<EditorUpdate>,
     can_focus: bool,
     can_submit: bool,
     favicon: Option<Arc<RenderImage>>,
@@ -1060,7 +1059,7 @@ impl Workspace {
         let mut last = editor.buffer.text.clone();
         let mut last_selection = editor.external_selection();
         if field_id.is_some() {
-            let _ = outgoing.try_send(Update::accept_field());
+            let _ = outgoing.try_send(EditorUpdate::Accept);
         }
         if resume {
             self.changed(cx);
@@ -1146,10 +1145,10 @@ impl Workspace {
                         let text_changed = editor.buffer.text != last;
                         if (text_changed || selection != last_selection)
                             && outgoing
-                                .try_send(Update::editor_state(
-                                    text_changed.then(|| editor.buffer.text.as_ref().clone()),
-                                    Selection::from_bytes(&editor.buffer.text, selection.clone()),
-                                ))
+                                .try_send(EditorUpdate::State {
+                                    text: text_changed.then(|| editor.buffer.text.clone()),
+                                    selection: Selection::from_bytes(&editor.buffer.text, selection.clone()),
+                                })
                                 .is_ok()
                         {
                             last = editor.buffer.text.clone();
@@ -1176,7 +1175,7 @@ impl Workspace {
             let outgoing = field.outgoing.clone();
             cx.background_executor()
                 .spawn(async move {
-                    let _ = outgoing.send(Update::focus_field()).await;
+                    let _ = outgoing.send(EditorUpdate::Focus).await;
                 })
                 .detach();
         } else {
@@ -1414,7 +1413,7 @@ impl Workspace {
                         let selection = Selection::from_bytes(text, editor.external_selection());
                         match field
                             .outgoing
-                            .try_send(Update::submit_field(text.as_ref().clone(), selection))
+                            .try_send(EditorUpdate::Submit { text: text.clone(), selection })
                         {
                             Ok(()) => "GhostText: requesting form submission…",
                             Err(TrySendError::Full(_)) => "GhostText: connection busy; try again",

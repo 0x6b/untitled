@@ -3,6 +3,7 @@ use std::{
     net::{Ipv4Addr, TcpListener},
     ops::Range,
     result,
+    sync::Arc,
     time::Duration,
 };
 
@@ -18,7 +19,7 @@ use axum::{
     routing::get,
     serve,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer, ser::SerializeMap};
 use serde_json::json;
 use untitled_layout::{Surrogate, Utf16Range};
 use tokio::{
@@ -50,37 +51,33 @@ impl Selection {
     }
 }
 
-#[derive(Default, Deserialize, Serialize)]
-pub struct Update {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub text: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub selections: Vec<Selection>,
-    #[serde(default, skip_serializing)]
-    pub activate: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    focus: bool,
-    #[serde(default, skip_serializing)]
+#[derive(Deserialize)]
+struct Handshake {
+    text: String,
+    #[serde(default)]
+    selections: Vec<Selection>,
+    #[serde(default)]
     url: String,
-    #[serde(default, skip_serializing)]
     page_url: Option<String>,
-    #[serde(default, skip_serializing)]
     field_id: Option<String>,
-    #[serde(default, skip_serializing)]
+    #[serde(default)]
     resume: bool,
-    #[serde(default, skip_serializing)]
     resume_attempt: Option<u8>,
-    #[serde(default, skip_serializing)]
     tab_appearance: Option<serde_json::Value>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    accepted: bool,
-    #[serde(default, skip_serializing)]
+    #[serde(default)]
     can_focus: bool,
-    #[serde(default, skip_serializing)]
+    can_submit: Option<bool>,
+}
+
+#[derive(Deserialize)]
+pub struct BrowserUpdate {
+    pub text: Option<String>,
+    #[serde(default)]
+    pub selections: Vec<Selection>,
+    #[serde(default)]
+    pub activate: bool,
+    page_url: Option<String>,
     pub can_submit: Option<bool>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    submit: bool,
-    #[serde(default, skip_serializing)]
     pub submit_result: Option<SubmitResult>,
 }
 
@@ -91,7 +88,7 @@ pub enum SubmitResult {
     Unavailable,
 }
 
-impl Update {
+impl BrowserUpdate {
     pub fn redirected_page_url(&self, current: &str) -> Option<&str> {
         let next = self.page_url.as_deref()?;
         let current = url::Url::parse(current).ok()?;
@@ -116,28 +113,35 @@ impl Update {
         }
         (changed && before.next().is_none()).then_some(next)
     }
+}
 
-    pub fn editor_state(text: Option<String>, selection: Selection) -> Self {
-        Self {
-            text,
-            selections: vec![selection],
-            ..Self::default()
+pub enum EditorUpdate {
+    State { text: Option<Arc<String>>, selection: Selection },
+    Focus,
+    Accept,
+    Submit { text: Arc<String>, selection: Selection },
+}
+
+// GhostText encodes commands as flags, without an enum tag.
+impl Serialize for EditorUpdate {
+    fn serialize<S: Serializer>(&self, serializer: S) -> result::Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(None)?;
+        match self {
+            Self::Focus => map.serialize_entry("focus", &true)?,
+            Self::Accept => map.serialize_entry("accepted", &true)?,
+            Self::State { text, selection } => {
+                if let Some(text) = text {
+                    map.serialize_entry("text", text.as_str())?;
+                }
+                map.serialize_entry("selections", &[*selection])?;
+            }
+            Self::Submit { text, selection } => {
+                map.serialize_entry("text", text.as_str())?;
+                map.serialize_entry("selections", &[*selection])?;
+                map.serialize_entry("submit", &true)?;
+            }
         }
-    }
-
-    pub fn focus_field() -> Self {
-        Self { focus: true, ..Self::default() }
-    }
-
-    pub fn accept_field() -> Self {
-        Self { accepted: true, ..Self::default() }
-    }
-
-    pub fn submit_field(text: String, selection: Selection) -> Self {
-        Self {
-            submit: true,
-            ..Self::editor_state(Some(text), selection)
-        }
+        map.end()
     }
 }
 
@@ -152,8 +156,8 @@ pub struct Connection {
     pub tab_appearance: Option<serde_json::Value>,
     pub can_focus: bool,
     pub can_submit: bool,
-    pub incoming: Receiver<Update>,
-    pub outgoing: Sender<Update>,
+    pub incoming: Receiver<BrowserUpdate>,
+    pub outgoing: Sender<EditorUpdate>,
 }
 
 pub struct Bridge {
@@ -226,10 +230,10 @@ async fn sync(mut socket: WebSocket, accepted: Sender<Connection>) {
     else {
         return;
     };
-    let Ok(Update {
-        text: Some(text), selections, url: host, page_url, field_id, resume, resume_attempt,
-        tab_appearance, can_focus, can_submit, ..
-    }) = serde_json::from_str::<Update>(&message)
+    let Ok(Handshake {
+        text, selections, url: host, page_url, field_id, resume, resume_attempt,
+        tab_appearance, can_focus, can_submit,
+    }) = serde_json::from_str(&message)
     else {
         return;
     };
@@ -267,7 +271,7 @@ async fn sync(mut socket: WebSocket, accepted: Sender<Connection>) {
         select! {
             message = socket.recv() => match message {
                 Some(Ok(Message::Text(message))) => {
-                    let Ok(update) = serde_json::from_str::<Update>(&message) else { break };
+                    let Ok(update) = serde_json::from_str::<BrowserUpdate>(&message) else { break };
                     if incoming_tx.send(update).await.is_err() { break; }
                 }
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
@@ -292,7 +296,7 @@ mod tests {
 
     #[test]
     fn submit_redirect_changes_only_one_path_segment() {
-        let update: Update =
+        let update: BrowserUpdate =
             from_value(json!({"page_url": "https://example.org/chat/123"})).unwrap();
         for path in ["new", "456"] {
             assert_eq!(
@@ -317,24 +321,36 @@ mod tests {
     }
 
     #[test]
-    fn submission_carries_the_current_text_and_is_opt_in() {
-        let text = "new 猫";
-        let selection = Selection::from_bytes(text, 4..7);
-        assert_eq!(
-            serde_json::to_value(Update::submit_field(text.into(), selection)).unwrap(),
-            json!({"submit": true, "text": text, "selections": [{"start": 4, "end": 5}]}),
-        );
-        assert!(
-            serde_json::to_value(Update::editor_state(Some(text.into()), selection))
-                .unwrap()
-                .get("submit")
-                .is_none()
-        );
-        let stock: Update = from_value(json!({"text": text})).unwrap();
+    fn only_the_handshake_requires_text() {
+        assert!(from_value::<Handshake>(json!({"can_submit": true})).is_err());
+        assert!(from_value::<Handshake>(json!({"text": null})).is_err());
+        let stock: Handshake = from_value(json!({"text": ""})).unwrap();
         assert_eq!(stock.can_submit, None);
-        let binding: Update = from_value(json!({"can_submit": true})).unwrap();
+        let binding: BrowserUpdate = from_value(json!({"can_submit": true})).unwrap();
         assert_eq!(binding.can_submit, Some(true));
         assert!(binding.text.is_none());
+    }
+
+    #[test]
+    fn editor_messages_keep_the_untagged_ghosttext_format() {
+        use serde_json::to_value;
+        let text = "new 猫";
+        let selection = Selection::from_bytes(text, 4..7);
+        let selections = json!([{"start": 4, "end": 5}]);
+        assert_eq!(to_value(EditorUpdate::Focus).unwrap(), json!({"focus": true}));
+        assert_eq!(to_value(EditorUpdate::Accept).unwrap(), json!({"accepted": true}));
+        assert_eq!(
+            to_value(EditorUpdate::State { text: None, selection }).unwrap(),
+            json!({"selections": selections}),
+        );
+        assert_eq!(
+            to_value(EditorUpdate::State { text: Some(Arc::new(text.into())), selection }).unwrap(),
+            json!({"text": text, "selections": selections}),
+        );
+        assert_eq!(
+            to_value(EditorUpdate::Submit { text: Arc::new(text.into()), selection }).unwrap(),
+            json!({"submit": true, "text": text, "selections": selections}),
+        );
     }
 
     #[test]
