@@ -40,7 +40,7 @@ use action::{Action, Binding};
 pub use buffer::TrackedRanges;
 pub use picker::text_file_prefix;
 pub use untitled_history::InputOrigin;
-use untitled_history::{HistoryDirection, Revision, Spans};
+use untitled_history::{HistoryDirection, Origins, Revision, Spans};
 use commands::{MatchKey, newline::Markdown};
 use crossterm::event::{KeyCode as K, KeyModifiers};
 use helix_core::Rope;
@@ -192,7 +192,7 @@ pub struct Buffer {
     #[serde(skip)]
     tracked_ranges: Weak<TrackedRanges>,
     #[serde(skip)]
-    origins: Arc<Vec<(Range<usize>, InputOrigin)>>,
+    origins: Arc<Origins>,
     #[serde(skip)]
     pub index: RowIndex,
     baseline: Option<Arc<String>>,

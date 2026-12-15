@@ -43,59 +43,12 @@ pub(super) enum Placement {
 }
 impl Buffer {
     pub fn input_origin(&self, at: usize) -> Option<InputOrigin> {
-        self.origins
-            .get(self.origins.partition_point(|(r, _)| r.end <= at))
-            .filter(|(r, _)| r.contains(&at))
-            .map(|(_, origin)| *origin)
+        self.origins.at(at)
     }
 
     /// Share of non-whitespace characters whose origin is known in this session.
     pub fn typed_percent(&self) -> Option<usize> {
-        let (mut typed, mut total) = (0, 0);
-        for (range, origin) in self.origins.iter() {
-            let count = self.text[range.clone()]
-                .chars()
-                .filter(|c| !c.is_whitespace())
-                .count();
-            total += count;
-            if *origin == InputOrigin::Typed {
-                typed += count;
-            }
-        }
-        (total > 0).then(|| (typed * 100 + total / 2) / total)
-    }
-
-    fn edit_origins(&mut self, at: usize, old: usize, new: usize, origin: Option<InputOrigin>) {
-        if self.origins.is_empty() && origin.is_none() {
-            return;
-        }
-        let end = at + old;
-        let mut updated: Vec<(ops::Range<usize>, InputOrigin)> = Vec::new();
-        let mut push = |r: ops::Range<usize>, source| {
-            if r.is_empty() {
-                return;
-            }
-            if let Some((last, previous)) = updated.last_mut()
-                && last.end == r.start
-                && *previous == source
-            {
-                last.end = r.end;
-            } else {
-                updated.push((r, source));
-            }
-        };
-        for (r, source) in self.origins.iter().take_while(|(r, _)| r.start < at) {
-            push(r.start..r.end.min(at), *source);
-        }
-        if let Some(origin) = origin {
-            push(at..at + new, origin);
-        }
-        for (r, source) in self.origins.iter().skip_while(|(r, _)| r.end <= end) {
-            push(r.start.max(end) - old + new..r.end - old + new, *source);
-        }
-        if *self.origins != updated {
-            self.origins = Arc::new(updated);
-        }
+        self.origins.typed_percent(&self.text)
     }
     /// Track a set of byte ranges until its owner drops the returned handle or replaces it.
     /// Edits outside a range shift it; edits inside it (or at an empty range) invalidate it
@@ -252,7 +205,6 @@ impl Buffer {
             if let Some(ranges) = &mut tracked {
                 map_tracked_ranges(ranges, at, end - start, inserted.len());
             }
-            self.edit_origins(at, end - start, inserted.len(), origin);
             let revision = self.undo.back_mut().unwrap();
             revision.record(at, &self.text[start..end], inserted);
             out = at + inserted.len();
@@ -276,6 +228,7 @@ impl Buffer {
             text.push_str(&self.text[prev..]);
             self.text = text.into();
         }
+        self.origins = self.origins.edited(&ranges, original.len_bytes(), origin);
         self.index.update(&self.text, &ranges);
         self.markdown.edit(&original, &doc, &ranges);
         self.text_version = Default::default();

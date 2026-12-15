@@ -1,14 +1,11 @@
 use helix_core::{Assoc, ChangeSet, Range, Rope, Selection};
 use serde::{Deserialize, Serialize};
-use std::{mem::swap, ops, sync::Arc};
+use std::{mem::swap, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
 use untitled_layout::{Cell, Layout};
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum InputOrigin {
-    Typed,
-    Paste,
-    Review,
-}
+
+mod origins;
+pub use origins::{InputOrigin, Origins};
 
 // The UI, IME and persisted drafts use UTF-8 byte offsets. Convert only at the core boundary.
 #[derive(Default, Clone, Serialize, Deserialize)]
@@ -101,16 +98,16 @@ pub struct Revision {
     pub spans: Spans,
     pub next: Spans,
     #[serde(skip)]
-    pub origins: Arc<Vec<(ops::Range<usize>, InputOrigin)>>,
+    pub origins: Arc<Origins>,
     #[serde(skip)]
-    pub next_origins: Arc<Vec<(ops::Range<usize>, InputOrigin)>>,
+    pub next_origins: Arc<Origins>,
 }
 impl Revision {
     pub fn new(
         ids: (i64, i64),
         now: i64,
         spans: Spans,
-        origins: Arc<Vec<(ops::Range<usize>, InputOrigin)>>,
+        origins: Arc<Origins>,
     ) -> Self {
         Self {
             ids,
@@ -170,8 +167,8 @@ impl Revision {
             + self.edit_bytes
             + self.spans.bytes()
             + self.next.bytes()
-            + (self.origins.len() + self.next_origins.len())
-                * size_of::<(ops::Range<usize>, InputOrigin)>()
+            + self.origins.bytes()
+            + self.next_origins.bytes()
     }
     pub fn ordered(
         &self,
