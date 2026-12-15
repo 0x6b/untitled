@@ -8,7 +8,7 @@ A minimal Markdown editor, just for my needs.
 
 - No configuration file needed. Helix-style selections and motions recognize Japanese word boundaries. Run supported actions like `:goto-next-buffer` by name, with prefix, substring, and fuzzy completion. Project-wide text search updates as you type.
 - Built-in Japanese input based on [Shizuku](https://github.com/n-seiji/shizuku-ime), independent of the OS IME. Live conversion works inline, including at multiple carets, and the built-in IME also works in search prompts, pickers, and path arguments. The dictionary is embedded; candidate choices are learned locally, and `:open-ime-dictionary` opens the editable user dictionary.
-- Markdown formats on save, including fenced JSON blocks. Lists, task markers, and tables have editing shortcuts, and `Space y` copies Markdown selections as rich text. Standalone `.json` and `.jsonc` have syntax highlighting and format only on request with `:fmt`.
+- Markdown formats on save, including fenced JSON blocks. Lists, task markers, and tables have editing shortcuts, and <kbd>Space</kbd> <kbd>y</kbd> copies Markdown selections as rich text. Standalone `.json` and `.jsonc` have syntax highlighting and format only on request with `:fmt`.
 - [Paste a URL over selected text](docs/USAGE.md#markdown-paste) to make a Markdown link.
 - Both editors share a local SQLite session that restores open tabs, splits, cursor positions, and unnamed drafts. When a tab resumes from its saved state, undo and redo pick up where you left off within the editor's usual history limit. SQLite also retains older revisions and branches left behind when you undo and then edit. The editor has no branch browser, and redo follows only the active branch.
 - Files save on focus loss (with terminal focus reporting) and reload on external changes when there are no unsaved edits.
@@ -21,15 +21,15 @@ A minimal Markdown editor, just for my needs.
 - Long lines wrap with two extra columns of indentation beyond the line's original indent when space allows. At the end of the file, the editor keeps a blank row marked `~` below the last row as you type. Neither change adds characters to the file.
 - The mouse wheel scrolls smoothly. The primary caret glides into place on a click or keyboard movement, but follows typing and IME composition immediately.
 - The current Markdown heading stays on one line at the top as you scroll. Click it to jump back.
-- [Paste a screenshot](docs/USAGE.md#markdown-paste) with `Ctrl-Shift-V` in a saved Markdown file to save a PNG in `./images` and insert its relative link. The editor adds the first alt text you enter to the timestamp in the filename.
+- [Paste a screenshot](docs/USAGE.md#markdown-paste) with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> in a saved Markdown file to save a PNG in `./images` and insert its relative link. The editor adds the first alt text you enter to the timestamp in the filename.
 - Live Markdown preview in the browser, including unsaved edits. In the editor, [Markdown images get inline thumbnails and links show compact labels in Normal mode](docs/USAGE.md#markdown-display).
-- `F9` opens the [right-hand file browser](docs/USAGE.md#desktop-file-browser). Filter by name with the built-in Japanese input or sort files. Press `p` for a scrollable, read-only preview with Markdown syntax highlighting. Drag the divider to resize the sidebar; the editor remembers its width across restarts.
+- <kbd>F9</kbd> opens the [right-hand file browser](docs/USAGE.md#desktop-file-browser). Filter by name with the built-in Japanese input or sort files. Press <kbd>p</kbd> for a scrollable, read-only preview with Markdown syntax highlighting. Drag the divider to resize the sidebar; the editor remembers its width across restarts.
 - A built-in terminal keeps the shell running when its panel is hidden. The terminal and the shared Review/Lint panel each remember their own height across restarts.
 - Local Markdown linting with `:lint` and optional OpenAI review of the selection with `:review` (requires `OPENAI_API_KEY`). Both use the same keyboard-driven panel to navigate findings, see character-level diffs, and accept or dismiss individual fixes.
-- `F8` opens [OpenAI chat](docs/USAGE.md#desktop-chat) in the right sidebar. Quote a selection, stream a reply, and copy part or all of it with the keyboard. Conversations and unsent drafts stay in a local, unencrypted SQLite database.
+- <kbd>F8</kbd> opens [OpenAI chat](docs/USAGE.md#desktop-chat) in the right sidebar. Quote a selection, stream a reply, and copy part or all of it with the keyboard. Conversations and unsent drafts stay in a local, unencrypted SQLite database.
 - An optional input-origin view distinguishes pasted text from accepted review edits and shows the share typed by hand.
 - `:reopen-closed-tab` reopens tabs in reverse close order, even after restarting. Named files reopen from disk. Scratch and GhostText drafts reopen with their text and available undo/redo at the time of closing.
-- [GhostText](docs/ghosttext/README.md) syncs browser fields with dedicated editor tabs. The patched Chrome and Firefox extension adds selection-only sync, return-to-field, and form submission with `Ctrl-Enter`. It can remember a custom submit button and retry a dropped connection to the same field.
+- [GhostText](docs/ghosttext/README.md) syncs browser fields with dedicated editor tabs. The patched Chrome and Firefox extension adds selection-only sync, return-to-field, and form submission with <kbd>Ctrl</kbd>+<kbd>Enter</kbd>. It can remember a custom submit button and retry a dropped connection to the same field.
 
 ## Usage
 
@@ -64,7 +64,7 @@ The file holds at most 5,000,000 bytes (5 MB). If the next record would exceed t
 
 The default `info` level includes startup, shutdown, and window or terminal readiness, as well as failures such as session saves, disk sync, and requests to open a file in a running desktop window. Records contain UTC timestamps, process IDs, fixed event names, and I/O error categories where available. The file excludes document and input text, file paths, command arguments, credentials, raw error messages, and panic payloads.
 
-Set `UNTITLED_LOG_LEVEL=debug` to add details such as session restoration and whether file watching started. Set it to `error` for failures only or `off` to stop writing. Both editors accept `--log-level <off|error|info|debug>` to override the environment for that invocation. Turning logging off leaves any existing log file in place. Use `--` before a positional path that starts with `-`.
+Set `UNTITLED_LOG_LEVEL=debug` to add details such as session restoration and whether file watching started. Set it to `error` for failures only or `off` to stop writing. Both editors accept `--log-level <off|error|info|debug>` to override the environment for that invocation. Turning logging off leaves any existing log file in place. Use `--` before a positional path that starts with <kbd>-</kbd>.
 
 ## How to Contribute
 

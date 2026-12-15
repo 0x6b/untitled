@@ -18,7 +18,7 @@ npm ci --ignore-scripts
 npm run build
 ```
 
-Load the generated `distribution/` directory, not `source/`. There is no browser-specific build flag. The [patch](ghosttext-selection.patch) removes the Safari-only manifest rewrite from the npm scripts, adds selection-only sync in native text fields, lets you return to an existing editor tab by invoking GhostText again, and enables **Browser ↗** to return to the original field. It also adds `Ctrl-Enter` form submission, marks connected fields with a subtle gradient line along the bottom edge, and removes the background log that printed the full message.
+Load the generated `distribution/` directory, not `source/`. There is no browser-specific build flag. The [patch](ghosttext-selection.patch) removes the Safari-only manifest rewrite from the npm scripts, adds selection-only sync in native text fields, lets you return to an existing editor tab by invoking GhostText again, and enables **Browser ↗** to return to the original field. It also adds <kbd>Ctrl</kbd>+<kbd>Enter</kbd> form submission, marks connected fields with a subtle gradient line along the bottom edge, and removes the background log that printed the full message.
 
 Build in a disposable environment without credentials if possible. `npm ci --ignore-scripts` uses the upstream lockfile and skips install scripts, but the build itself runs dependency code. Review `npm audit` and the generated `distribution/manifest.json` before loading the extension.
 
@@ -58,9 +58,9 @@ Disable the store copy or use a separate browser profile to avoid mixing the two
 
 Connected tabs show the site favicon when the extension can read it, or `👻` otherwise. For example, the extension skips favicons hosted on another origin. A disconnected tab shows a slashed ghost. Untitled does not fetch favicons or save them to the session database.
 
-In a connected tab, **`Ctrl-Enter` sends the current editor text and requests submission** without deliberately switching to the browser. By default it submits the associated HTML form with normal browser validation and does not guess between multiple submit buttons.
+In a connected tab, **<kbd>Ctrl</kbd>+<kbd>Enter</kbd> sends the current editor text and requests submission** without deliberately switching to the browser. By default it submits the associated HTML form with normal browser validation and does not guess between multiple submit buttons.
 
-For a field outside a form (including `contenteditable`), or to choose a particular button, use **Browser ↗** to focus the connected field, press **`Alt-Shift-S`**, then click the page's enabled send button within 15 seconds. GhostText intercepts the click to bind the button without activating it. Press `Esc` to cancel the picker. Back in Untitled, `Ctrl-Enter` syncs your text before clicking the chosen button.
+For a field outside a form (including `contenteditable`), or to choose a particular button, use **Browser ↗** to focus the connected field, press **<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>**, then click the page's enabled send button within 15 seconds. GhostText intercepts the click to bind the button without activating it. Press <kbd>Esc</kbd> to cancel the picker. Back in Untitled, <kbd>Ctrl</kbd>+<kbd>Enter</kbd> syncs your text before clicking the chosen button.
 
 If GhostText can identify the form or local container, the field, and the button by unique attributes, it offers to remember the choice on this device. The default path applies only to this URL. For pages such as `/code/session_123`, enter `/code/session_*` once to reuse the choice on other matching URLs without another prompt. The wildcard cannot cross `/`; the origin, query, and fragment must still match exactly. Cancel the prompt to keep the new choice for this connection only without changing anything already saved. GhostText saves the URL scope and element identifiers in extension storage, not the field contents. It does not save rules from private windows or embedded frames.
 
@@ -68,13 +68,13 @@ If a nearby container has no usable identifier and neither element belongs to a 
 
 To overwrite a saved choice, pick a button again and enter the same path or pattern. An exact path can override a pattern for one page. Enter `forget` to remove this field's saved rules that match the current URL, including any matching pattern. The newly picked button remains available until disconnect.
 
-When reusing a saved choice, GhostText clicks only a unique, visible, enabled match within the identified form or local container of the connected field. If the saved choice is unavailable, GhostText does not try another button or fall back to native form submission. Use `Alt-Shift-S` to pick again. A connection-only choice can still recover a replaced button by matching its identity and form owner within the original container. No new extension permissions are required.
+When reusing a saved choice, GhostText clicks only a unique, visible, enabled match within the identified form or local container of the connected field. If the saved choice is unavailable, GhostText does not try another button or fall back to native form submission. Use <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> to pick again. A connection-only choice can still recover a replaced button by matching its identity and form owner within the original container. No new extension permissions are required.
 
 If you save `/chat/*`, the same connection can follow `/chat/new` → `/chat/123` → `/chat/456` without prompting. Both URLs must match the same saved wildcard rule, and GhostText must still identify the connected field and its button uniquely. The editor uses the updated URL for reconnects.
 
 **This also applies when you switch conversations yourself.** Check the current conversation before sending. Use an exact path to restrict the connection to one conversation. Native forms and buttons picked for one connection only also require the original URL.
 
-**Sync paused** means the connection is still open, but GhostText cannot verify the current field or URL. It skips updates in both directions and never queues a submission. When the original field returns or the saved rule matches again, the next edit or `Ctrl-Enter` works on the same connection. To switch to a different field or a URL outside the rule, focus the field and invoke GhostText again.
+**Sync paused** means the connection is still open, but GhostText cannot verify the current field or URL. It skips updates in both directions and never queues a submission. When the original field returns or the saved rule matches again, the next edit or <kbd>Ctrl</kbd>+<kbd>Enter</kbd> works on the same connection. To switch to a different field or a URL outside the rule, focus the field and invoke GhostText again.
 
 This cannot submit through keyboard-only controls or sites that require a trusted click. It does not send uncommitted IME text. Use **Browser ↗** to finish manually when needed. The status reports a submission request, not confirmation that the site accepted it.
 
