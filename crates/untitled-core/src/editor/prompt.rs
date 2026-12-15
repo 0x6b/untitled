@@ -1,6 +1,7 @@
 use std::{ops::Range, path::is_separator};
 
 use KeyModifiers as M;
+use unicode_segmentation::GraphemeCursor;
 
 use super::*;
 
@@ -27,6 +28,22 @@ fn editing_a_search_updates_its_match_and_cancel_restores_the_cursor() {
     assert_eq!(e.buffer.head, 0);
 }
 
+#[test]
+fn prompt_cursor_follows_graphemes_joined_across_an_edit() {
+    for (left, right, joined) in [
+        ("e", "\u{301}", "e\u{301}"),
+        ("👩\u{200d}", "💻", "👩‍💻"),
+        ("🇯", "🇵🇦", "🇯🇵"),
+        ("猫", "犬", "猫"),
+    ] {
+        let mut e = Editor { cmd: format!("a{right}z"), ..Default::default() };
+        e.prompt_replace(1..1, left);
+        assert_eq!(e.prompt_pos(), 1 + joined.len());
+        e.prompt_replace(1..e.cmd.len(), left);
+        assert_eq!(e.prompt_pos(), e.cmd.len());
+    }
+}
+
 impl Editor {
     pub fn prompt_pos(&self) -> usize {
         self.prompt_cursor.unwrap_or(self.cmd.len())
@@ -36,8 +53,16 @@ impl Editor {
         let end = range.start + text.len();
         self.cmd.replace_range(range, text);
         // Insertion can join a following combining mark into the same grapheme.
-        let next = self.cmd.grapheme_indices(true).map(|(i, _)| i).find(|&i| i >= end);
-        self.prompt_cursor = next;
+        self.prompt_cursor = if end == self.cmd.len() {
+            None
+        } else {
+            let mut cursor = GraphemeCursor::new(end, self.cmd.len(), true);
+            if cursor.is_boundary(&self.cmd, 0).unwrap() {
+                Some(end)
+            } else {
+                cursor.next_boundary(&self.cmd, 0).unwrap().filter(|&i| i < self.cmd.len())
+            }
+        };
         if let InputState::Picker(files) = &mut self.input {
             files.filter(&self.cmd);
         }
