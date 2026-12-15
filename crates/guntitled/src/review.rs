@@ -190,15 +190,36 @@ impl Review {
         self.ranges.borrow_mut()[2 * i] = None;
     }
 
-    pub fn marks(&self) -> Vec<(Range<usize>, bool)> {
-        if self.status.is_some() {
-            return Vec::new();
-        }
+    fn pending_marks(&self) -> impl Iterator<Item = (Range<usize>, bool)> {
         let ranges = self.ranges.borrow();
-        (0..self.items.len())
-            .filter(|&i| self.pending(&ranges, i))
-            .map(|i| (ranges[2 * i].clone().unwrap(), self.active == Some(i)))
-            .collect()
+        (0..self.items.len()).filter_map(move |i| {
+            if !self.pending(&ranges, i) {
+                return None;
+            }
+            Some((ranges[2 * i].clone()?, self.active == Some(i)))
+        })
+    }
+
+    #[cfg(test)]
+    pub fn marks(&self) -> Vec<(Range<usize>, bool)> {
+        self.pending_marks().collect()
+    }
+
+    /// Query source bytes in nondecreasing order, including repeated IME positions.
+    pub fn mark_at(&self) -> impl FnMut(usize) -> Option<bool> {
+        let mut marks = self.pending_marks().peekable();
+        let mut end = 0;
+        let mut active_end = 0;
+        move |byte| {
+            // Starts are sorted, but nested findings can end in either order.
+            while let Some((range, active)) = marks.next_if(|(r, _)| r.start <= byte) {
+                end = end.max(range.end);
+                if active {
+                    active_end = range.end;
+                }
+            }
+            (byte < end).then_some(byte < active_end)
+        }
     }
 
     pub fn panel(&self, height: f32, theme: &Theme) -> impl IntoElement {
@@ -395,6 +416,24 @@ mod tests {
         assert_eq!(added.into_iter().map(|r| &after[r]).collect::<Vec<_>>(), ["新", "観"]);
         let (removed, _) = changes("aか\u{3099}b", "aきb");
         assert_eq!(&"aか\u{3099}b"[removed[0].clone()], "か\u{3099}");
+    }
+
+    #[test]
+    fn overlapping_marks_keep_the_active_style_only_inside_the_active_range() {
+        let text = "abcdefghijk";
+        let mut editor = Editor::default();
+        editor.replace(0, 0, text);
+        let mut review = Review::start(&mut editor, 0..text.len(), Source::OpenAi);
+        finish(&mut review, &mut editor, text, vec![
+            fixture(0, "def", None), fixture(0, "bcdefgh", None), fixture(0, "fghi", None),
+        ]);
+        review.follow_cursor(8);
+        review.step(&mut editor, false);
+        let mut mark = review.mark_at();
+        assert_eq!(
+            [0, 2, 3, 3, 5, 6, 8, 9].map(&mut mark),
+            [None, Some(false), Some(true), Some(true), Some(true), Some(false), Some(false), None],
+        );
     }
 
     #[test]

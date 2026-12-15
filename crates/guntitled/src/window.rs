@@ -2226,9 +2226,7 @@ impl Render for Workspace {
                 .detach();
             }
             let spans = &colors.spans;
-            let marks = review
-                .filter(|r| r.owns(&e.buffer))
-                .map_or_else(Vec::new, Review::marks);
+            let mut mark_at = review.filter(|r| r.owns(&e.buffer)).map(Review::mark_at);
             let divider = !stacked && p == 1;
             let inset = if divider { px(12.) } else { px(13.) };
             let new_row = || div().flex().flex_none().pl(inset).h(px(line_height));
@@ -2392,8 +2390,7 @@ impl Render for Workspace {
                             a: 1.,
                         });
                     }
-                    let matching = marks.iter().filter(|(range, _)| range.contains(&byte));
-                    if let Some(active) = matching.map(|(_, active)| *active).max() {
+                    if let Some(active) = mark_at.as_mut().and_then(|mark| mark(byte)) {
                         let style = theme[if active { "review.active" } else { "review.mark" }];
                         if let Some(bg) = style.bg {
                             glyph = glyph.bg(rgb(bg));
