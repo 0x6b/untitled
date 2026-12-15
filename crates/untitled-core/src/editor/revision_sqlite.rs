@@ -323,9 +323,10 @@ pub(super) fn recover_document(path: &Path, id: &str) -> Result<Editor> {
     if editor.path.as_os_str().is_empty() {
         // Scratch and detached GhostText start from the empty root. Use the
         // saved head: a newer revision number may belong to another branch.
-        let mut rebuilt = Editor::default();
-        replay_redo(&mut rebuilt, path_to(&graph, current, 0)?)?;
-        editor.buffer.text = rebuilt.buffer.text;
+        let mut redo = path_to(&graph, current, 0)?;
+        editor.buffer.text = Revision::replay(redo.make_contiguous(), String::new(), HistoryDirection::Redo)
+            .ok_or_else(invalid_graph)?
+            .into();
     }
     if !editor.validate_history() {
         return Err(invalid_graph());
@@ -341,24 +342,11 @@ fn revision_parents(path: &Path, document: &str) -> Result<Vec<(i64, i64)>> {
     Ok(store::revisions(path, document)?.into_values().map(|r| r.ids).collect())
 }
 
-fn replay_redo(editor: &mut Editor, redo: VecDeque<Revision>) -> Result<()> {
-    editor.buffer.redo = redo;
-    if !Revision::valid_stack(
-        editor.buffer.redo.make_contiguous(),
-        &editor.buffer.text,
-        HistoryDirection::Redo,
-    ) {
-        return Err(invalid_graph());
-    }
-    while editor.buffer.history(HistoryDirection::Redo) {}
-    Ok(())
-}
-
 /// Read the text of an archived revision without changing ordinary Redo.
 #[cfg(test)]
 fn recover_revision(path: &Path, id: &str, target: i64) -> Result<String> {
     let (doc, graph) = store::document(path, id)?;
-    let mut editor: Editor = serde_json::from_slice(&doc.state)?;
+    let editor: Editor = serde_json::from_slice(&doc.state)?;
     let mut undo = path_to(&graph, doc.current, 0)?;
     let mut redo = path_to(&graph, target, 0)?;
     // Drop the shared tail; walk only back to the common ancestor.
@@ -366,18 +354,14 @@ fn recover_revision(path: &Path, id: &str, target: i64) -> Result<String> {
         undo.pop_back();
         redo.pop_back();
     }
-    editor.buffer.undo = undo.into_iter().rev().collect();
-    if !Revision::valid_stack(
-        editor.buffer.undo.make_contiguous(),
-        &editor.buffer.text,
+    let undo = undo.make_contiguous();
+    undo.reverse();
+    let ancestor = Revision::replay(
+        undo,
+        editor.buffer.text.as_str().to_owned(),
         HistoryDirection::Undo,
-    ) {
-        return Err(invalid_graph());
-    }
-    while editor.buffer.history(HistoryDirection::Undo) {}
-    editor.buffer.undo.clear();
-    replay_redo(&mut editor, redo)?;
-    Ok(editor.buffer.text.as_str().to_owned())
+    ).ok_or_else(invalid_graph)?;
+    Revision::replay(redo.make_contiguous(), ancestor, HistoryDirection::Redo).ok_or_else(invalid_graph)
 }
 
 #[cfg(test)]

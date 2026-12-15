@@ -185,10 +185,11 @@ impl Revision {
         })
     }
     pub fn valid_stack(stack: &mut [Self], current: &str, direction: HistoryDirection) -> bool {
-        if stack.is_empty() {
-            return true;
-        }
-        let mut text = current.to_owned();
+        stack.is_empty() || Self::replay(stack, current.to_owned(), direction).is_some()
+    }
+
+    /// Validate and upgrade each revision, returning the text at the other end of the stack.
+    pub fn replay(stack: &mut [Self], mut text: String, direction: HistoryDirection) -> Option<String> {
         for revision in stack.iter_mut().rev() {
             if let Some(target) = revision.text.take() {
                 let edit = if direction == HistoryDirection::Undo {
@@ -205,16 +206,14 @@ impl Revision {
                 (&revision.spans, &revision.next)
             };
             if !from.valid(&text) {
-                return false;
+                return None;
             }
             for (at, old, new) in revision.ordered(direction) {
-                if !text.get(at..).is_some_and(|s| s.starts_with(old)) {
-                    return false;
-                }
+                text.get(at..)?.strip_prefix(old)?;
                 text.replace_range(at..at + old.len(), new);
             }
             if !to.valid(&text) {
-                return false;
+                return None;
             }
             revision.edit_bytes = revision
                 .edits
@@ -222,6 +221,6 @@ impl Revision {
                 .map(|e| size_of::<Edit>() + e.removed.len() + e.inserted.len())
                 .sum();
         }
-        true
+        Some(text)
     }
 }
