@@ -9,7 +9,6 @@ use std::{
 use helix_core::Position;
 use untitled_search::{Hit, Job};
 
-
 enum State {
     Idle(&'static str),
     Pending { due: Instant, query: String },
@@ -19,7 +18,13 @@ enum State {
 pub(super) struct Search {
     root: PathBuf,
     state: State,
-    pub results: Vec<(PathBuf, Position)>,
+    pub results: Vec<SearchResult>,
+}
+
+pub(super) struct SearchResult {
+    pub path: PathBuf,
+    pub position: Position,
+    pub label: String,
 }
 
 impl Search {
@@ -57,7 +62,6 @@ impl Search {
     pub fn poll<'a>(
         &mut self,
         buffers: impl Iterator<Item = (&'a Path, &'a Arc<String>)>,
-        mut push: impl FnMut(String),
     ) -> bool {
         if let State::Pending { due, query } = &mut self.state {
             if Instant::now() < *due {
@@ -86,12 +90,11 @@ impl Search {
                         .unwrap_or(&path)
                         .to_string_lossy()
                         .replace(char::is_control, "�");
-                    push(format!(
-                        "{relative}:{}:{}  ·  {snippet}",
-                        line + 1,
-                        column + 1
-                    ));
-                    self.results.push((path, Position::new(line, column)));
+                    self.results.push(SearchResult {
+                        path,
+                        position: Position::new(line, column),
+                        label: format!("{relative}:{}:{}  ·  {snippet}", line + 1, column + 1),
+                    });
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {

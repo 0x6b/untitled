@@ -1111,6 +1111,7 @@ fn project_search_updates_for_literal_queries_and_visits_live_text() -> Result<(
     let dir = tempdir()?;
     let path = |name| dir.path().join(name);
     write(path(".gitignore"), "ignored.md\n")?;
+    write(path("first.md"), "[猫]")?;
     write(path("origin.md"), "nothing")?;
     write(path("ignored.md"), "[猫]")?;
     write(path("binary.md"), "\0[猫]")?;
@@ -1133,8 +1134,9 @@ fn project_search_updates_for_literal_queries_and_visits_live_text() -> Result<(
         sleep(Duration::from_millis(10));
     }
     assert!(!s.project_search_running());
-    let results = s.active().menu_rows(8, false);
-    assert_eq!(results, [("notes.md:2:3  ·  e\u{301}犬[猫]".to_owned(), true, 0..0)]);
+    assert_eq!(s.active().menu_rows(1, false), [("first.md:1:1  ·  [猫]".to_owned(), true, 0..0)]);
+    assert!(s.active().picker_nav(K::End));
+    assert_eq!(s.active().menu_rows(1, false), [("notes.md:2:3  ·  e\u{301}犬[猫]".to_owned(), true, 0..0)]);
     assert!(s.workspace_picker_key(K::Enter));
     assert_eq!(s.tabs.len(), 2);
     let active = s.active();

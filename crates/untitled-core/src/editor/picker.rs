@@ -189,8 +189,6 @@ impl Picker {
     pub fn filter(&mut self, query: &str) {
         if let Source::Search(search) = &mut self.source {
             search.query(query);
-            self.names.clear();
-            self.hits.clear();
             self.selected = 0;
             return;
         }
@@ -247,6 +245,12 @@ impl Picker {
         }
         files.cached.as_ref().map_or("", |c| c.1.as_str()).lines().take(4)
     }
+    fn len(&self) -> usize {
+        match &self.source {
+            Source::Search(search) => search.results.len(),
+            _ => self.hits.len(),
+        }
+    }
     pub fn navigate(&mut self, k: K, page: usize) -> bool {
         if let Some(step) = Step::from_key(k) {
             match step {
@@ -254,7 +258,7 @@ impl Picker {
                 Step::Next => self.fill(self.selected + 2),
                 _ => (),
             }
-            self.selected = step.index(Some(self.selected), self.hits.len().max(1));
+            self.selected = step.index(Some(self.selected), self.len().max(1));
             return true;
         }
         match k {
@@ -262,7 +266,7 @@ impl Picker {
             K::PageDown => self.fill(self.selected + page + 1),
             _ => (),
         }
-        let len = self.hits.len().max(1);
+        let len = self.len().max(1);
         self.selected = match k {
             K::Home => 0,
             K::End => len - 1,
@@ -278,7 +282,7 @@ impl Picker {
         }
         let start = (self.selected / max) * max;
         self.fill(start + max);
-        if self.hits.is_empty() {
+        if self.len() == 0 {
             return vec![(
                 match &self.source {
                     Source::Files(_) => "No matching files",
@@ -289,17 +293,15 @@ impl Picker {
                 false,
             )];
         }
-        self.hits
-            .iter()
-            .enumerate()
-            .skip(start)
+        (start..self.len())
             .take(max)
-            .map(|(i, &(_, j))| {
-                let label = self
-                    .labels
-                    .get(&j)
-                    .and_then(Option::as_deref)
-                    .unwrap_or(&self.names[j]);
+            .map(|i| {
+                let label = if let Source::Search(search) = &self.source {
+                    search.results[i].label.as_str()
+                } else {
+                    let (_, j) = self.hits[i];
+                    self.labels.get(&j).and_then(Option::as_deref).unwrap_or(&self.names[j])
+                };
                 (label, i == self.selected)
             })
             .collect()
@@ -538,7 +540,8 @@ impl Session {
                     }
                 }
                 Source::Search(search) => {
-                    if let Some((path, position)) = search.results.get(p.selected).cloned() {
+                    if let Some(result) = search.results.get(p.selected) {
+                        let (path, position) = (result.path.clone(), result.position);
                         self.active().close_picker();
                         if let Err(err) = self.add(Some(path)) {
                             self.active().msg = err.to_string();
@@ -576,10 +579,7 @@ impl Session {
             let buffers = before.iter().map(buffer)
                 .chain([(tab.path.as_path(), &tab.buffer.text)])
                 .chain(after.iter().map(buffer));
-            changed |= search.poll(buffers, |label| {
-                picker.hits.push((Reverse(0), picker.names.len()));
-                picker.names.push(label);
-            });
+            changed |= search.poll(buffers);
         }
         changed
     }
