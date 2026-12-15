@@ -267,26 +267,84 @@ fn cached_fonts() -> Result<bool> {
         .exec())
 }
 
-#[derive(Default)]
-struct PaneColors {
-    document: Option<DocumentId>,
-    version: Option<TextVersion>,
+#[derive(Clone, PartialEq, Eq)]
+struct HighlightRequest {
+    document: DocumentId,
+    version: TextVersion,
     json: bool,
     visible: Range<usize>,
+}
+
+#[derive(Default)]
+enum HighlightState {
+    #[default]
+    Pending,
+    Computing,
+    Ready,
+}
+
+#[derive(Default)]
+struct PaneColors {
+    requested: Option<HighlightRequest>,
+    state: HighlightState,
     text: String,
     spans: Vec<(Range<usize>, usize)>,
-    ready: bool,
-    busy: bool,
 }
 
 impl PaneColors {
-    fn retain_lines(&mut self, new: &str, start: usize) {
+    fn request(&mut self, editor: &Editor, visible: Range<usize>) -> Option<HighlightRequest> {
+        let next = HighlightRequest {
+            document: editor.buffer.document_id.clone(),
+            version: editor.buffer.text_version.clone(),
+            json: is_json(&editor.path),
+            visible: visible.clone(),
+        };
+        if self.requested.as_ref() != Some(&next) {
+            let text = &editor.buffer.text[visible.clone()];
+            if let Some(old) = &self.requested
+                && old.document == next.document && old.json == next.json
+                && old.visible.start < visible.end && visible.start < old.visible.end
+            {
+                if old.version != next.version {
+                    self.retain_lines(text, old.visible.start, visible.start);
+                } else {
+                    self.spans.retain_mut(|(r, _)| {
+                        r.start = r.start.max(visible.start);
+                        r.end = r.end.min(visible.end);
+                        r.start < r.end
+                    });
+                }
+            } else {
+                self.spans.clear();
+            }
+            self.text.clear();
+            self.text.push_str(text);
+            self.requested = Some(next);
+            if matches!(self.state, HighlightState::Ready) {
+                self.state = HighlightState::Pending;
+            }
+        }
+        if visible.is_empty() || !matches!(self.state, HighlightState::Pending) {
+            return None;
+        }
+        self.state = HighlightState::Computing;
+        self.requested.clone()
+    }
+
+    fn finish(&mut self, request: HighlightRequest, spans: Vec<(Range<usize>, usize)>) {
+        if self.requested.as_ref() == Some(&request) {
+            self.spans = spans;
+            self.state = HighlightState::Ready;
+        } else {
+            self.state = HighlightState::Pending;
+        }
+    }
+
+    fn retain_lines(&mut self, new: &str, mut old_at: usize, mut new_at: usize) {
         use imara_diff::{Algorithm, Diff, InternedInput};
         let input = InternedInput::new(self.text.as_str(), new);
         let diff = Diff::compute(Algorithm::Histogram, &input);
         let mut old = self.text.split_inclusive('\n').enumerate();
-        let mut old_at = self.visible.start;
-        let mut new_at = start;
         let spans = take(&mut self.spans);
         for (i, line) in new.split_inclusive('\n').enumerate() {
             if !diff.is_added(i as u32) {
@@ -310,6 +368,29 @@ impl PaneColors {
             new_at += line.len();
         }
     }
+}
+
+#[core::prelude::v1::test]
+fn highlights_keep_overlapping_colors_and_discard_stale_results() {
+    let mut editor = Editor::default();
+    editor.replace(0, 0, "ab\ncd\n");
+    let mut colors = PaneColors::default();
+    let initial = colors.request(&editor, 0..6).unwrap();
+    colors.finish(initial, vec![(0..2, 1), (3..5, 2)]);
+    assert!(colors.request(&editor, 0..6).is_none());
+    let scrolling = colors.request(&editor, 1..6).unwrap();
+    assert_eq!(colors.spans, [(1..2, 1), (3..5, 2)]);
+    editor.set_external_selection(0..0);
+    editor.replace(0, 1, "x");
+    assert!(colors.request(&editor, 0..6).is_none());
+    colors.finish(scrolling, vec![(1..6, 3)]);
+    assert_eq!(colors.spans, [(3..5, 2)]);
+    let edited = colors.request(&editor, 0..6).unwrap();
+    editor.path = "note.json".into();
+    assert!(colors.request(&editor, 0..6).is_none());
+    colors.finish(edited, vec![(0..6, 4)]);
+    assert!(colors.spans.is_empty());
+    assert!(colors.request(&editor, 0..6).unwrap().json);
 }
 
 fn clipboard(cx: &mut App, rich: &mut RichClipboard, text: Option<String>) -> Result<String> {
@@ -2132,55 +2213,17 @@ impl Render for Workspace {
             let visible = source(visible.start).0..source(visible.end).0;
             let mut hits = (display.is_some() || compact).then(|| vec![Vec::new(); rows]);
             let colors = &mut self.colors[p];
-            let json = is_json(&e.path);
-            let same_version = colors.version.as_ref() == Some(&e.buffer.text_version);
-            if colors.json != json || colors.visible != visible || !same_version {
-                let text = &e.buffer.text[visible.clone()];
-                if colors.document.as_ref() == Some(&e.buffer.document_id)
-                    && colors.json == json
-                    && colors.visible.start < visible.end
-                    && visible.start < colors.visible.end
-                {
-                    if !same_version {
-                        colors.retain_lines(text, visible.start);
-                    } else {
-                        colors.spans.retain_mut(|(r, _)| {
-                            r.start = r.start.max(visible.start);
-                            r.end = r.end.min(visible.end);
-                            r.start < r.end
-                        });
-                    }
-                } else {
-                    colors.spans.clear();
-                }
-                colors.text.clear();
-                colors.text.push_str(text);
-                colors.document = Some(e.buffer.document_id.clone());
-                colors.json = json;
-                colors.visible = visible.clone();
-                colors.version = Some(e.buffer.text_version.clone());
-                colors.ready = false;
-            }
-            if !visible.is_empty() && !colors.ready && !colors.busy {
-                colors.busy = true;
-                let version = e.buffer.text_version.clone();
+            if let Some(request) = colors.request(e, visible) {
                 let text = Arc::clone(&e.buffer.text);
-                let range = visible.clone();
+                let range = request.visible.clone();
+                let json = request.json;
                 let job = cx
                     .background_executor()
                     .spawn(async move { highlight_file_scopes(&text, range, json) });
                 cx.spawn(async move |view, cx| {
                     let spans = job.await;
                     let _ = view.update(cx, |v, cx| {
-                        let colors = &mut v.colors[p];
-                        colors.busy = false;
-                        if colors.json == json
-                            && colors.visible == visible
-                            && colors.version.as_ref() == Some(&version)
-                        {
-                            colors.spans = spans;
-                            colors.ready = true;
-                        }
+                        v.colors[p].finish(request, spans);
                         // If the result was stale, render schedules only the latest request.
                         cx.notify();
                     });
