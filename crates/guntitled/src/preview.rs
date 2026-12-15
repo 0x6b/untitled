@@ -15,7 +15,6 @@ use axum::{
     routing::get,
     serve,
 };
-use pulldown_cmark::{Event as Md, Options, Parser, Tag, Tag::Link, html::push_html};
 use serde_json::to_string;
 use tokio::{
     net,
@@ -26,28 +25,8 @@ use tokio::{
 };
 use tokio_stream::{StreamExt, wrappers::WatchStream};
 use untitled_core::editor::{DocumentId, Editor, TextVersion};
+use untitled_markdown::HtmlTarget;
 use uuid::Uuid;
-
-fn markdown(text: &str) -> String {
-    let events = Parser::new_ext(
-        text,
-        Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH,
-    )
-    .map(|event| match event {
-        Md::Html(raw) | Md::InlineHtml(raw) => Md::Text(raw),
-        Md::Start(Tag::Link { link_type, dest_url, title, id })
-            if !["https://", "http://", "mailto:", "#"]
-                .iter()
-                .any(|s| dest_url.starts_with(s)) =>
-        {
-            Md::Start(Link { link_type, dest_url: "#".into(), title, id })
-        }
-        other => other,
-    });
-    let mut out = String::new();
-    push_html(&mut out, events);
-    out
-}
 
 type Pages = Arc<Mutex<HashMap<String, Receiver<Arc<String>>>>>;
 
@@ -148,7 +127,7 @@ impl Previews {
         server.runtime.spawn(async move {
             loop {
                 let snapshot = text.borrow_and_update().clone();
-                let Ok(html) = spawn_blocking(move || markdown(&snapshot)).await else {
+                let Ok(html) = spawn_blocking(move || HtmlTarget::Preview.render(&snapshot)).await else {
                     break;
                 };
                 if output.send(Arc::new(html)).is_err() || text.changed().await.is_err() {

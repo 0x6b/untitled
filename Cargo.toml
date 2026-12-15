@@ -7,6 +7,7 @@ members = [
     "crates/untitled-ghosttext",
     "crates/untitled-openai",
     "crates/untitled-layout",
+    "crates/untitled-markdown",
     "crates/untitled-search",
     "crates/untitled-format",
     "crates/untitled-syntax",
@@ -26,6 +27,7 @@ license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
 untitled-layout = { path = "crates/untitled-layout" }
+untitled-markdown = { path = "crates/untitled-markdown" }
 clap = { version = "4.5", features = ["derive", "env"] }
 jiff = "1.1"
 
