@@ -269,12 +269,9 @@ impl Session {
             }
             Builtin::Only => self.panes = Panes::Single(self.panes.active()),
             Builtin::QuitAll => return Outcome::QuitAll,
-            Builtin::Write | Builtin::WriteQuit if !arg.is_empty() && self.sqlite_history.is_some() => {
-                if let Err(err) = self.prepare_save_as(arg) {
-                    self.active().msg = err.to_string();
-                    return Outcome::Done;
-                }
-                return self.active().buffer_builtin(command, arg);
+            Builtin::Write | Builtin::WriteQuit if !arg.is_empty() => {
+                let result = self.save_as(arg);
+                return self.active().write_outcome(command, result);
             }
             _ => return self.active().buffer_builtin(command, arg),
         }
@@ -360,18 +357,25 @@ impl Editor {
             ForceQuit => return Outcome::Close { keep_open: true },
             Quit if !self.buffer.dirty => return Outcome::Close { keep_open: false },
             Quit => self.msg = "Unsaved changes (:w or :q!)".into(),
-            Write | WriteQuit => match self.save_file(arg) {
-                Ok(()) => {
-                    self.msg = "Written".into();
-                    if command == WriteQuit {
-                        return Outcome::Close { keep_open: false };
-                    }
-                }
-                Err(err) => self.msg = err.to_string(),
-            },
+            Write | WriteQuit => {
+                let result = self.save_file(arg);
+                return self.write_outcome(command, result);
+            }
             #[cfg(feature = "ime")]
             UserDictionary => self.msg = "Command requires a workspace".into(),
             New | QuitAll | Only | Theme => self.msg = "Command requires a workspace".into(),
+        }
+        Outcome::Done
+    }
+    fn write_outcome(&mut self, command: Builtin, result: Result<()>) -> Outcome {
+        match result {
+            Ok(()) => {
+                self.msg = "Written".into();
+                if command == Builtin::WriteQuit {
+                    return Outcome::Close { keep_open: false };
+                }
+            }
+            Err(err) => self.msg = err.to_string(),
         }
         Outcome::Done
     }

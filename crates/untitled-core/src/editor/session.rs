@@ -34,12 +34,12 @@ use untitled_ime::load_history;
 #[cfg(feature = "ime")]
 use untitled_ime::set_user_dictionary;
 #[cfg(feature = "ime")]
-use untitled_ime::validate_user_dictionary;
-#[cfg(feature = "ime")]
 use untitled_ime::with_registered_word;
 
-use super::{is_json, *};
+use super::*;
 use crate::{runtime_log::debug, theme::Appearance};
+
+mod save;
 
 pub fn startup_clock() -> (String, Duration) {
     let now = ZonedDateTime::now();
@@ -206,15 +206,10 @@ impl Editor {
             return Ok(false);
         }
         let current = disk(&self.path)?;
-        let conflict = self.buffer.dirty && current != self.buffer.baseline;
-        let warning_changed = replace(&mut self.disk_conflict, conflict) != conflict;
         if self.buffer.dirty {
-            if save_edits && !conflict {
-                self.write_document(self.path.clone(), current.is_some())?;
-                return Ok(true);
-            }
-            return Ok(warning_changed);
+            return self.sync_draft(current, save_edits);
         }
+        let warning_changed = take(&mut self.disk_conflict);
         match current {
             Some(text) if Some(&text) != self.buffer.baseline.as_ref() => {
                 self.accept_disk_text(Arc::unwrap_or_clone(text));
@@ -317,57 +312,7 @@ impl Editor {
         } else {
             self.path.clone()
         };
-        if let Some(journal) = &self.buffer.journal
-            && path != self.path
-        {
-            journal.check_new_path(&path)?;
-        }
-        let previous = disk(&path)?;
-        if (path == self.path && previous != self.buffer.baseline)
-            || (path != self.path && previous.is_some())
-        {
-            return Err(Error::other("File changed or already exists; use :w NEW_PATH"));
-        }
-        self.write_document(path, previous.is_some())
-    }
-    fn write_document(&mut self, path: PathBuf, existed: bool) -> Result<()> {
-        #[cfg(feature = "ime")]
-        let dictionary = user_dictionary_path().is_ok_and(|dictionary| dictionary == path);
-        #[cfg(not(feature = "ime"))]
-        let dictionary = false;
-        let formatted = if dictionary {
-            #[cfg(feature = "ime")]
-            validate_user_dictionary(&self.buffer.text)?;
-            None
-        } else if is_json(&path) {
-            None
-        } else {
-            self.formatted_markdown(false)?
-        };
-        let fork = if path != self.path && !self.path.as_os_str().is_empty() {
-            self.buffer.journal.as_ref().map(|journal| journal.fork(&self.buffer)).transpose()?
-        } else {
-            None
-        };
-        persist_document(&path, formatted.as_deref().unwrap_or(&self.buffer.text), existed)?;
-        if let Some(fork) = fork {
-            self.buffer.journal = Some(fork);
-        }
-        if let Some(text) = formatted {
-            self.apply_format(&text);
-        }
-        #[cfg(feature = "ime")]
-        if dictionary {
-            set_user_dictionary(path.clone());
-        }
-        self.ghosttext_connected = false;
-        self.ghosttext_source = None;
-        self.path = path;
-        self.buffer.baseline = Some(self.buffer.text.clone());
-        self.mark_disk_revision();
-        self.buffer.dirty = false;
-        self.disk_conflict = false;
-        self.cache()
+        self.save_to(path)
     }
 }
 pub fn open_file(path: &Path) -> Result<Editor> {
@@ -730,19 +675,18 @@ impl Session {
     ) -> Result<impl FnOnce() -> Result<()> + Send + use<>> {
         super::revision_sqlite::prepare_session(self, path, None)
     }
-    pub(super) fn prepare_save_as(&self, arg: &str) -> Result<()> {
+    pub(super) fn save_as(&mut self, arg: &str) -> Result<()> {
         let path = absolute(arg.as_ref())?;
         let from = &self.tabs[self.panes.active()].path;
-        if *from == path {
-            return Ok(());
+        if *from != path && let Some(history) = &self.sqlite_history {
+            if self.tabs.iter().any(|tab| tab.path == path) {
+                return Err(Error::other("Destination already has an open tab"));
+            }
+            if !from.as_os_str().is_empty() {
+                self.persist(history)?;
+            }
         }
-        if self.tabs.iter().any(|tab| tab.path == path) {
-            return Err(Error::other("Destination already has an open tab"));
-        }
-        if !from.as_os_str().is_empty() {
-            self.persist(self.sqlite_history.as_deref().unwrap())?;
-        }
-        Ok(())
+        self.active().save_to(path)
     }
     pub fn active(&mut self) -> &mut Editor {
         &mut self.tabs[self.panes.active()]
@@ -1386,6 +1330,26 @@ fn autoformat_ignores_extension_and_keeps_conflicting_draft() -> Result<()> {
     assert!(e.save_file("").is_err());
     assert_eq!(e.buffer.text.as_str(), original);
     assert_eq!(fs::read_to_string(source)?, "external");
+    Ok(())
+}
+
+#[test]
+fn failed_save_as_keeps_the_unformatted_draft_and_original_path() -> Result<()> {
+    let dir = tempdir()?;
+    let source = dir.path().join("draft.md");
+    write(&source, "日本語\n")?;
+    let mut e = open_file(&source)?;
+    for c in "ARust".chars() {
+        e.key(K::Char(c));
+    }
+    e.key(K::Esc);
+    let missing = dir.path().join("missing/new.md");
+    assert!(e.save_file(missing.to_str().unwrap()).is_err());
+    assert_eq!(e.path, absolute(&source)?);
+    assert_eq!(e.buffer.text.as_str(), "日本語Rust\n");
+    assert!(e.buffer.dirty);
+    e.save_file("")?;
+    assert_eq!(fs::read_to_string(source)?, "日本語 Rust\n");
     Ok(())
 }
 
