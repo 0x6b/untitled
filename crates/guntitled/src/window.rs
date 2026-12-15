@@ -1402,7 +1402,16 @@ impl Render for Workspace {
             }))
             .capture_any_mouse_down(cx.listener(|v, _, _, _| {
                 v.shift_tap.cancel();
+                v.tabs.release_caption();
             }))
+            .when(cfg!(windows), |root| {
+                root.capture_any_mouse_up(cx.listener(|v, _, _, _| v.tabs.release_caption()))
+                    .on_mouse_move(cx.listener(|v, event, w, cx| {
+                        if let Some(press) = v.tabs.drag_caption(event) {
+                            drag_window(&press, w, cx);
+                        }
+                    }))
+            })
             .on_modifiers_changed(cx.listener(|v, ev: &ModifiersChangedEvent, w, cx| {
                 if !v.chat_focused(w) { v.modifiers_changed(ev, cx); }
             }))
@@ -1437,8 +1446,13 @@ impl Render for Workspace {
                     .min_w(px(32.))
                     .h(px(tab_height(line_height)));
                 let caption_space = if cfg!(windows) {
-                    // Leave HTCAPTION presses unhandled so Windows owns both drag and double-click.
-                    caption_space.window_control_area(WindowControlArea::Drag)
+                    caption_space.on_mouse_down(MouseButton::Left, cx.listener(|v, event, w, _| {
+                        if !w.is_fullscreen() && v.tabs.press_caption(event) {
+                            w.prevent_default();
+                            #[cfg(windows)]
+                            caption_command(w, WindowControlArea::Max);
+                        }
+                    }))
                 } else {
                     caption_space.on_mouse_down(MouseButton::Left, caption_mouse_down)
                 };

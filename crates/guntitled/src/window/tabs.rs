@@ -6,9 +6,33 @@ pub(super) struct TabStrip {
     wheel: f32,
     scroll: ScrollHandle,
     revealed: Option<(usize, Pixels)>,
+    caption_press: Option<MouseDownEvent>,
 }
 
 impl TabStrip {
+    pub(super) fn press_caption(&mut self, event: &MouseDownEvent) -> bool {
+        // Keep the first click in GPUI until we know it is a drag. Starting the
+        // Windows move loop on mouse-down can swallow the click sequence.
+        let double_click = event.click_count == 2;
+        self.caption_press = (!double_click).then(|| event.clone());
+        double_click
+    }
+
+    pub(super) fn drag_caption(&mut self, event: &MouseMoveEvent) -> Option<MouseDownEvent> {
+        if !event.dragging() {
+            self.caption_press = None;
+        }
+        let press = self.caption_press.as_ref()?;
+        if (event.position - press.position).magnitude() > 2. {
+            return self.caption_press.take();
+        }
+        None
+    }
+
+    pub(super) fn release_caption(&mut self) {
+        self.caption_press = None;
+    }
+
     pub(super) fn wheel(line_height: f32) -> impl Fn(&mut Workspace, &ScrollWheelEvent, &mut Window, &mut Context<Workspace>) + Copy {
         move |v: &mut Workspace, ev: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Workspace>| {
             let n = v.session.tabs.len();
@@ -171,4 +195,33 @@ impl TabStrip {
                     })),
             )
     }
+}
+
+#[core::prelude::v1::test]
+fn caption_clicks_do_not_start_the_window_move_loop() {
+    let mut tabs = TabStrip::default();
+    let mut press = MouseDownEvent {
+        button: MouseButton::Left,
+        position: point(px(120.), px(12.)),
+        click_count: 1,
+        ..Default::default()
+    };
+    let motion = |x| MouseMoveEvent {
+        pressed_button: Some(MouseButton::Left),
+        position: point(px(x), px(12.)),
+        ..Default::default()
+    };
+
+    assert!(!tabs.press_caption(&press));
+    assert!(tabs.drag_caption(&motion(122.)).is_none());
+    tabs.release_caption();
+    assert!(tabs.drag_caption(&motion(130.)).is_none());
+    press.click_count = 2;
+    assert!(tabs.press_caption(&press));
+    assert!(tabs.drag_caption(&motion(130.)).is_none());
+
+    press.click_count = 1;
+    assert!(!tabs.press_caption(&press));
+    assert!(tabs.drag_caption(&motion(117.)).is_some());
+    assert!(tabs.drag_caption(&motion(110.)).is_none());
 }
