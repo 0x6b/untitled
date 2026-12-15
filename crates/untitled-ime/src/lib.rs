@@ -445,7 +445,7 @@ impl JapaneseInput {
         }
     }
 
-    fn commit(&mut self) -> String {
+    pub fn commit(&mut self) -> String {
         let input = take(self);
         if ((!input.raw.is_empty() && !input.english) || input.prefix.iter().any(|r| !r.english))
             && let Some(conversion) = &input.conversion

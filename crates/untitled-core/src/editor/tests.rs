@@ -515,10 +515,10 @@ fn normal_f2_starts_japanese_insert_and_undo_restores_the_selection() {
         assert!(e.japanese_key(K::Char(c), KeyModifiers::NONE));
     }
     assert_eq!(e.buffer.typed_percent(), None);
-    assert!(e.japanese_key(K::Enter, KeyModifiers::NONE));
+    assert_eq!(e.japanese_preedit().as_deref(), Some("日本語"));
+    assert!(e.japanese_key(K::F(2), KeyModifiers::NONE));
     assert_eq!(e.buffer.text.as_str(), "x日本語yz");
     assert_eq!(e.buffer.typed_percent(), Some(100));
-    assert!(e.japanese_key(K::F(2), KeyModifiers::NONE));
     assert!(!e.japanese_enabled());
     assert!(e.mode() == Mode::Insert);
     e.key(K::Esc);
@@ -583,13 +583,12 @@ fn kana_key_enables_japanese_in_search_and_regex_filters() {
             assert!(e.japanese_key(K::Char(c), mods));
         }
         assert!(e.cmd.is_empty());
-        assert!(e.japanese_key(K::Enter, mods));
+        assert!(e.japanese_key(K::F(13), mods));
+        assert!(!e.japanese_enabled());
         assert_eq!(e.cmd, "日本語");
         if prompt == '/' {
             assert_eq!(&e.buffer.text[e.buffer.primary_range()], "日本語");
         }
-        assert!(e.japanese_key(K::F(13), mods));
-        assert!(!e.japanese_enabled());
         e.key(K::Esc);
         assert!(e.mode() == Mode::Normal);
     }
@@ -908,6 +907,7 @@ fn japanese_cancellation_never_changes_or_checkpoints_the_document() {
     e.key(K::Char('i'));
     assert!(key(&mut e, K::F(2)));
     assert!(key(&mut e, K::Char('a')));
+    assert!(key(&mut e, K::Esc));
     assert!(key(&mut e, K::F(2)));
     assert!(!key(&mut e, K::Char('a')));
     e.key(K::Char('a'));
@@ -1029,12 +1029,16 @@ fn japanese_symbol_sequences_and_explicit_language_switches() {
         assert!(e.menu_rows(12, false).is_empty());
         assert!(e.japanese_key(K::Enter, M::NONE));
     }
-    assert!(e.japanese_key(K::Char('a'), M::NONE));
+    for c in "nihongo".chars() {
+        assert!(e.japanese_key(K::Char(c), M::NONE));
+    }
+    assert_eq!(e.japanese_preedit().as_deref(), Some("日本語"));
     assert!(e.japanese_key(K::F(13), M::NONE));
     assert!(!e.japanese_enabled());
+    assert_eq!(e.buffer.text.as_str(), "・…←↓↑→日本語");
     assert!(!e.japanese_key(K::Char('b'), M::NONE));
     e.key(K::Char('b'));
-    assert_eq!(e.buffer.text.as_str(), "・…←↓↑→b");
+    assert_eq!(e.buffer.text.as_str(), "・…←↓↑→日本語b");
 }
 
 #[cfg(feature = "ime")]

@@ -528,6 +528,11 @@ impl Editor {
         if text.is_empty() {
             return;
         }
+        if self.japanese_prompt() {
+            let at = self.prompt_pos();
+            self.prompt_replace(at..at, text);
+            return;
+        }
         // Keep image labels in the paste undo group, including IME commits.
         if self.pasted_image.is_none() && matches!(self.input, InputState::Insert(InsertState::Grouped)) {
             self.input = InputState::Insert(InsertState::Fresh);

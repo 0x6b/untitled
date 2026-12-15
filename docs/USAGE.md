@@ -86,8 +86,8 @@ In the desktop editor, clicking the indentation before a wrapped continuation pl
 | Key or command | Where | Action |
 |---|---|---|
 | <kbd>F2</kbd> | Normal mode | Enter Insert mode with Japanese input on. |
-| <kbd>F2</kbd> | Insert mode, supported prompts and pickers | Toggle Japanese input; turning it off discards pending text. |
-| <kbd>Eisuu</kbd> (<kbd>F13</kbd>) / <kbd>Kana</kbd> (<kbd>F14</kbd>) | Normal or Insert mode, supported prompts and pickers | Turn Japanese input off (discarding pending text) / on. <kbd>Kana</kbd> also enters Insert mode from Normal mode; <kbd>Eisuu</kbd> leaves Normal mode unchanged. |
+| <kbd>F2</kbd> | Insert mode, supported prompts and pickers | Toggle Japanese input. Turning it off confirms pending text as displayed, just like <kbd>Eisuu</kbd>. |
+| <kbd>Eisuu</kbd> (<kbd>F13</kbd>) / <kbd>Kana</kbd> (<kbd>F14</kbd>) | Normal or Insert mode, supported prompts and pickers | <kbd>Eisuu</kbd> confirms pending text as displayed and turns Japanese input off. It leaves Normal mode unchanged. <kbd>Kana</kbd> turns Japanese input on and enters Insert mode from Normal mode. |
 | <kbd>Shift</kbd> + letter | Japanese input | Type literal English while holding Shift. Release Shift to resume kana input without confirming the preedit. |
 | Tap <kbd>Shift</kbd> alone | Literal English started by an uppercase key reported without Shift | Confirm the English and resume kana input. |
 | <kbd>Space</kbd> | Japanese text pending | Open candidates or select the next candidate. With English-looking input, confirm it as typed and insert an ASCII space instead. |

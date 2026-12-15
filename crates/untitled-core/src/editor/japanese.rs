@@ -146,7 +146,11 @@ impl Editor {
             && let KeyCode::F(f @ (2 | 13 | 14)) = key
         {
             if f == 13 || (f == 2 && self.japanese.is_some()) {
-                self.japanese = None;
+                if let Some(mut ime) = self.japanese.take()
+                    && !ime.registering()
+                {
+                    self.insert_committed_text(&ime.commit());
+                }
             } else {
                 self.japanese.get_or_insert_with(Default::default);
             }
@@ -176,12 +180,7 @@ impl Editor {
             self.msg.clear();
         }
         if let Some(text) = text {
-            if mode == Mode::Insert {
-                self.insert_committed_text(&text);
-            } else {
-                let at = self.prompt_pos();
-                self.prompt_replace(at..at, &text);
-            }
+            self.insert_committed_text(&text);
         }
         handled
     }
