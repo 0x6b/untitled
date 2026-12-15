@@ -209,7 +209,11 @@ fn caption_command(w: &Window, area: WindowControlArea) {
     if let Ok(handle) = HasWindowHandle::window_handle(w)
         && let RawWindowHandle::Win32(handle) = handle.as_raw()
     {
-        unsafe { PostMessageW(handle.hwnd.get() as _, WM_SYSCOMMAND, command as usize, 0) };
+        if unsafe { PostMessageW(handle.hwnd.get() as _, WM_SYSCOMMAND, command as usize, 0) } == 0 {
+            failure("gui.caption.post", &Error::last_os_error());
+        } else if matches!(area, WindowControlArea::Max) {
+            runtime_log::debug(if command == SC_RESTORE { "gui.caption.restore" } else { "gui.caption.maximize" });
+        }
     }
 }
 
@@ -1402,15 +1406,15 @@ impl Render for Workspace {
             }))
             .capture_any_mouse_down(cx.listener(|v, _, _, _| {
                 v.shift_tap.cancel();
-                v.tabs.release_caption();
+                v.tabs.cancel_caption();
             }))
             .when(cfg!(windows), |root| {
-                root.capture_any_mouse_up(cx.listener(|v, _, _, _| v.tabs.release_caption()))
-                    .on_mouse_move(cx.listener(|v, event, w, cx| {
-                        if let Some(press) = v.tabs.drag_caption(event) {
-                            drag_window(&press, w, cx);
-                        }
-                    }))
+                root.on_mouse_move(cx.listener(|v, event, w, cx| {
+                    if let Some(press) = v.tabs.drag_caption(event) {
+                        runtime_log::debug("gui.caption.drag");
+                        drag_window(&press, w, cx);
+                    }
+                }))
             })
             .on_modifiers_changed(cx.listener(|v, ev: &ModifiersChangedEvent, w, cx| {
                 if !v.chat_focused(w) { v.modifiers_changed(ev, cx); }
@@ -1446,13 +1450,25 @@ impl Render for Workspace {
                     .min_w(px(32.))
                     .h(px(tab_height(line_height)));
                 let caption_space = if cfg!(windows) {
-                    caption_space.on_mouse_down(MouseButton::Left, cx.listener(|v, event, w, _| {
-                        if !w.is_fullscreen() && v.tabs.press_caption(event) {
-                            w.prevent_default();
-                            #[cfg(windows)]
-                            caption_command(w, WindowControlArea::Max);
-                        }
-                    }))
+                    caption_space
+                        .on_mouse_down(MouseButton::Left, cx.listener(|v, event: &MouseDownEvent, w, _| {
+                            if !w.is_fullscreen() {
+                                runtime_log::debug(match event.click_count {
+                                    1 => "gui.caption.down",
+                                    2 => "gui.caption.double",
+                                    _ => "gui.caption.multi",
+                                });
+                                v.tabs.press_caption(event);
+                            }
+                        }))
+                        // GPUI releases Win32 mouse capture before dispatching mouse-up.
+                        .on_mouse_up(MouseButton::Left, cx.listener(|v, _, w, _| {
+                            if v.tabs.release_caption() && !w.is_fullscreen() {
+                                #[cfg(windows)]
+                                caption_command(w, WindowControlArea::Max);
+                            }
+                        }))
+                        .on_mouse_up_out(MouseButton::Left, cx.listener(|v, _, _, _| v.tabs.cancel_caption()))
                 } else {
                     caption_space.on_mouse_down(MouseButton::Left, caption_mouse_down)
                 };
