@@ -806,59 +806,80 @@ impl Session {
         self.panes.select(self.tabs.len());
         self.tabs.push(editor);
     }
-    pub fn close_tab(&mut self, file: &Path, keep_open: bool) -> Result<()> {
-        self.close_tab_at(self.panes.active(), file, keep_open)
+    pub fn close_tab(&mut self, file: &Path, last: LastTab) -> Result<()> {
+        self.close_tab_at(self.panes.active(), file, last)
     }
-    pub fn close_tab_at(&mut self, index: usize, file: &Path, keep_open: bool) -> Result<()> {
-        use super::revision_sqlite::{ClosedTab, document_id, save_session};
-
+    pub fn close_tab_at(&mut self, index: usize, file: &Path, last: LastTab) -> Result<()> {
         self.tabs[index].cache()?;
         let panes = self.panes;
         let closed = self.close(index);
-        let previous_number = self.last_scratch_number;
-        if self.tabs.is_empty() {
-            self.last_scratch_number = 0;
-        }
-        let replaced_last = keep_open && self.tabs.is_empty();
-        if replaced_last {
-            self.add(None)?;
-        }
-        let sqlite = !cfg!(test) || super::revision_sqlite::is_database(file);
-        let closed_tab = sqlite.then(|| ClosedTab::new(&closed));
-        let archived = match &closed_tab {
-            Some(ClosedTab::Archive(editor)) => document_id(editor),
-            _ => None,
-        };
-        if let Some(id) = archived {
-            self.closed_ids.push(id.to_owned());
-        }
-        let result = if sqlite {
-            save_session(self, file, closed_tab)
-        } else {
-            self.persist(file)
-        };
-        if let Err(err) = result {
-            if archived.is_some() {
-                self.closed_ids.pop();
-            }
-            self.last_scratch_number = previous_number;
-            if replaced_last {
-                self.tabs.clear();
-            }
-            self.tabs.insert(index, closed);
-            self.panes = panes;
-            return Err(err);
-        }
-        if sqlite {
-            return Ok(());
-        }
-        self.closed_tabs.push(closed);
-        Ok(())
+        PendingClose {
+            index,
+            panes,
+            scratch_number: self.last_scratch_number,
+            remaining: self.tabs.len(),
+            archived: self.closed_ids.len(),
+            closed: Some(closed),
+            session: self,
+        }.persist(file, last)
     }
     fn close(&mut self, index: usize) -> Editor {
         let closed = self.tabs.remove(index);
         self.panes.closed(index, self.tabs.len());
         closed
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LastTab {
+    Exit,
+    NewScratch,
+}
+
+struct PendingClose<'a> {
+    session: &'a mut Session,
+    index: usize,
+    panes: Panes,
+    scratch_number: usize,
+    remaining: usize,
+    archived: usize,
+    closed: Option<Editor>,
+}
+
+impl PendingClose<'_> {
+    fn persist(mut self, file: &Path, last: LastTab) -> Result<()> {
+        use super::revision_sqlite::{ClosedTab, document_id, is_database, save_session};
+
+        let session = &mut *self.session;
+        if session.tabs.is_empty() {
+            session.last_scratch_number = 0;
+            if last == LastTab::NewScratch {
+                session.add(None)?;
+            }
+        }
+        if !cfg!(test) || is_database(file) {
+            let tab = ClosedTab::new(self.closed.as_ref().unwrap());
+            if let ClosedTab::Archive(editor) = &tab && let Some(id) = document_id(editor) {
+                session.closed_ids.push(id.to_owned());
+            }
+            save_session(session, file, Some(tab))?;
+            self.closed.take();
+        } else {
+            session.persist(file)?;
+            session.closed_tabs.push(self.closed.take().unwrap());
+        }
+        Ok(())
+    }
+}
+
+impl Drop for PendingClose<'_> {
+    fn drop(&mut self) {
+        let Some(closed) = self.closed.take() else { return };
+        self.session.closed_ids.truncate(self.archived);
+        self.session.tabs.truncate(self.remaining);
+        self.session.tabs.insert(self.index, closed);
+        self.session.last_scratch_number = self.scratch_number;
+        self.session.panes = self.panes;
     }
 }
 
@@ -926,12 +947,12 @@ fn closing_last_draft_persists_a_fresh_buffer() -> Result<()> {
     s.add(None)?;
     s.add(None)?;
     s.panes.select(0);
-    s.close_tab(&file, true)?;
+    s.close_tab(&file, LastTab::NewScratch)?;
     assert_eq!(s.active().title(), "[scratch 2]");
     s.active().key(K::Char('i'));
     s.active().key(K::Char('猫'));
     s.persist(&file)?;
-    s.close_tab(&file, true)?;
+    s.close_tab(&file, LastTab::NewScratch)?;
     let mut restored = Session::restore(&file)?;
     assert_eq!(restored.tabs.len(), 1);
     assert_eq!(restored.active().title(), "[scratch]");
@@ -952,7 +973,7 @@ fn reopens_closed_drafts_in_reverse_close_order_without_a_count_limit() -> Resul
         session.add(None)?;
         session.active().key(K::Char('i'));
         session.active().key(K::Char(label));
-        session.close_tab(&path, false)?;
+        session.close_tab(&path, LastTab::Exit)?;
     }
     for label in labels.into_iter().rev() {
         assert!(session.reopen_closed_tab()?);
@@ -971,7 +992,7 @@ fn closing_a_background_tab_preserves_the_active_tab() -> Result<()> {
     for _ in 0..3 {
         s.add(None)?;
     }
-    s.close_tab_at(1, &file, true)?;
+    s.close_tab_at(1, &file, LastTab::NewScratch)?;
     let mut restored = Session::restore(&file)?;
     assert_eq!(
         restored.tabs.iter().map(Editor::title).collect::<Vec<_>>(),

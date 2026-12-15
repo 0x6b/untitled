@@ -42,7 +42,7 @@ use untitled_core::{
         DocumentId, Editor, GhostTextSource, InputOrigin, Mode, Pending, TextVersion,
         is_json, is_markdown, text_file_prefix,
         named::{Builtin, GuiCommand, Outcome, PrefixCommand},
-        session::{Session, session_path, startup_clock, startup_weather},
+        session::{LastTab, Session, session_path, startup_clock, startup_weather},
     },
     runtime_log,
     runtime_log::failure,
@@ -1320,7 +1320,7 @@ impl Workspace {
             }
         }
     }
-    fn close_tab(&mut self, index: usize, keep_open: bool, w: &mut Window, cx: &mut Context<Self>) {
+    fn close_tab(&mut self, index: usize, last: LastTab, w: &mut Window, cx: &mut Context<Self>) {
         if self.session.tabs.len() == 1 && self.sidebar.chat.as_mut().is_some_and(|chat| !chat.flush()) {
             self.session.active().msg = "Chat not saved".into();
             cx.notify();
@@ -1329,7 +1329,7 @@ impl Workspace {
         self.session.tabs[index].finish_image_label(false);
         self.autosave.take();
         let active = self.session.panes.active() == index;
-        if let Err(e) = self.session.close_tab_at(index, &self.file, keep_open) {
+        if let Err(e) = self.session.close_tab_at(index, &self.file, last) {
             self.session.active().msg = format!("Close failed: {e}");
         } else if self.session.tabs.is_empty() {
             w.remove_window();
@@ -1678,9 +1678,9 @@ impl Workspace {
                     }
                     return;
                 }
-                Outcome::Close { keep_open } => {
+                Outcome::Close(last) => {
                     let index = s.panes.active();
-                    self.close_tab(index, keep_open, w, cx);
+                    self.close_tab(index, last, w, cx);
                     return;
                 }
             }
@@ -1959,7 +1959,7 @@ impl Render for Workspace {
                         cx.listener(move |v, _, w, cx| {
                             w.prevent_default();
                             cx.stop_propagation();
-                            v.close_tab(i, true, w, cx);
+                            v.close_tab(i, LastTab::NewScratch, w, cx);
                         }),
                     ),
             );

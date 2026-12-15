@@ -14,7 +14,7 @@ use crossterm::{
 use untitled_core::{
     editor::{
         named::Outcome,
-        session::{Session, startup_weather},
+        session::{LastTab, Session, startup_weather},
     },
     runtime_log,
     runtime_log::failure,
@@ -109,8 +109,8 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
                     }
                 }
             }
-            Action::Command(Outcome::Close { keep_open }) => {
-                if let Err(err) = session.close_tab(&file, keep_open) {
+            Action::Command(Outcome::Close(last)) => {
+                if let Err(err) = session.close_tab(&file, last) {
                     session.active().msg = format!("Close failed: {err}");
                     continue;
                 }
@@ -121,7 +121,7 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
                 renderer.invalidate_layout();
             }
             Action::CloseTab(index) => {
-                if let Err(err) = session.close_tab_at(index, &file, true) {
+                if let Err(err) = session.close_tab_at(index, &file, LastTab::NewScratch) {
                     session.active().msg = format!("Close failed: {err}");
                 } else {
                     checkpoint.clear_deadline();

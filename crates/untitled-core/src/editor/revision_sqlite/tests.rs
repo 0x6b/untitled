@@ -17,11 +17,11 @@ fn keys(e: &mut Editor, keys: &str) {
 
 fn close(session: &mut Session, db: &Path) -> Result<()> {
     keys(session.active(), ":q!");
-    let Outcome::Close { keep_open } = session.submit_command(&mut Vec::new(), |_| unreachable!())
+    let Outcome::Close(last) = session.submit_command(&mut Vec::new(), |_| unreachable!())
     else {
         panic!("force quit must close the tab");
     };
-    session.close_tab(db, keep_open)
+    session.close_tab(db, last)
 }
 
 fn select(e: &mut Editor) {
@@ -62,6 +62,8 @@ fn failed_close_keeps_the_tab_and_preserves_the_last_checkpoint() -> Result<()> 
     keys(session.active(), "A and after\x1b");
     assert!(close(&mut session, &db).is_err());
     assert!(!db.exists());
+    assert_eq!(session.tabs.len(), 1);
+    assert!(session.closed_ids.is_empty());
     assert_eq!(session.active().buffer.text.as_str(), "Before and after");
     assert_eq!(Session::restore(&backup)?.active().buffer.text.as_str(), "Before");
     fs::rename(&backup, &db)?;

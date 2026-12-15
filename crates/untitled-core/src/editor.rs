@@ -583,7 +583,7 @@ impl Editor {
                 if let Some((command, arg)) = Builtin::parse(&input) {
                     return !matches!(
                         self.buffer_builtin(command, arg),
-                        named::Outcome::Close { .. }
+                        named::Outcome::Close(_)
                     );
                 }
                 self.msg = "Unknown command".into();

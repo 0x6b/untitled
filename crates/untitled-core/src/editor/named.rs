@@ -1,7 +1,7 @@
 use std::{io::Result, mem::take, num::NonZeroUsize};
 
 use helix_core::line_ending::auto_detect_line_ending;
-use session::absolute;
+use session::{LastTab, absolute};
 #[cfg(feature = "ime")]
 use session::user_dictionary_path;
 
@@ -325,7 +325,7 @@ impl Session {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Done,
-    Close { keep_open: bool },
+    Close(LastTab),
     QuitAll,
 }
 
@@ -354,8 +354,8 @@ impl Editor {
                     self.msg = err.to_string();
                 }
             }
-            ForceQuit => return Outcome::Close { keep_open: true },
-            Quit if !self.buffer.dirty => return Outcome::Close { keep_open: false },
+            ForceQuit => return Outcome::Close(LastTab::NewScratch),
+            Quit if !self.buffer.dirty => return Outcome::Close(LastTab::Exit),
             Quit => self.msg = "Unsaved changes (:w or :q!)".into(),
             Write | WriteQuit => {
                 let result = self.save_file(arg);
@@ -372,7 +372,7 @@ impl Editor {
             Ok(()) => {
                 self.msg = "Written".into();
                 if command == Builtin::WriteQuit {
-                    return Outcome::Close { keep_open: false };
+                    return Outcome::Close(LastTab::Exit);
                 }
             }
             Err(err) => self.msg = err.to_string(),
