@@ -215,6 +215,10 @@ impl Editor {
             && Revision::valid_stack(self.buffer.undo.make_contiguous(), &self.buffer.text, HistoryDirection::Undo)
             && Revision::valid_stack(self.buffer.redo.make_contiguous(), &self.buffer.text, HistoryDirection::Redo);
         if valid {
+            // Deserialization does not preserve Arc sharing between clean snapshots.
+            if !self.buffer.dirty && self.buffer.baseline.as_ref() == Some(&self.buffer.text) {
+                self.buffer.baseline = Some(self.buffer.text.clone());
+            }
             self.buffer.history_bytes = self
                 .buffer
                 .undo
@@ -284,7 +288,7 @@ fn open_document(path: &Path, use_cache: bool) -> Result<Editor> {
     }
     Ok(Editor {
         buffer: Buffer {
-            text: baseline.as_deref().cloned().unwrap_or_default().into(),
+            text: baseline.clone().unwrap_or_default(),
             baseline,
             ..Default::default()
         },
@@ -570,7 +574,7 @@ impl Session {
                         *e = Editor {
                             path: e.path.clone(),
                             buffer: Buffer {
-                                text: text.as_ref().clone().into(),
+                                text: text.clone(),
                                 baseline: Some(text),
                                 ..Default::default()
                             },

@@ -109,7 +109,7 @@ impl Editor {
             self.buffer.journal.as_mut().unwrap().retain(revision);
         }
         self.buffer.history_bytes = 0;
-        self.buffer.baseline = baseline;
+        self.buffer.baseline = baseline.map(|_| self.buffer.text.clone());
         self.buffer.dirty = false;
         self.buffer.spans = Default::default();
         self.mark_disk_revision();
