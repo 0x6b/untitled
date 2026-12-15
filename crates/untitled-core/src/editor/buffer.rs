@@ -50,6 +50,48 @@ pub(super) enum Placement {
     EndOfEdit,
 }
 impl Buffer {
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn snapshot(&self) -> Arc<String> {
+        self.text.clone()
+    }
+
+    pub fn document_id(&self) -> &super::DocumentId {
+        &self.document_id
+    }
+
+    pub fn text_version(&self) -> &super::TextVersion {
+        &self.text_version
+    }
+
+    pub fn head(&self) -> usize {
+        self.head
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    pub fn spans(&self) -> &Spans {
+        &self.spans
+    }
+
+    pub fn configure_layout(&mut self, wide: &'static [(char, char)], indent: usize) {
+        let index = self.index.get_mut();
+        index.set_wide_glyphs(wide);
+        index.set_wrap_indent(indent);
+    }
+
+    pub fn gutter(&self, cols: usize) -> usize {
+        self.index.borrow().gutter(&self.text, cols)
+    }
+
+    pub fn layout(&self, cols: usize) -> untitled_layout::Layout<'_> {
+        self.index.borrow_mut().layout(&self.text, cols)
+    }
+
     pub fn input_origin(&self, at: usize) -> Option<InputOrigin> {
         self.origins.at(at)
     }
@@ -120,7 +162,7 @@ impl Buffer {
         self.head = doc.char_to_byte(r.cursor(doc.slice(..)));
         self.spans = Spans::capture(doc, sel);
     }
-    pub fn normalize(&mut self) {
+    pub(super) fn normalize(&mut self) {
         let doc = self.document();
         let sel = self.selection(&doc);
         self.set_selection(&doc, sel);
@@ -235,7 +277,7 @@ impl Buffer {
             map_tracked_ranges(&mut tracked.borrow_mut(), &ranges);
         }
         self.origins = self.origins.edited(&ranges, original.len_bytes(), origin);
-        self.index.update(&self.text, &ranges);
+        self.index.get_mut().update(&self.text, &ranges);
         self.markdown.edit(&original, &doc, &ranges);
         self.text_version = Default::default();
         self.rope = doc.into();
@@ -277,7 +319,7 @@ impl Buffer {
                 map_tracked_ranges(ranges, &edits);
             }
             text.replace_range(at..end, new);
-            self.index.update(text, &edits);
+            self.index.get_mut().update(text, &edits);
         }
         self.rope.take();
         self.markdown = Default::default();

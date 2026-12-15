@@ -145,8 +145,8 @@ impl Input {
                                 .iter()
                                 .take_while(|(x, _)| *x <= col)
                                 .last()
-                                .map_or(ed.buffer.text.len(), |&(_, byte)| byte);
-                            let layout = ed.buffer.index.layout(&ed.buffer.text, ed.wrap_cols);
+                                .map_or(ed.buffer.text().len(), |&(_, byte)| byte);
+                            let layout = ed.buffer.layout(ed.wrap_cols);
                             let cell = layout.at(byte);
                             (cell.row.saturating_sub(ed.top), cell.col)
                         } else {
@@ -350,5 +350,5 @@ fn kitty_alternate_letters_use_the_held_shift_keys() {
     }
     let editor = session.active();
     assert_eq!(editor.japanese_preedit().as_deref(), Some("EOSで"));
-    assert!(editor.buffer.text.is_empty());
+    assert!(editor.buffer.text().is_empty());
 }

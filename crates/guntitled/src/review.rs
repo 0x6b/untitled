@@ -73,7 +73,7 @@ impl Review {
         }
         Self {
             source,
-            document: editor.buffer.document_id.clone(),
+            document: editor.buffer.document_id().clone(),
             ranges,
             visible: true,
             items: Vec::new(),
@@ -103,8 +103,8 @@ impl Review {
             }
         };
         let Some(scope) = scope.filter(|scope| {
-            (!matches!(self.source, Source::Textlint) || buffer.text.len() == selected.len())
-                && buffer.text.get(scope.clone()) == Some(selected)
+            (!matches!(self.source, Source::Textlint) || buffer.text().len() == selected.len())
+                && buffer.text().get(scope.clone()) == Some(selected)
         }) else {
             self.status = Some(
                 match self.source {
@@ -139,7 +139,7 @@ impl Review {
     }
 
     pub fn owns(&self, buffer: &Buffer) -> bool {
-        self.document == buffer.document_id
+        &self.document == buffer.document_id()
     }
 
     fn pending(&self, ranges: &[Option<Range<usize>>], i: usize) -> bool {
@@ -177,7 +177,7 @@ impl Review {
         if !self.visible || !self.owns(&editor.buffer) {
             return;
         }
-        let Some(i) = self.follow_cursor(editor.buffer.head) else { return };
+        let Some(i) = self.follow_cursor(editor.buffer.head()) else { return };
         if accept {
             let Some((before, after)) = &self.items[i].fix else {
                 return;
@@ -451,11 +451,11 @@ mod tests {
         let first = text.find("abc").unwrap();
         let second = text.find("xyz").unwrap();
         editor.set_external_selection(first + 1..first + 1);
-        review.follow_cursor(editor.buffer.head);
+        review.follow_cursor(editor.buffer.head());
         assert_eq!(review.marks(), [(first..first + 3, true), (second..second + 3, false)]);
         editor.set_external_selection(first + 3..first + 3);
         review.decide(&mut editor, true);
-        assert_eq!(editor.buffer.text.as_str(), text);
+        assert_eq!(editor.buffer.text(), text);
         assert_eq!(review.marks().len(), 2);
         editor.set_external_selection(second..second);
         review.visible = false;
@@ -466,7 +466,7 @@ mod tests {
         assert_eq!(review.marks(), [(first..first + 3, false)]);
         editor.set_external_selection(first + 2..first + 2);
         review.decide(&mut editor, true);
-        assert_eq!(editor.buffer.text.as_str(), "前 ABC xyz 後");
+        assert_eq!(editor.buffer.text(), "前 ABC xyz 後");
     }
 
     #[test]
@@ -490,16 +490,16 @@ mod tests {
         assert_eq!(review.marks().len(), 2);
         review.step(&mut editor, false);
         review.decide(&mut editor, false);
-        assert_eq!(editor.buffer.text.as_str(), text);
+        assert_eq!(editor.buffer.text(), text);
         review.step(&mut editor, true);
         review.decide(&mut editor, true);
         assert_eq!(
-            editor.buffer.text.as_str(),
+            editor.buffer.text(),
             text.replace("\n\n事前にあらかじめ\n\n", "\n\n事前に\n\n")
         );
         assert!(review.marks().is_empty());
         editor.key_with_register(KeyCode::Char('u'), &mut Vec::new());
-        assert_eq!(editor.buffer.text.as_str(), text);
+        assert_eq!(editor.buffer.text(), text);
         assert!(review.marks().is_empty());
     }
 
@@ -527,32 +527,32 @@ mod tests {
         };
         review.step(&mut editor, true);
         keys(&mut editor, "rX");
-        let at = editor.buffer.text.find("事前に").unwrap();
+        let at = editor.buffer.text().find("事前に").unwrap();
         editor.set_external_selection(at..at);
         editor.replace(at, at, "前置き："); // Insert right at the start of a finding.
         let quotes = |review: &Review, editor: &Editor| {
             review
                 .marks()
                 .into_iter()
-                .map(|(r, _)| editor.buffer.text[r].to_owned())
+                .map(|(r, _)| editor.buffer.text()[r].to_owned())
                 .collect::<Vec<_>>()
         };
         assert_eq!(quotes(&review, &editor), ["参加者を絞ります。", "事前にあらかじめ"]);
         keys(&mut editor, "uu");
-        assert_eq!(editor.buffer.text.as_str(), text);
+        assert_eq!(editor.buffer.text(), text);
         assert_eq!(quotes(&review, &editor), ["参加者を絞ります。", "事前にあらかじめ"]);
         review.step(&mut editor, true);
-        assert_eq!(editor.buffer.head, text.find("参加者").unwrap());
+        assert_eq!(editor.buffer.head(), text.find("参加者").unwrap());
         review.step(&mut editor, true);
         review.decide(&mut editor, true);
-        assert_eq!(editor.buffer.text.as_str(), "**試験公開**\n参加者を絞ります。\n事前に");
+        assert_eq!(editor.buffer.text(), "**試験公開**\n参加者を絞ります。\n事前に");
     }
 
     #[test]
     fn pending_review_rebases_outside_edits_but_rejects_edited_selection() {
         let mut editor = Editor::default();
         editor.replace(0, 0, "前\nabc xyz");
-        let scope = "前\n".len()..editor.buffer.text.len();
+        let scope = "前\n".len()..editor.buffer.text().len();
         let mut review = Review::start(&mut editor, scope.clone(), Source::OpenAi);
         assert!(review.marks().is_empty());
         editor.replace(0, 0, "新");

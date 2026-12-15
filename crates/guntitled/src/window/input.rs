@@ -101,7 +101,7 @@ impl Workspace {
         if e.mode().status_label().is_none() {
             (&e.cmd, e.prompt_pos())
         } else {
-            (&e.buffer.text, e.buffer.head)
+            (e.buffer.text(), e.buffer.head())
         }
     }
     fn replacement(

@@ -107,7 +107,7 @@ impl Editor {
             previous = cursor.at;
         }
         text.push_str(&original.text[previous..]);
-        let mut index = self.buffer.index.clone();
+        let mut index = self.buffer.index.borrow().clone();
         index.update(&text, &edits);
         Some(JapaneseDisplay {
             text,

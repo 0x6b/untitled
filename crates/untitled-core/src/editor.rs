@@ -231,15 +231,15 @@ pub struct Buffer {
     #[serde(skip)]
     markdown: Markdown,
     #[serde(skip)]
-    pub document_id: DocumentId,
+    document_id: DocumentId,
     #[serde(skip)]
-    pub text_version: TextVersion,
+    text_version: TextVersion,
     #[serde(skip)]
     tracked_ranges: Weak<TrackedRanges>,
     #[serde(skip)]
     origins: Arc<Origins>,
     #[serde(skip)]
-    pub index: RowIndex,
+    index: std::cell::RefCell<RowIndex>,
     baseline: Option<Arc<String>>,
     undo: VecDeque<Revision>,
     redo: VecDeque<Revision>,
@@ -247,10 +247,10 @@ pub struct Buffer {
     journal: Option<revision_sqlite::Journal>,
     #[serde(skip)]
     history_bytes: usize,
-    pub spans: Spans,
-    pub text: Arc<String>,
-    pub head: usize,
-    pub dirty: bool,
+    spans: Spans,
+    text: Arc<String>,
+    head: usize,
+    dirty: bool,
 }
 #[derive(Default, Serialize, Deserialize)]
 pub struct Editor {
@@ -299,6 +299,12 @@ pub struct GhostTextSource {
 }
 
 impl Editor {
+    pub fn from_text(text: String) -> Self {
+        let mut buffer = Buffer { text: Arc::new(text), ..Buffer::default() };
+        buffer.normalize();
+        Self { buffer, ..Self::default() }
+    }
+
     pub fn working_dir(&self) -> std::io::Result<PathBuf> {
         match self.path.parent() {
             Some(dir) if !dir.as_os_str().is_empty() => Ok(dir.to_owned()),

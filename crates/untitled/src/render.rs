@@ -70,7 +70,7 @@ fn tab_bar(session: &Session, width: usize, theme: &Theme) -> Result<TabBar> {
         .iter()
         .map(|ed| {
             let name = ed.title().replace(char::is_control, "�");
-            format!(" {name}{} ", if ed.buffer.dirty { " •" } else { "" })
+            format!(" {name}{} ", if ed.buffer.is_dirty() { " •" } else { "" })
         })
         .collect();
     let mut start = active;
@@ -133,15 +133,15 @@ fn draw(
     let lines = if focused { ed.menu_rows(rows, false) } else { Vec::new() };
     let ime = focused && ed.mode() == Mode::Insert && ed.japanese_enabled();
     let menu_top = if ime { rows } else { rows - lines.len() };
-    let margin = ed.buffer.index.gutter(&ed.buffer.text, w);
+    let margin = ed.buffer.gutter(w);
     ed.wrap_cols = w - margin;
-    let original = ed.buffer.index.layout(&ed.buffer.text, ed.wrap_cols);
-    let head = &original.at(ed.buffer.head);
-    let cursorlines: HashSet<_> = ed.buffer.spans.cursors(&original).map(|(c, _)| c.line).collect();
+    let original = ed.buffer.layout(ed.wrap_cols);
+    let head = &original.at(ed.buffer.head());
+    let cursorlines: HashSet<_> = ed.buffer.spans().cursors(&original).map(|(c, _)| c.line).collect();
     let display = ime.then(|| ed.japanese_display(&original)).flatten();
     let primary = display
         .as_ref()
-        .map_or(ed.buffer.head..ed.buffer.head, |d| d.primary.clone());
+        .map_or(ed.buffer.head()..ed.buffer.head(), |d| d.primary.clone());
     let clause = display.as_ref().and_then(|d| d.clause.as_ref());
     let active = clause.map(|r| primary.start + r.start..primary.start + r.end);
     let layout = display.as_ref().map(|d| d.layout());
@@ -167,12 +167,12 @@ fn draw(
     let json = is_json(&ed.path);
     if colors.json != json
         || colors.visible != visible
-        || colors.version.as_ref() != Some(&ed.buffer.text_version)
+        || colors.version.as_ref() != Some(ed.buffer.text_version())
     {
-        colors.spans = highlight_file_scopes(&ed.buffer.text, visible.clone(), json);
+        colors.spans = highlight_file_scopes(ed.buffer.text(), visible.clone(), json);
         colors.json = json;
         colors.visible = visible;
-        colors.version = Some(ed.buffer.text_version.clone());
+        colors.version = Some(ed.buffer.text_version().clone());
     }
     let spans = &colors.spans;
     let background = theme["ui.background"].bg.unwrap();

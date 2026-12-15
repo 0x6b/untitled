@@ -556,7 +556,7 @@ fn japanese_regex_prompt_commits_at_the_prompt_cursor_before_selecting_matches()
     assert!(e.mode() == Mode::Normal);
     assert!(!e.japanese_enabled());
     assert_eq!(e.buffer.text.as_str(), text);
-    assert_eq!(e.buffer.spans.cursors(&e.buffer.index.layout(text, 80)).count(), 2);
+    assert_eq!(e.buffer.spans.cursors(&e.buffer.layout(80)).count(), 2);
 }
 
 #[cfg(feature = "ime")]
@@ -790,7 +790,7 @@ fn japanese_display_maps_wrapped_preedits_back_to_each_document_caret() {
     for c in "henkan ".chars() {
         assert!(e.japanese_key(K::Char(c), KeyModifiers::NONE));
     }
-    let original = e.buffer.index.layout(&e.buffer.text, e.wrap_cols);
+    let original = e.buffer.layout(e.wrap_cols);
     let display = e.japanese_display(&original).unwrap();
     let cells = display.layout();
     assert_eq!(cells.text, "a変換猫b変換犬\r\nc変換鳥");

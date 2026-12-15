@@ -126,16 +126,16 @@ mod tests {
         let mut review = Review::start(&mut editor, 0..text.len(), Source::Textlint);
         review.finish(&mut editor.buffer, text, Ok(findings));
         review.step(&mut editor, true);
-        assert_eq!(&editor.buffer.text[review.marks()[0].0.clone()], "😀");
+        assert_eq!(&editor.buffer.text()[review.marks()[0].0.clone()], "😀");
         review.decide(&mut editor, false);
         review.step(&mut editor, true);
-        assert_eq!(editor.buffer.head, 5);
-        assert_eq!(&editor.buffer.text[review.marks()[0].0.clone()], "三");
+        assert_eq!(editor.buffer.head(), 5);
+        assert_eq!(&editor.buffer.text()[review.marks()[0].0.clone()], "三");
         review.decide(&mut editor, true);
-        assert_eq!(editor.buffer.text.as_str(), "😀 3回試します。\n\n次に四回試します。");
-        assert_eq!(&editor.buffer.text[review.marks()[0].0.clone()], "四");
+        assert_eq!(editor.buffer.text(), "😀 3回試します。\n\n次に四回試します。");
+        assert_eq!(&editor.buffer.text()[review.marks()[0].0.clone()], "四");
         editor.key_with_register(KeyCode::Char('u'), &mut Vec::new());
-        assert_eq!(editor.buffer.text.as_str(), text);
+        assert_eq!(editor.buffer.text(), text);
         assert_eq!(review.marks().len(), 1);
 
         let findings = resolve(text, engine.lint(text, "buffer.md").unwrap().messages);
@@ -147,7 +147,7 @@ mod tests {
         let marks: Vec<_> = review
             .marks()
             .into_iter()
-            .map(|(range, _)| &editor.buffer.text[range])
+            .map(|(range, _)| &editor.buffer.text()[range])
             .collect();
         assert!(!marks.contains(&"三"));
         assert!(marks.contains(&"四"));

@@ -187,7 +187,7 @@ impl Editor {
         let doc = self.buffer.document();
         let text = doc.slice(..);
         let mut sel = self.buffer.selection(&doc);
-        let cells = self.buffer.index.layout(&self.buffer.text, self.wrap_cols);
+        let cells = self.buffer.layout(self.wrap_cols);
         let last = cells.last_row();
         let height = self.rows.max(1);
         let distance = if half { (height / 2).max(1) } else { height };
@@ -228,7 +228,7 @@ impl Editor {
         self.buffer.set_selection(&doc, sel);
     }
     fn mouse_position(&mut self, row: usize, col: usize) -> usize {
-        let cells = self.buffer.index.layout(&self.buffer.text, self.wrap_cols);
+        let cells = self.buffer.layout(self.wrap_cols);
         cells.at_col((self.top + row).min(cells.last_row()), col).at
     }
     pub fn press_text(&mut self, row: usize, col: usize, clicks: usize) {
@@ -289,7 +289,7 @@ impl Editor {
             return;
         }
         let doc = self.buffer.document();
-        let cells = self.buffer.index.layout(&self.buffer.text, self.wrap_cols);
+        let cells = self.buffer.layout(self.wrap_cols);
         let height = self.rows.max(1);
         let padding = eof_padding.min(height - 1);
         self.top = self
@@ -1103,7 +1103,7 @@ impl Editor {
                 sel = sel.transform(|r| r.put_cursor(t, pos, extend));
             }
             AlignViewCenter => {
-                let layout = self.buffer.index.layout(&self.buffer.text, self.wrap_cols);
+                let layout = self.buffer.layout(self.wrap_cols);
                 let row = layout.at(doc.char_to_byte(sel.primary().cursor(t))).row;
                 self.top = row.saturating_sub(self.rows.saturating_sub(1) / 2);
                 return;
@@ -1121,7 +1121,7 @@ impl Editor {
                 let last = t.len_lines() - 1;
                 let last_content = last.saturating_sub(usize::from(t.line(last).len_chars() == 0));
                 let screen = matches!(action, GotoWindowTop | GotoWindowCenter | GotoWindowBottom)
-                    .then(|| self.buffer.index.layout(&self.buffer.text, self.wrap_cols));
+                    .then(|| self.buffer.layout(self.wrap_cols));
                 sel = sel.transform(|r| {
                     let line = r.cursor_line(t);
                     let start = t.line_to_char(line);
@@ -1369,7 +1369,7 @@ impl Editor {
                 let horizontal = matches!(action, MoveCharLeft | MoveCharRight);
                 let visual = (matches!(action, MoveVisualLineDown | MoveVisualLineUp)
                     && self.wrap_cols > 0)
-                    .then(|| self.buffer.index.layout(&self.buffer.text, self.wrap_cols));
+                    .then(|| self.buffer.layout(self.wrap_cols));
                 let f = if horizontal { move_horizontally } else { move_vertically };
                 sel = sel.transform(|r| {
                     if let Some(cells) = &visual

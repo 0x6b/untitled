@@ -115,7 +115,7 @@ impl Chat {
     }
 
     fn quote(&mut self, editor: &Editor) {
-        let selected = &editor.buffer.text[editor.external_selection()];
+        let selected = &editor.buffer.text()[editor.external_selection()];
         if selected.is_empty() {
             self.notice = "Select text in the editor first".into();
             return;
@@ -139,9 +139,7 @@ impl Chat {
         let Some(Message { content: text, .. }) = self.thread.messages.get(position) else {
             return;
         };
-        let mut editor = Box::<Editor>::default();
-        editor.buffer.text = text.clone().into();
-        editor.buffer.normalize();
+        let editor = Box::new(Editor::from_text(text.clone()));
         let spans = highlight_scopes(text, 0..text.len());
         self.screen = Screen::Read {
             position,
@@ -344,9 +342,9 @@ impl Workspace {
                 }
                 "y" => {
                     let text = if key.modifiers.shift {
-                        editor.buffer.text.as_str()
+                        editor.buffer.text()
                     } else {
-                        &editor.buffer.text[editor.buffer.primary_range()]
+                        &editor.buffer.text()[editor.buffer.primary_range()]
                     };
                     if !text.is_empty() {
                         self.register = vec![text.to_owned()];
@@ -526,11 +524,11 @@ impl Chat {
             } => {
                 counter = Some(format!("{}/{}", *position + 1, self.thread.messages.len()));
                 editor.wrap_cols = cols;
-                let text = &editor.buffer.text;
-                let layout = editor.buffer.index.layout(text, cols);
+                let text = editor.buffer.text();
+                let layout = editor.buffer.layout(cols);
                 let range = editor.buffer.primary_range();
                 self.scroll
-                    .scroll_to_item(layout.at(editor.buffer.head).row);
+                    .scroll_to_item(layout.at(editor.buffer.head()).row);
                 for i in 0..=layout.last_row() {
                     body = body.child(row().child(styled_row(
                         text,
@@ -699,9 +697,7 @@ mod tests {
     fn quote_only_the_selection_and_restore_the_unsent_draft() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("chat.sqlite");
-        let mut editor = Editor::default();
-        editor.buffer.text = "before雨\n駅after".to_string().into();
-        editor.buffer.normalize();
+        let mut editor = Editor::from_text("before雨\n駅after".into());
         let mut chat = Chat::open(&path, Some("scratch".into())).unwrap();
         chat.quote(&editor);
         assert!(chat.prompt.cmd.is_empty());

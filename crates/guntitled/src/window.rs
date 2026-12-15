@@ -296,13 +296,13 @@ struct PaneColors {
 impl PaneColors {
     fn request(&mut self, editor: &Editor, visible: Range<usize>) -> Option<HighlightRequest> {
         let next = HighlightRequest {
-            document: editor.buffer.document_id.clone(),
-            version: editor.buffer.text_version.clone(),
+            document: editor.buffer.document_id().clone(),
+            version: editor.buffer.text_version().clone(),
             json: is_json(&editor.path),
             visible: visible.clone(),
         };
         if self.requested.as_ref() != Some(&next) {
-            let text = &editor.buffer.text[visible.clone()];
+            let text = &editor.buffer.text()[visible.clone()];
             if let Some(old) = &self.requested
                 && old.document == next.document && old.json == next.json
                 && old.visible.start < visible.end && visible.start < old.visible.end
@@ -1017,10 +1017,10 @@ impl Workspace {
                 return;
             }
             // A reconnect does not establish which side has the newer text.
-            if *editor.buffer.text != text {
+            if editor.buffer.text() != text {
                 editor.msg = format!("GhostText reconnect{attempt}: draft text differs");
                 if resume_attempt == Some(MAX_RECONNECT_ATTEMPTS) {
-                    self.ghosttext_reconnect.remove(&editor.buffer.document_id);
+                    self.ghosttext_reconnect.remove(editor.buffer.document_id());
                 }
                 cx.notify();
                 return;
@@ -1040,7 +1040,7 @@ impl Workspace {
             editor.ghosttext_source = Some(GhostTextSource { host, page_url, field_id });
             editor.accept_disk_text(text);
             if let Some(selection) = selection {
-                editor.set_external_selection(selection.to_bytes(&editor.buffer.text));
+                editor.set_external_selection(selection.to_bytes(editor.buffer.text()));
             }
         }
         editor.msg = if resume {
@@ -1048,7 +1048,7 @@ impl Workspace {
         } else {
             "GhostText connected".into()
         };
-        let document = editor.buffer.document_id.clone();
+        let document = editor.buffer.document_id().clone();
         self.ghosttext_reconnect.remove(&document);
         let favicon =
             tab_appearance.as_ref().and_then(|a| ghosttext_favicon(a.get("favicon")?.as_str()?));
@@ -1056,7 +1056,7 @@ impl Workspace {
             document.clone(),
             GhostField { outgoing: outgoing.clone(), can_focus, can_submit, favicon },
         );
-        let mut last = editor.buffer.text.clone();
+        let mut last = editor.buffer.snapshot();
         let mut last_selection = editor.external_selection();
         if field_id.is_some() {
             let _ = outgoing.try_send(EditorUpdate::Accept);
@@ -1072,7 +1072,7 @@ impl Workspace {
                 cx.background_executor().timer(Duration::from_millis(40)).await;
                 let running = view.update_in(cx, |v, w, cx| {
                     let Some(index) = v.session.tabs.iter().position(|e| {
-                        e.ghosttext_connected && document == e.buffer.document_id
+                        e.ghosttext_connected && &document == e.buffer.document_id()
                     }) else {
                         return false;
                     };
@@ -1093,15 +1093,15 @@ impl Workspace {
                             draft_changed = true;
                         }
                         if let Some(text) = update.text {
-                            if text != *editor.buffer.text {
+                            if text != editor.buffer.text() {
                                 editor.accept_disk_text(text);
                                 editor.msg = "GhostText updated from browser".into();
                                 draft_changed = true;
                             }
-                            last = editor.buffer.text.clone();
+                            last = editor.buffer.snapshot();
                         }
                         if let Some(selection) = update.selections.first() {
-                            editor.set_external_selection(selection.to_bytes(&editor.buffer.text));
+                            editor.set_external_selection(selection.to_bytes(editor.buffer.text()));
                             last_selection = editor.external_selection();
                         }
                         if let Some(result) = update.submit_result {
@@ -1142,16 +1142,16 @@ impl Workspace {
                         return false;
                     } else {
                         let selection = editor.external_selection();
-                        let text_changed = editor.buffer.text != last;
+                        let text_changed = editor.buffer.text() != last.as_str();
                         if (text_changed || selection != last_selection)
                             && outgoing
                                 .try_send(EditorUpdate::State {
-                                    text: text_changed.then(|| editor.buffer.text.clone()),
-                                    selection: Selection::from_bytes(&editor.buffer.text, selection.clone()),
+                                    text: text_changed.then(|| editor.buffer.snapshot()),
+                                    selection: Selection::from_bytes(editor.buffer.text(), selection.clone()),
                                 })
                                 .is_ok()
                         {
-                            last = editor.buffer.text.clone();
+                            last = editor.buffer.snapshot();
                             last_selection = selection;
                         }
                     }
@@ -1170,7 +1170,7 @@ impl Workspace {
     }
     fn return_to_browser(&mut self, tab: usize, cx: &mut Context<Self>) {
         let editor = &mut self.session.tabs[tab];
-        let field = self.ghosttext_fields.get(&editor.buffer.document_id);
+        let field = self.ghosttext_fields.get(editor.buffer.document_id());
         if let Some(field) = field.filter(|field| field.can_focus) {
             let outgoing = field.outgoing.clone();
             cx.background_executor()
@@ -1241,13 +1241,13 @@ impl Workspace {
                 let source =
                     if command == GuiCommand::Lint { Source::Textlint } else { Source::OpenAi };
                 let scope = match source {
-                    Source::Textlint => 0..editor.buffer.text.len(),
+                    Source::Textlint => 0..editor.buffer.text().len(),
                     Source::OpenAi => editor.external_selection(),
                 };
                 if scope.is_empty() && matches!(source, Source::OpenAi) {
                     editor.msg = "Select text before starting a review".into();
                 } else {
-                    let selected = editor.buffer.text[scope.clone()].to_owned();
+                    let selected = editor.buffer.text()[scope.clone()].to_owned();
                     self.review = Some(Review::start(editor, scope, source));
                     self.terminal.hide();
                     self.review_request = Some(cx.spawn(async move |view, cx| {
@@ -1401,7 +1401,7 @@ impl Workspace {
             && matches!(self.session.active().mode(), Mode::Normal | Mode::Select | Mode::Insert)
         {
             let editor = self.session.active();
-            if let Some(field) = self.ghosttext_fields.get(&editor.buffer.document_id)
+            if let Some(field) = self.ghosttext_fields.get(editor.buffer.document_id())
             {
                 if !ev.is_held {
                     editor.msg = if !field.can_submit {
@@ -1409,11 +1409,11 @@ impl Workspace {
                     } else if self.composition.is_active() || editor.has_japanese_preedit() {
                         "GhostText: finish composing before submitting"
                     } else {
-                        let text = &editor.buffer.text;
+                        let text = editor.buffer.text();
                         let selection = Selection::from_bytes(text, editor.external_selection());
                         match field
                             .outgoing
-                            .try_send(EditorUpdate::Submit { text: text.clone(), selection })
+                            .try_send(EditorUpdate::Submit { text: editor.buffer.snapshot(), selection })
                         {
                             Ok(()) => "GhostText: requesting form submission…",
                             Err(TrySendError::Full(_)) => "GhostText: connection busy; try again",
@@ -1660,8 +1660,8 @@ impl Workspace {
                 && matches!(k, KeyCode::Char('h' | 'l') | KeyCode::Left | KeyCode::Right)
             {
                 let labels = &mut self.presentation[pane];
-                labels.update(&editor.path, &editor.buffer.text_version, &editor.buffer.text);
-                let at = labels.skip_hidden(editor.buffer.head,
+                labels.update(&editor.path, editor.buffer.text_version(), editor.buffer.text());
+                let at = labels.skip_hidden(editor.buffer.head(),
                     matches!(k, KeyCode::Char('l') | KeyCode::Right));
                 editor.set_external_selection(at..at);
             }
@@ -1861,7 +1861,7 @@ impl Render for Workspace {
             let host = title.strip_prefix('👻').filter(|_| e.ghosttext_source.is_some());
             let fg = rgb(tab.fg.unwrap());
             let favicon = e.ghosttext_connected.then(|| {
-                self.ghosttext_fields.get(&e.buffer.document_id)?.favicon.clone()
+                self.ghosttext_fields.get(e.buffer.document_id())?.favicon.clone()
             }).flatten();
             let has_favicon = favicon.is_some();
             bar = bar.child(
@@ -1905,7 +1905,7 @@ impl Render for Workspace {
                     .child(format!(
                         "{}{}{}",
                         host.unwrap_or(&title),
-                        if e.buffer.dirty { " •" } else { "" },
+                        if e.buffer.is_dirty() { " •" } else { "" },
                         if e.disk_conflict { " [disk!]" } else { "" }
                     ))
                     .on_mouse_down(
@@ -1972,7 +1972,7 @@ impl Render for Workspace {
             .as_mut()
             .filter(|r| !self.terminal.visible() && r.visible && r.owns(&s.tabs[index].buffer))
             .map(|r| {
-                r.follow_cursor(s.tabs[index].buffer.head);
+                r.follow_cursor(s.tabs[index].buffer.head());
                 &*r
             });
         let show_panel = self.terminal.visible() || review.is_some();
@@ -2012,25 +2012,24 @@ impl Render for Workspace {
             let tab = s.panes.tabs()[p];
             let e = &mut s.tabs[tab];
             static WIDE_GLYPHS: &[(char, char)] = include!(concat!(env!("OUT_DIR"), "/wide.rs"));
-            e.buffer.index.set_wide_glyphs(WIDE_GLYPHS);
-            e.buffer.index.set_wrap_indent(WRAP_INDENT);
+            e.buffer.configure_layout(WIDE_GLYPHS, WRAP_INDENT);
             e.rows = rows;
             let menu_rows = if p == s.panes.focus() && self.terminal.focused().is_none() {
                 e.menu_rows(rows, true)
             } else {
                 Vec::new()
             };
-            let margin = e.buffer.index.gutter(&e.buffer.text, cols);
+            let margin = e.buffer.gutter(cols);
             e.wrap_cols = cols - margin;
-            let original = e.buffer.index.layout(&e.buffer.text, e.wrap_cols);
-            let head = &original.at(e.buffer.head);
+            let original = e.buffer.layout(e.wrap_cols);
+            let head = &original.at(e.buffer.head());
             let cursorlines: HashSet<_> =
-                e.buffer.spans.cursors(&original).map(|(c, _)| c.line).collect();
+                e.buffer.spans().cursors(&original).map(|(c, _)| c.line).collect();
             e.top = e.top.min(head.row).max((head.row + 1).saturating_sub(rows));
             let ime = p == s.panes.focus() && self.terminal.focused().is_none() && e.japanese_enabled();
             let display = ime.then(|| e.japanese_display(&original)).flatten();
             let labels = &mut self.presentation[p];
-            labels.update(&e.path, &e.buffer.text_version, &e.buffer.text);
+            labels.update(&e.path, e.buffer.text_version(), e.buffer.text());
             let compact = e.mode() == Mode::Normal && e.external_selection().is_empty()
                 && !labels.is_empty();
             let label_layout = compact.then(|| {
@@ -2039,11 +2038,11 @@ impl Render for Workspace {
                 labels.index.layout(&labels.text, e.wrap_cols)
             });
             let display_at = |at| if compact { labels.display_at(at) } else { at };
-            let cursors: HashMap<_, _> = e.buffer.spans.cursors(&original)
+            let cursors: HashMap<_, _> = e.buffer.spans().cursors(&original)
                 .map(|(c, p)| (display_at(c.at), p)).collect();
             let primary = display
                 .as_ref()
-                .map_or_else(|| display_at(e.buffer.head)..display_at(e.buffer.head), |d| d.primary.clone());
+                .map_or_else(|| display_at(e.buffer.head())..display_at(e.buffer.head()), |d| d.primary.clone());
             let clause = display.as_ref().and_then(|d| d.clause.as_ref());
             let active_clause = clause.map(|r| primary.start + r.start..primary.start + r.end);
             let layout = display.as_ref().map(|d| d.layout());
@@ -2070,7 +2069,7 @@ impl Render for Workspace {
             let motion = &mut self.motion[p];
             let remaining = motion.as_ref().map_or(0., |m| m.from.remaining(m.start.elapsed()));
             if remaining == 0. || display.is_some() || self.composition.is_active()
-                || motion.as_ref().is_some_and(|m| m.version != e.buffer.text_version)
+                || motion.as_ref().is_some_and(|m| &m.version != e.buffer.text_version())
             {
                 *motion = None;
             }
@@ -2174,7 +2173,7 @@ impl Render for Workspace {
             let mut hits = (display.is_some() || compact).then(|| vec![Vec::new(); rows]);
             let colors = &mut self.colors[p];
             if let Some(request) = colors.request(e, visible) {
-                let text = Arc::clone(&e.buffer.text);
+                let text = e.buffer.snapshot();
                 let range = request.visible.clone();
                 let json = request.json;
                 let job = cx
@@ -2468,7 +2467,7 @@ impl Render for Workspace {
             body = body.child(finish_row(line, row));
             body = body.children(moving_cursor);
             if let Some(pos) = cursor_position {
-                keyboard_caret = Some((p, pos, e.buffer.text_version.clone(), e.buffer.head, e.mode(), caret.row));
+                keyboard_caret = Some((p, pos, e.buffer.text_version().clone(), e.buffer.head(), e.mode(), caret.row));
             }
             if margin > 1 && cells.last_row() + 1 < top + rows {
                 body = body.child(new_row().child(gutter("~".into(), false)));
@@ -2522,8 +2521,8 @@ impl Render for Workspace {
                         .and_then(|line| {
                             line.iter().take_while(|(x, _)| *x <= col).last().or(line.first())
                         })
-                        .map_or(editor.buffer.text.len(), |&(_, byte)| byte);
-                    let layout = editor.buffer.index.layout(&editor.buffer.text, editor.wrap_cols);
+                        .map_or(editor.buffer.text().len(), |&(_, byte)| byte);
+                    let layout = editor.buffer.layout(editor.wrap_cols);
                     let cell = layout.at(byte);
                     (cell.row.saturating_sub(editor.top), cell.col)
                 } else {
@@ -2570,7 +2569,7 @@ impl Render for Workspace {
                         let (row, col) = press_text_at(editor, row, col);
                         editor.press_text(row, col, ev.click_count);
                         v.motion[p] = cursor_position.filter(|_| ev.click_count == 1)
-                            .map(|pos| Motion::caret(pos, editor.buffer.text_version.clone(), None));
+                            .map(|pos| Motion::caret(pos, editor.buffer.text_version().clone(), None));
                         v.changed(cx);
                         cx.stop_propagation();
                     }),
@@ -2623,7 +2622,7 @@ impl Render for Workspace {
                             v.handle.focus(w);
                             let editor = v.session.active();
                             editor.set_external_selection(at..at);
-                            editor.top = editor.buffer.index.layout(&editor.buffer.text, editor.wrap_cols).at(at).row;
+                            editor.top = editor.buffer.layout(editor.wrap_cols).at(at).row;
                             v.motion[p] = None;
                             v.changed(cx);
                         })))
@@ -2644,7 +2643,7 @@ impl Render for Workspace {
                         editor.scroll_rows(rows, EOF_PADDING);
                         if old != editor.top {
                             v.motion[p] = Some(Motion {
-                                version: editor.buffer.text_version.clone(),
+                                version: editor.buffer.text_version().clone(),
                                 start: Instant::now(),
                                 from: MotionOrigin::Scroll { row: top, clipped },
                             });
@@ -2839,7 +2838,7 @@ impl Render for Workspace {
                             })
                             .when(
                                 self.ghosttext_fields
-                                    .get(&e.buffer.document_id)
+                                    .get(e.buffer.document_id())
                                     .is_some_and(|field| field.can_focus),
                                 |bar| {
                                     bar.child(
@@ -2860,7 +2859,7 @@ impl Render for Workspace {
                             )
                             .when(
                                 self.ghosttext_reconnect
-                                    .contains_key(&e.buffer.document_id),
+                                    .contains_key(e.buffer.document_id()),
                                 |bar| bar.child(div().flex_none().pr_2().child("Reconnecting…")),
                             ),
                     ),
@@ -2949,8 +2948,8 @@ impl Render for Workspace {
                 if let Some((pane, pos, version, head, mode, row)) = &keyboard_caret
                     && *pane == v.session.panes.focus()
                     && let Some(editor) = v.session.tabs.get(v.session.panes.active())
-                    && editor.mode() == *mode && editor.buffer.head != *head
-                    && version == &editor.buffer.text_version
+                    && editor.mode() == *mode && editor.buffer.head() != *head
+                    && version == editor.buffer.text_version()
                 {
                     let horizontal = matches!(ev.keystroke.key.as_str(), "left" | "right" | "h" | "l");
                     v.motion[*pane] = Some(Motion::caret(*pos, version.clone(), horizontal.then_some(*row)));

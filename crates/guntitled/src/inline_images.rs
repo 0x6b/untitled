@@ -75,10 +75,10 @@ fn same_second_pastes_keep_both_png_files_beside_the_document() -> io::Result<()
         editor.path = path.clone();
         save_image(&mut editor, &image, stamp)?;
         editor.finish_image_label(true);
-        let link = editor.buffer.text.as_str();
+        let link = editor.buffer.text();
         assert_eq!(link, format!("![](./images/{stamp}{suffix}.png)"));
         let mut view = crate::presentation::MarkdownPresentation::default();
-        view.update(&path, &editor.buffer.text_version, link);
+        view.update(&path, editor.buffer.text_version(), link);
         let Some((_, ImageSource::Local(file))) = view.images.at_row(0, link.len()) else {
             panic!("expected an inline thumbnail");
         };
@@ -98,13 +98,13 @@ fn failed_image_paste_does_not_insert_a_broken_link() -> io::Result<()> {
     let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes.into_inner());
     paste(&mut editor, Some(ClipboardItem::new_image(&image)));
     assert!(editor.msg.contains("Save as Markdown"));
-    assert!(editor.buffer.text.is_empty());
+    assert!(editor.buffer.text().is_empty());
 
     editor.path = root.path().join("note.md");
     std::fs::write(root.path().join("images"), "existing file")?;
     paste(&mut editor, Some(ClipboardItem::new_image(&image)));
     assert!(editor.msg.starts_with("Paste image:"));
-    assert!(editor.buffer.text.is_empty());
+    assert!(editor.buffer.text().is_empty());
     assert_eq!(std::fs::read_to_string(root.path().join("images"))?, "existing file");
     Ok(())
 }
