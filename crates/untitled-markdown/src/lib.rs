@@ -15,6 +15,8 @@ impl HtmlTarget {
         }
         let events = Parser::new_ext(markdown, options).map(|mut event| {
             match event {
+                Event::InlineHtml(ref raw)
+                    if self == Self::Preview && matches!(raw.as_ref(), "<kbd>" | "</kbd>") => {}
                 Event::Html(raw) | Event::InlineHtml(raw) => return Event::Text(raw),
                 Event::Start(Tag::Link { ref mut dest_url, .. })
                     if self == Self::Preview
@@ -32,6 +34,16 @@ impl HtmlTarget {
         push_html(&mut html, events);
         html
     }
+}
+
+#[test]
+fn only_preview_renders_plain_inline_keycaps() {
+    let md = "<kbd>Ctrl</kbd>+<kbd>&lt;</kbd> `<kbd>` <kbd class=\"key\">X</kbd>";
+    let preview = HtmlTarget::Preview.render(md);
+    assert!(preview.contains("<kbd>Ctrl</kbd>+<kbd>&lt;</kbd>"));
+    assert!(preview.contains("<code>&lt;kbd&gt;</code>"));
+    assert!(preview.contains("&lt;kbd class="));
+    assert!(HtmlTarget::Clipboard.render(md).contains("&lt;kbd&gt;Ctrl&lt;/kbd&gt;"));
 }
 
 #[test]
