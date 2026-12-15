@@ -19,8 +19,6 @@ use nucleo_matcher::{
 };
 #[cfg(test)]
 use tempfile::tempdir;
-use tree_sitter::Parser;
-use tree_sitter_md::LANGUAGE;
 
 use super::{project_search::Search, session::Session, *};
 
@@ -96,11 +94,9 @@ impl Picker {
         let files = Files { root, ..Default::default() };
         Ok(Self::new(Source::Files(files), names, previous, 0, Config::DEFAULT.match_paths()))
     }
-    fn headings(buffer: &Buffer, previous: Mode) -> Self {
+    fn headings(buffer: &mut Buffer, previous: Mode) -> Self {
         let text = buffer.text.as_str();
-        let mut parser = Parser::new();
-        parser.set_language(&LANGUAGE.into()).unwrap();
-        let tree = parser.parse(text, None).unwrap();
+        let tree = buffer.markdown.tree(text);
         let mut cursor = tree.walk();
         let mut parents: Vec<(usize, String)> = Vec::new();
         let (mut names, mut offsets) = (Vec::new(), Vec::new());
@@ -383,6 +379,14 @@ fn toc_filters_the_draft_and_jumps_to_the_selected_duplicate() {
     e.key(K::Enter);
     assert_eq!(e.buffer.head, text.rfind("### 検証").unwrap());
     assert!(e.mode() == Mode::Normal && e.buffer.dirty);
+
+    let revised = text.replace("設計", "概要");
+    e.apply_format(&revised);
+    e.apply_format(&format!("# 前書き\n\n{revised}"));
+    e.start_toc();
+    let rows = e.menu_rows(8, false);
+    assert_eq!(rows[0].0, "前書き");
+    assert_eq!(rows[1].0, "概要");
 }
 
 #[test]
@@ -620,7 +624,9 @@ impl Editor {
         Ok(())
     }
     pub(super) fn start_toc(&mut self) {
-        self.show_picker(Picker::headings(&self.buffer, self.mode()));
+        let previous = self.mode();
+        let picker = Picker::headings(&mut self.buffer, previous);
+        self.show_picker(picker);
     }
     fn show_picker(&mut self, picker: Picker) {
         self.cmd.clear();

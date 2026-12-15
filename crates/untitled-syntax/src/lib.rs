@@ -1,13 +1,64 @@
 use std::{
+    cell::RefCell,
     collections::BTreeMap,
     ops::{Index, Range},
     sync::LazyLock,
 };
 
 use toml::Table;
-use tree_sitter::{Node, Parser};
+use tree_sitter::{InputEdit, Node, Parser, Tree};
 use tree_sitter_highlight::{HighlightConfiguration, HighlightEvent, Highlighter};
 use tree_sitter_md::INLINE_LANGUAGE;
+
+fn parse_markdown(text: &str, previous: Option<&Tree>) -> Tree {
+    thread_local! {
+        static PARSER: RefCell<Parser> = {
+            let mut parser = Parser::new();
+            parser.set_language(&tree_sitter_md::LANGUAGE.into()).unwrap();
+            RefCell::new(parser)
+        };
+    }
+    PARSER.with_borrow_mut(|parser| parser.parse(text, previous).unwrap())
+}
+
+#[derive(Default)]
+enum ParseState {
+    #[default]
+    Empty,
+    Parsed(Tree),
+    Edited(Tree),
+}
+
+#[derive(Default)]
+pub struct MarkdownTree(ParseState);
+
+impl MarkdownTree {
+    /// Defer computing line and column offsets until a tree exists.
+    pub fn edit(&mut self, edit: impl FnOnce() -> InputEdit) {
+        match std::mem::take(&mut self.0) {
+            ParseState::Empty => (),
+            ParseState::Parsed(mut tree) | ParseState::Edited(mut tree) => {
+                tree.edit(&edit());
+                self.0 = ParseState::Edited(tree);
+            }
+        }
+    }
+
+    pub fn tree(&mut self, text: &str) -> &Tree {
+        let previous = match &self.0 {
+            ParseState::Empty => None,
+            ParseState::Edited(tree) => Some(tree),
+            ParseState::Parsed(_) => return self.current(),
+        };
+        self.0 = ParseState::Parsed(parse_markdown(text, previous));
+        self.current()
+    }
+
+    fn current(&self) -> &Tree {
+        let ParseState::Parsed(tree) = &self.0 else { unreachable!() };
+        tree
+    }
+}
 
 #[derive(Clone, Copy, Default)]
 pub struct Style {
@@ -151,8 +202,6 @@ fn highlight_window(text: &str, visible: &Range<usize>) -> Range<usize> {
     }
     let mut start = 0;
     let mut size = CHUNK;
-    let mut parser = Parser::new();
-    parser.set_language(&tree_sitter_md::LANGUAGE.into()).unwrap();
     while size < text.len() - start {
         let probe = start + size;
         let Some(newline) = text.as_bytes()[probe..].iter().position(|&b| b == b'\n') else {
@@ -160,7 +209,7 @@ fn highlight_window(text: &str, visible: &Range<usize>) -> Range<usize> {
         };
         let end = probe + newline + 1;
         let slice = &text[start..end];
-        let tree = parser.parse(slice, None).unwrap();
+        let tree = parse_markdown(slice, None);
         let boundary = restart_before_end(tree.root_node(), slice).map(|at| start + at);
         match boundary {
             Some(cut) if cut >= visible.end => return start..cut,

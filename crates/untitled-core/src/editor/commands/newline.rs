@@ -1,13 +1,12 @@
-use tree_sitter::{InputEdit, Node, Parser, Point, Tree};
-use tree_sitter_md::LANGUAGE;
+use tree_sitter::{InputEdit, Node, Point, Tree};
+use untitled_syntax::MarkdownTree;
 use untitled_layout::ByteEdit;
 
 use super::*;
 
 #[derive(Default)]
 pub(in crate::editor) struct Markdown {
-    tree: Option<Tree>,
-    dirty: bool,
+    syntax: MarkdownTree,
     pub(in crate::editor) expansions: Vec<Selection>,
 }
 
@@ -19,33 +18,27 @@ impl Markdown {
         edits: &[ByteEdit],
     ) {
         self.expansions.clear();
-        let Some(tree) = &mut self.tree else { return };
-        let start = edits[0].old.start;
-        let last = edits.last().unwrap();
-        let (end, after) = (last.old.end, last.new_end);
-        let point = |doc: &Rope, byte| {
-            let row = doc.byte_to_line(byte);
-            Point::new(row, byte - doc.line_to_byte(row))
-        };
-        tree.edit(&InputEdit {
-            start_byte: start,
-            old_end_byte: end,
-            new_end_byte: after,
-            start_position: point(old, start),
-            old_end_position: point(old, end),
-            new_end_position: point(new, after),
+        self.syntax.edit(|| {
+            let start = edits[0].old.start;
+            let last = edits.last().unwrap();
+            let (end, after) = (last.old.end, last.new_end);
+            let point = |doc: &Rope, byte| {
+                let row = doc.byte_to_line(byte);
+                Point::new(row, byte - doc.line_to_byte(row))
+            };
+            InputEdit {
+                start_byte: start,
+                old_end_byte: end,
+                new_end_byte: after,
+                start_position: point(old, start),
+                old_end_position: point(old, end),
+                new_end_position: point(new, after),
+            }
         });
-        self.dirty = true;
     }
 
-    pub(super) fn tree(&mut self, text: &str) -> &Tree {
-        if self.dirty || self.tree.is_none() {
-            let mut parser = Parser::new();
-            parser.set_language(&LANGUAGE.into()).unwrap();
-            self.tree = parser.parse(text, self.tree.as_ref());
-            self.dirty = false;
-        }
-        self.tree.as_ref().unwrap()
+    pub(in crate::editor) fn tree(&mut self, text: &str) -> &Tree {
+        self.syntax.tree(text)
     }
 
     fn marker(&mut self, text: &str, at: usize, quote: bool) -> bool {
