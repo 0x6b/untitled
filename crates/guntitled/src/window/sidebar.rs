@@ -356,7 +356,7 @@ impl Workspace {
     pub(super) fn replace_sidebar(&mut self, range: Option<Range<usize>>, text: &str, mark: bool, w: &Window, cx: &mut Context<Self>) -> bool {
         let Some((prompt, marked)) = self.sidebar_input(w) else { return false };
         let query = &prompt.cmd;
-        let range = range.map(|r| byte(query, r.start)..byte(query, r.end))
+        let range = range.map(|r| Utf16Range(r).resolve(query, Surrogate::After).bytes)
             .or_else(|| marked.cloned()).unwrap_or_else(|| {
                 let head = prompt.prompt_pos();
                 head..head

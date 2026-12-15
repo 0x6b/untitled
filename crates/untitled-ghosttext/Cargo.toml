@@ -5,6 +5,7 @@ edition = "2024"
 license.workspace = true
 
 [dependencies]
+untitled-layout.workspace = true
 async-channel = "2"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
 serde = { version = "1", features = ["derive"] }

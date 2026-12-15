@@ -48,7 +48,7 @@ use untitled_core::{
     theme::{highlight_file_scopes, highlight_scopes},
     watch::{DiskWatch, refresh},
 };
-use untitled_layout::whitespace_mark;
+use untitled_layout::{Surrogate, Utf16Range, whitespace_mark};
 use untitled_ghosttext::{
     Bridge, Connection, MAX_RECONNECT_ATTEMPTS, Selection, SubmitResult, Update as GhostUpdate,
     Update,
@@ -3285,7 +3285,7 @@ impl Workspace {
     ) -> Range<usize> {
         let (s, head) = self.input();
         let range = r
-            .map(|r| byte(s, r.start)..byte(s, r.end))
+            .map(|r| Utf16Range(r).resolve(s, Surrogate::After).bytes)
             .or(self.marked.clone())
             .or_else(|| {
                 let e = &self.session.tabs[self.session.panes.active()];
@@ -3306,16 +3306,6 @@ impl Workspace {
         range.start..range.start + text.len()
     }
 }
-fn byte(s: &str, u: usize) -> usize {
-    let mut n = 0;
-    for (i, c) in s.char_indices() {
-        if n >= u {
-            return i;
-        }
-        n += c.len_utf16();
-    }
-    s.len()
-}
 impl EntityInputHandler for Workspace {
     fn selected_text_range(
         &mut self,
@@ -3332,10 +3322,9 @@ impl EntityInputHandler for Workspace {
         let e = &self.session.tabs[self.session.panes.active()];
         if self.terminal.focused().is_none() && self.cell_preedit.is_none() && e.mode() == Mode::Insert {
             let r = e.buffer.primary_range();
-            let start = s[..r.start].encode_utf16().count();
             let reversed = !r.is_empty() && i == r.start;
             return Some(UTF16Selection {
-                range: start..start + s[r].encode_utf16().count(),
+                range: Utf16Range::from_bytes(s, r).0,
                 reversed,
             });
         }
@@ -3350,24 +3339,20 @@ impl EntityInputHandler for Workspace {
         _: &mut Context<Self>,
     ) -> Option<String> {
         let s = self.sidebar_input(w).map_or_else(|| self.input().0, |(p, _)| p.cmd.as_str());
-        let a = byte(s, r.start);
-        let b = byte(s, r.end);
-        *actual = Some(s[..a].encode_utf16().count()..s[..b].encode_utf16().count());
-        Some(s[a..b].into())
+        let resolved = Utf16Range(r).resolve(s, Surrogate::After);
+        *actual = Some(resolved.actual.0);
+        Some(s[resolved.bytes].into())
     }
     fn marked_text_range(&self, w: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
         if let Some((prompt, marked)) = self.sidebar_input(w) {
             let s = &prompt.cmd;
-            return marked
-                .map(|r| s[..r.start].encode_utf16().count()..s[..r.end].encode_utf16().count());
+            return marked.map(|r| Utf16Range::from_bytes(s, r.clone()).0);
         }
         let (s, _) = self.input();
         if self.terminal.focused().is_some() {
             return (!s.is_empty()).then(|| 0..s.encode_utf16().count());
         }
-        self.marked
-            .clone()
-            .map(|r| s[..r.start].encode_utf16().count()..s[..r.end].encode_utf16().count())
+        self.marked.clone().map(|r| Utf16Range::from_bytes(s, r).0)
     }
     fn unmark_text(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.chat_focused(w) {
@@ -3455,7 +3440,7 @@ impl EntityInputHandler for Workspace {
             if let Some(r) = r
                 && !preedit.is_empty()
             {
-                preedit.replace_range(byte(&preedit, r.start)..byte(&preedit, r.end), text);
+                preedit.replace_range(Utf16Range(r).resolve(&preedit, Surrogate::After).bytes, text);
             } else {
                 text.clone_into(&mut preedit);
             }

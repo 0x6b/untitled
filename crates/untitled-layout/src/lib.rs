@@ -3,6 +3,9 @@ use std::{iter::once, ops::Range, ptr::eq, rc::Rc};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
+mod utf16;
+pub use utf16::{Surrogate, Utf16Range};
+
 /// Ranges refer to the original text; ends include all earlier edits in the batch.
 pub struct ByteEdit {
     pub old: Range<usize>,

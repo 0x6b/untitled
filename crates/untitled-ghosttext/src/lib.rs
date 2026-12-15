@@ -20,6 +20,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use untitled_layout::{Surrogate, Utf16Range};
 use tokio::{
     net,
     runtime::{Builder, Runtime},
@@ -39,28 +40,13 @@ pub struct Selection {
 
 impl Selection {
     pub fn from_bytes(text: &str, range: Range<usize>) -> Self {
-        let start = text[..range.start].encode_utf16().count();
-        Self {
-            start,
-            end: start + text[range].encode_utf16().count(),
-        }
+        let Utf16Range(Range { start, end }) = Utf16Range::from_bytes(text, range);
+        Self { start, end }
     }
 
     pub fn to_bytes(self, text: &str) -> Range<usize> {
-        let mut units = 0;
-        let mut chars = text.char_indices().peekable();
-        let mut byte_at = |offset| {
-            while let Some(&(byte, c)) = chars.peek() {
-                let next = units + c.len_utf16();
-                if offset < next {
-                    return byte;
-                }
-                units = next;
-                chars.next();
-            }
-            text.len()
-        };
-        byte_at(self.start.min(self.end))..byte_at(self.start.max(self.end))
+        Utf16Range(self.start.min(self.end)..self.start.max(self.end))
+            .resolve(text, Surrogate::Before).bytes
     }
 }
 
