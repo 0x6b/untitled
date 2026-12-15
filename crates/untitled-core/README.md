@@ -2,6 +2,10 @@
 
 The shared Rust library handles editing, layout, syntax highlighting, Markdown formatting, and session recovery for both frontends. It has no executable or GPUI dependency.
 
+Both frontends depend directly on `untitled-core` and `untitled-host`. Neither library depends on the other. The core decides which links to open externally and how to handle disk conflicts. The host launches external targets, watches directories, writes diagnostics, copies rich text and fetches weather. The frontends run checkpoint tasks on their own executors.
+
+Use `Editor::from_text` for an in-memory document, `buffer.text()` for a borrowed view and `buffer.snapshot()` for background work. `Buffer` stays in the editor module because each edit also updates Markdown syntax, selection history and the session journal.
+
 Build and test from the workspace root with stable Rust:
 
 ```sh
