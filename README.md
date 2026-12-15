@@ -9,7 +9,7 @@ A minimal Markdown editor, just for my needs.
 - No configuration file needed. Helix-style selections and motions recognize Japanese word boundaries. Run supported actions like `:goto-next-buffer` by name, with prefix, substring, and fuzzy completion. Project-wide text search updates as you type.
 - Built-in Japanese input based on [Shizuku](https://github.com/n-seiji/shizuku-ime), independent of the OS IME. Live conversion works inline, including at multiple carets, and the built-in IME also works in search prompts, pickers, and path arguments. The dictionary is embedded; candidate choices are learned locally, and `:open-ime-dictionary` opens the editable user dictionary.
 - Markdown formats on save, including fenced JSON blocks. Lists, task markers, and tables have editing shortcuts, and `Space y` copies Markdown selections as rich text. Standalone `.json` and `.jsonc` have syntax highlighting and format only on request with `:fmt`.
-- [Paste a URL over selected text](docs/KEYMAP.md#markdown-paste) to make a Markdown link.
+- [Paste a URL over selected text](docs/USAGE.md#markdown-paste) to make a Markdown link.
 - Both editors share a local SQLite session that restores open tabs, splits, cursor positions, and unnamed drafts. When a tab resumes from its saved state, undo and redo pick up where you left off within the editor's usual history limit. SQLite also retains older revisions and branches left behind when you undo and then edit. The editor has no branch browser, and redo follows only the active branch.
 - Files save on focus loss (with terminal focus reporting) and reload on external changes when there are no unsaved edits.
 - Every empty scratch tab shows the local date, time, and current weather in Celsius. [wttr.in](https://wttr.in) estimates the location from the connection's IP address; no document text or device location is sent. If weather is unavailable, only the clock is shown.
@@ -21,12 +21,12 @@ A minimal Markdown editor, just for my needs.
 - Long lines wrap with two extra columns of indentation beyond the line's original indent when space allows. At the end of the file, the editor keeps a blank row marked `~` below the last row as you type. Neither change adds characters to the file.
 - The mouse wheel scrolls smoothly. The primary caret glides into place on a click or keyboard movement, but follows typing and IME composition immediately.
 - The current Markdown heading stays on one line at the top as you scroll. Click it to jump back.
-- [Paste a screenshot](docs/KEYMAP.md#markdown-paste) with `Ctrl-Shift-V` in a saved Markdown file to save a PNG in `./images` and insert its relative link. The editor adds the first alt text you enter to the timestamp in the filename.
-- Live Markdown preview in the browser, including unsaved edits. In the editor, [Markdown images get inline thumbnails and links show compact labels in Normal mode](docs/KEYMAP.md#markdown-display).
-- `F9` opens the [right-hand file browser](docs/KEYMAP.md#desktop-file-browser). Filter by name with the built-in Japanese input or sort files. Press `p` for a scrollable, read-only preview with Markdown syntax highlighting. Drag the divider to resize the sidebar; the editor remembers its width across restarts.
+- [Paste a screenshot](docs/USAGE.md#markdown-paste) with `Ctrl-Shift-V` in a saved Markdown file to save a PNG in `./images` and insert its relative link. The editor adds the first alt text you enter to the timestamp in the filename.
+- Live Markdown preview in the browser, including unsaved edits. In the editor, [Markdown images get inline thumbnails and links show compact labels in Normal mode](docs/USAGE.md#markdown-display).
+- `F9` opens the [right-hand file browser](docs/USAGE.md#desktop-file-browser). Filter by name with the built-in Japanese input or sort files. Press `p` for a scrollable, read-only preview with Markdown syntax highlighting. Drag the divider to resize the sidebar; the editor remembers its width across restarts.
 - A built-in terminal keeps the shell running when its panel is hidden. The terminal and the shared Review/Lint panel each remember their own height across restarts.
 - Local Markdown linting with `:lint` and optional OpenAI review of the selection with `:review` (requires `OPENAI_API_KEY`). Both use the same keyboard-driven panel to navigate findings, see character-level diffs, and accept or dismiss individual fixes.
-- `F8` opens [OpenAI chat](docs/KEYMAP.md#desktop-chat) in the right sidebar. Quote a selection, stream a reply, and copy part or all of it with the keyboard. Conversations and unsent drafts stay in a local, unencrypted SQLite database.
+- `F8` opens [OpenAI chat](docs/USAGE.md#desktop-chat) in the right sidebar. Quote a selection, stream a reply, and copy part or all of it with the keyboard. Conversations and unsent drafts stay in a local, unencrypted SQLite database.
 - An optional input-origin view distinguishes pasted text from accepted review edits and shows the share typed by hand.
 - `:reopen-closed-tab` reopens tabs in reverse close order, even after restarting. Named files reopen from disk. Scratch and GhostText drafts reopen with their text and available undo/redo at the time of closing.
 - [GhostText](docs/ghosttext/README.md) syncs browser fields with dedicated editor tabs. The patched Chrome and Firefox extension adds selection-only sync, return-to-field, and form submission with `Ctrl-Enter`. It can remember a custom submit button and retry a dropped connection to the same field.
@@ -46,7 +46,9 @@ Run either editor without arguments to resume the shared SQLite session (`sessio
 
 To edit browser text fields in the desktop editor, see the [GhostText build and setup guide for Chrome and Firefox](docs/ghosttext/README.md).
 
-See the [keymap](docs/KEYMAP.md) for supported commands and [mouse controls](docs/KEYMAP.md#mouse-controls). For source builds, see the [terminal editor](crates/untitled/README.md), [desktop editor](crates/guntitled/README.md), or [shared library](crates/untitled-core/README.md). Add `--no-default-features` to omit the built-in IME and its dictionary; in the desktop build this also disables textlint unless you add `--features textlint`.
+See the [usage guide](docs/USAGE.md) for commands, [tabs](docs/USAGE.md#tabs), and [mouse controls](docs/USAGE.md#mouse-controls). The [Helix keymap reference](docs/KEYMAP.md) lists supported keys and differences from Helix.
+
+For source builds, see the [terminal editor](crates/untitled/README.md), [desktop editor](crates/guntitled/README.md), or [shared library](crates/untitled-core/README.md). Add `--no-default-features` to omit the built-in IME and its dictionary; in the desktop build this also disables textlint unless you add `--features textlint`.
 
 ## Runtime logs
 

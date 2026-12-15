@@ -1,6 +1,6 @@
 # guntitled — desktop editor
 
-Press `F2` in Normal mode to start [built-in Japanese input](../../docs/KEYMAP.md#built-in-japanese-input), or in Insert mode to toggle it. It uses the same embedded dictionary and conversion keys as the terminal editor, independently of the OS IME.
+Press `F2` in Normal mode to start [built-in Japanese input](../../docs/USAGE.md#built-in-japanese-input), or in Insert mode to toggle it. It uses the same embedded dictionary and conversion keys as the terminal editor, independently of the OS IME.
 
 Press `F12` to open or hide the integrated terminal. It starts in the current file's directory (the working directory for an unnamed draft). Windows runs `wsl.exe --cd` inside the native GUI; files opened through a WSL share use that share's distribution. Linux uses `$SHELL`. Click the document or the terminal to move keyboard focus. Hiding the panel keeps the shell running; quitting the editor closes it.
 
