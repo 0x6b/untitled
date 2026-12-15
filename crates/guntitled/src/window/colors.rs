@@ -19,6 +19,7 @@ enum HighlightState {
 pub(super) struct PaneColors {
     requested: Option<HighlightRequest>,
     state: HighlightState,
+    cache: HighlightCache,
     text: String,
     spans: Vec<(Range<usize>, usize)>,
 }
@@ -137,13 +138,18 @@ impl PaneColors {
             let text = e.buffer.snapshot();
             let range = request.visible.clone();
             let json = request.json;
-            let job = cx
-                .background_executor()
-                .spawn(async move { highlight_file_scopes(&text, range, json) });
+            let mut cache = take(&mut self.cache);
+            let job = cx.background_executor().spawn(async move {
+                let spans = cache.highlight(&text, range, json);
+                (cache, spans)
+            });
             cx.spawn(async move |view, cx| {
-                let spans = job.await;
+                let (cache, spans) = job.await;
                 let _ = view.update(cx, |v, cx| {
-                    v.panes[p].colors.finish(request, spans);
+                    let colors = &mut v.panes[p].colors;
+                    // The cache checks source text even when the request is stale.
+                    colors.cache = cache;
+                    colors.finish(request, spans);
                     // If the result was stale, render schedules only the latest request.
                     cx.notify();
                 });

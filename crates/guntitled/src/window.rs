@@ -52,7 +52,7 @@ use gpui::{Styled, prelude::*, *};
 use tempfile::NamedTempFile;
 use untitled_core::{
     watch::{self, refresh},
-    theme::{highlight_file_scopes, highlight_scopes},
+    theme::{HighlightCache, highlight_scopes},
     editor::{
         DocumentId, Editor, GhostTextSource, InputOrigin, MenuRow, Mode, Pending, TextVersion,
         is_json, is_markdown, text_file_prefix,
