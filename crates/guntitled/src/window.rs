@@ -9,6 +9,7 @@ mod motion;
 mod pane;
 mod sidebar;
 mod tabs;
+mod typing_sound;
 
 use autosave::Autosave;
 use colors::PaneColors;
@@ -18,6 +19,7 @@ use motion::{Motion, MotionOrigin, wheel_steps};
 use pane::{Pane, PaneFrame};
 use sidebar::{SIDEBAR_SPLITTER, Sidebar, SidebarResize};
 use tabs::TabStrip;
+use typing_sound::TypingSound;
 
 #[cfg(target_os = "linux")]
 use std::env::args_os;
@@ -434,6 +436,7 @@ struct Workspace {
     panel_heights: PanelHeights,
     panel_resize: Option<PanelResize>,
     show_input_origins: bool,
+    typing_sound: Option<TypingSound>,
     review: Option<Review>,
     review_request: Option<Task<()>>,
     shift_tap: ShiftTap,
@@ -528,6 +531,9 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                         cx.observe_window_appearance(w, |_, _, cx| cx.notify()).detach();
                         cx.observe_window_activation(w, |v: &mut Workspace, w, cx| {
                             v.shift_tap = ShiftTap::Idle;
+                            if let Some(sound) = &mut v.typing_sound {
+                                sound.reset();
+                            }
                             let marked = v.composition.is_active().then(|| v.session.panes.active());
                             let lost = !w.is_window_active();
                             let tabs = v.session.tabs.iter_mut().enumerate()
@@ -620,6 +626,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                             panel_heights,
                             panel_resize: None,
                             show_input_origins: false,
+                            typing_sound: None,
                             review: None,
                             review_request: None,
                             shift_tap: ShiftTap::Idle,
@@ -866,6 +873,18 @@ impl Workspace {
                     editor.msg = "No review for this document".into();
                 }
                 self.changed(cx);
+            }
+            GuiCommand::ToggleTypingSound => {
+                self.session.active().msg = if self.typing_sound.take().is_some() {
+                    "Typing sound off"
+                } else if let Ok(sound) = TypingSound::open() {
+                    self.typing_sound = Some(sound);
+                    "Typing sound on: Turquoise Tealios (Insert mode)"
+                } else {
+                    "Typing sound unavailable: cannot open audio output"
+                }
+                .into();
+                cx.notify();
             }
             GuiCommand::ToggleInputOrigins => {
                 self.show_input_origins = !self.show_input_origins;
@@ -1420,7 +1439,15 @@ impl Render for Workspace {
             .on_modifiers_changed(cx.listener(|v, ev: &ModifiersChangedEvent, w, cx| {
                 if !v.chat_focused(w) { v.modifiers_changed(ev, cx); }
             }))
+            .on_key_up(cx.listener(|v, ev: &KeyUpEvent, w, _| {
+                if let Some(sound) = v.insert_sound(w) {
+                    sound.release(&ev.keystroke.key);
+                }
+            }))
             .on_key_down(cx.listener(move |v, ev, w, cx| {
+                if let Some(sound) = v.insert_sound(w) {
+                    sound.press(ev);
+                }
                 v.panes[v.session.panes.focus()].motion = None;
                 v.key(ev, w, cx);
                 // Compare with the painted frame so key repeats continue from mid-flight.

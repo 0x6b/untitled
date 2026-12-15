@@ -20,6 +20,7 @@ A minimal Markdown editor, just for my needs.
 
 - Long lines wrap with two extra columns of indentation beyond the line's original indent when space allows. At the end of the file, the editor keeps a blank row marked `~` below the last row as you type. Neither change adds characters to the file.
 - The mouse wheel scrolls smoothly. The primary caret glides into place on a click or keyboard movement, but follows typing and IME composition immediately.
+- `:toggle-typing-sound` turns on Turquoise Tealios key sounds while typing in Insert mode. Run it again to silence them. Sound starts off each time you launch the editor.
 - The current Markdown heading stays on one line at the top as you scroll. Click it to jump back.
 - [Paste a screenshot](docs/USAGE.md#markdown-paste) with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> in a saved Markdown file to save a PNG in `./images` and insert its relative link. The editor adds the first alt text you enter to the timestamp in the filename.
 - Live Markdown preview in the browser, including unsaved edits. In the editor, [Markdown images get inline thumbnails and links show compact labels in Normal mode](docs/USAGE.md#markdown-display).
@@ -75,5 +76,7 @@ This is my editor. I’m not looking for contributions, but feel free to fork it
 Untitled's own code is distributed under the [GNU General Public License v3.0 or later](LICENSE). Third-party material retains its applicable license and notices.
 
 See also the licenses for the bundled [Warpnine Mono](assets/fonts/LICENSE-Warpnine) and [Noto Color Emoji](assets/fonts/LICENSE-Emoji) fonts and the [Shizuku engine and Japanese input data](crates/untitled-ime/assets/NOTICE).
+
+The [Turquoise Tealios recordings](https://github.com/kamillobinski/thock-soundpacks/tree/main/keyboard/gateron/tplai/turquoise_tealios) by Thomas Lai (tplai) are distributed under the [MIT License](assets/tealios/LICENSE).
 
 The [syntax highlighting queries](assets/queries) and [PaperColor Light theme](assets/themes/papercolor-light.toml) are based on Helix and retain the [Mozilla Public License 2.0](LICENSE-MPL-2.0). The [GhostText patch](docs/ghosttext) includes the upstream MIT notice for the GhostText code it contains.

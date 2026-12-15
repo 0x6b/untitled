@@ -243,6 +243,7 @@ The standard extension sends the browser selection on connection and text input.
 | Key or command | Where | Action |
 |---|---|---|
 | `:toggle-input-origins` | GUI | Show or hide input origins in every mode: orange–violet for pastes, blue–teal for additions from accepted review fixes. |
+| `:toggle-typing-sound` | GUI | Toggle Turquoise Tealios press and release sounds for characters, Tab, Space, Enter, and Backspace in the focused document's Insert mode. Shortcuts, key repeats, and other panels stay silent. Off at startup. |
 | <kbd>F12</kbd> / `:toggle-terminal` | GUI | Show or hide the terminal panel without ending the shell. If the shell has exited, start a new one. The shortcut also works inside the terminal. |
 | Drag the line above Review, Lint, or Terminal | GUI, lower panel open | Resize the panel. Review and Lint share one saved height; Terminal has its own. The editor restores both heights after restarting. |
 

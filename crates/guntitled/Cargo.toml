@@ -15,6 +15,7 @@ axum.workspace = true
 base64.workspace = true
 clap.workspace = true
 crossterm = { workspace = true, default-features = true }
+fastrand.workspace = true
 gpui.workspace = true
 image.workspace = true
 imara-diff.workspace = true
@@ -25,6 +26,7 @@ portable-pty.workspace = true
 pulldown-cmark.workspace = true
 reqwest.workspace = true
 rio-vt.workspace = true
+rodio.workspace = true
 rusqlite.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true

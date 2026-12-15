@@ -20,6 +20,7 @@ contents="$stage/Untitled.app/Contents"
 iconset="$stage/untitled.iconset"
 mkdir -p "$contents/MacOS" "$contents/Resources" "$iconset"
 install -m 755 "$target_dir/dist/guntitled" "$contents/MacOS/guntitled"
+install -m 644 assets/tealios/LICENSE "$contents/Resources/LICENSE-Tealios"
 
 for size in 16 32 128 256 512; do
     retina=$((size * 2))

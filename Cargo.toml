@@ -52,6 +52,7 @@ dirs = "7"
 dprint-plugin-json = "=0.23.0"
 dprint-plugin-markdown-ja = { git = "https://github.com/0x6b/dprint-plugin-markdown-ja", rev = "0c6b68f944f46365b235ec3db7b3646a666863c2" }
 embed-resource = "3"
+fastrand = "2"
 flate2 = "1"
 gpui = "0.2.2"
 grep-matcher = "0.1"
@@ -76,6 +77,7 @@ raw-window-handle = "0.6"
 regex-cursor = "0.1.5"
 reqwest = { package = "zed-reqwest", version = "=0.12.15-zed", default-features = false, features = ["rustls-tls-native-roots"] }
 rio-vt = { version = "0.5.32", default-features = false }
+rodio = { version = "0.21.1", default-features = false, features = ["playback", "hound"] }
 rusqlite = "0.43"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

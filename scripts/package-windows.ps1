@@ -28,6 +28,7 @@ try {
     foreach ($path in @(
         'LICENSE', 'LICENSE-MPL-2.0',
         'assets/fonts/LICENSE-Warpnine', 'assets/fonts/LICENSE-Emoji',
+        'assets/tealios/LICENSE',
         'assets/preview/LICENSE-gh-mdp', 'assets/preview/LICENSE-github-markdown-css',
         'crates/untitled-ime/assets/NOTICE', 'crates/untitled-ime/assets/LICENSE-AzooKey', 'crates/untitled-ime/assets/LICENSE-Mozc',
         'vendor/simdutf/LICENSE', 'vendor/simdutf/cpp/LICENSE-MIT', 'vendor/simdutf/cpp/LICENSE-APACHE',

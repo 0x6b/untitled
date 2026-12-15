@@ -32,7 +32,7 @@ The script packages the native `dist` build with its app icon. If `CARGO_TARGET_
 
 To install from the workspace, use `cargo install --locked --path crates/guntitled`. Without `--locked`, Cargo can resolve transitive dependencies to versions not compatible with the bundled textlint build.
 
-**Linux and WSLg:** GPUI uses Vulkan with X11 or Wayland. On Ubuntu or Debian, if the linker cannot find `xcb`, `xkbcommon`, or `xkbcommon-x11`, install `libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev` with `apt`. If GPUI reports `UnsupportedVersion` under WSLg, run `env -u WAYLAND_DISPLAY target/release/guntitled notes.md` to use X11 (`DISPLAY` must be set).
+**Linux and WSLg:** GPUI uses Vulkan with X11 or Wayland. Building audio support requires the ALSA development headers (`libasound2-dev` on Ubuntu or Debian). If the linker cannot find `xcb`, `xkbcommon`, or `xkbcommon-x11`, install `libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev` with `apt`. If GPUI reports `UnsupportedVersion` under WSLg, run `env -u WAYLAND_DISPLAY target/release/guntitled notes.md` to use X11 (`DISPLAY` must be set).
 
 **Windows ARM64:** Use the `aarch64-pc-windows-msvc` toolchain, MSVC ARM64 C++ Build Tools, and a Windows SDK containing `fxc.exe`. Set `GPUI_FXC_PATH` to that executable if the build cannot locate it. Associate Markdown files with `guntitled.exe` to open them without a console window.
 
