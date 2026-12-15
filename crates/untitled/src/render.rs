@@ -34,6 +34,7 @@ struct Colors {
 #[derive(Default)]
 struct PaneCache {
     previous: Vec<Vec<u8>>,
+    current: Vec<Vec<u8>>,
     colors: Colors,
 }
 struct TabBar {
@@ -117,7 +118,7 @@ fn tab_bar(session: &Session, width: usize, theme: &Theme) -> Result<TabBar> {
 fn draw(
     ed: &mut Editor,
     terminal_out: &mut impl Write,
-    PaneCache { previous, colors }: &mut PaneCache,
+    PaneCache { previous, current, colors }: &mut PaneCache,
     theme: &Theme,
     focused: bool,
     (x, y, w, h): (u16, u16, u16, u16),
@@ -177,9 +178,12 @@ fn draw(
     let foreground = theme["ui.text"].fg.unwrap();
     // Keep the gutter separate: vertical movement changes every relative
     // line number, but not every line of text.
-    let mut frame = vec![Vec::new(); rows + usize::from(h)];
+    current.resize_with(rows + usize::from(h), Vec::new);
+    for row in current.iter_mut() {
+        row.clear();
+    }
     let mut hits = display.as_ref().map(|_| vec![Vec::new(); rows]);
-    let (gutters, body) = frame.split_at_mut(rows);
+    let (gutters, body) = current.split_at_mut(rows);
     for (i, row) in body[..rows].iter_mut().enumerate() {
         queue!(
             gutters[i],
@@ -454,12 +458,11 @@ fn draw(
     }
     let mut update = Vec::new();
     queue!(update, terminal::BeginSynchronizedUpdate)?;
-    for (i, row) in frame.iter().enumerate() {
+    for (i, row) in current.iter().enumerate() {
         if previous.get(i) != Some(row) {
             update.extend_from_slice(row);
         }
     }
-    *previous = frame;
     queue!(update, SetAttribute(Attribute::Reset))?;
     if caret.row - top < menu_top && ed.mode().status_label().is_some() {
         queue!(
@@ -478,6 +481,7 @@ fn draw(
     queue!(update, terminal::EndSynchronizedUpdate)?;
     terminal_out.write_all(&update)?;
     terminal_out.flush()?;
+    std::mem::swap(previous, current);
     Ok((menu_top as u16, hits, clock_deadline))
 }
 
@@ -509,6 +513,7 @@ impl Renderer {
         if self.layout != Some(shape) {
             for pane in &mut self.panes {
                 pane.previous.clear();
+                pane.current.clear();
             }
             self.layout = Some(shape);
         }
