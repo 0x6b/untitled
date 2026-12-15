@@ -424,6 +424,14 @@ fn picker_respects_ignore_rules_and_preserves_dirty_buffer() -> Result<()> {
     e.key(K::Enter);
     assert_eq!(e.buffer.text.as_str(), "draft");
     assert!(e.msg.contains("Unsaved"));
+    let mut session = Session::default();
+    session.tabs.push(e);
+    session.active().start_picker(false)?;
+    session.active().clipboard_paste("設計".into());
+    assert!(session.workspace_key(K::Enter, KeyModifiers::NONE));
+    assert_eq!(session.active().path, root.join("設計メモ.md"));
+    assert_eq!(session.tabs[0].buffer.text(), "draft");
+    assert!(session.tabs[0].mode() != Mode::Files);
     Ok(())
 }
 
@@ -517,7 +525,7 @@ impl Session {
         e.msg.clear();
         e.show_picker(picker);
     }
-    pub fn workspace_picker_key(&mut self, key: K) -> bool {
+    pub(super) fn workspace_picker_key(&mut self, key: K) -> bool {
         if self.active().pending() == Pending::Space
             && let Some(PrefixCommand::Workspace(command)) =
                 PrefixCommand::bound(Pending::Space, key)
@@ -529,6 +537,13 @@ impl Session {
             && let InputState::Picker(p) = &self.active().input
         {
             match &p.source {
+                Source::Files(_) => {
+                    let Some(path) = self.active().picked_path() else { return false };
+                    self.active().close_picker();
+                    if let Err(err) = self.add(Some(path)) {
+                        self.active().msg = err.to_string();
+                    }
+                }
                 Source::Buffers => {
                     if let Some(&(_, i)) = p.hits.get(p.selected) {
                         self.active().close_picker();
@@ -546,7 +561,7 @@ impl Session {
                         }
                     }
                 }
-                _ => return false,
+                Source::Headings { .. } => return false,
             }
         } else {
             return false;
@@ -629,7 +644,7 @@ impl Editor {
         self.prompt_cursor = None;
         self.set_input(InputState::Picker(Box::new(picker)));
     }
-    pub fn picked_path(&mut self) -> Option<PathBuf> {
+    pub(super) fn picked_path(&mut self) -> Option<PathBuf> {
         let InputState::Picker(f) = &mut self.input else { return None };
         f.fill(f.selected + 1);
         let &(_, i) = f.hits.get(f.selected)?;
@@ -651,7 +666,7 @@ impl Editor {
         let pos = doc.byte_to_char(at);
         self.buffer.set_selection(&doc, Selection::single(pos, pos));
     }
-    pub fn close_picker(&mut self) {
+    pub(super) fn close_picker(&mut self) {
         let InputState::Picker(picker) = &self.input else { return };
         self.set_mode(picker.previous);
         self.cmd.clear();

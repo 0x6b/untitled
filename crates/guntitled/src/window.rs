@@ -1500,7 +1500,7 @@ impl Workspace {
             let mods =
                 if key.modifiers.control { KeyModifiers::CONTROL } else { KeyModifiers::ALT };
             if code.is_some_and(|k| {
-                s.window_key(k, mods) || s.picker_open(k, mods) || s.active().modified_key(k, mods)
+                s.workspace_key(k, mods) || s.active().modified_key(k, mods)
             }) {
                 w.prevent_default();
                 cx.stop_propagation();
@@ -1586,7 +1586,7 @@ impl Workspace {
         };
         w.prevent_default();
         cx.stop_propagation();
-        if s.window_key(k, KeyModifiers::NONE) || s.workspace_picker_key(k) {
+        if s.workspace_key(k, KeyModifiers::NONE) {
             self.changed(cx);
             return;
         }
@@ -1616,15 +1616,7 @@ impl Workspace {
             self.changed(cx);
             return;
         }
-        if k == KeyCode::Enter
-            && mode == Mode::Files
-            && let Some(path) = s.active().picked_path()
-        {
-            s.active().close_picker();
-            if let Err(err) = s.add(Some(path)) {
-                s.active().msg = err.to_string();
-            }
-        } else if shortcut.is_some() || (k == KeyCode::Enter && mode == Mode::Command) {
+        if shortcut.is_some() || (k == KeyCode::Enter && mode == Mode::Command) {
             let outcome = if let Some(command) = shortcut {
                 s.builtin(command, "")
             } else if let Some(command) = GuiCommand::lookup(s.active().cmd.trim()) {

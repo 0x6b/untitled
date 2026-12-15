@@ -468,7 +468,16 @@ impl<T> Session<T> {
     }
 }
 impl Session {
-    pub fn window_key(&mut self, key: K, mods: KeyModifiers) -> bool {
+    pub fn workspace_key(&mut self, key: K, mods: KeyModifiers) -> bool {
+        self.window_key(key, mods)
+            || if mods.is_empty() {
+                self.workspace_picker_key(key)
+            } else {
+                self.picker_open(key, mods)
+            }
+    }
+
+    fn window_key(&mut self, key: K, mods: KeyModifiers) -> bool {
         let shortcut = if key == K::BackTab {
             PrefixCommand::shortcut(K::Tab, mods | KeyModifiers::SHIFT)
         } else {
@@ -524,7 +533,7 @@ impl Session {
         let step = count % n;
         self.panes.select((self.panes.active() + if forward { step } else { n - step }) % n);
     }
-    pub fn picker_open(&mut self, key: K, mods: KeyModifiers) -> bool {
+    fn picker_open(&mut self, key: K, mods: KeyModifiers) -> bool {
         if self.active().mode() != Mode::Files {
             return false;
         }

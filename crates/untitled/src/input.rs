@@ -205,21 +205,7 @@ impl Input {
             {
                 return Action::None;
             }
-            if session.window_key(key.code, key.modifiers)
-                || (key.modifiers.is_empty() && session.workspace_picker_key(key.code))
-                || session.picker_open(key.code, key.modifiers)
-            {
-                return Action::None;
-            }
-            if session.active().mode() == Mode::Files
-                && key.code == KeyCode::Enter
-                && key.modifiers.is_empty()
-                && let Some(path) = session.active().picked_path()
-            {
-                session.active().close_picker();
-                if let Err(err) = session.add(Some(path)) {
-                    session.active().msg = err.to_string();
-                }
+            if session.workspace_key(key.code, key.modifiers) {
                 return Action::None;
             }
             if session.tabs.len() > 1 && session.goto_tab(key.code) {
