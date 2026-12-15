@@ -438,6 +438,16 @@ impl TerminalPanel {
     }
 }
 
+enum SavePhase {
+    Scheduled,
+    Saving,
+}
+
+struct Autosave {
+    _task: Task<()>,
+    phase: SavePhase,
+}
+
 struct Workspace {
     endpoint: Endpoint,
     previews: Previews,
@@ -473,11 +483,10 @@ struct Workspace {
     handle: FocusHandle,
     marked: Option<Range<usize>>,
     cell_preedit: Option<String>,
-    autosave: Option<Task<()>>,
+    autosave: Option<Autosave>,
     startup_clock_refresh: Option<Task<()>>,
     startup_weather_requested: bool,
     startup_weather: Option<String>,
-    save_again: bool,
 }
 pub fn run(paths: Vec<PathBuf>) -> Result<()> {
     #[cfg(target_os = "linux")]
@@ -696,7 +705,6 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                             startup_clock_refresh: None,
                             startup_weather_requested: false,
                             startup_weather: None,
-                            save_again: false,
                         }
                     });
                     let weak = view.downgrade();
@@ -778,14 +786,16 @@ impl Workspace {
     // must not postpone recovery indefinitely.
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.session.active().check_image_label();
-        self.save_again = true;
-        if self.autosave.is_none() {
-            self.autosave = Some(cx.spawn(async |view, cx| {
+        if let Some(save) = &mut self.autosave {
+            // An edit during a write schedules the next snapshot on this same task.
+            save.phase = SavePhase::Scheduled;
+        } else {
+            let task = cx.spawn(async |view, cx| {
                 loop {
                     cx.background_executor().timer(Duration::from_millis(500)).await;
-                    let Ok(prepared) = view.update(cx, |v, _| {
-                        v.save_again = false;
-                        v.session.prepare_sqlite_checkpoint(&v.file)
+                    let Ok(Some(prepared)) = view.update(cx, |v, _| {
+                        v.autosave.as_mut()?.phase = SavePhase::Saving;
+                        Some(v.session.prepare_sqlite_checkpoint(&v.file))
                     }) else {
                         break;
                     };
@@ -799,16 +809,15 @@ impl Workspace {
                             v.session.active().msg = format!("Session not saved: {err}");
                             cx.notify();
                         }
-                        if !v.save_again {
-                            v.autosave = None;
-                        }
-                        v.save_again
+                        v.autosave.take_if(|save| matches!(save.phase, SavePhase::Saving));
+                        v.autosave.is_some()
                     });
                     if !matches!(again, Ok(true)) {
                         break;
                     }
                 }
-            }));
+            });
+            self.autosave = Some(Autosave { _task: task, phase: SavePhase::Scheduled });
         }
         cx.notify();
     }
