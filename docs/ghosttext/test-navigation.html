@@ -173,5 +173,35 @@ await port.receive({ready: true, supportsPageUrl: true, supportsResume: true});
 field.value = 'changed while resuming';
 await message({accepted: true});
 check(port.closed && port.sent.length === 1 && field.value === 'changed while resuming', 'preserve both drafts on resume conflict');
+
+// Each composer gets a new DOM id, but its test IDs repeat in other forms on the page.
+form.removeAttribute('id');
+field.dataset.testid = 'composer';
+custom.dataset.testid = 'send';
+custom.removeAttribute('id');
+const neighbor = form.cloneNode(true);
+form.before(neighbor);
+neighbor.querySelector('button[type=button]').onclick = () => clicks.push('wrong form');
+field.id = 'next-composer';
+const testId = el => ({...identity(el), attribute: 'data-testid', value: el.dataset.testid});
+rules.splice(0, rules.length, {...rule, scope: 'form', field: testId(field), button: testId(custom)});
+field.focus();
+startGT();
+await handshake();
+history.pushState(null, '', '/chat/next');
+await message({submit: true, text: 'local'});
+check(clicks.length === 5 && clicks.at(-1) === 'local', 'resolve only inside the connected form');
+for (const element of [field, custom]) {
+    const copy = element.cloneNode();
+    copy.hidden = true;
+    element.after(copy);
+    await message({submit: true, text: 'ambiguous'});
+    check(port.sent.at(-1).submit_result === 'unavailable', 'reject duplicate test IDs within the form');
+    copy.remove();
+}
+custom.remove();
+await message({submit: true, text: 'missing'});
+check(port.sent.at(-1).submit_result === 'unavailable' && clicks.length === 5 && submissions.length === 3,
+    'never substitute a neighboring button or native submission');
 output.textContent = 'PASS';
 </script>

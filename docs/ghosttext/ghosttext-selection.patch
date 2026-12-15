@@ -134,10 +134,10 @@ index 6e289f7..90723ec 100644
 +	background-repeat: no-repeat !important;
  }
 diff --git a/source/ghost-text.js b/source/ghost-text.js
-index f20770d..1c312f9 100644
+index f20770d..daa7ac5 100644
 --- a/source/ghost-text.js
 +++ b/source/ghost-text.js
-@@ -4,12 +4,101 @@ import optionsStorage from './options-storage.js';
+@@ -4,12 +4,99 @@ import optionsStorage from './options-storage.js';
  const knownElements = new Map();
  const activeFields = new Set();
  const eventOptions = {bubbles: true};
@@ -173,19 +173,17 @@ index f20770d..1c312f9 100644
 +}
 +
 +function formOwner(element) {
-+	return element.form ?? element.closest('form');
++	return 'form' in element ? element.form : element.closest('form');
++}
++
++function uniqueTestId(root, element) {
++	const id = element.getAttribute('data-testid');
++	return id?.trim() && root.contains(element) && root.querySelectorAll(`[data-testid=${CSS.escape(id)}]`).length === 1;
 +}
 +
 +function submitPairShape(field, button) {
-+	if (formOwner(field) || formOwner(button)) {
++	if (formOwner(field) || formOwner(button) || !uniqueTestId(document, field) || !uniqueTestId(document, button)) {
 +		return;
-+	}
-+
-+	for (const element of [field, button]) {
-+		const id = element.getAttribute('data-testid');
-+		if (!id?.trim() || document.querySelectorAll(`[data-testid=${CSS.escape(id)}]`).length !== 1) {
-+			return;
-+		}
 +	}
 +
 +	const ancestors = new Map();
@@ -239,7 +237,7 @@ index f20770d..1c312f9 100644
  class ContentEditableWrapper {
  	constructor(element) {
  		this.el = element;
-@@ -97,8 +186,44 @@ function wrapField(field) {
+@@ -97,8 +184,44 @@ function wrapField(field) {
  	return field;
  }
  
@@ -284,7 +282,7 @@ index f20770d..1c312f9 100644
  		this.field = wrapField(field);
  		this.field.dataset.gtField = '';
  		this.send = this.send.bind(this);
-@@ -115,40 +240,188 @@ class GhostTextField {
+@@ -115,40 +238,188 @@ class GhostTextField {
  		}
  
  		this.state = 'active';
@@ -488,7 +486,7 @@ index f20770d..1c312f9 100644
  
  		if (this.field.value === undefined) {
  			console.log('field value is undefined');
-@@ -156,10 +429,18 @@ class GhostTextField {
+@@ -156,10 +427,18 @@ class GhostTextField {
  			return;
  		}
  
@@ -508,7 +506,7 @@ index f20770d..1c312f9 100644
  			syntax: '', // TODO: move to first fetch
  			text: this.field.value,
  			selections: [
-@@ -171,8 +452,27 @@ class GhostTextField {
+@@ -171,8 +450,27 @@ class GhostTextField {
  		}));
  	}
  
@@ -537,7 +535,7 @@ index f20770d..1c312f9 100644
  
  		if ('text' in packet && this.field.value !== packet.text) {
  			this.field.value = packet.text;
-@@ -197,6 +497,228 @@ class GhostTextField {
+@@ -197,6 +495,241 @@ class GhostTextField {
  			this.field.selectionEnd = packet.selections[0].end;
  			// TODO: Pass the whole selections array instead and have the field deal with it, they could support multiple selections
  		}
@@ -563,7 +561,7 @@ index f20770d..1c312f9 100644
 +					continue;
 +				}
 +
-+				if (rule.scope === null) {
++				if (rule.scope === null || rule.scope === 'form') {
 +					if (matchingElements(document, rule.field).includes(field)) {
 +						applicable.push(rule);
 +					}
@@ -592,13 +590,17 @@ index f20770d..1c312f9 100644
 +		const field = this.element;
 +		const form = formOwner(field);
 +		const scope = form ?? container;
-+		const scopeIdentity = identify(document, scope) ?? null;
++		const identifiedScope = identify(document, scope);
++		// Repeated forms can share test IDs. Anchor the rule to the connected field's own form.
++		const scopeIdentity = identifiedScope ?? (form ? 'form' : null);
 +		const pairShape = scopeIdentity === null ? submitPairShape(field, button) : undefined;
-+		const fieldIdentity = scopeIdentity ? identify(scope, field, [...identityAttributes, 'name'])
-+			: pairShape && identify(document, field, ['data-testid']);
-+		const buttonIdentity = scopeIdentity ? identify(scope, button, [...identityAttributes, 'name', 'aria-label'])
-+			: pairShape && identify(document, button, ['data-testid']);
++		const pairRoot = pairShape ? document : form;
++		const fieldIdentity = identifiedScope ? identify(scope, field, [...identityAttributes, 'name'])
++			: pairRoot && identify(pairRoot, field, ['data-testid']);
++		const buttonIdentity = identifiedScope ? identify(scope, button, [...identityAttributes, 'name', 'aria-label'])
++			: pairRoot && identify(pairRoot, button, ['data-testid']);
 +		if (!key || url.href !== location.href || !fieldIdentity || !buttonIdentity || scope === document.body
++			|| (scopeIdentity === 'form' && (!uniqueTestId(form, field) || !uniqueTestId(form, button)))
 +			|| scope === document.documentElement || formOwner(button) !== form) {
 +			notify('log', 'Send button set for this connection only. Use Ctrl+Enter in Untitled.');
 +			return;
@@ -701,6 +703,15 @@ index f20770d..1c312f9 100644
 +	resolveButton(saved) {
 +		const field = this.element;
 +		const owner = formOwner(field);
++		if (saved?.scope === 'form') {
++			if (!owner || !uniqueTestId(owner, field) || matchingElements(owner, saved.field)[0] !== field) {
++				return;
++			}
++
++			const [button] = matchingElements(owner, saved.button);
++			return button && uniqueTestId(owner, button) && formOwner(button) === owner ? button : undefined;
++		}
++
 +		const scopes = saved?.scope ? matchingElements(document, saved.scope) : [];
 +		const scope = scopes.length === 1 ? scopes[0] : undefined;
 +		const root = saved?.scope === null ? document : scope;
@@ -766,7 +777,7 @@ index f20770d..1c312f9 100644
  	}
  
  	async deactivate(wasSuccessful = true) {
-@@ -205,10 +727,20 @@ class GhostTextField {
+@@ -205,10 +738,20 @@ class GhostTextField {
  		}
  
  		this.state = 'inactive';
@@ -788,7 +799,7 @@ index f20770d..1c312f9 100644
  		this.field.kill?.();
  		this.field.dataset.gtField = '';
  
-@@ -224,12 +756,12 @@ class GhostTextField {
+@@ -224,12 +767,12 @@ class GhostTextField {
  		}
  	}
  
@@ -804,7 +815,7 @@ index f20770d..1c312f9 100644
  		}
  	}
  
-@@ -295,6 +827,8 @@ function notify(type, message, timeout = getMessageDisplayTime(message)) {
+@@ -295,6 +838,8 @@ function notify(type, message, timeout = getMessageDisplayTime(message)) {
  
  function startGT() {
  	clearTimeout(timeoutHandle);
@@ -813,7 +824,7 @@ index f20770d..1c312f9 100644
  
  	registerElements();
  	console.info(knownElements.size + ' fields on the page');
-@@ -303,15 +837,10 @@ function startGT() {
+@@ -303,15 +848,10 @@ function startGT() {
  		return;
  	}
  
@@ -832,7 +843,7 @@ index f20770d..1c312f9 100644
  		return;
  	}
  
-@@ -332,7 +861,10 @@ function startGT() {
+@@ -332,7 +872,10 @@ function startGT() {
  	}
  
  	clearTimeout(timeoutHandle);
@@ -844,7 +855,7 @@ index f20770d..1c312f9 100644
  }
  
  function stopGT() {
-@@ -344,6 +876,23 @@ function stopGT() {
+@@ -344,6 +887,23 @@ function stopGT() {
  globalThis.startGT = startGT;
  globalThis.stopGT = stopGT;
  
@@ -927,7 +938,7 @@ literal 0
 HcmV?d00001
 
 diff --git a/source/manifest.json b/source/manifest.json
-index b05a69c..81f6e99 100644
+index b05a69c..4d9a0a6 100644
 --- a/source/manifest.json
 +++ b/source/manifest.json
 @@ -1,18 +1,17 @@
@@ -940,7 +951,7 @@ index b05a69c..81f6e99 100644
 +	"name": "GhostText for Untitled",
 +	"description": "Write in the browser with Untitled.",
 +	"homepage_url": "https://github.com/0x6b/untitled",
-+	"version": "0.7.0",
++	"version": "0.7.0.1",
  	"minimum_chrome_version": "120",
 -	"author": "Federico Brigante",
 +	"author": "0x6b (based on GhostText by Federico Brigante)",
