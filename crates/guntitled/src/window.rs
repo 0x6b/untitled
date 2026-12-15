@@ -219,10 +219,6 @@ fn caption_mouse_down(event: &MouseDownEvent, w: &mut Window, cx: &mut App) {
     }
     if event.click_count == 2 {
         w.prevent_default();
-        // GPUI's Windows zoom only maximizes, so use the caption button's toggle.
-        #[cfg(windows)]
-        caption_command(w, WindowControlArea::Max);
-        #[cfg(not(windows))]
         w.zoom_window();
     } else {
         drag_window(event, w, cx);
@@ -1439,8 +1435,13 @@ impl Render for Workspace {
                 let caption_space = div()
                     .flex_1()
                     .min_w(px(32.))
-                    .h(px(tab_height(line_height)))
-                    .on_mouse_down(MouseButton::Left, caption_mouse_down);
+                    .h(px(tab_height(line_height)));
+                let caption_space = if cfg!(windows) {
+                    // Leave HTCAPTION presses unhandled so Windows owns both drag and double-click.
+                    caption_space.window_control_area(WindowControlArea::Drag)
+                } else {
+                    caption_space.on_mouse_down(MouseButton::Left, caption_mouse_down)
+                };
                 if cfg!(target_os = "macos") {
                     div()
                         .flex()
