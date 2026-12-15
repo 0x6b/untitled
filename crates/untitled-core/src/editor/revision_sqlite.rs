@@ -17,7 +17,7 @@ use untitled_store::{self as store, Checkpoint, Document, Graph, invalid_graph};
 
 use super::{
     Editor, HistoryDirection, Mode, Revision,
-    session::{CheckpointTab, Session},
+    session::{CheckpointKind, Session},
 };
 
 pub(super) struct Journal {
@@ -205,7 +205,7 @@ pub(super) fn prepare_session(
                 undo_len: b.undo.len(),
                 closed: index >= session.tabs.len(),
                 path: e.path.clone(),
-                state: CheckpointTab::capture(e, false),
+                state: CheckpointKind::Sqlite.capture(e),
                 revisions,
             }
         })

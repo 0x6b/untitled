@@ -438,38 +438,43 @@ pub(super) struct CheckpointTab {
     #[serde(skip_serializing_if = "Option::is_none")]
     ghosttext_source: Option<GhostTextSource>,
 }
-impl CheckpointTab {
-    pub(super) fn capture(e: &Editor, stacks: bool) -> Self {
-        let ghosttext_source = if stacks { None } else { e.ghosttext_source.clone() };
+pub(super) enum CheckpointKind {
+    Json,
+    Sqlite,
+}
+
+impl CheckpointKind {
+    pub(super) fn capture(&self, e: &Editor) -> CheckpointTab {
+        let mut tab = CheckpointTab {
+            text: e.buffer.text.clone(),
+            scratch_number: e.scratch_number,
+            ..Default::default()
+        };
         if e.ghosttext_connected {
             // Recover browser text as an unnamed draft without connection state.
-            // SQLite stores its history separately; JSON keeps only the current text.
-            return Self {
-                text: e.buffer.text.clone(),
-                scratch_number: e.scratch_number,
-                dirty: !e.buffer.text.is_empty(),
-                spans: if stacks { Spans::default() } else { e.buffer.spans.clone() },
-                head: if stacks { 0 } else { e.buffer.head },
-                ghosttext_source,
-                ..Default::default()
-            };
+            tab.dirty = !tab.text.is_empty();
+            if matches!(self, Self::Json) {
+                return tab;
+            }
+        } else {
+            tab.baseline = e.buffer.baseline.clone();
+            tab.mode = e.mode();
+            tab.path = e.path.clone();
+            tab.dirty = e.buffer.dirty;
+            tab.cmd = e.cmd.clone();
+            tab.msg = e.msg.clone();
+            tab.top = e.top;
         }
-        Self {
-            baseline: e.buffer.baseline.clone(),
-            undo: if stacks { e.buffer.undo.clone() } else { VecDeque::new() },
-            redo: if stacks { e.buffer.redo.clone() } else { VecDeque::new() },
-            spans: e.buffer.spans.clone(),
-            text: e.buffer.text.clone(),
-            head: e.buffer.head,
-            mode: e.mode(),
-            path: e.path.clone(),
-            scratch_number: e.scratch_number,
-            dirty: e.buffer.dirty,
-            cmd: e.cmd.clone(),
-            msg: e.msg.clone(),
-            top: e.top,
-            ghosttext_source,
+        tab.spans = e.buffer.spans.clone();
+        tab.head = e.buffer.head;
+        match self {
+            Self::Json => {
+                tab.undo = e.buffer.undo.clone();
+                tab.redo = e.buffer.redo.clone();
+            }
+            Self::Sqlite => tab.ghosttext_source = e.ghosttext_source.clone(),
         }
+        tab
     }
 }
 
@@ -544,7 +549,7 @@ impl Session {
         &self,
         path: PathBuf,
     ) -> impl FnOnce() -> Result<NamedTempFile> + Send + use<> {
-        let tabs = self.tabs.iter().map(|e| CheckpointTab::capture(e, true)).collect();
+        let tabs = self.tabs.iter().map(|e| CheckpointKind::Json.capture(e)).collect();
         let snapshot = self.with_tabs(tabs);
         move || stage_json(&path, &snapshot)
     }
