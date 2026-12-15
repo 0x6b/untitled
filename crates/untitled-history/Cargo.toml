@@ -5,7 +5,7 @@ edition = "2024"
 license.workspace = true
 
 [dependencies]
-helix-core = { git = "https://github.com/0x6b/helix", rev = "72f8a20c4f8f0e2f2fc1a2c56cf4b7ccc524a62d" }
-serde = { version = "1", features = ["derive", "rc"] }
-unicode-segmentation = "1.13"
+helix-core.workspace = true
+serde = { workspace = true, features = ["rc"] }
+unicode-segmentation.workspace = true
 untitled-layout.workspace = true

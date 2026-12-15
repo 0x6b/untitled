@@ -5,6 +5,6 @@ edition = "2024"
 license.workspace = true
 
 [dependencies]
-dprint-plugin-markdown-ja = { git = "https://github.com/0x6b/dprint-plugin-markdown-ja", rev = "0c6b68f944f46365b235ec3db7b3646a666863c2" }
-dprint-plugin-json = "=0.23.0"
-serde_json = "1"
+dprint-plugin-json.workspace = true
+dprint-plugin-markdown-ja.workspace = true
+serde_json.workspace = true

@@ -9,31 +9,31 @@ default = ["ime"]
 ime = ["dep:untitled-ime"]
 
 [dependencies]
-untitled-format = { path = "../untitled-format" }
-untitled-syntax = { path = "../untitled-syntax" }
-untitled-history = { path = "../untitled-history" }
-untitled-store = { path = "../untitled-store" }
-uuid = { version = "1", features = ["serde", "v4"] }
-untitled-ime = { path = "../untitled-ime", optional = true }
-pulldown-cmark = { version = "0.13", default-features = false }
-helix-core = { git = "https://github.com/0x6b/helix", rev = "72f8a20c4f8f0e2f2fc1a2c56cf4b7ccc524a62d" }
-regex-cursor = "0.1.5"
-untitled-search = { path = "../untitled-search" }
-ignore = "0.4"
-percent-encoding = "2"
-nucleo-matcher = "0.3"
-dirs = "7"
-blake3 = "1"
-serde = { version = "1", features = ["derive", "rc"] }
-serde_json = "1"
-tempfile = "3"
-crossterm = "0.29"
+blake3.workspace = true
+crossterm = { workspace = true, default-features = true }
+dirs.workspace = true
+helix-core.workspace = true
+ignore.workspace = true
 jiff.workspace = true
-url = "2"
-unicode-segmentation = "1.13"
+nucleo-matcher.workspace = true
+percent-encoding.workspace = true
+pulldown-cmark.workspace = true
+regex-cursor.workspace = true
+serde = { workspace = true, features = ["rc"] }
+serde_json.workspace = true
+tempfile.workspace = true
+tree-sitter.workspace = true
+tree-sitter-md.workspace = true
+unicode-segmentation.workspace = true
+untitled-format.workspace = true
+untitled-history.workspace = true
+untitled-ime = { workspace = true, optional = true }
 untitled-layout.workspace = true
-tree-sitter = "0.27.2"
-tree-sitter-md = "0.5.4"
+untitled-search.workspace = true
+untitled-store.workspace = true
+untitled-syntax.workspace = true
+url.workspace = true
+uuid = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
-untitled-store = { path = "../untitled-store", features = ["inspection"] }
+untitled-store = { workspace = true, features = ["inspection"] }

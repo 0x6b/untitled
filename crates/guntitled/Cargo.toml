@@ -10,54 +10,54 @@ ime = ["untitled-core/ime", "dep:block2", "dep:objc2-app-kit"]
 textlint = ["dep:textlint-v8"]
 
 [dependencies]
-untitled-layout.workspace = true
+async-channel.workspace = true
+axum.workspace = true
+base64.workspace = true
 clap.workspace = true
+crossterm = { workspace = true, default-features = true }
+gpui.workspace = true
+image.workspace = true
+imara-diff.workspace = true
+interprocess.workspace = true
 jiff.workspace = true
-untitled-core = { path = "../untitled-core", default-features = false }
-untitled-host = { path = "../untitled-host" }
-untitled-ghosttext = { path = "../untitled-ghosttext" }
-untitled-openai = { path = "../untitled-openai" }
-textlint-v8 = { version = "0.5.2", default-features = false, optional = true }
-crossterm = "0.29"
-gpui = "0.2.2"
-base64 = "0.22"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
-imara-diff = "0.2"
-async-channel = "2"
-rusqlite = "0.43"
-rio-vt = { version = "0.5.32", default-features = false }
-portable-pty = "0.9"
-interprocess = "2.4.11"
-tempfile = "3"
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
-tokio-stream = { version = "0.1", features = ["sync"] }
-pulldown-cmark = { version = "0.13", default-features = false }
+percent-encoding.workspace = true
+portable-pty.workspace = true
+pulldown-cmark.workspace = true
+reqwest.workspace = true
+rio-vt.workspace = true
+rusqlite.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+textlint-v8 = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
+tokio-stream.workspace = true
+unicode-segmentation.workspace = true
+untitled-core.workspace = true
+untitled-ghosttext.workspace = true
+untitled-host.workspace = true
+untitled-layout.workspace = true
 untitled-markdown.workspace = true
-percent-encoding = "2"
-reqwest = { package = "zed-reqwest", version = "=0.12.15-zed", default-features = false, features = ["rustls-tls-native-roots"] }
-uuid = { version = "1", features = ["v4"] }
-serde_json = "1"
-unicode-segmentation = "1.13"
+untitled-openai.workspace = true
+uuid.workspace = true
 
 [build-dependencies]
-ttf-parser = "0.25"
-unicode-width = "0.2"
+ttf-parser.workspace = true
+unicode-width.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-dirs = "7"
+dirs.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-block2 = { version = "0.6", optional = true }
-objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSEvent", "block2"], optional = true }
-raw-window-handle = "0.6"
+block2 = { workspace = true, optional = true }
+objc2.workspace = true
+objc2-app-kit = { workspace = true, optional = true }
+raw-window-handle.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-arboard = "3.7"
-raw-window-handle = "0.6"
-widestring = "1"
-windows-sys = { version = "0.101", features = ["Win32_UI_Input_Ime", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+arboard = { workspace = true, default-features = true }
+raw-window-handle.workspace = true
+widestring.workspace = true
+windows-sys.workspace = true
 
 [target.'cfg(windows)'.build-dependencies]
-embed-resource = "3"
+embed-resource.workspace = true

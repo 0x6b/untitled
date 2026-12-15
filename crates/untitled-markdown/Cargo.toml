@@ -5,4 +5,4 @@ edition = "2024"
 license.workspace = true
 
 [dependencies]
-pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+pulldown-cmark = { workspace = true, features = ["html"] }

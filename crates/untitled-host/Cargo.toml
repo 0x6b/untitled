@@ -5,14 +5,14 @@ edition = "2024"
 license.workspace = true
 
 [dependencies]
-arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+arboard = { workspace = true, features = ["wayland-data-control"] }
 clap.workspace = true
-dirs = "7"
+dirs.workspace = true
 jiff.workspace = true
-notify = "9"
-open = "5"
-reqwest = { package = "zed-reqwest", version = "=0.12.15-zed", default-features = false, features = ["blocking", "rustls-tls-native-roots"] }
+notify.workspace = true
+open.workspace = true
+reqwest = { workspace = true, features = ["blocking"] }
 untitled-markdown.workspace = true
 
 [dev-dependencies]
-tempfile = "3"
+tempfile.workspace = true

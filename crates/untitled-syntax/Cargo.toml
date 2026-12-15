@@ -5,10 +5,10 @@ edition = "2024"
 license.workspace = true
 
 [dependencies]
-serde = { version = "1", features = ["derive"] }
-tree-sitter = "0.27.2"
-tree-sitter-highlight = "0.27.2"
-tree-sitter-json = "0.24.8"
-tree-sitter-md = "0.5.4"
-tree-sitter-toml-ng = "0.7.0"
-toml = "1"
+serde.workspace = true
+toml.workspace = true
+tree-sitter.workspace = true
+tree-sitter-highlight.workspace = true
+tree-sitter-json.workspace = true
+tree-sitter-md.workspace = true
+tree-sitter-toml-ng.workspace = true

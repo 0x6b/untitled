@@ -5,5 +5,5 @@ edition = "2024"
 license.workspace = true
 
 [dependencies]
-unicode-segmentation = "1.13"
-unicode-width = "0.2"
+unicode-segmentation.workspace = true
+unicode-width.workspace = true

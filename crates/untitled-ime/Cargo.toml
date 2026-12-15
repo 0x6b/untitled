@@ -5,11 +5,11 @@ edition = "2024"
 license.workspace = true
 
 [dependencies]
-crossterm = { version = "0.29", default-features = false, features = ["events", "windows"] }
-flate2 = "1"
+crossterm = { workspace = true, features = ["events", "windows"] }
+flate2.workspace = true
 jiff.workspace = true
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-tempfile = "3"
-unicode-normalization = "0.1"
-unicode-segmentation = "1.13"
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+unicode-normalization.workspace = true
+unicode-segmentation.workspace = true
