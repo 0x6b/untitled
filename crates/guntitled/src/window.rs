@@ -1,7 +1,9 @@
 mod chat;
 mod chat_store;
+mod input;
 mod markdown;
 mod sidebar;
+use input::{Composition, ShiftTap};
 use sidebar::{SIDEBAR_SPLITTER, SidebarResize, Sidebar};
 
 #[cfg(target_os = "linux")]
@@ -31,7 +33,7 @@ use std::{
 
 use async_channel::{Sender, TryRecvError, TrySendError, unbounded};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use crossterm::event::{KeyCode, KeyModifiers, ModifierKeyCode};
+use crossterm::event::{KeyCode, KeyModifiers};
 #[cfg(target_os = "linux")]
 use dirs::cache_dir;
 use gpui::{Styled, prelude::*, *};
@@ -549,7 +551,7 @@ struct Workspace {
     show_input_origins: bool,
     review: Option<Review>,
     review_request: Option<Task<()>>,
-    shift_tap: Option<bool>,
+    shift_tap: ShiftTap,
     wheel_rows: [f32; 2],
     motion: [Option<Motion>; 2],
     tab_scroll: f32,
@@ -564,8 +566,7 @@ struct Workspace {
     deferred_disk: Option<PathBuf>,
     file: PathBuf,
     handle: FocusHandle,
-    marked: Option<Range<usize>>,
-    cell_preedit: Option<String>,
+    composition: Composition,
     autosave: Option<Autosave>,
     startup_clock_refresh: Option<Task<()>>,
     startup_weather: Weather<()>,
@@ -646,8 +647,8 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                         handle.focus(w);
                         cx.observe_window_appearance(w, |_, _, cx| cx.notify()).detach();
                         cx.observe_window_activation(w, |v: &mut Workspace, w, cx| {
-                            v.shift_tap = None;
-                            let marked = v.marked.as_ref().map(|_| v.session.panes.active());
+                            v.shift_tap = ShiftTap::Idle;
+                            let marked = v.composition.is_active().then(|| v.session.panes.active());
                             let lost = !w.is_window_active();
                             let tabs = v.session.tabs.iter_mut().enumerate()
                                 .filter(|(i, _)| Some(*i) != marked)
@@ -679,7 +680,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                                 }
                                 if view
                                     .update(cx, |v: &mut Workspace, cx| {
-                                        if v.marked.is_some() {
+                                        if v.composition.is_active() {
                                             v.deferred_disk = paths
                                                 .take(&v.session.active().path)
                                                 .or(v.deferred_disk.take());
@@ -698,7 +699,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                         cx.spawn_in(w, async move |view, cx| {
                             while let Ok(req) = requests.recv().await {
                                 let result = view.update_in(cx, |v: &mut Workspace, w, cx| {
-                                    if v.marked.is_some() {
+                                    if v.composition.is_active() {
                                         return Err(Error::other(
                                             "Finish composing text before opening a tab",
                                         ));
@@ -762,7 +763,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                             show_input_origins: false,
                             review: None,
                             review_request: None,
-                            shift_tap: None,
+                            shift_tap: ShiftTap::Idle,
                             wheel_rows: [0.; 2],
                             motion: Default::default(),
                             tab_scroll: 0.,
@@ -777,8 +778,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                             title_path: None,
                             file,
                             handle,
-                            marked: None,
-                            cell_preedit: None,
+                            composition: Composition::Idle,
                             autosave: None,
                             startup_clock_refresh: None,
                             startup_weather: Weather::Idle,
@@ -811,7 +811,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                         if !w.is_window_active()
                             || !v.handle.is_focused(w)
                             || v.terminal.focused().is_some()
-                            || v.marked.is_some()
+                            || v.composition.is_active()
                         {
                             return false;
                         }
@@ -820,7 +820,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                         }
                         let handled = v.session.japanese_key(KeyCode::F(key), KeyModifiers::NONE);
                         if handled {
-                            v.shift_tap = None;
+                            v.shift_tap = ShiftTap::Idle;
                             v.changed(cx);
                         }
                         handled
@@ -965,8 +965,7 @@ impl Workspace {
         Ok(())
     }
     fn activate_ghosttext_tab(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
-        self.marked = None;
-        self.cell_preedit = None;
+        self.composition = Composition::Idle;
         self.terminal.blur();
         self.session.active().cancel_japanese();
         self.session.panes.select(index);
@@ -1191,7 +1190,7 @@ impl Workspace {
         cx.notify();
     }
     fn open_tab(&mut self, reopen: bool, cx: &mut Context<Self>) {
-        if self.marked.is_some() || self.terminal.composing() {
+        if self.composition.is_active() || self.terminal.composing() {
             return;
         }
         self.session.active().cancel_japanese();
@@ -1204,7 +1203,6 @@ impl Workspace {
         match result {
             Ok(true) => {
                 self.terminal.blur();
-                self.cell_preedit = None;
                 self.changed(cx);
             }
             Ok(false) => self.session.active().msg = "No closed tabs".into(),
@@ -1334,8 +1332,7 @@ impl Workspace {
             w.remove_window();
             return;
         } else if active {
-            self.marked = None;
-            self.cell_preedit = None;
+            self.composition = Composition::Idle;
         }
         cx.notify();
     }
@@ -1343,36 +1340,10 @@ impl Workspace {
         self.session.zoom_steps = self.session.zoom_steps.saturating_add(steps).clamp(-5, 14);
         self.changed(cx);
     }
-    fn modifiers_changed(&mut self, ev: &ModifiersChangedEvent, cx: &mut Context<Self>) {
-        if self.terminal.focused().is_some() || self.marked.is_some() || !self.session.active().japanese_enabled()
-        {
-            self.shift_tap = None;
-            return;
-        }
-        let mods = ev.modifiers;
-        if mods.shift {
-            self.shift_tap =
-                Some(self.shift_tap.unwrap_or(true) && mods.number_of_modifiers() == 1);
-        } else {
-            let tap = take(&mut self.shift_tap) == Some(true) && mods == Modifiers::default();
-            let editor = self.session.active();
-            if editor.japanese_shift_released()
-                || tap
-                    && editor.japanese_key(
-                        KeyCode::Modifier(ModifierKeyCode::LeftShift),
-                        KeyModifiers::NONE,
-                    )
-            {
-                self.changed(cx);
-            }
-        }
-    }
     fn key(&mut self, ev: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         use PrefixCommand::Gui;
 
-        if self.shift_tap.is_some() {
-            self.shift_tap = Some(false);
-        }
+        self.shift_tap.cancel();
         let key = &ev.keystroke;
         let binding = shortcut(key);
         if let Some(Gui(command @ (GuiCommand::Chat | GuiCommand::ToggleFiles))) = binding {
@@ -1407,7 +1378,7 @@ impl Workspace {
             return;
         }
         if binding == Some(Gui(GuiCommand::ToggleTerminal))
-            && self.marked.is_none()
+            && !self.composition.is_active()
             && (self.terminal.focused().is_some()
                 || self.session.tabs[self.session.panes.active()]
                     .japanese_active_clause()
@@ -1436,10 +1407,7 @@ impl Workspace {
                 if !ev.is_held {
                     editor.msg = if !field.can_submit {
                         "GhostText: this connection does not support form submission"
-                    } else if self.marked.is_some()
-                        || self.cell_preedit.is_some()
-                        || editor.has_japanese_preedit()
-                    {
+                    } else if self.composition.is_active() || editor.has_japanese_preedit() {
                         "GhostText: finish composing before submitting"
                     } else {
                         let text = &editor.buffer.text;
@@ -1462,7 +1430,7 @@ impl Workspace {
             }
         }
         if cfg!(feature = "ime")
-            && self.marked.is_none()
+            && !self.composition.is_active()
             && (self.session.active().japanese_enabled()
                 || matches!(key.key.as_str(), "f2" | "f13" | "f14"))
         {
@@ -1485,7 +1453,7 @@ impl Workspace {
         let s = &mut self.session;
         let index = s.panes.active();
         let mode = s.tabs[index].mode();
-        if self.marked.is_some() {
+        if self.composition.is_active() {
             return;
         }
         if matches!(mode, Mode::Normal | Mode::Select) {
@@ -1809,7 +1777,7 @@ impl Render for Workspace {
             }));
         }
         self.watch.track(&self.session.tabs);
-        if self.marked.is_none()
+        if !self.composition.is_active()
             && let Some(path) = self.deferred_disk.take()
             && refresh(&mut self.session.tabs, &HashSet::from([path]))
         {
@@ -1861,7 +1829,7 @@ impl Render for Workspace {
                 let n = v.session.tabs.len();
                 if ev.modifiers.control
                     || n < 2
-                    || v.marked.is_some()
+                    || v.composition.is_active()
                     || v.terminal.composing()
                 {
                     return;
@@ -1944,8 +1912,7 @@ impl Render for Workspace {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |v, _, w, cx| {
-                            v.marked = None;
-                            v.cell_preedit = None;
+                            v.composition = Composition::Idle;
                             v.terminal.blur();
                             v.session.active().cancel_japanese();
                             v.session.panes.select(i);
@@ -1986,8 +1953,7 @@ impl Render for Workspace {
                     })
                     .child(button_glyph("+"))
                     .on_click(cx.listener(|v, _, w, cx| {
-                        v.marked = None;
-                        v.cell_preedit = None;
+                        v.composition = Composition::Idle;
                         v.terminal.blur();
                         v.session.active().cancel_japanese();
                         v.session.builtin(Builtin::New, "");
@@ -2104,7 +2070,7 @@ impl Render for Workspace {
             let links = &labels.images;
             let motion = &mut self.motion[p];
             let remaining = motion.as_ref().map_or(0., |m| m.from.remaining(m.start.elapsed()));
-            if remaining == 0. || display.is_some() || self.marked.is_some()
+            if remaining == 0. || display.is_some() || self.composition.is_active()
                 || motion.as_ref().is_some_and(|m| m.version != e.buffer.text_version)
             {
                 *motion = None;
@@ -2450,7 +2416,7 @@ impl Render for Workspace {
                     } else {
                         rgb(style.bg.unwrap())
                     };
-                    if primary && scroll.is_none() && display.is_none() && self.marked.is_none()
+                    if primary && scroll.is_none() && display.is_none() && !self.composition.is_active()
                         && e.mode().status_label().is_some()
                     {
                         let target = point(
@@ -2508,8 +2474,7 @@ impl Render for Workspace {
             if margin > 1 && cells.last_row() + 1 < top + rows {
                 body = body.child(new_row().child(gutter("~".into(), false)));
             }
-            if self.marked.is_none()
-                && self.cell_preedit.is_none()
+            if !self.composition.is_active()
                 && display.is_none()
                 && let Some(row) = e.startup_clock_row(cols - margin, rows)
             {
@@ -2587,7 +2552,7 @@ impl Render for Workspace {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |v, ev: &MouseDownEvent, w, cx| {
-                        if v.marked.is_some() {
+                        if v.composition.is_active() {
                             cx.stop_propagation();
                             return;
                         }
@@ -2650,7 +2615,7 @@ impl Render for Workspace {
                         .child(title.to_owned())
                         .on_mouse_down(MouseButton::Left, cx.listener(move |v, _, w, cx| {
                             cx.stop_propagation();
-                            if v.marked.is_some() || v.session.tabs[tab].mode().status_label().is_none() {
+                            if v.composition.is_active() || v.session.tabs[tab].mode().status_label().is_none() {
                                 return;
                             }
                             v.session.active().cancel_japanese();
@@ -2666,7 +2631,7 @@ impl Render for Workspace {
                 })
                 .child(body)
                 .on_scroll_wheel(cx.listener(move |v, ev: &ScrollWheelEvent, _, cx| {
-                    if ev.modifiers.control || v.marked.is_some() {
+                    if ev.modifiers.control || v.composition.is_active() {
                         return;
                     }
                     v.wheel_rows[p] -=
@@ -2691,7 +2656,7 @@ impl Render for Workspace {
             let status = if e.mode().status_label().is_none() {
                 e.command_line()
             } else if p == s.panes.focus()
-                && let Some(preedit) = &self.cell_preedit
+                && let Composition::Overlay(preedit) = &self.composition
             {
                 preedit.clone()
             } else {
@@ -2732,8 +2697,7 @@ impl Render for Workspace {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |v, _, w, cx| {
-                            v.marked = None;
-                            v.cell_preedit = None;
+                            v.composition = Composition::Idle;
                             v.terminal.blur();
                             v.session.active().cancel_japanese();
                             v.session.panes.focus_on(p);
@@ -2961,8 +2925,7 @@ impl Render for Workspace {
                 for path in drop.paths().iter().filter(|p| p.is_file()) {
                     match v.session.add(Some(path.clone())) {
                         Ok(()) => {
-                            v.marked = None;
-                            v.cell_preedit = None;
+                            v.composition = Composition::Idle;
                             v.terminal.blur();
                             v.handle.focus(window);
                         }
@@ -2975,9 +2938,7 @@ impl Render for Workspace {
                 v.changed(cx);
             }))
             .capture_any_mouse_down(cx.listener(|v, _, _, _| {
-                if v.shift_tap.is_some() {
-                    v.shift_tap = Some(false);
-                }
+                v.shift_tap.cancel();
             }))
             .on_modifiers_changed(cx.listener(|v, ev: &ModifiersChangedEvent, w, cx| {
                 if !v.chat_focused(w) { v.modifiers_changed(ev, cx); }
@@ -3202,7 +3163,7 @@ impl Render for Workspace {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|v, _, w, cx| {
-                                if v.marked.is_none() && let Some(p) = &mut v.terminal.0
+                                if !v.composition.is_active() && let Some(p) = &mut v.terminal.0
                                     && p.visibility != Visibility::Hidden {
                                     v.session.active().cancel_japanese();
                                     p.visibility = Visibility::Focused;
@@ -3297,231 +3258,5 @@ impl Render for Workspace {
                     .size_0(),
                 )
             })
-    }
-}
-
-impl Workspace {
-    fn input(&self) -> (&str, usize) {
-        if let Some(term) = self.terminal.focused() {
-            let s = &term.preedit;
-            return (s, s.len());
-        }
-        if let Some(s) = &self.cell_preedit {
-            return (s, s.len());
-        }
-        let e = &self.session.tabs[self.session.panes.active()];
-        if e.mode().status_label().is_none() {
-            (&e.cmd, e.prompt_pos())
-        } else {
-            (&e.buffer.text, e.buffer.head)
-        }
-    }
-    fn replacement(
-        &mut self,
-        r: Option<Range<usize>>,
-        text: &str,
-        committed: bool,
-    ) -> Range<usize> {
-        let (s, head) = self.input();
-        let range = r
-            .map(|r| Utf16Range(r).resolve(s, Surrogate::After).bytes)
-            .or(self.marked.clone())
-            .or_else(|| {
-                let e = &self.session.tabs[self.session.panes.active()];
-                (e.mode() == Mode::Insert).then(|| e.buffer.primary_range())
-            })
-            .unwrap_or(head..head);
-        let e = self.session.active();
-        if e.mode().status_label().is_none() {
-            e.prompt_replace(range.clone(), text);
-        } else {
-            return e.replace_with_origin(
-                range.start,
-                range.end,
-                text,
-                committed.then_some(InputOrigin::Typed),
-            );
-        }
-        range.start..range.start + text.len()
-    }
-}
-impl EntityInputHandler for Workspace {
-    fn selected_text_range(
-        &mut self,
-        _: bool,
-        w: &mut Window,
-        _: &mut Context<Self>,
-    ) -> Option<UTF16Selection> {
-        if let Some((prompt, _)) = self.sidebar_input(w) {
-            let n = prompt.cmd[..prompt.prompt_pos()]
-                .encode_utf16().count();
-            return Some(UTF16Selection { range: n..n, reversed: false });
-        }
-        let (s, i) = self.input();
-        let e = &self.session.tabs[self.session.panes.active()];
-        if self.terminal.focused().is_none() && self.cell_preedit.is_none() && e.mode() == Mode::Insert {
-            let r = e.buffer.primary_range();
-            let reversed = !r.is_empty() && i == r.start;
-            return Some(UTF16Selection {
-                range: Utf16Range::from_bytes(s, r).0,
-                reversed,
-            });
-        }
-        let n = s[..i].encode_utf16().count();
-        Some(UTF16Selection { range: n..n, reversed: false })
-    }
-    fn text_for_range(
-        &mut self,
-        r: Range<usize>,
-        actual: &mut Option<Range<usize>>,
-        w: &mut Window,
-        _: &mut Context<Self>,
-    ) -> Option<String> {
-        let s = self.sidebar_input(w).map_or_else(|| self.input().0, |(p, _)| p.cmd.as_str());
-        let resolved = Utf16Range(r).resolve(s, Surrogate::After);
-        *actual = Some(resolved.actual.0);
-        Some(s[resolved.bytes].into())
-    }
-    fn marked_text_range(&self, w: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        if let Some((prompt, marked)) = self.sidebar_input(w) {
-            let s = &prompt.cmd;
-            return marked.map(|r| Utf16Range::from_bytes(s, r.clone()).0);
-        }
-        let (s, _) = self.input();
-        if self.terminal.focused().is_some() {
-            return (!s.is_empty()).then(|| 0..s.encode_utf16().count());
-        }
-        self.marked.clone().map(|r| Utf16Range::from_bytes(s, r).0)
-    }
-    fn unmark_text(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.chat_focused(w) {
-            self.sidebar.chat.as_mut().unwrap().marked = None;
-            cx.notify();
-            return;
-        }
-        if self.sidebar_input(w).is_some() {
-            self.sidebar.browser.as_mut().unwrap().marked = None;
-            cx.notify();
-            return;
-        }
-        if let Some(term) = self.terminal.focused_mut() {
-            term.preedit.clear();
-            return;
-        }
-        self.marked = None;
-        self.cell_preedit = None;
-        cx.notify();
-    }
-    fn replace_text_in_range(
-        &mut self,
-        r: Option<Range<usize>>,
-        text: &str,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.replace_sidebar(r.clone(), text, false, w, cx) {
-            return;
-        }
-        if let Some(t) = self.terminal.focused_mut() {
-            t.preedit.clear();
-            t.write(text);
-            cx.notify();
-            return;
-        }
-        if self.marked.is_none() && self.session.active().japanese_active_clause().is_some() {
-            return;
-        }
-        if self.cell_preedit.take().is_some() {
-            self.marked = None;
-            if !text.is_empty() {
-                self.replacement(None, text, true);
-            }
-        } else if text.is_empty() && r.is_none() && self.marked.is_none() {
-            return;
-        } else if self.session.active().mode() == Mode::Insert
-            && self.marked.is_none()
-            && r.is_none()
-            && let Some(c) = text.chars().next().filter(|c| c.len_utf8() == text.len())
-        {
-            self.session
-                .active()
-                .key_with_register(KeyCode::Char(c), &mut self.register);
-        } else if !matches!(self.session.active().mode(), Mode::Normal | Mode::Select) {
-            self.replacement(r, text, true);
-        }
-        self.marked = None;
-        self.changed(cx);
-    }
-    fn replace_and_mark_text_in_range(
-        &mut self,
-        r: Option<Range<usize>>,
-        text: &str,
-        _: Option<Range<usize>>,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.replace_sidebar(r.clone(), text, true, w, cx) {
-            return;
-        }
-        if let Some(term) = self.terminal.focused_mut() {
-            text.clone_into(&mut term.preedit);
-            cx.notify();
-            return;
-        }
-        let e = self.session.active();
-        e.cancel_japanese();
-        if self.cell_preedit.is_some()
-            || (self.marked.is_none() && e.mode() == Mode::Insert && e.buffer.has_selected_text())
-        {
-            // The IME owns the marked string; leave the selected cell (and its undo history)
-            // untouched until a committed replacement arrives.
-            let mut preedit = self.cell_preedit.take().unwrap_or_default();
-            if let Some(r) = r
-                && !preedit.is_empty()
-            {
-                preedit.replace_range(Utf16Range(r).resolve(&preedit, Surrogate::After).bytes, text);
-            } else {
-                text.clone_into(&mut preedit);
-            }
-            self.marked = (!preedit.is_empty()).then_some(0..preedit.len());
-            self.cell_preedit = self.marked.as_ref().map(|_| preedit);
-            cx.notify();
-            return;
-        }
-        let r = self.replacement(r, text, false);
-        self.marked = (!r.is_empty()).then_some(r);
-        self.changed(cx);
-    }
-    fn bounds_for_range(
-        &mut self,
-        _: Range<usize>,
-        bounds: Bounds<Pixels>,
-        w: &mut Window,
-        _: &mut Context<Self>,
-    ) -> Option<Bounds<Pixels>> {
-        if self.sidebar_input(w).is_some() {
-            return Some(bounds);
-        }
-        let (cell_width, line_height) = self.cell_metrics(w);
-        if let Some(term) = self.terminal.focused() {
-            let editor_height = w.viewport_size().height * 0.6;
-            let (x, y) = term.cursor();
-            return Some(Bounds::new(
-                point(
-                    px(8. + x as f32 * cell_width),
-                    editor_height + px((y + 1) as f32 * line_height),
-                ),
-                size(px(cell_width), px(line_height)),
-            ));
-        }
-        self.ime_caret.get()
-    }
-    fn character_index_for_point(
-        &mut self,
-        _: Point<Pixels>,
-        _: &mut Window,
-        _: &mut Context<Self>,
-    ) -> Option<usize> {
-        None
     }
 }

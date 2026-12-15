@@ -226,7 +226,7 @@ impl Workspace {
     }
 
     pub(super) fn toggle_chat(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.marked.is_some()
+        if self.composition.is_active()
             || self
                 .sidebar.browser
                 .as_ref()
@@ -642,7 +642,7 @@ impl Chat {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|v, _, w, cx| {
-                    if v.marked.is_none() {
+                    if !v.composition.is_active() {
                         v.sidebar.focus.focus(w);
                         cx.notify();
                     }
