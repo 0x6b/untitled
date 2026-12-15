@@ -927,7 +927,7 @@ literal 0
 HcmV?d00001
 
 diff --git a/source/manifest.json b/source/manifest.json
-index b05a69c..edd8643 100644
+index b05a69c..81f6e99 100644
 --- a/source/manifest.json
 +++ b/source/manifest.json
 @@ -1,18 +1,17 @@
@@ -936,12 +936,14 @@ index b05a69c..edd8643 100644
  	"manifest_version": 3,
 -	"name": "GhostText",
 -	"description": "Write in the browser with your text editor.",
+-	"version": "0.0.0",
 +	"name": "GhostText for Untitled",
 +	"description": "Write in the browser with Untitled.",
 +	"homepage_url": "https://github.com/0x6b/untitled",
- 	"version": "0.0.0",
++	"version": "0.7.0",
  	"minimum_chrome_version": "120",
- 	"author": "Federico Brigante",
+-	"author": "Federico Brigante",
++	"author": "0x6b (based on GhostText by Federico Brigante)",
  	"icons": {
 -		"16": "icons/icon16.png",
 -		"32": "icons/icon32.png",
@@ -956,7 +958,32 @@ index b05a69c..edd8643 100644
  	},
  	"content_security_policy": {
  		"extension_pages": "connect-src 'self' http://localhost:* ws:; script-src 'self';"
-@@ -42,14 +41,10 @@
+@@ -34,22 +33,33 @@
+ 	],
+ 	"browser_specific_settings": {
+ 		"gecko": {
+-			"id": "ghosttext@bfred.it",
+-			"strict_min_version": "128.0"
++			"id": "ghosttext-for-untitled@0x6b.github.io",
++			"strict_min_version": "140.0",
++			"data_collection_permissions": {
++				"required": [
++					"personallyIdentifyingInfo",
++					"healthInfo",
++					"financialAndPaymentInfo",
++					"authenticationInfo",
++					"personalCommunications",
++					"browsingActivity",
++					"websiteContent",
++					"websiteActivity"
++				]
++			}
++		},
++		"gecko_android": {
++			"strict_min_version": "142.0"
+ 		}
+ 	},
+ 	"options_ui": {
  		"page": "options.html"
  	},
  	"action": {

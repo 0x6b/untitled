@@ -1,6 +1,6 @@
 # Build GhostText for untitled
 
-The same patched build works in Chrome and Firefox. You need Git, Node.js 24 or later, and npm. The generated manifest requires Chrome 120 or later or Firefox 128 or later. Run the commands below in a shell from the root of your untitled checkout (for example, Git Bash on Windows). They clone GhostText alongside untitled.
+The same patched build works in Chrome and Firefox. You need Git, Node.js 24 or later, and npm. The generated manifest requires Chrome 120 or later or Firefox 140 or later on desktop. Run the commands below in a shell from the root of your untitled checkout (for example, Git Bash on Windows). They clone GhostText alongside untitled.
 
 Look for **GhostText for Untitled** and the Untitled app icon in your browser's extensions list. The patch includes PNGs rendered from [Untitled's app icon](../../assets/icon/untitled.svg), so building the extension does not require an image converter.
 
@@ -40,8 +40,8 @@ The patched extension sends the full page URL on connection only when the editor
 
 Standard Firefox requires a [Mozilla-signed add-on](https://extensionworkshop.com/documentation/publish/signing-and-distribution-overview/) for permanent installation. **Unlisted** means there is no public Firefox Add-ons listing; you still submit the build and its source to Mozilla for validation and review.
 
-1. In the patched GhostText checkout, edit `source/manifest.json`. Replace `browser_specific_settings.gecko.id` with a new, unique ID for your own build, not `ghosttext@bfred.it`. Give it a version such as `1.0.0` and keep the same ID for future versions. Leave `gecko.update_url` unset for manual updates.
-2. For a new submission, add `browser_specific_settings.gecko.data_collection_permissions` using [Mozilla's data taxonomy](https://extensionworkshop.com/documentation/develop/firefox-builtin-data-consent/). Do not declare `none` merely because the destination is local: GhostText sends the selected field's contents, page metadata, and selection positions to a separate desktop process. Disclose what your build sends (including website content) and where. If using Firefox's built-in consent without a separate consent screen for older browsers, set `gecko.strict_min_version` to `140.0` for this signed build.
+1. The patch sets `browser_specific_settings.gecko.id` to `ghosttext-for-untitled@0x6b.github.io` for Untitled releases. If you sign an independent fork, choose your own unique ID in `source/manifest.json` before the first submission. Keep it for updates. Leave `gecko.update_url` unset for manual updates.
+2. Review the patch's [Firefox data permissions](https://extensionworkshop.com/documentation/develop/firefox-builtin-data-consent/). Firefox provides built-in consent from version 140 on desktop and 142 on Android. GhostText sends the connected field's contents, page title, host, supported page URL and selection positions to a separate local process. The declaration covers personal identifiers, health, payment and authentication information, and private messages that users may type or paste into the field. GhostText does not inspect the text to filter out those categories or target password inputs.
 3. From the patched GhostText checkout, run `npm run build` again. ZIP the **contents** of `distribution/` so `manifest.json` is at the root of the archive. For example, with Python 3:
 
    ```sh
