@@ -2,7 +2,7 @@ use std::{
     fs::File,
     io::{self, Cursor, Read},
     path::{Path, PathBuf},
-    rc::Rc,
+    ops::Range,
     sync::{Arc, LazyLock},
     time::Duration,
 };
@@ -10,7 +10,6 @@ use std::{
 use gpui::{App, Asset, ClipboardEntry, ClipboardItem, RenderImage};
 use jiff::ZonedDateTime;
 use percent_encoding::percent_decode_str;
-use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
 use reqwest::{Client, Url, redirect::Policy};
 use tempfile::NamedTempFile;
 use tokio::{runtime::Runtime, sync::Semaphore};
@@ -78,7 +77,9 @@ fn same_second_pastes_keep_both_png_files_beside_the_document() -> io::Result<()
         editor.finish_image_label(true);
         let link = editor.buffer.text.as_str();
         assert_eq!(link, format!("![](./images/{stamp}{suffix}.png)"));
-        let Some((_, ImageSource::Local(file))) = links(link, root.path()).next() else {
+        let mut view = crate::presentation::MarkdownPresentation::default();
+        view.update(&path, &editor.buffer.text_version, link);
+        let Some((_, ImageSource::Local(file))) = view.images.at_row(0, link.len()) else {
             panic!("expected an inline thumbnail");
         };
         assert_eq!(image::image_dimensions(file).unwrap(), (width, 2));
@@ -116,23 +117,18 @@ pub enum ImageSource {
 
 #[derive(Default)]
 pub struct ImageLinks {
-    version: Option<Rc<()>>,
-    path: PathBuf,
     links: Vec<(usize, ImageSource)>,
 }
 
 impl ImageLinks {
-    pub fn update(&mut self, path: &Path, version: &Rc<()>, text: &str) {
-        if self.path == path && self.version.as_ref().is_some_and(|v| Rc::ptr_eq(v, version)) {
-            return;
+    pub fn add(&mut self, text: &str, range: Range<usize>, dir: &Path, url: &str) {
+        if !text[range.clone()].contains('\n')
+            && text[..range.start].rsplit('\n').next().unwrap().trim().is_empty()
+            && text[range.end..].split('\n').next().unwrap().trim().is_empty()
+            && let Some(source) = image_source(dir, url)
+        {
+            self.links.push((range.start, source));
         }
-        self.path = path.to_owned();
-        self.version = Some(version.clone());
-        self.links = if path.is_absolute() && is_markdown(path) {
-            links(text, path.parent().unwrap()).collect()
-        } else {
-            Vec::new()
-        };
     }
 
     pub fn is_empty(&self) -> bool {
@@ -146,37 +142,23 @@ impl ImageLinks {
     }
 }
 
-fn links<'a>(text: &'a str, dir: &'a Path) -> impl Iterator<Item = (usize, ImageSource)> + 'a {
-    Parser::new_ext(text, Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS)
-        .into_offset_iter()
-        .filter_map(move |(event, range)| {
-            let Event::Start(Tag::Image { link_type: LinkType::Inline, dest_url, .. }) = event
-            else {
-                return None;
-            };
-            if !text[..range.start].rsplit('\n').next()?.trim().is_empty()
-                || !text[range.end..].split('\n').next()?.trim().is_empty()
-                || text[range.clone()].contains('\n')
-            {
-                return None;
-            }
-            if let Ok(mut url) = Url::parse(&dest_url)
-                && remote_allowed(&url)
-            {
-                url.set_fragment(None);
-                return Some((range.start, ImageSource::Remote(url)));
-            }
-            let url = percent_decode_str(&dest_url).decode_utf8().ok()?;
-            let path = Path::new(url.as_ref());
-            // Reject URL schemes, drive prefixes and UNC paths on every platform.
-            if url.contains([':', '\\', '#', '?', '\0'])
-                || url.starts_with('/')
-                || !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
-            {
-                return None;
-            }
-            Some((range.start, ImageSource::Local(dir.join(path))))
-        })
+fn image_source(dir: &Path, dest: &str) -> Option<ImageSource> {
+    if let Ok(mut url) = Url::parse(dest)
+        && remote_allowed(&url)
+    {
+        url.set_fragment(None);
+        return Some(ImageSource::Remote(url));
+    }
+    let url = percent_decode_str(dest).decode_utf8().ok()?;
+    let path = Path::new(url.as_ref());
+    // Reject URL schemes, drive prefixes and UNC paths on every platform.
+    if url.contains([':', '\\', '#', '?', '\0'])
+        || url.starts_with('/')
+        || !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+    {
+        return None;
+    }
+    Some(ImageSource::Local(dir.join(path)))
 }
 
 #[test]
@@ -186,13 +168,20 @@ fn image_links_keep_local_paths_and_accept_only_https_remote_sources() {
         ![insecure](http://example.org/image.png)\n\
         ![credentials](https://user:password@example.org/image.png)\n\
         `![code](https://example.org/image.png)`";
-    let dir = Path::new("notes");
-    let mut images = links(text, dir);
+    let dir = std::env::current_dir().unwrap();
+    let mut view = crate::presentation::MarkdownPresentation::default();
+    let version = std::rc::Rc::new(());
+    view.update(&dir.join("note.md"), &version, text);
+    assert!(view.text.starts_with("[remote]\n[local]"));
+    let mut images = view.images.links.iter();
     assert!(matches!(images.next(), Some((0, ImageSource::Remote(url)))
         if url.as_str() == "https://example.org/image?id=2"));
     assert!(matches!(images.next(), Some((at, ImageSource::Local(path)))
-        if at == text.find("![local]").unwrap() && path == dir.join("assets/map key.png")));
+        if *at == text.find("![local]").unwrap() && *path == dir.join("assets/map key.png")));
     assert!(images.next().is_none());
+    view.update(Path::new("note.md"), &version, text);
+    assert!(view.images.is_empty());
+    assert!(!view.is_empty());
 }
 
 pub struct Thumbnail;

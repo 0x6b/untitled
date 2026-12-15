@@ -1,12 +1,19 @@
-use std::{ops::Range, path::Path, rc::Rc};
+use crate::inline_images::ImageLinks;
+use std::{
+    ops::Range,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use unicode_segmentation::UnicodeSegmentation;
 use untitled_layout::RowIndex;
 
 #[derive(Default)]
-pub struct LinkLabels {
+pub struct MarkdownPresentation {
     version: Option<Rc<()>>,
+    path: PathBuf,
+    pub images: ImageLinks,
     pub text: String,
     pub index: RowIndex,
     labels: Vec<Label>,
@@ -21,15 +28,18 @@ struct Label {
     display: Range<usize>,
 }
 
-impl LinkLabels {
+impl MarkdownPresentation {
     pub fn update(&mut self, path: &Path, version: &Rc<()>, text: &str) {
         if !untitled_core::editor::is_markdown(path) {
             *self = Self::default();
             return;
         }
-        if self.version.as_ref().is_some_and(|v| Rc::ptr_eq(v, version)) {
+        if self.path == path && self.version.as_ref().is_some_and(|v| Rc::ptr_eq(v, version)) {
             return;
         }
+        self.path = path.to_owned();
+        self.images = ImageLinks::default();
+        let dir = path.parent().filter(|_| path.is_absolute());
         self.version = Some(version.clone());
         self.labels.clear();
         self.headings.clear();
@@ -55,7 +65,12 @@ impl LinkLabels {
             }
             let prefix = match event {
                 Event::Start(Tag::Link { link_type: LinkType::Inline, .. }) => 0,
-                Event::Start(Tag::Image { link_type: LinkType::Inline, .. }) => 1,
+                Event::Start(Tag::Image { link_type: LinkType::Inline, dest_url, .. }) => {
+                    if let Some(dir) = dir {
+                        self.images.add(text, source.clone(), dir, &dest_url);
+                    }
+                    1
+                }
                 _ => continue,
             };
             if source.start < copied || text[source.clone()].contains('\n') {
@@ -156,7 +171,7 @@ impl LinkLabels {
 
 #[test]
 fn sticky_heading_tracks_only_the_last_fully_scrolled_heading() {
-    let mut labels = LinkLabels::default();
+    let mut labels = MarkdownPresentation::default();
     let text = "章\n===\n本文\n## [次](url) `節`\n```\n# fake\n```\n終";
     labels.update(Path::new("note.md"), &Rc::new(()), text);
     assert_eq!(labels.sticky_heading(0), None);

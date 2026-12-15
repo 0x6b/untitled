@@ -62,11 +62,11 @@ use crate::textlint::lint;
 use crate::windows_ime::install;
 use crate::{
     inline_images::{
-        HEIGHT as IMAGE_HEIGHT, ImageLinks, ImageRows, ImageSource as ThumbnailSource, InlineImage,
+        HEIGHT as IMAGE_HEIGHT, ImageRows, ImageSource as ThumbnailSource, InlineImage,
         Thumbnail, ThumbnailState,
     },
     ipc::{Endpoint, forward},
-    link_labels::LinkLabels,
+    presentation::MarkdownPresentation,
     preview::Previews,
     review::{Review, Source, resolve_openai},
     terminal::Terminal,
@@ -396,8 +396,7 @@ struct Workspace {
     endpoint: Endpoint,
     previews: Previews,
     sidebar: Sidebar,
-    image_links: [ImageLinks; 2],
-    link_labels: [LinkLabels; 2],
+    presentation: [MarkdownPresentation; 2],
     image_assets: HashMap<ThumbnailSource, ThumbnailState>,
     ime_caret: Rc<Cell<Option<Bounds<Pixels>>>>,
     clipboard: RichClipboard,
@@ -619,8 +618,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                                 width: file_browser_width,
                                 resize: None,
                             },
-                            image_links: Default::default(),
-                            link_labels: Default::default(),
+                            presentation: Default::default(),
                             image_assets: HashMap::new(),
                             ime_caret: Rc::default(),
                             clipboard: Default::default(),
@@ -1566,7 +1564,7 @@ impl Workspace {
             if horizontal && editor.external_selection().is_empty()
                 && matches!(k, KeyCode::Char('h' | 'l') | KeyCode::Left | KeyCode::Right)
             {
-                let labels = &mut self.link_labels[pane];
+                let labels = &mut self.presentation[pane];
                 labels.update(&editor.path, &editor.buffer.text_version, &editor.buffer.text);
                 let at = labels.skip_hidden(editor.buffer.head,
                     matches!(k, KeyCode::Char('l') | KeyCode::Right));
@@ -1938,7 +1936,7 @@ impl Render for Workspace {
             e.top = e.top.min(head.row).max((head.row + 1).saturating_sub(rows));
             let ime = p == s.panes.focus() && !self.terminal_focus && e.japanese_enabled();
             let display = ime.then(|| e.japanese_display(&original)).flatten();
-            let labels = &mut self.link_labels[p];
+            let labels = &mut self.presentation[p];
             labels.update(&e.path, &e.buffer.text_version, &e.buffer.text);
             let compact = e.mode() == Mode::Normal && e.external_selection().is_empty()
                 && !labels.is_empty();
@@ -1975,8 +1973,7 @@ impl Render for Workspace {
                 display.as_ref().map_or((at, None), |d| d.source(at))
             };
             let boundary = |at| if compact { labels.source_boundary(at) } else { source(at).0 };
-            let links = &mut self.image_links[p];
-            links.update(&e.path, &e.buffer.text_version, &e.buffer.text);
+            let links = &labels.images;
             let motion = &mut self.motion[p];
             let remaining = motion.as_ref().map_or(0., |m| m.from.remaining(m.start.elapsed()));
             if remaining == 0. || display.is_some() || self.marked.is_some()
