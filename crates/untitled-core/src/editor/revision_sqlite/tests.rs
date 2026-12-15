@@ -207,6 +207,31 @@ fn keys_and_recovery_across_processes() -> Result<()> {
 }
 
 #[test]
+fn restore_follows_the_active_branch_across_history_pages() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("branches.sqlite");
+    let mut session = Session::restore(&db)?;
+    session.add(None)?;
+    let e = session.active();
+    keys(e, "i猫\x1b");
+    for _ in 0..1024 {
+        keys(e, "i犬\x1bu");
+    }
+    keys(e, "i鳥\x1bu");
+    session.persist(&db)?;
+    drop(session);
+
+    let mut restored = Session::restore(&db)?;
+    let e = restored.active();
+    assert_eq!(e.buffer.text.as_str(), "猫");
+    keys(e, "u");
+    assert_eq!(e.buffer.text.as_str(), "");
+    keys(e, "UU");
+    assert_eq!(e.buffer.text.as_str(), "鳥猫");
+    Ok(())
+}
+
+#[test]
 fn recovery_keeps_revisions_evicted_from_live_undo() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let db = dir.path().join("eviction.sqlite");

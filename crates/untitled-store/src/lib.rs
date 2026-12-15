@@ -91,22 +91,66 @@ async fn open_database(path: &Path) -> Result<Db> {
 
 pub type Graph = BTreeMap<i64, Revision>;
 
+impl Node {
+    fn revision(&self) -> Result<Revision> {
+        if self.parent < 0 || self.parent >= self.id {
+            return Err(invalid_graph());
+        }
+        let mut revision: Revision = serde_json::from_slice(&self.delta)?;
+        revision.ids = (self.id, self.parent);
+        revision.timestamps = (self.created_at, self.updated_at);
+        Ok(revision)
+    }
+}
+
 async fn graph(db: &mut dyn Executor, document: &str) -> Result<Graph> {
     let rows = Node::filter(Node::fields().document().eq(document))
         .exec(db)
         .await
         .map_err(Error::other)?;
-    rows.into_iter()
-        .map(|n| {
-            if n.parent < 0 || n.parent >= n.id {
-                return Err(invalid_graph());
+    rows.into_iter().map(|n| Ok((n.id, n.revision()?))).collect()
+}
+
+// Parents always have smaller IDs. In descending order we can follow Redo to
+// the current revision and then retain only the live Undo window. Still validate
+// archived branches so opening a corrupt database fails as before.
+async fn active_graph(
+    db: &mut dyn Executor,
+    document: &str,
+    mut tip: i64,
+    current: i64,
+    mut undo: i64,
+) -> Result<Graph> {
+    const PAGE: usize = 1024;
+    let mut graph = Graph::new();
+    let mut before = None;
+    loop {
+        let mut filter = Node::fields().document().eq(document);
+        if let Some(id) = before {
+            filter = filter.and(Node::fields().id().lt(id));
+        }
+        let rows = Node::filter(filter)
+            .order_by(Node::fields().id().desc())
+            .limit(PAGE)
+            .exec(db)
+            .await
+            .map_err(Error::other)?;
+        let done = rows.len() < PAGE;
+        before = rows.last().map(|n| n.id);
+        for node in rows {
+            let revision = node.revision()?;
+            if node.id == tip && (tip > current || undo > 0) {
+                if tip <= current {
+                    undo -= 1;
+                }
+                graph.insert(tip, revision);
+                tip = node.parent;
             }
-            let mut revision: Revision = serde_json::from_slice(&n.delta)?;
-            revision.ids = (n.id, n.parent);
-            revision.timestamps = (n.created_at, n.updated_at);
-            Ok((n.id, revision))
-        })
-        .collect()
+        }
+        if done {
+            return Ok(graph);
+        }
+    }
 }
 
 pub fn invalid_graph() -> Error {
@@ -159,7 +203,7 @@ pub fn bound_document(database: &Path, path: &Path) -> Result<Option<(Document, 
         let mut tx = db.transaction().await.map_err(Error::other)?;
         let Some(binding) = file_binding(&mut tx, path).await? else { return Ok(None) };
         let doc = Document::get_by_id(&mut tx, &binding.document).await.map_err(Error::other)?;
-        let graph = graph(&mut tx, &doc.id).await?;
+        let graph = active_graph(&mut tx, &doc.id, doc.disk, doc.disk, doc.disk_undo_len).await?;
         tx.commit().await.map_err(Error::other)?;
         Ok(Some((doc, graph)))
     })
@@ -306,7 +350,8 @@ pub fn load<W: DeserializeOwned, T>(
         let mut editors = Vec::with_capacity(tabs.len());
         for id in tabs {
             let doc = Document::get_by_id(&mut tx, &id).await.map_err(Error::other)?;
-            editors.push(restore(doc, &graph(&mut tx, &id).await?, path)?);
+            let graph = active_graph(&mut tx, &id, doc.active_tip, doc.current, doc.undo_len).await?;
+            editors.push(restore(doc, &graph, path)?);
         }
         tx.commit().await.map_err(Error::other)?;
         Ok(Some((staged, editors)))
