@@ -312,7 +312,7 @@ impl Editor {
         (matches!(self.mode(), Mode::Pattern | Mode::Keep | Mode::Remove)
             && self.cmd.is_empty()
             && !self.last_search.is_empty()
-            && self.japanese_preedit().is_none())
+            && !self.has_japanese_preedit())
         .then_some(self.last_search.as_str())
     }
     /// Each row carries its label, selection state, and the byte range of its key binding.

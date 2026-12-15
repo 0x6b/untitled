@@ -708,7 +708,7 @@ fn shift_release_keeps_mixed_readings_pending() {
             for c in prefix.chars() {
                 assert!(e.japanese_key(K::Char(c), M::NONE));
             }
-            let before = e.japanese_preedit().unwrap_or_default();
+            let before = e.japanese_preedit().unwrap_or_default().into_owned();
             for c in "EOS".chars() {
                 assert!(e.japanese_key(K::Char(c), M::SHIFT));
                 assert!(e.buffer.text.is_empty());
@@ -948,7 +948,7 @@ fn japanese_live_conversion_keeps_the_readable_prefix_before_an_unfinished_sylla
     assert!(preview.ends_with('j'), "{preview}");
     assert!(e.buffer.text.is_empty());
     assert!(e.japanese_key(K::Char('i'), KeyModifiers::NONE));
-    let preview = e.japanese_preedit().unwrap();
+    let preview = e.japanese_preedit().unwrap().into_owned();
     assert!(preview.starts_with("日本語の") && !preview.contains('j'), "{preview}");
     assert!(e.japanese_key(K::Enter, KeyModifiers::NONE));
     assert_eq!(e.buffer.text.as_str(), preview);
@@ -1078,7 +1078,7 @@ fn typing_after_japanese_punctuation_confirms_the_selected_candidate() {
     for c in "nihongo. ".chars() {
         assert!(e.japanese_key(K::Char(c), M::NONE));
     }
-    let selected = e.japanese_preedit().unwrap();
+    let selected = e.japanese_preedit().unwrap().into_owned();
     assert_ne!(selected, "日本語。");
     assert!(selected.ends_with('。'));
     assert!(e.buffer.text.is_empty());
@@ -1120,7 +1120,10 @@ fn japanese_clause_focus_resize_and_cancel_leave_the_buffer_untouched() {
     assert!(e.japanese_key(K::Down, M::NONE));
     assert_eq!(focused(&e), "天気ですね");
     assert!(e.japanese_preedit().unwrap().starts_with(&edited));
-    let before = (e.japanese_preedit(), e.japanese_active_clause(), e.menu_rows(12, false));
+    let snapshot = |e: &mut Editor| {
+        (e.japanese_preedit().map(|s| s.into_owned()), e.japanese_active_clause(), e.menu_rows(12, false))
+    };
+    let before = snapshot(&mut e);
     for (key, modifiers) in [
         (K::Tab, M::NONE),
         (K::Tab, M::SHIFT),
@@ -1131,10 +1134,7 @@ fn japanese_clause_focus_resize_and_cancel_leave_the_buffer_untouched() {
         (K::Home, M::NONE),
     ] {
         assert!(e.japanese_key(key, modifiers));
-        assert_eq!(
-            (e.japanese_preedit(), e.japanese_active_clause(), e.menu_rows(12, false)),
-            before
-        );
+        assert_eq!(snapshot(&mut e), before);
         assert!(e.buffer.text.is_empty());
     }
     assert!(e.japanese_key(K::Up, M::NONE));

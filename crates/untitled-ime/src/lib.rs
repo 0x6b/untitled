@@ -5,6 +5,7 @@ mod history;
 mod shizuku;
 
 use std::{
+    borrow::Cow,
     io::{Error, Result},
     iter::once,
     mem::take,
@@ -199,7 +200,7 @@ impl JapaneseInput {
         }
     }
 
-    fn has_preedit(&self) -> bool {
+    pub fn has_preedit(&self) -> bool {
         !self.raw.is_empty() || !self.prefix.is_empty()
     }
 
@@ -447,10 +448,10 @@ impl JapaneseInput {
         {
             history::learn(|history| conversion.learn(history));
         }
-        input.preview()
+        input.preview().into_owned()
     }
 
-    pub fn preedit(&self) -> Option<String> {
+    pub fn preedit(&self) -> Option<Cow<'_, str>> {
         self.has_preedit().then(|| self.preview())
     }
 
@@ -612,26 +613,26 @@ impl JapaneseInput {
         }
     }
 
-    fn preview(&self) -> String {
+    fn preview(&self) -> Cow<'_, str> {
         if let Some(conversion) = &self.conversion {
             return conversion
                 .clauses
                 .iter()
                 .map(Clause::text)
                 .chain([conversion.suffix.as_str()])
-                .collect();
+                .collect::<String>().into();
         }
         let current = match self.form {
-            Some(Form::Hiragana) => kana(&self.raw.to_ascii_lowercase()),
-            Some(Form::Katakana) => to_katakana(&kana(&self.raw.to_ascii_lowercase())),
-            None if self.reverted && self.english => self.raw.clone(),
-            None if self.reverted => self.reading.clone(),
-            None => self.live.clone(),
+            Some(Form::Hiragana) => Cow::Owned(kana(&self.raw.to_ascii_lowercase())),
+            Some(Form::Katakana) => Cow::Owned(to_katakana(&kana(&self.raw.to_ascii_lowercase()))),
+            None if self.reverted && self.english => Cow::Borrowed(self.raw.as_str()),
+            None if self.reverted => Cow::Borrowed(self.reading.as_str()),
+            None => Cow::Borrowed(self.live.as_str()),
         };
         if self.prefix.is_empty() {
             current
         } else {
-            self.prefix.iter().map(Self::preview).chain(once(current)).collect()
+            Cow::Owned(self.prefix.iter().map(Self::preview).chain(once(current)).collect())
         }
     }
 
@@ -994,11 +995,11 @@ mod tests {
         for c in "joutaisenn".chars() {
             key(&mut input, K::Char(c));
         }
-        let before_vowel = input.preedit();
+        let before_vowel = input.preedit().unwrap().into_owned();
         key(&mut input, K::Char('i'));
         assert_eq!(input.preedit().as_deref(), Some("状態遷移"));
         key(&mut input, K::Backspace);
-        assert_eq!(input.preedit(), before_vowel);
+        assert_eq!(input.preedit().unwrap(), before_vowel);
         key(&mut input, K::Char('i'));
         assert_eq!(input.preedit().as_deref(), Some("状態遷移"));
         assert!(
@@ -1070,7 +1071,7 @@ mod tests {
             for c in reading.chars() {
                 input.key(K::Char(c), KeyModifiers::NONE, 12);
             }
-            input.preedit().unwrap()
+            input.preedit().unwrap().into_owned()
         };
         let original = convert(sentence);
         assert!(!original.iter().any(|text| text.contains("ForkKit")));
@@ -1116,7 +1117,7 @@ mod tests {
         }
         input.key(K::Left, KeyModifiers::NONE, 12);
         input.key(K::Down, KeyModifiers::NONE, 12);
-        let before = input.preedit().unwrap();
+        let before = input.preedit().unwrap().into_owned();
         let start = input.active_clause().unwrap().start;
         assert!(start > 0);
         assert!(input.start_registration());
@@ -1270,7 +1271,7 @@ mod tests {
             let initial = input.preedit().unwrap();
             assert_eq!(&initial[input.active_clause().unwrap()], "初期");
             key(&mut input, K::Left);
-            let resized = input.preedit().unwrap();
+            let resized = input.preedit().unwrap().into_owned();
             let tail = &resized[input.active_clause().unwrap().end..];
             assert_eq!(input.focused_reading(), Some("しょ"));
 

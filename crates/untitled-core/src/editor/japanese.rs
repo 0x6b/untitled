@@ -1,4 +1,4 @@
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 
 use crossterm::event::{KeyCode, KeyModifiers};
 #[cfg(feature = "ime")]
@@ -91,8 +91,9 @@ impl Editor {
             return None;
         }
         let preedit = self.japanese_preedit()?;
-        let mut text = String::with_capacity(original.text.len());
-        let mut edits = Vec::new();
+        let count = self.buffer.spans.ranges.len().max(1);
+        let mut text = String::with_capacity(original.text.len() + count * preedit.len());
+        let mut edits = Vec::with_capacity(count);
         let mut previous = 0;
         let mut primary = 0..0;
         for (cursor, active) in self.buffer.spans.cursors(original) {
@@ -195,8 +196,12 @@ impl Editor {
         self.japanese.is_some()
     }
 
+    pub fn has_japanese_preedit(&self) -> bool {
+        self.japanese.as_ref().is_some_and(JapaneseInput::has_preedit)
+    }
+
     /// Display-only text. Never part of the document or Undo.
-    pub fn japanese_preedit(&self) -> Option<String> {
+    pub fn japanese_preedit(&self) -> Option<Cow<'_, str>> {
         self.japanese.as_ref()?.preedit()
     }
 
@@ -218,7 +223,11 @@ impl Editor {
         false
     }
 
-    pub fn japanese_preedit(&self) -> Option<String> {
+    pub fn has_japanese_preedit(&self) -> bool {
+        false
+    }
+
+    pub fn japanese_preedit(&self) -> Option<Cow<'_, str>> {
         None
     }
 

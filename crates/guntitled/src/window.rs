@@ -1353,7 +1353,7 @@ impl Workspace {
                         "GhostText: this connection does not support form submission"
                     } else if self.marked.is_some()
                         || self.cell_preedit.is_some()
-                        || editor.japanese_preedit().is_some()
+                        || editor.has_japanese_preedit()
                     {
                         "GhostText: finish composing before submitting"
                     } else {
