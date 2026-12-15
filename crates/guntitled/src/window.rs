@@ -39,7 +39,8 @@ use tempfile::NamedTempFile;
 use untitled_core::{
     clipboard::RichClipboard,
     editor::{
-        Editor, GhostTextSource, InputOrigin, Mode, Pending, is_json, is_markdown, text_file_prefix,
+        DocumentId, Editor, GhostTextSource, InputOrigin, Mode, Pending, TextVersion,
+        is_json, is_markdown, text_file_prefix,
         named::{Builtin, GuiCommand, Outcome, PrefixCommand},
         session::{Session, session_path, startup_clock, startup_weather},
     },
@@ -268,8 +269,8 @@ fn cached_fonts() -> Result<bool> {
 
 #[derive(Default)]
 struct PaneColors {
-    document: Option<Rc<()>>,
-    version: Option<Rc<()>>,
+    document: Option<DocumentId>,
+    version: Option<TextVersion>,
     json: bool,
     visible: Range<usize>,
     text: String,
@@ -457,8 +458,8 @@ struct Workspace {
     ime_caret: Rc<Cell<Option<Bounds<Pixels>>>>,
     clipboard: RichClipboard,
     _ghosttext_listener: Option<Task<()>>,
-    ghosttext_fields: HashMap<*const (), GhostField>,
-    ghosttext_reconnect: HashMap<*const (), Task<()>>,
+    ghosttext_fields: HashMap<DocumentId, GhostField>,
+    ghosttext_reconnect: HashMap<DocumentId, Task<()>>,
     terminal: TerminalPanel,
     project_search: Option<Task<()>>,
     panel_heights: PanelHeights,
@@ -945,7 +946,7 @@ impl Workspace {
             if *editor.buffer.text != text {
                 editor.msg = format!("GhostText reconnect{attempt}: draft text differs");
                 if resume_attempt == Some(MAX_RECONNECT_ATTEMPTS) {
-                    self.ghosttext_reconnect.remove(&Rc::as_ptr(&editor.buffer.document_id));
+                    self.ghosttext_reconnect.remove(&editor.buffer.document_id);
                 }
                 cx.notify();
                 return;
@@ -974,11 +975,11 @@ impl Workspace {
             "GhostText connected".into()
         };
         let document = editor.buffer.document_id.clone();
-        self.ghosttext_reconnect.remove(&Rc::as_ptr(&document));
+        self.ghosttext_reconnect.remove(&document);
         let favicon =
             tab_appearance.as_ref().and_then(|a| ghosttext_favicon(a.get("favicon")?.as_str()?));
         self.ghosttext_fields.insert(
-            Rc::as_ptr(&document),
+            document.clone(),
             GhostField { outgoing: outgoing.clone(), can_focus, can_submit, favicon },
         );
         let mut last = editor.buffer.text.clone();
@@ -997,7 +998,7 @@ impl Workspace {
                 cx.background_executor().timer(Duration::from_millis(40)).await;
                 let running = view.update_in(cx, |v, w, cx| {
                     let Some(index) = v.session.tabs.iter().position(|e| {
-                        e.ghosttext_connected && Rc::ptr_eq(&document, &e.buffer.document_id)
+                        e.ghosttext_connected && document == e.buffer.document_id
                     }) else {
                         return false;
                     };
@@ -1005,7 +1006,7 @@ impl Workspace {
                     let update = incoming.try_recv();
                     if let Ok(update) = update {
                         if let Some(can_submit) = update.can_submit
-                            && let Some(field) = v.ghosttext_fields.get_mut(&Rc::as_ptr(&document))
+                            && let Some(field) = v.ghosttext_fields.get_mut(&document)
                         {
                             field.can_submit = can_submit;
                         }
@@ -1049,18 +1050,17 @@ impl Workspace {
                         editor.ghosttext_connected = false;
                         editor.msg = "GhostText disconnected".into();
                         if field_id.is_some() {
-                            let key = Rc::as_ptr(&document);
-                            let document = document.clone();
+                            let key = document.clone();
                             let expiry = cx.spawn(async move |view, cx| {
                                 // The browser owns the retries. Bound the indicator by its
                                 // maximum backoff (15.5 s) and five 3 s attempt timeouts.
                                 cx.background_executor().timer(Duration::from_secs(32)).await;
                                 let _ = view.update(cx, |v, cx| {
-                                    v.ghosttext_reconnect.remove(&Rc::as_ptr(&document));
+                                    v.ghosttext_reconnect.remove(&key);
                                     cx.notify();
                                 });
                             });
-                            v.ghosttext_reconnect.insert(key, expiry);
+                            v.ghosttext_reconnect.insert(document.clone(), expiry);
                         }
                         if !v.session.panes.tabs().contains(&index) {
                             v.session.active().msg = "GhostText disconnected".into();
@@ -1088,7 +1088,7 @@ impl Workspace {
                 }
             }
             let _ = view.update_in(cx, |v, _, cx| {
-                v.ghosttext_fields.remove(&Rc::as_ptr(&document));
+                v.ghosttext_fields.remove(&document);
                 cx.notify();
             });
         })
@@ -1096,7 +1096,7 @@ impl Workspace {
     }
     fn return_to_browser(&mut self, tab: usize, cx: &mut Context<Self>) {
         let editor = &mut self.session.tabs[tab];
-        let field = self.ghosttext_fields.get(&Rc::as_ptr(&editor.buffer.document_id));
+        let field = self.ghosttext_fields.get(&editor.buffer.document_id);
         if let Some(field) = field.filter(|field| field.can_focus) {
             let outgoing = field.outgoing.clone();
             cx.background_executor()
@@ -1355,7 +1355,7 @@ impl Workspace {
             && matches!(self.session.active().mode(), Mode::Normal | Mode::Select | Mode::Insert)
         {
             let editor = self.session.active();
-            if let Some(field) = self.ghosttext_fields.get(&Rc::as_ptr(&editor.buffer.document_id))
+            if let Some(field) = self.ghosttext_fields.get(&editor.buffer.document_id)
             {
                 if !ev.is_held {
                     editor.msg = if !field.can_submit {
@@ -1632,13 +1632,13 @@ enum MotionOrigin {
 }
 
 struct Motion {
-    version: Rc<()>,
+    version: TextVersion,
     start: Instant,
     from: MotionOrigin,
 }
 
 impl Motion {
-    fn caret(pos: Point<Pixels>, version: Rc<()>, horizontal_row: Option<usize>) -> Self {
+    fn caret(pos: Point<Pixels>, version: TextVersion, horizontal_row: Option<usize>) -> Self {
         Self { version, start: Instant::now(), from: MotionOrigin::Caret { pos, horizontal_row } }
     }
 }
@@ -1818,7 +1818,7 @@ impl Render for Workspace {
             let host = title.strip_prefix('👻').filter(|_| e.ghosttext_source.is_some());
             let fg = rgb(tab.fg.unwrap());
             let favicon = e.ghosttext_connected.then(|| {
-                self.ghosttext_fields.get(&Rc::as_ptr(&e.buffer.document_id))?.favicon.clone()
+                self.ghosttext_fields.get(&e.buffer.document_id)?.favicon.clone()
             }).flatten();
             let has_favicon = favicon.is_some();
             bar = bar.child(
@@ -2029,7 +2029,7 @@ impl Render for Workspace {
             let motion = &mut self.motion[p];
             let remaining = motion.as_ref().map_or(0., |m| m.from.remaining(m.start.elapsed()));
             if remaining == 0. || display.is_some() || self.marked.is_some()
-                || motion.as_ref().is_some_and(|m| !Rc::ptr_eq(&m.version, &e.buffer.text_version))
+                || motion.as_ref().is_some_and(|m| m.version != e.buffer.text_version)
             {
                 *motion = None;
             }
@@ -2133,16 +2133,10 @@ impl Render for Workspace {
             let mut hits = (display.is_some() || compact).then(|| vec![Vec::new(); rows]);
             let colors = &mut self.colors[p];
             let json = is_json(&e.path);
-            let same_version = colors
-                .version
-                .as_ref()
-                .is_some_and(|v| Rc::ptr_eq(v, &e.buffer.text_version));
+            let same_version = colors.version.as_ref() == Some(&e.buffer.text_version);
             if colors.json != json || colors.visible != visible || !same_version {
                 let text = &e.buffer.text[visible.clone()];
-                if colors
-                    .document
-                    .as_ref()
-                    .is_some_and(|id| Rc::ptr_eq(id, &e.buffer.document_id))
+                if colors.document.as_ref() == Some(&e.buffer.document_id)
                     && colors.json == json
                     && colors.visible.start < visible.end
                     && visible.start < colors.visible.end
@@ -2182,7 +2176,7 @@ impl Render for Workspace {
                         colors.busy = false;
                         if colors.json == json
                             && colors.visible == visible
-                            && colors.version.as_ref().is_some_and(|id| Rc::ptr_eq(id, &version))
+                            && colors.version.as_ref() == Some(&version)
                         {
                             colors.spans = spans;
                             colors.ready = true;
@@ -2847,7 +2841,7 @@ impl Render for Workspace {
                             })
                             .when(
                                 self.ghosttext_fields
-                                    .get(&Rc::as_ptr(&e.buffer.document_id))
+                                    .get(&e.buffer.document_id)
                                     .is_some_and(|field| field.can_focus),
                                 |bar| {
                                     bar.child(
@@ -2868,7 +2862,7 @@ impl Render for Workspace {
                             )
                             .when(
                                 self.ghosttext_reconnect
-                                    .contains_key(&Rc::as_ptr(&e.buffer.document_id)),
+                                    .contains_key(&e.buffer.document_id),
                                 |bar| bar.child(div().flex_none().pr_2().child("Reconnecting…")),
                             ),
                     ),
@@ -2960,7 +2954,7 @@ impl Render for Workspace {
                     && *pane == v.session.panes.focus()
                     && let Some(editor) = v.session.tabs.get(v.session.panes.active())
                     && editor.mode() == *mode && editor.buffer.head != *head
-                    && Rc::ptr_eq(version, &editor.buffer.text_version)
+                    && version == &editor.buffer.text_version
                 {
                     let horizontal = matches!(ev.keystroke.key.as_str(), "left" | "right" | "h" | "l");
                     v.motion[*pane] = Some(Motion::caret(*pos, version.clone(), horizontal.then_some(*row)));

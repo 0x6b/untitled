@@ -56,7 +56,7 @@ struct Files {
 enum Source {
     Files(Files),
     Buffers,
-    Headings { offsets: Vec<usize>, version: Rc<()> },
+    Headings { offsets: Vec<usize>, version: TextVersion },
     Search(Search),
 }
 
@@ -643,7 +643,7 @@ impl Editor {
     pub(super) fn jump_to_heading(&mut self) {
         let InputState::Picker(f) = &self.input else { return };
         let Source::Headings { offsets, version } = &f.source else { return };
-        if !Rc::ptr_eq(version, &self.buffer.text_version) {
+        if version != &self.buffer.text_version {
             self.close_picker();
             self.start_toc();
             return;

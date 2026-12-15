@@ -2,16 +2,16 @@ use crate::inline_images::ImageLinks;
 use std::{
     ops::Range,
     path::{Path, PathBuf},
-    rc::Rc,
 };
 
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use unicode_segmentation::UnicodeSegmentation;
+use untitled_core::editor::TextVersion;
 use untitled_layout::RowIndex;
 
 #[derive(Default)]
 pub struct MarkdownPresentation {
-    version: Option<Rc<()>>,
+    version: Option<TextVersion>,
     path: PathBuf,
     pub images: ImageLinks,
     pub text: String,
@@ -29,12 +29,12 @@ struct Label {
 }
 
 impl MarkdownPresentation {
-    pub fn update(&mut self, path: &Path, version: &Rc<()>, text: &str) {
+    pub fn update(&mut self, path: &Path, version: &TextVersion, text: &str) {
         if !untitled_core::editor::is_markdown(path) {
             *self = Self::default();
             return;
         }
-        if self.path == path && self.version.as_ref().is_some_and(|v| Rc::ptr_eq(v, version)) {
+        if self.path == path && self.version.as_ref() == Some(version) {
             return;
         }
         self.path = path.to_owned();
@@ -173,13 +173,13 @@ impl MarkdownPresentation {
 fn sticky_heading_tracks_only_the_last_fully_scrolled_heading() {
     let mut labels = MarkdownPresentation::default();
     let text = "章\n===\n本文\n## [次](url) `節`\n```\n# fake\n```\n終";
-    labels.update(Path::new("note.md"), &Rc::new(()), text);
+    labels.update(Path::new("note.md"), &TextVersion::default(), text);
     assert_eq!(labels.sticky_heading(0), None);
     assert_eq!(labels.sticky_heading(text.find("本文").unwrap()), Some((0, "# 章")));
     let second = text.find("##").unwrap();
     assert_eq!(labels.sticky_heading(second), None);
     assert_eq!(labels.sticky_heading(second + 4), None);
     assert_eq!(labels.sticky_heading(text.find('終').unwrap()), Some((second, "## 次 節")));
-    labels.update(Path::new("note.md"), &Rc::new(()), "本文");
+    labels.update(Path::new("note.md"), &TextVersion::default(), "本文");
     assert_eq!(labels.sticky_heading(3), None);
 }

@@ -4,7 +4,7 @@ use gpui::{prelude::*, *};
 use imara_diff::{Algorithm, Diff, InternedInput};
 use unicode_segmentation::UnicodeSegmentation;
 use untitled_core::{
-    editor::{Buffer, Editor, TrackedRanges},
+    editor::{Buffer, DocumentId, Editor, TrackedRanges},
     theme::{Theme, highlight_scopes},
 };
 
@@ -27,7 +27,7 @@ struct Item {
 
 pub struct Review {
     source: Source,
-    document: Rc<()>,
+    document: DocumentId,
     ranges: Rc<TrackedRanges>,
     pub visible: bool,
     items: Vec<Item>,
@@ -110,7 +110,7 @@ impl Review {
     }
 
     pub fn owns(&self, buffer: &Buffer) -> bool {
-        Rc::ptr_eq(&self.document, &buffer.document_id)
+        self.document == buffer.document_id
     }
 
     fn pending(&self, ranges: &[Option<Range<usize>>], i: usize) -> bool {

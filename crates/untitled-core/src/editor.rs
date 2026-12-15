@@ -17,6 +17,7 @@ mod tests;
 use std::{
     cell::OnceCell,
     collections::VecDeque,
+    hash::{Hash, Hasher},
     mem::take,
     ops::Range,
     path::{Path, PathBuf},
@@ -179,6 +180,30 @@ impl Serialize for InputState {
         self.mode().serialize(s)
     }
 }
+
+// Keep the allocation alive as long as any cache still holds its identity.
+#[derive(Clone, Default, Eq)]
+struct Identity(Rc<()>);
+
+impl PartialEq for Identity {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Hash for Identity {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        Rc::as_ptr(&self.0).hash(state);
+    }
+}
+
+/// Identity of a live buffer, independent of its path and SQLite journal.
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
+pub struct DocumentId(Identity);
+
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
+pub struct TextVersion(Identity);
+
 #[derive(Default, Serialize, Deserialize)]
 pub struct Buffer {
     #[serde(skip)]
@@ -186,9 +211,9 @@ pub struct Buffer {
     #[serde(skip)]
     markdown: Markdown,
     #[serde(skip)]
-    pub document_id: Rc<()>,
+    pub document_id: DocumentId,
     #[serde(skip)]
-    pub text_version: Rc<()>,
+    pub text_version: TextVersion,
     #[serde(skip)]
     tracked_ranges: Weak<TrackedRanges>,
     #[serde(skip)]

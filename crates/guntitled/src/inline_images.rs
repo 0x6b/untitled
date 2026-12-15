@@ -170,7 +170,7 @@ fn image_links_keep_local_paths_and_accept_only_https_remote_sources() {
         `![code](https://example.org/image.png)`";
     let dir = std::env::current_dir().unwrap();
     let mut view = crate::presentation::MarkdownPresentation::default();
-    let version = std::rc::Rc::new(());
+    let version = untitled_core::editor::TextVersion::default();
     view.update(&dir.join("note.md"), &version, text);
     assert!(view.text.starts_with("[remote]\n[local]"));
     let mut images = view.images.links.iter();

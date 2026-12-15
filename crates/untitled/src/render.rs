@@ -2,7 +2,6 @@ use std::{
     collections::HashSet,
     io::{Result, Write},
     ops::Range,
-    rc::Rc,
     time::Instant,
 };
 
@@ -18,7 +17,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 use untitled_core::{
     editor::{
-        Editor, Mode, Pending, is_json, panes::Panes,
+        Editor, Mode, Pending, TextVersion, is_json, panes::Panes,
         session::{Session, startup_clock},
     },
     theme::{Theme, highlight_file_scopes},
@@ -27,7 +26,7 @@ use untitled_layout::whitespace_mark;
 
 #[derive(Default)]
 struct Colors {
-    version: Option<Rc<()>>,
+    version: Option<TextVersion>,
     json: bool,
     visible: Range<usize>,
     spans: Vec<(Range<usize>, usize)>,
@@ -166,10 +165,7 @@ fn draw(
     let json = is_json(&ed.path);
     if colors.json != json
         || colors.visible != visible
-        || !colors
-            .version
-            .as_ref()
-            .is_some_and(|v| Rc::ptr_eq(v, &ed.buffer.text_version))
+        || colors.version.as_ref() != Some(&ed.buffer.text_version)
     {
         colors.spans = highlight_file_scopes(&ed.buffer.text, visible.clone(), json);
         colors.json = json;

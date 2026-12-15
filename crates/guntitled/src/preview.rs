@@ -3,7 +3,6 @@ use std::{
     convert::Infallible,
     io::Result,
     net::{Ipv4Addr, TcpListener},
-    rc::Rc,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -26,7 +25,7 @@ use tokio::{
     time::sleep,
 };
 use tokio_stream::{StreamExt, wrappers::WatchStream};
-use untitled_core::editor::Editor;
+use untitled_core::editor::{DocumentId, Editor, TextVersion};
 use uuid::Uuid;
 
 fn markdown(text: &str) -> String {
@@ -116,8 +115,8 @@ impl Server {
 }
 
 struct Tab {
-    document: Rc<()>,
-    version: Rc<()>,
+    document: DocumentId,
+    version: TextVersion,
     id: String,
     url: String,
     source: Sender<Arc<String>>,
@@ -133,7 +132,7 @@ impl Previews {
     pub fn url(&self, editor: &Editor) -> Option<String> {
         self.tabs
             .iter()
-            .find(|t| Rc::ptr_eq(&t.document, &editor.buffer.document_id))
+            .find(|t| t.document == editor.buffer.document_id)
             .map(|t| t.url.clone())
     }
     pub fn open(&mut self, editor: &Editor) -> Result<String> {
@@ -175,12 +174,12 @@ impl Previews {
         self.tabs.retain_mut(|t| {
             let Some(editor) = editors
                 .iter()
-                .find(|e| Rc::ptr_eq(&t.document, &e.buffer.document_id))
+                .find(|e| t.document == e.buffer.document_id)
             else {
                 server.pages.lock().unwrap().remove(&t.id);
                 return false;
             };
-            if !Rc::ptr_eq(&t.version, &editor.buffer.text_version) {
+            if t.version != editor.buffer.text_version {
                 t.version = editor.buffer.text_version.clone();
                 t.source.send_replace(editor.buffer.text.clone());
             }
