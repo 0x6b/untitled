@@ -12,6 +12,7 @@ htmd.workspace = true
 jiff.workspace = true
 notify.workspace = true
 open.workspace = true
+pulldown-cmark.workspace = true
 reqwest = { workspace = true, features = ["blocking"] }
 untitled-markdown.workspace = true
 

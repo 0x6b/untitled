@@ -5,6 +5,7 @@ use htmd::{
     HtmlToMarkdown,
     options::{BulletListMarker, Options},
 };
+use pulldown_cmark::{Event, Parser, Tag};
 use untitled_markdown::HtmlTarget;
 
 #[derive(Default)]
@@ -40,7 +41,7 @@ impl RichClipboard {
 }
 
 fn to_markdown(html: &str) -> Result<String> {
-    HtmlToMarkdown::builder()
+    let markdown = HtmlToMarkdown::builder()
         .options(Options {
             bullet_list_marker: BulletListMarker::Dash,
             ul_bullet_spacing: 1,
@@ -50,7 +51,39 @@ fn to_markdown(html: &str) -> Result<String> {
         })
         .skip_tags(vec!["head", "style", "script"])
         .build()
-        .convert(html)
+        .convert(html)?;
+
+    // Drop even the two spaces htmd emits for <br>, but keep code verbatim.
+    let mut output = String::with_capacity(markdown.len());
+    let mut start = 0;
+    for (event, range) in Parser::new(&markdown).into_offset_iter() {
+        if let Event::Start(Tag::CodeBlock(_)) = event {
+            let line_start = markdown[..range.start].rfind('\n').map_or(0, |i| i + 1);
+            push_trimmed(&mut output, &markdown[start..line_start]);
+            output.push_str(&markdown[line_start..range.end]);
+            start = range.end;
+        }
+    }
+    push_trimmed(&mut output, &markdown[start..]);
+    Ok(output)
+}
+
+fn push_trimmed(output: &mut String, text: &str) {
+    for line in text.split_inclusive('\n') {
+        output.push_str(line.trim_end());
+        if line.ends_with('\n') {
+            output.push('\n');
+        }
+    }
+}
+
+#[test]
+fn trims_pasted_lines_without_collapsing_breaks_or_changing_code() {
+    let html = "<p>確認<br><br>次へ</p><pre>  a  \n  \n  b</pre><p>後<br>続き</p>";
+    assert_eq!(
+        to_markdown(html).unwrap(),
+        "確認\n\n次へ\n\n```\n  a  \n  \n  b\n```\n\n後\n続き"
+    );
 }
 
 #[test]

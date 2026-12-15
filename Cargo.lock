@@ -9613,6 +9613,7 @@ dependencies = [
  "jiff",
  "notify",
  "open",
+ "pulldown-cmark 0.13.6",
  "tempfile",
  "untitled-markdown",
  "zed-reqwest",
