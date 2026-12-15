@@ -429,7 +429,7 @@ fn picker_respects_ignore_rules_and_preserves_dirty_buffer() -> Result<()> {
     session.active().start_picker(false)?;
     session.active().clipboard_paste("設計".into());
     assert_eq!(session.workspace_key(K::Enter, KeyModifiers::NONE), Some(Outcome::Done));
-    assert_eq!(session.active().path, root.join("設計メモ.md"));
+    assert_eq!(session.active().path, root.join("設計メモ.md").canonicalize()?);
     assert_eq!(session.tabs[0].buffer.text(), "draft");
     assert!(session.tabs[0].mode() != Mode::Files);
     Ok(())
