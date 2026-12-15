@@ -47,7 +47,7 @@ use untitled_core::{
     runtime_log,
     runtime_log::failure,
     theme::{highlight_file_scopes, highlight_scopes},
-    watch::{DiskWatch, refresh},
+    watch::{self, DiskWatch, refresh},
 };
 use untitled_layout::{Surrogate, Utf16Range, whitespace_mark};
 use untitled_ghosttext::{
@@ -647,25 +647,21 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                         cx.observe_window_appearance(w, |_, _, cx| cx.notify()).detach();
                         cx.observe_window_activation(w, |v: &mut Workspace, w, cx| {
                             v.shift_tap = None;
-                            let focused = v.session.panes.active();
-                            let mut changed = false;
-                            for (i, e) in v.session.tabs.iter_mut().enumerate() {
-                                if i == focused && v.marked.is_some() {
-                                    continue;
-                                }
-                                if !w.is_window_active() {
-                                    e.finish_image_label(false);
-                                }
-                                match e.sync_with_disk(!w.is_window_active()) {
-                                    Ok(updated) => changed |= updated,
-                                    Err(err) => {
-                                        failure("disk.sync_failed", &err);
-                                        e.msg = format!("Disk sync failed: {err}");
-                                        cx.notify();
+                            let marked = v.marked.as_ref().map(|_| v.session.panes.active());
+                            let lost = !w.is_window_active();
+                            let tabs = v.session.tabs.iter_mut().enumerate()
+                                .filter(|(i, _)| Some(*i) != marked)
+                                .map(|(_, e)| {
+                                    if lost {
+                                        e.finish_image_label(false);
                                     }
-                                }
+                                    e
+                                });
+                            let result = watch::sync(tabs, lost);
+                            if result.failed {
+                                cx.notify();
                             }
-                            if changed {
+                            if result.changed {
                                 v.changed(cx);
                             }
                         })

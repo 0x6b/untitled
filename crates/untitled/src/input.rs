@@ -18,6 +18,7 @@ use untitled_core::{
         named::{Builtin, Outcome},
         session::Session,
     },
+    watch,
 };
 
 use crate::{checkpoint::Checkpoint, render::Frame};
@@ -175,12 +176,8 @@ impl Input {
         *last_click = None;
         if matches!(event, Event::FocusLost | Event::FocusGained) {
             *shifts_held = [false; 2];
-            for ed in &mut session.tabs {
-                match ed.sync_with_disk(event == Event::FocusLost) {
-                    Ok(false) => continue,
-                    Ok(true) => (),
-                    Err(err) => ed.msg = format!("Disk sync failed: {err}"),
-                }
+            let result = watch::sync(&mut session.tabs, event == Event::FocusLost);
+            if result.changed || result.failed {
                 checkpoint.schedule();
             }
             return Action::None;
