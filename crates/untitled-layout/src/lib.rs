@@ -58,12 +58,88 @@ fn whitespace_tracks_tab_stops_wraps_and_line_endings() {
 }
 
 #[derive(Clone, Copy)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 struct RowStart {
     at: usize,
     col: usize,
     line: usize,
     line_start: bool,
     indent: Option<usize>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+struct RowDelta {
+    bytes: isize,
+    lines: isize,
+}
+
+impl RowDelta {
+    fn apply(self, row: &mut RowStart) {
+        row.at = row.at.checked_add_signed(self.bytes).unwrap();
+        row.line = row.line.checked_add_signed(self.lines).unwrap();
+    }
+}
+
+// Rewrap edits sharing a logical line together. Only the last edit's cumulative
+// byte offset matters for the rows following each group.
+fn edit_groups<'a>(
+    rows: &'a [RowStart],
+    edits: &'a [ByteEdit],
+) -> impl Iterator<Item = (Range<usize>, isize)> + 'a {
+    let line_at = |at| rows[rows.partition_point(|r| r.at <= at) - 1].line;
+    let mut edits = edits.iter().peekable();
+    std::iter::from_fn(move || {
+        let mut edit = edits.next()?;
+        let line = line_at(edit.old.start);
+        let from = rows.partition_point(|r| r.line < line);
+        loop {
+            let end_line = line_at(edit.old.end);
+            let last = rows.partition_point(|r| r.line <= end_line);
+            let Some(next) = edits.next_if(|e| rows.get(last).is_none_or(|r| e.old.start < r.at))
+            else {
+                return Some((from..last, edit.new_end as isize - edit.old.end as isize));
+            };
+            edit = next;
+        }
+    })
+}
+
+#[test]
+fn incremental_rows_match_full_layout_after_batched_edits() {
+    let old = "  猫abcdef\tg\r\n短い\n\t👩‍💻xyz\n\nend";
+    let offsets: Vec<_> = old.char_indices().map(|(i, _)| i).chain(once(old.len())).collect();
+    let inserts = ["", "\n", "猫", "\r\n", "\t", "a\nb", "e\u{301}"];
+    let mut seed = 42u32;
+    let mut pick = |limit| {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 8) as usize % limit
+    };
+    for (cols, indent) in [(1, 0), (5, 2), (12, 0)] {
+        let mut base = RowIndex::default();
+        base.set_wrap_indent(indent);
+        base.layout(old, cols);
+        for _ in 0..256 {
+            let mut new = String::new();
+            let mut edits = Vec::new();
+            let mut cursor = 0;
+            let mut i = pick(5);
+            while i < offsets.len() {
+                let start = offsets[i];
+                i += pick((offsets.len() - i).min(4));
+                new.push_str(&old[cursor..start]);
+                new.push_str(inserts[pick(inserts.len())]);
+                cursor = offsets[i];
+                edits.push(ByteEdit { old: start..cursor, new_end: new.len() });
+                i += 1 + pick(7);
+            }
+            new.push_str(&old[cursor..]);
+            let mut index = base.clone();
+            index.update(&new, &edits);
+            let mut fresh = RowIndex::default();
+            fresh.set_wrap_indent(indent);
+            assert_eq!(index.layout(&new, cols).rows, fresh.layout(&new, cols).rows, "{new:?}");
+        }
+    }
 }
 
 fn scan<'a>(
@@ -189,51 +265,38 @@ impl RowIndex {
             return;
         }
         let rows = Rc::make_mut(&mut self.rows);
-        let line_at = |at| rows[rows.partition_point(|r| r.at <= at) - 1].line;
-        let mut edits = edits.iter().peekable();
         let mut replacement = Vec::new();
         let mut first = None;
         let mut last = 0;
-        let (mut bytes, mut lines) = (0isize, 0isize);
-        while let Some(mut edit) = edits.next() {
-            let line = line_at(edit.old.start);
-            let from = rows.partition_point(|r| r.line < line);
+        let mut delta = RowDelta::default();
+        for (group, bytes) in edit_groups(rows, edits) {
             if first.is_some() {
-                replacement.extend(rows[last..from].iter().map(|r| RowStart {
-                    at: r.at.checked_add_signed(bytes).unwrap(),
-                    line: r.line.checked_add_signed(lines).unwrap(),
-                    ..*r
+                replacement.extend(rows[last..group.start].iter().copied().map(|mut row| {
+                    delta.apply(&mut row);
+                    row
                 }));
             }
-            first.get_or_insert(from);
-            loop {
-                let end_line = line_at(edit.old.end);
-                last = rows.partition_point(|r| r.line <= end_line);
-                // Edits on the same logical line must be rewrapped together.
-                let Some(next) = edits.next_if(|e| rows.get(last).is_none_or(|r| e.old.start < r.at))
-                else { break };
-                edit = next;
-            }
-            let at = rows[from].at.checked_add_signed(bytes).unwrap();
-            let line = line.checked_add_signed(lines).unwrap();
-            bytes = edit.new_end as isize - edit.old.end as isize;
+            first.get_or_insert(group.start);
+            last = group.end;
+            let mut start = rows[group.start];
+            delta.apply(&mut start);
+            delta.bytes = bytes;
             let stop = rows
                 .get(last)
                 .map_or(new.len(), |r| r.at.checked_add_signed(bytes).unwrap());
-            let segment = &new[at..stop];
+            let segment = &new[start.at..stop];
             replacement.extend(
                 row_starts(segment, self.cols, self.wide, self.wrap_indent)
                     .take_while(|r| last == rows.len() || r.at < segment.len())
-                    .map(|r| RowStart { at: at + r.at, line: line + r.line, ..r }),
+                    .map(|r| RowStart { at: start.at + r.at, line: start.line + r.line, ..r }),
             );
             if let Some(next) = rows.get(last) {
-                lines = (replacement.last().unwrap().line + 1) as isize - next.line as isize;
+                delta.lines = (replacement.last().unwrap().line + 1) as isize - next.line as isize;
             }
         }
-        if bytes != 0 || lines != 0 {
-            for r in &mut rows[last..] {
-                r.at = r.at.checked_add_signed(bytes).unwrap();
-                r.line = r.line.checked_add_signed(lines).unwrap();
+        if delta != RowDelta::default() {
+            for row in &mut rows[last..] {
+                delta.apply(row);
             }
         }
         rows.splice(first.unwrap()..last, replacement);
