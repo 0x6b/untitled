@@ -4,8 +4,6 @@ use std::{
     thread,
 };
 
-use helix_core::SmallVec;
-
 use super::*;
 
 fn run(mut shell: Command, input: Option<&str>) -> Result<String> {
@@ -74,9 +72,7 @@ impl Editor {
         };
         let doc = self.buffer.document();
         let sel = self.buffer.selection(&doc);
-        let mut changes = Vec::new();
-        let mut ranges = SmallVec::new();
-        let mut offset = 0isize;
+        let mut edits = SelectionEdits::default();
         let shared = insert.then(|| run(shell(), None)).transpose()?;
         for r in &sel {
             let fragment = r.fragment(doc.slice(..));
@@ -90,15 +86,10 @@ impl Editor {
                     output.pop();
                 }
             }
-            let start = r.from().saturating_add_signed(offset);
-            let len = output.chars().count();
-            ranges.push(Range::new(start, start + len).with_direction(r.direction()));
             let end = if insert { r.from() } else { r.to() };
-            changes.push((r.from(), end, Some(output.into())));
-            offset += len as isize - (end - r.from()) as isize;
+            edits.push(*r, end, Some(output));
         }
-        let tx = Transaction::change(&doc, changes.into_iter())
-            .with_selection(Selection::new(ranges, sel.primary_index()));
+        let tx = edits.transaction(&doc, &sel);
         self.apply(doc, sel, &tx, Placement::Transaction);
         Ok(())
     }

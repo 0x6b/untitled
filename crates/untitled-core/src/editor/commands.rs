@@ -23,7 +23,7 @@ use std::{
 };
 
 use helix_core::{
-    Assoc, Range, Rope, Selection, SmallVec, Tendril, Transaction,
+    Assoc, Change, Range, Rope, Selection, SmallVec, Tendril, Transaction,
     auto_pairs::AutoPairs,
     diff::compare_ropes,
     doc_formatter::TextFormat,
@@ -81,6 +81,31 @@ fn paste_values<'a>(
         }
         if count == 1 { text.into_owned() } else { text.repeat(count) }
     }))
+}
+
+#[derive(Default)]
+struct SelectionEdits {
+    changes: Vec<Change>,
+    ranges: SmallVec<[Range; 1]>,
+    offset: isize,
+}
+
+impl SelectionEdits {
+    fn push(&mut self, range: Range, end: usize, value: Option<String>) {
+        let start = range.from().saturating_add_signed(self.offset);
+        let mut len = range.len();
+        if let Some(value) = value {
+            len = value.chars().count();
+            self.offset += len as isize - (end - range.from()) as isize;
+            self.changes.push((range.from(), end, Some(value.into())));
+        }
+        self.ranges.push(Range::new(start, start + len).with_direction(range.direction()));
+    }
+
+    fn transaction(self, doc: &Rope, sel: &Selection) -> Transaction {
+        Transaction::change(doc, self.changes.into_iter())
+            .with_selection(Selection::new(self.ranges, sel.primary_index()))
+    }
 }
 
 static PAIRS: LazyLock<AutoPairs> =
@@ -786,24 +811,14 @@ impl Editor {
         origin: Option<InputOrigin>,
         mut change: impl FnMut(&str) -> Option<String>,
     ) {
-        let mut offset = 0isize;
-        let mut ranges = SmallVec::new();
-        let mut changes = Vec::new();
+        let mut edits = SelectionEdits::default();
         for r in &sel {
-            let start = r.from().saturating_add_signed(offset);
-            let mut len = r.len();
-            if let Some(value) = change(&r.fragment(doc.slice(..))) {
-                len = value.chars().count();
-                offset += len as isize - r.len() as isize;
-                changes.push((r.from(), r.to(), Some(value.into())));
-            }
-            ranges.push(Range::new(start, start + len).with_direction(r.direction()));
+            edits.push(*r, r.to(), change(&r.fragment(doc.slice(..))));
         }
-        if changes.is_empty() {
+        if edits.changes.is_empty() {
             return;
         }
-        let tx = Transaction::change(&doc, changes.into_iter())
-            .with_selection(Selection::new(ranges, sel.primary_index()));
+        let tx = edits.transaction(&doc, &sel);
         self.set_mode(Mode::Normal);
         self.apply_sourced(doc, sel, &tx, Placement::Transaction, origin);
     }
@@ -1594,6 +1609,20 @@ mod line_command_tests {
         keys(&mut e, "2");
         e.run_action(ReplaceWithYanked, &mut vec!["猫\r".into(), "x\r\ny\n".into()]);
         assert_eq!(e.buffer.text.as_str(), "猫\r\n猫\r\n x\r\ny\r\nx\r\ny\r\n x\r\ny\r\nx\r\ny\r\n\r\n");
+    }
+
+    #[test]
+    #[cfg_attr(windows, ignore = "requires a working default WSL distribution")]
+    fn shell_insert_preserves_reversed_selections_and_rolls_back_failed_pipes() {
+        let mut e = editor("a b", &[(0, 1), (3, 2)], 1);
+        keys(&mut e, "|grep a && printf changed");
+        e.key(K::Enter);
+        assert_eq!(e.buffer.text.as_str(), "a b");
+        keys(&mut e, "!printf 猫");
+        e.key(K::Enter);
+        assert_eq!(e.buffer.text.as_str(), "猫a 猫b");
+        assert_eq!(e.buffer.spans.ranges, [(0, 3), (8, 5)]);
+        assert_eq!(e.buffer.spans.primary, 1);
     }
 
     #[test]
