@@ -114,9 +114,9 @@ impl Server {
     }
 }
 
-struct Tab {
-    document: DocumentId,
+struct Preview {
     version: TextVersion,
+    seen: bool,
     id: String,
     url: String,
     source: Sender<Arc<String>>,
@@ -125,15 +125,12 @@ struct Tab {
 #[derive(Default)]
 pub struct Previews {
     server: Option<Server>,
-    tabs: Vec<Tab>,
+    tabs: HashMap<DocumentId, Preview>,
 }
 
 impl Previews {
     pub fn url(&self, editor: &Editor) -> Option<String> {
-        self.tabs
-            .iter()
-            .find(|t| t.document == editor.buffer.document_id)
-            .map(|t| t.url.clone())
+        self.tabs.get(&editor.buffer.document_id).map(|preview| preview.url.clone())
     }
     pub fn open(&mut self, editor: &Editor) -> Result<String> {
         if let Some(url) = self.url(editor) {
@@ -160,30 +157,34 @@ impl Previews {
                 sleep(Duration::from_millis(60)).await;
             }
         });
-        self.tabs.push(Tab {
-            document: editor.buffer.document_id.clone(),
-            version: editor.buffer.text_version.clone(),
-            id,
-            url: url.clone(),
-            source,
-        });
+        self.tabs.insert(
+            editor.buffer.document_id.clone(),
+            Preview {
+                version: editor.buffer.text_version.clone(),
+                seen: false,
+                id,
+                url: url.clone(),
+                source,
+            },
+        );
         Ok(url)
     }
     pub fn sync(&mut self, editors: &[Editor]) {
         let Some(server) = &self.server else { return };
-        self.tabs.retain_mut(|t| {
-            let Some(editor) = editors
-                .iter()
-                .find(|e| t.document == e.buffer.document_id)
-            else {
-                server.pages.lock().unwrap().remove(&t.id);
-                return false;
-            };
-            if t.version != editor.buffer.text_version {
-                t.version = editor.buffer.text_version.clone();
-                t.source.send_replace(editor.buffer.text.clone());
+        for editor in editors {
+            let Some(preview) = self.tabs.get_mut(&editor.buffer.document_id) else { continue };
+            preview.seen = true;
+            if preview.version != editor.buffer.text_version {
+                preview.version = editor.buffer.text_version.clone();
+                preview.source.send_replace(editor.buffer.text.clone());
             }
-            true
+        }
+        self.tabs.retain(|_, preview| {
+            let live = std::mem::take(&mut preview.seen);
+            if !live {
+                server.pages.lock().unwrap().remove(&preview.id);
+            }
+            live
         });
         if self.tabs.is_empty()
             && let Some(server) = self.server.take()
@@ -191,4 +192,27 @@ impl Previews {
             server.runtime.shutdown_background();
         }
     }
+}
+
+#[test]
+fn previews_follow_documents_across_edits_reordering_and_close() -> Result<()> {
+    let mut previews = Previews::default();
+    let mut editors = [Editor::default(), Editor::default()];
+    let first = previews.open(&editors[0])?;
+    let second = previews.open(&editors[1])?;
+    assert_ne!(first, second);
+    editors.swap(0, 1);
+    editors[1].replace(0, 0, "# 猫");
+    previews.sync(&editors);
+    assert_eq!(previews.open(&editors[1])?, first);
+    let source = |editor: &Editor| previews.tabs[&editor.buffer.document_id].source.borrow().clone();
+    assert_eq!(source(&editors[1]).as_str(), "# 猫");
+    assert!(source(&editors[0]).is_empty());
+    previews.sync(&editors[..1]);
+    assert_eq!(previews.url(&editors[0]), Some(second));
+    assert!(previews.url(&editors[1]).is_none());
+    assert_eq!(previews.server.as_ref().unwrap().pages.lock().unwrap().len(), 1);
+    previews.sync(&[]);
+    assert!(previews.server.is_none());
+    Ok(())
 }
