@@ -15,12 +15,12 @@ use crossterm::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
+use untitled_host::startup;
 use untitled_core::{
     editor::{
         Editor, MenuRow, Mode, Pending, TextVersion, is_json, panes::Panes,
         session::Session,
     },
-    startup,
     theme::{Theme, highlight_file_scopes},
 };
 use untitled_layout::whitespace_mark;

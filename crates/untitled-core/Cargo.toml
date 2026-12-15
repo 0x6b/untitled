@@ -14,11 +14,8 @@ untitled-syntax = { path = "../untitled-syntax" }
 untitled-history = { path = "../untitled-history" }
 untitled-store = { path = "../untitled-store" }
 uuid = { version = "1", features = ["serde", "v4"] }
-clap.workspace = true
 untitled-ime = { path = "../untitled-ime", optional = true }
-arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 pulldown-cmark = { version = "0.13", default-features = false }
-untitled-markdown.workspace = true
 helix-core = { git = "https://github.com/0x6b/helix", rev = "72f8a20c4f8f0e2f2fc1a2c56cf4b7ccc524a62d" }
 regex-cursor = "0.1.5"
 untitled-search = { path = "../untitled-search" }
@@ -33,12 +30,11 @@ serde_json = "1"
 tempfile = "3"
 crossterm = "0.29"
 jiff.workspace = true
-reqwest = { package = "zed-reqwest", version = "=0.12.15-zed", default-features = false, features = ["blocking", "rustls-tls-native-roots"] }
+url = "2"
 unicode-segmentation = "1.13"
 untitled-layout.workspace = true
 tree-sitter = "0.27.2"
 tree-sitter-md = "0.5.4"
-notify = "9"
 
 [dev-dependencies]
 untitled-store = { path = "../untitled-store", features = ["inspection"] }

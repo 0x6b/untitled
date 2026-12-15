@@ -3238,6 +3238,7 @@ dependencies = [
  "unicode-width 0.2.3",
  "untitled-core",
  "untitled-ghosttext",
+ "untitled-host",
  "untitled-layout",
  "untitled-markdown",
  "untitled-openai",
@@ -9447,6 +9448,7 @@ dependencies = [
  "unicode-segmentation",
  "unicode-width 0.2.3",
  "untitled-core",
+ "untitled-host",
  "untitled-layout",
 ]
 
@@ -9454,15 +9456,12 @@ dependencies = [
 name = "untitled-core"
 version = "0.6.0"
 dependencies = [
- "arboard",
  "blake3",
- "clap",
  "crossterm",
  "dirs 7.0.0",
  "helix-core",
  "ignore",
  "jiff",
- "notify",
  "nucleo-matcher",
  "open",
  "percent-encoding",
@@ -9478,12 +9477,11 @@ dependencies = [
  "untitled-history",
  "untitled-ime",
  "untitled-layout",
- "untitled-markdown",
  "untitled-search",
  "untitled-store",
  "untitled-syntax",
+ "url",
  "uuid",
- "zed-reqwest",
 ]
 
 [[package]]
@@ -9516,6 +9514,20 @@ dependencies = [
  "serde",
  "unicode-segmentation",
  "untitled-layout",
+]
+
+[[package]]
+name = "untitled-host"
+version = "0.6.0"
+dependencies = [
+ "arboard",
+ "clap",
+ "dirs 7.0.0",
+ "jiff",
+ "notify",
+ "tempfile",
+ "untitled-markdown",
+ "zed-reqwest",
 ]
 
 [[package]]

@@ -27,7 +27,7 @@ use async_channel::{Receiver, bounded};
 use interprocess::local_socket::{GenericFilePath, ListenerOptions, Stream, prelude::*};
 use portable_pty::CommandBuilder;
 use tempfile::{Builder, NamedTempFile, TempDir, TempPath};
-use untitled_core::runtime_log::{event, failure};
+use untitled_host::runtime_log::{event, failure};
 #[cfg(windows)]
 use widestring::u16cstr;
 

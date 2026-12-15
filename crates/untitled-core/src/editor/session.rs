@@ -34,7 +34,7 @@ use untitled_ime::set_user_dictionary;
 use untitled_ime::with_registered_word;
 
 use super::*;
-use crate::{runtime_log::debug, theme::Appearance};
+use crate::theme::Appearance;
 
 mod save;
 
@@ -377,9 +377,9 @@ impl CheckpointKind {
 }
 
 impl Session {
-    pub fn open(paths: Vec<PathBuf>) -> Result<(Self, PathBuf, fs::File)> {
+    pub fn open(paths: Vec<PathBuf>, debug: fn(&'static str)) -> Result<(Self, PathBuf, fs::File)> {
         let (file, lock) = Self::lock()?;
-        Ok((Self::open_locked(&file, paths)?, file, lock))
+        Ok((Self::open_locked(&file, paths, debug)?, file, lock))
     }
     pub fn lock() -> Result<(PathBuf, fs::File)> {
         let file = session_path()?;
@@ -394,7 +394,7 @@ impl Session {
             .map_err(|err| Error::new(Error::from(err).kind(), "Cannot lock untitled session"))?;
         Ok((file, lock))
     }
-    pub fn open_locked(file: &Path, paths: Vec<PathBuf>) -> Result<Self> {
+    pub fn open_locked(file: &Path, paths: Vec<PathBuf>, debug: fn(&'static str)) -> Result<Self> {
         let mut session = Self::restore(file).map_err(|err| {
             Error::new(err.kind(), format!(
                 "Cannot open session at {}: {err}. Back up the database and any sidecar files before attempting recovery or moving them aside.",

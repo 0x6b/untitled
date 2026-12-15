@@ -8,7 +8,7 @@ use std::{io::Result, path::PathBuf};
 
 use app::run;
 use clap::Parser;
-use untitled_core::runtime_log::LogOptions;
+use untitled_host::runtime_log::LogOptions;
 
 #[derive(Parser)]
 #[command(version)]

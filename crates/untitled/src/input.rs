@@ -11,8 +11,8 @@ use crossterm::{
     },
     execute,
 };
+use untitled_host::{clipboard::RichClipboard, runtime_log::failure};
 use untitled_core::{
-    clipboard::RichClipboard,
     editor::{
         Mode,
         named::{Builtin, Outcome},
@@ -176,7 +176,7 @@ impl Input {
         *last_click = None;
         if matches!(event, Event::FocusLost | Event::FocusGained) {
             *shifts_held = [false; 2];
-            let result = watch::sync(&mut session.tabs, event == Event::FocusLost);
+            let result = watch::sync(&mut session.tabs, event == Event::FocusLost, failure);
             if result.changed || result.failed {
                 checkpoint.schedule();
             }

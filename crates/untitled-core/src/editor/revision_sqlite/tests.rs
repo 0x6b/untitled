@@ -43,7 +43,7 @@ fn missing_database_is_initialized_but_invalid_database_is_preserved() -> Result
     assert!(Session::restore(&db)?.tabs.is_empty());
 
     fs::write(&db, b"interrupted or corrupt session")?;
-    let err = Session::open_locked(&db, Vec::new()).err().expect("invalid database opened");
+    let err = Session::open_locked(&db, Vec::new(), |_| unreachable!()).err().expect("invalid database opened");
     assert!(err.to_string().contains(&db.display().to_string()));
     assert_eq!(fs::read(&db)?, b"interrupted or corrupt session");
     Ok(())

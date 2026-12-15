@@ -12,14 +12,17 @@ use crossterm::{
     terminal::SetTitle,
 };
 use untitled_core::{
+    watch::refresh,
     editor::{
         named::Outcome,
         session::{LastTab, Session},
     },
+};
+use untitled_host::{
     runtime_log,
     runtime_log::failure,
     startup::{Weather, fetch_weather},
-    watch::{DiskWatch, refresh},
+    watch::DiskWatch,
 };
 
 use crate::{
@@ -31,7 +34,7 @@ use crate::{
 
 pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
     let (mut session, file, _lock) =
-        Session::open(paths).inspect_err(|err| failure("session.open_failed", err))?;
+        Session::open(paths, runtime_log::debug).inspect_err(|err| failure("session.open_failed", err))?;
     let system_dark = matches!(
         terminal_colorsaurus::theme_mode(Default::default()),
         Ok(terminal_colorsaurus::ThemeMode::Dark)
@@ -48,9 +51,9 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
     });
     runtime_log::event("untitled.terminal_ready");
     'screen: loop {
-        watch.track(&session.tabs);
+        watch.track(session.tabs.iter().filter_map(|ed| ed.path.parent()));
         let paths = rx.try_iter().flatten().collect();
-        if refresh(&mut session.tabs, &paths) {
+        if refresh(&mut session.tabs, &paths, failure) {
             checkpoint.schedule();
         }
         if let Some(title) = session.active().changed_window_title(&mut title_path) {
@@ -91,7 +94,7 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
                 _ => (),
             }
             let paths = rx.try_iter().flatten().collect();
-            if refresh(&mut session.tabs, &paths) {
+            if refresh(&mut session.tabs, &paths, failure) {
                 checkpoint.schedule();
                 continue 'screen;
             }

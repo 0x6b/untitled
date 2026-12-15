@@ -39,18 +39,21 @@ use dirs::cache_dir;
 use gpui::{Styled, prelude::*, *};
 use tempfile::NamedTempFile;
 use untitled_core::{
-    clipboard::RichClipboard,
+    watch::{self, refresh},
+    theme::{highlight_file_scopes, highlight_scopes},
     editor::{
         DocumentId, Editor, GhostTextSource, InputOrigin, MenuRow, Mode, Pending, TextVersion,
         is_json, is_markdown, text_file_prefix,
         named::{Builtin, GuiCommand, Outcome, PrefixCommand},
         session::{LastTab, Session, session_path},
     },
+};
+use untitled_host::{
+    clipboard::RichClipboard,
     runtime_log,
     runtime_log::failure,
     startup::{self, Weather},
-    theme::{highlight_file_scopes, highlight_scopes},
-    watch::{self, DiskWatch, refresh},
+    watch::DiskWatch,
 };
 use untitled_layout::{Surrogate, Utf16Range, whitespace_mark};
 use untitled_ghosttext::{
@@ -591,7 +594,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
     let registration = endpoint
         .publish(&endpoint_path)
         .inspect_err(|err| failure("ipc.publish_failed", err))?;
-    let session = Session::open_locked(&file, paths)
+    let session = Session::open_locked(&file, paths, runtime_log::debug)
         .inspect_err(|err| failure("session.open_failed", err))?;
     let panel_heights = PanelHeights::load(&file.with_file_name("gui-panel-heights.json"))
         .inspect_err(|err| failure("gui.panel_heights_load_failed", err))
@@ -657,7 +660,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                                     }
                                     e
                                 });
-                            let result = watch::sync(tabs, lost);
+                            let result = watch::sync(tabs, lost, failure);
                             if result.failed {
                                 cx.notify();
                             }
@@ -684,7 +687,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                                                 .take(&v.session.active().path)
                                                 .or(v.deferred_disk.take());
                                         }
-                                        if refresh(&mut v.session.tabs, &paths) {
+                                        if refresh(&mut v.session.tabs, &paths, failure) {
                                             v.changed(cx);
                                         }
                                     })
@@ -1767,10 +1770,10 @@ impl Render for Workspace {
                 }
             }));
         }
-        self.watch.track(&self.session.tabs);
+        self.watch.track(self.session.tabs.iter().filter_map(|ed| ed.path.parent()));
         if !self.composition.is_active()
             && let Some(path) = self.deferred_disk.take()
-            && refresh(&mut self.session.tabs, &HashSet::from([path]))
+            && refresh(&mut self.session.tabs, &HashSet::from([path]), failure)
         {
             self.changed(cx);
         }

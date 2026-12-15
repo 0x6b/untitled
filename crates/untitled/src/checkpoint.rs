@@ -5,7 +5,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use untitled_core::{editor::session::Session, runtime_log::failure};
+use untitled_core::editor::session::Session;
+use untitled_host::runtime_log::failure;
 
 const INTERVAL: Duration = Duration::from_millis(500);
 

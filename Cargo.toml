@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/untitled-core",
+    "crates/untitled-host",
     "crates/untitled",
     "crates/guntitled",
     "crates/untitled-ime",

@@ -14,6 +14,7 @@ untitled-layout.workspace = true
 clap.workspace = true
 jiff.workspace = true
 untitled-core = { path = "../untitled-core", default-features = false }
+untitled-host = { path = "../untitled-host" }
 untitled-ghosttext = { path = "../untitled-ghosttext" }
 untitled-openai = { path = "../untitled-openai" }
 textlint-v8 = { version = "0.5.2", default-features = false, optional = true }

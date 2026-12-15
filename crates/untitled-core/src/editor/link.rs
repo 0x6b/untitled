@@ -25,7 +25,7 @@ pub(super) fn paste_destination(
         || url.contains(['<', '>', '\\'])
         || url.contains(char::is_whitespace)
         || url.contains(char::is_control)
-        || reqwest::Url::parse(url).is_err()
+        || url::Url::parse(url).is_err()
     {
         return None;
     }

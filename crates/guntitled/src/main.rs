@@ -17,7 +17,7 @@ use std::{env::current_dir, io::Result, path::PathBuf};
 
 use clap::Parser;
 use ipc::open;
-use untitled_core::runtime_log::LogOptions;
+use untitled_host::runtime_log::LogOptions;
 use window::run;
 
 #[derive(Parser)]
