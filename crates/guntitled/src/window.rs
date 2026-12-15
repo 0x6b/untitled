@@ -1,3 +1,5 @@
+mod autosave;
+use autosave::Autosave;
 mod colors;
 mod ghosttext;
 mod motion;
@@ -378,16 +380,6 @@ impl TerminalPanel {
     }
 }
 
-enum SavePhase {
-    Scheduled,
-    Saving,
-}
-
-struct Autosave {
-    _task: Task<()>,
-    phase: SavePhase,
-}
-
 struct Workspace {
     endpoint: Endpoint,
     previews: Previews,
@@ -681,64 +673,6 @@ impl Workspace {
         cx.notify();
     }
 
-    // Start the timer on the first change, not the last: continuous typing
-    // must not postpone recovery indefinitely.
-    fn changed(&mut self, cx: &mut Context<Self>) {
-        self.session.active().check_image_label();
-        if let Some(save) = &mut self.autosave {
-            // An edit during a write schedules the next snapshot on this same task.
-            save.phase = SavePhase::Scheduled;
-        } else {
-            let task = cx.spawn(async |view, cx| {
-                loop {
-                    cx.background_executor().timer(Duration::from_millis(500)).await;
-                    let Ok(Some(prepared)) = view.update(cx, |v, _| {
-                        v.autosave.as_mut()?.phase = SavePhase::Saving;
-                        Some(v.session.prepare_sqlite_checkpoint(&v.file))
-                    }) else {
-                        break;
-                    };
-                    let result = match prepared {
-                        Ok(save) => cx.background_executor().spawn(async move { save() }).await,
-                        Err(err) => Err(err),
-                    };
-                    let again = view.update(cx, |v, cx| {
-                        if let Err(err) = result {
-                            failure("session.checkpoint_failed", &err);
-                            v.session.active().msg = format!("Session not saved: {err}");
-                            cx.notify();
-                        }
-                        v.autosave.take_if(|save| matches!(save.phase, SavePhase::Saving));
-                        v.autosave.is_some()
-                    });
-                    if !matches!(again, Ok(true)) {
-                        break;
-                    }
-                }
-            });
-            self.autosave = Some(Autosave { _task: task, phase: SavePhase::Scheduled });
-        }
-        cx.notify();
-    }
-    fn checkpoint(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.sidebar.chat.as_mut().is_some_and(|chat| !chat.flush()) {
-            self.session.active().msg = "Chat not saved".into();
-            cx.notify();
-            return false;
-        }
-        for editor in &mut self.session.tabs {
-            editor.finish_image_label(false);
-        }
-        self.autosave.take();
-        if let Err(e) = self.session.persist(&self.file) {
-            failure("session.checkpoint_failed", &e);
-            self.session.active().msg = format!("Session not saved: {e}");
-            cx.notify();
-            false
-        } else {
-            true
-        }
-    }
     fn toggle_terminal(&mut self, cx: &mut Context<Self>) -> Result<()> {
         if let Some(panel) = &mut self.terminal.0 && !panel.term.has_exited()? {
             panel.visibility = match panel.visibility {

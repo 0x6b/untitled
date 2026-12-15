@@ -37,7 +37,9 @@ use super::*;
 use crate::theme::Appearance;
 use super::named::Outcome;
 
+mod checkpoint;
 mod save;
+pub use checkpoint::CheckpointSchedule;
 
 fn disk(path: &Path) -> Result<Option<Arc<String>>> {
     match fs::read_to_string(path) {
