@@ -143,7 +143,7 @@ impl PaneColors {
             cx.spawn(async move |view, cx| {
                 let spans = job.await;
                 let _ = view.update(cx, |v, cx| {
-                    v.colors[p].finish(request, spans);
+                    v.panes[p].colors.finish(request, spans);
                     // If the result was stale, render schedules only the latest request.
                     cx.notify();
                 });
