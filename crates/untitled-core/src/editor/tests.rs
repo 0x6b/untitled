@@ -51,6 +51,8 @@ fn command_completion_shows_shortcuts_for_the_active_frontend() {
         ("goto-next-finding", true, "Alt-n"),
         ("goto-previous-finding", true, "Alt-p"),
         ("paste-from-clipboard", true, "Ctrl-Shift-v"),
+        ("paste-as-markdown", true, "Space p"),
+        ("paste-as-markdown", false, "Space p"),
     ] {
         e.apply_candidates(0, vec![name.into()], false);
         let row = e.menu_rows(1, gui).pop().unwrap();
@@ -454,6 +456,19 @@ fn url_paste_requires_a_plain_markdown_selection_and_a_single_web_url() {
         e.clipboard_paste(value.into());
         assert_eq!(e.buffer.text.as_str(), expected, "{path}: {text}");
     }
+}
+
+#[test]
+fn space_p_pastes_markdown_in_one_undo_step() {
+    let mut e = Editor::default();
+    assert!(e.space_key(K::Char(' '), |_| unreachable!()));
+    assert!(e.space_key(K::Char('p'), |request| {
+        assert!(matches!(request, named::ClipboardRequest::ReadMarkdown));
+        Ok("**確認**\n\n- 資料".into())
+    }));
+    assert_eq!(e.buffer.text.as_str(), "**確認**\n\n- 資料");
+    e.key(K::Char('u'));
+    assert_eq!(e.buffer.text.as_str(), "");
 }
 
 #[test]

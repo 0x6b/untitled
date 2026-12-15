@@ -313,7 +313,7 @@ This layer is a kludge of mappings, mostly pickers.
 | <kbd>c</kbd> | Comment/uncomment selections | `toggle-comments` | × |
 | <kbd>C</kbd> | Block comment/uncomment selections | `toggle-block-comments` | × |
 | <kbd>Alt</kbd>+<kbd>c</kbd> | Line comment/uncomment selections | `toggle-line-comments` | × |
-| <kbd>p</kbd> | Paste system clipboard after selections | `paste-clipboard-after` | × |
+| <kbd>p</kbd> | Paste system clipboard after selections | `paste-clipboard-after` | △ [Paste as Markdown](USAGE.md#markdown-paste) (`paste-as-markdown`) at the ordinary paste position. |
 | <kbd>P</kbd> | Paste system clipboard before selections | `paste-clipboard-before` | × |
 | <kbd>y</kbd> | Yank selections to clipboard | `yank-to-clipboard` | △ Joins selections with newlines; copies HTML and the original Markdown. Over SSH or without a supported system clipboard, the terminal uses OSC 52 for plain text. |
 | <kbd>Y</kbd> | Yank main selection to clipboard | `yank-main-selection-to-clipboard` | × |

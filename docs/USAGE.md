@@ -26,6 +26,7 @@ Run a supported named editor action from Normal mode by typing <kbd>:</kbd> foll
 |---|---|---|
 | <kbd>Space</kbd> <kbd>l</kbd> | Normal or Select | Reload the file. If it has unsaved changes, press <kbd>y</kbd> to reload or any other key to cancel. |
 | <kbd>Space</kbd> <kbd>m</kbd> | Normal or Select | Format the current buffer without saving, just like `:fmt`. |
+| <kbd>Space</kbd> <kbd>p</kbd> / `:paste-as-markdown` | Normal or Select | [Paste rich text as Markdown](#markdown-paste) from the local clipboard. |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> / `:paste-from-clipboard` | GUI | Paste from the system clipboard. In the terminal, use the terminal's paste shortcut. |
 | <kbd>Ctrl</kbd> + wheel up/down, <kbd>Ctrl</kbd>+<kbd>+</kbd> (or <kbd>=</kbd>) / <kbd>Ctrl</kbd>+<kbd>-</kbd> | GUI | Increase / decrease the font size, also available as `:zoom-in` / `:zoom-out`. The setting persists across sessions. |
 | `:theme dark` / `:theme light` / `:theme system` | GUI or terminal | Set the appearance for the shared session. System (default) follows the desktop appearance in the GUI and uses the terminal's colors at startup (light if unavailable). |
@@ -187,6 +188,8 @@ Once a heading scrolls out of view, its title stays at the top of the pane on a 
 An image on its own line in a file-backed Markdown buffer, such as `![Diagram](assets/map.png)`, gets a two-line grayscale thumbnail above its source line. Local images must be PNGs at paths relative to the document. The editor fetches HTTPS images in the background as they come into view and supports PNG, JPEG, and WebP. Loading and failure messages reserve the same two lines as the thumbnail. Use <kbd>Space</kbd> <kbd>v</kbd> for the separate live preview in your web browser.
 
 ## Markdown paste
+
+Copy formatted text from a browser or chat app and press <kbd>Space</kbd> <kbd>p</kbd> (`:paste-as-markdown`). When the clipboard includes HTML, untitled converts headings, emphasis, links, lists, quotes, code and simple tables to Markdown. Otherwise it pastes plain text. This works on desktop and in a local terminal with clipboard access. Over SSH, use the terminal's paste shortcut for plain text.
 
 Select plain text on one line in Normal or Select mode and paste a single HTTP or HTTPS URL to turn the selection into a link. This works in Markdown files and unnamed drafts. Code, existing links and images keep ordinary paste behavior. Use <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> on desktop or your terminal's paste shortcut.
 

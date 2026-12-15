@@ -612,7 +612,7 @@ impl Editor {
     pub fn space_key(
         &mut self,
         k: K,
-        clipboard: impl FnMut(Option<String>) -> Result<String>,
+        clipboard: impl FnMut(named::ClipboardRequest) -> Result<String>,
     ) -> bool {
         let Some(nav) = self.navigation() else { return false };
         if nav.pending == Pending::Reload {

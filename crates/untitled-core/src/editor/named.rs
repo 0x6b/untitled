@@ -53,8 +53,15 @@ commands!(SpaceCommand {
     Headings: "symbol-picker",
     Reload: "reload",
     Copy: "yank-to-clipboard",
+    PasteMarkdown: "paste-as-markdown",
     ReplaceClipboard: "replace-selections-with-clipboard",
 });
+pub enum ClipboardRequest {
+    Write(String),
+    ReadText,
+    ReadMarkdown,
+}
+
 commands!(GuiCommand {
     ReopenClosedTab: "reopen-closed-tab",
     Preview: "open-preview",
@@ -130,6 +137,7 @@ impl PrefixCommand {
                 ('q', Self::Builtin(Builtin::ForceQuit), "Discard tab"),
                 ('w', Self::WindowMenu, "Window commands"),
                 ('y', Self::Editor(SpaceCommand::Copy), "Copy selections"),
+                ('p', Self::Editor(SpaceCommand::PasteMarkdown), "Paste as Markdown"),
                 ('R', Self::Editor(SpaceCommand::ReplaceClipboard), "Replace from clipboard"),
                 ('v', Self::Gui(GuiCommand::Preview), "Preview"),
                 ('r', Self::Gui(GuiCommand::Review), "Review selection"),
@@ -288,7 +296,7 @@ impl Session {
     pub fn submit_command(
         &mut self,
         register: &mut Vec<String>,
-        clipboard: impl FnMut(Option<String>) -> Result<String>,
+        clipboard: impl FnMut(ClipboardRequest) -> Result<String>,
     ) -> Outcome {
         let e = self.active();
         let input = take(&mut e.cmd);
@@ -393,7 +401,7 @@ impl Editor {
     pub(super) fn run_space(
         &mut self,
         command: SpaceCommand,
-        mut clipboard: impl FnMut(Option<String>) -> Result<String>,
+        mut clipboard: impl FnMut(ClipboardRequest) -> Result<String>,
     ) {
         use SpaceCommand::*;
         match command {
@@ -410,13 +418,18 @@ impl Editor {
             Reload => {
                 self.reload_from_disk();
             }
-            ReplaceClipboard => self.replace_clipboard(clipboard(None)),
+            ReplaceClipboard => self.replace_clipboard(clipboard(ClipboardRequest::ReadText)),
+            PasteMarkdown => match clipboard(ClipboardRequest::ReadMarkdown) {
+                Ok(text) if text.is_empty() => self.msg = "Clipboard is empty".into(),
+                Ok(text) => self.clipboard_paste(text),
+                Err(e) => self.msg = format!("Clipboard: {e}"),
+            },
             Copy => {
                 let doc = self.buffer.document();
                 let separator = auto_detect_line_ending(&doc).map_or("\n", |e| e.as_str());
                 let sel = self.buffer.selection(&doc);
                 let text = sel.fragments(doc.slice(..)).collect::<Vec<_>>().join(separator);
-                self.msg = match clipboard(Some(text)) {
+                self.msg = match clipboard(ClipboardRequest::Write(text)) {
                     Ok(_) => format!("Sent {} selection(s) to clipboard", sel.len()),
                     Err(e) => format!("Clipboard error: {e}"),
                 };

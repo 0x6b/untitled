@@ -58,6 +58,7 @@ grep-matcher = "0.1"
 grep-regex = "0.1"
 grep-searcher = "0.1"
 helix-core = { git = "https://github.com/0x6b/helix", rev = "72f8a20c4f8f0e2f2fc1a2c56cf4b7ccc524a62d" }
+htmd = "0.7"
 ignore = "0.4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 imara-diff = "0.2"

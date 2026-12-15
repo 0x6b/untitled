@@ -15,7 +15,7 @@ use untitled_host::{clipboard::RichClipboard, runtime_log::failure};
 use untitled_core::{
     editor::{
         Mode,
-        named::{Builtin, Outcome},
+        named::{Builtin, ClipboardRequest, Outcome},
         session::Session,
     },
     watch,
@@ -238,7 +238,7 @@ impl Input {
             {
                 let shortcut = Builtin::space_shortcut(ed.pending(), key.code);
                 if shortcut.is_none()
-                    && ed.space_key(key.code, |text| clipboard(out, rich_clipboard, text))
+                    && ed.space_key(key.code, |request| clipboard(out, rich_clipboard, request))
                 {
                     return Action::None;
                 }
@@ -250,7 +250,7 @@ impl Input {
                 let outcome = if let Some(command) = shortcut {
                     session.builtin(command, "")
                 } else {
-                    session.submit_command(register, |text| clipboard(out, rich_clipboard, text))
+                    session.submit_command(register, |request| clipboard(out, rich_clipboard, request))
                 };
                 return Action::Command(outcome);
             }
@@ -264,14 +264,21 @@ impl Input {
 fn clipboard(
     out: &mut impl Write,
     rich: &mut RichClipboard,
-    text: Option<String>,
+    request: ClipboardRequest,
 ) -> Result<String> {
-    if let Some(text) = text {
-        // Over SSH, OSC 52 targets the local terminal, not the remote desktop.
-        if var_os("SSH_CONNECTION").is_some() || rich.copy(&text).is_err() {
-            execute!(out, crossterm::clipboard::CopyToClipboard::to_clipboard_from(text))?;
+    match request {
+        ClipboardRequest::Write(text) => {
+            // Over SSH, OSC 52 targets the local terminal, not the remote desktop.
+            if var_os("SSH_CONNECTION").is_some() || rich.copy(&text).is_err() {
+                execute!(out, crossterm::clipboard::CopyToClipboard::to_clipboard_from(text))?;
+            }
+            return Ok(String::new());
         }
-        return Ok(String::new());
+        ClipboardRequest::ReadMarkdown if var_os("SSH_CONNECTION").is_some() => {
+            return Err(Error::other("Use terminal paste over SSH"));
+        }
+        ClipboardRequest::ReadMarkdown => return rich.markdown(),
+        ClipboardRequest::ReadText => (),
     }
     let commands: &[&[&str]] = if cfg!(windows) || var_os("WSL_INTEROP").is_some() {
         &[&[

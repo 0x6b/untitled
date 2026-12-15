@@ -56,7 +56,7 @@ use untitled_core::{
     editor::{
         DocumentId, Editor, GhostTextSource, InputOrigin, MenuRow, Mode, Pending, TextVersion,
         is_json, is_markdown, text_file_prefix,
-        named::{Builtin, GuiCommand, Outcome, PrefixCommand},
+        named::{Builtin, ClipboardRequest, GuiCommand, Outcome, PrefixCommand},
         session::{LastTab, Session, session_path},
     },
 };
@@ -318,15 +318,16 @@ fn cached_fonts() -> Result<bool> {
         .exec())
 }
 
-fn clipboard(cx: &mut App, rich: &mut RichClipboard, text: Option<String>) -> Result<String> {
-    match text {
-        Some(text) => {
+fn clipboard(cx: &mut App, rich: &mut RichClipboard, request: ClipboardRequest) -> Result<String> {
+    match request {
+        ClipboardRequest::Write(text) => {
             if rich.copy(&text).is_err() {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
             }
             Ok(String::new())
         }
-        None => cx
+        ClipboardRequest::ReadMarkdown => rich.markdown(),
+        ClipboardRequest::ReadText => cx
             .read_from_clipboard()
             .and_then(|item| item.text())
             .ok_or_else(|| Error::other("No clipboard text")),
@@ -1164,7 +1165,7 @@ impl Workspace {
         let binding = PrefixCommand::bound(s.active().pending(), k);
         if shortcut.is_none()
             && s.active()
-                .space_key(k, |text| clipboard(cx, &mut self.clipboard, text))
+                .space_key(k, |request| clipboard(cx, &mut self.clipboard, request))
         {
             if let Some(PrefixCommand::Gui(command)) = binding {
                 self.run_gui(command, w, cx);
@@ -1194,8 +1195,8 @@ impl Workspace {
                 self.run_gui(command, w, cx);
                 return;
             } else {
-                s.submit_command(&mut self.register, |text| {
-                    clipboard(cx, &mut self.clipboard, text)
+                s.submit_command(&mut self.register, |request| {
+                    clipboard(cx, &mut self.clipboard, request)
                 })
             };
             self.finish_command(outcome, w, cx);

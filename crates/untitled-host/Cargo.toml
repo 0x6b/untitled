@@ -8,6 +8,7 @@ license.workspace = true
 arboard = { workspace = true, features = ["wayland-data-control"] }
 clap.workspace = true
 dirs.workspace = true
+htmd.workspace = true
 jiff.workspace = true
 notify.workspace = true
 open.workspace = true
