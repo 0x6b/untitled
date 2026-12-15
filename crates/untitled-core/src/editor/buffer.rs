@@ -10,17 +10,25 @@ use untitled_layout::ByteEdit;
 
 pub type TrackedRanges = RefCell<Vec<Option<ops::Range<usize>>>>;
 
-// Edits are expressed in the coordinates immediately before each replacement.
-fn map_tracked_ranges(ranges: &mut [Option<ops::Range<usize>>], at: usize, old: usize, new: usize) {
-    let end = at + old;
+// Edits are sorted in original coordinates; tracked ranges can overlap in any order.
+fn map_tracked_ranges(ranges: &mut [Option<ops::Range<usize>>], edits: &[ByteEdit]) {
     for slot in ranges {
         let Some(range) = slot else { continue };
-        if at == range.start && at == range.end {
+        let edit = match edits {
+            [edit] => edit,
+            _ => {
+                // The last relevant edit includes the cumulative shift from all earlier edits.
+                let i = edits.partition_point(|e| e.old.start < range.end || e.old.start == range.start);
+                let Some(edit) = edits[..i].last() else { continue };
+                edit
+            }
+        };
+        if edit.old.start == range.start && edit.old.start == range.end {
             *slot = None;
-        } else if end <= range.start {
-            range.start = range.start - old + new;
-            range.end = range.end - old + new;
-        } else if at < range.end {
+        } else if edit.old.end <= range.start {
+            range.start = range.start - edit.old.end + edit.new_end;
+            range.end = range.end - edit.old.end + edit.new_end;
+        } else if edit.old.start < range.end {
             *slot = None;
         }
     }
@@ -195,16 +203,11 @@ impl Buffer {
         let mut changes = tx.changes_iter().peekable();
         let mut rebuilt = None;
         let mut ranges = Vec::new();
-        let tracked = self.tracked_ranges.upgrade();
-        let mut tracked = tracked.as_ref().map(|ranges| ranges.borrow_mut());
         let (mut prev, mut out) = (0, 0);
         while let Some((start, end, insert)) = changes.next() {
             let (start, end) = (original.char_to_byte(start), original.char_to_byte(end));
             let inserted = insert.as_deref().unwrap_or("");
             let at = out + (start - prev);
-            if let Some(ranges) = &mut tracked {
-                map_tracked_ranges(ranges, at, end - start, inserted.len());
-            }
             let revision = self.undo.back_mut().unwrap();
             revision.record(at, &self.text[start..end], inserted);
             out = at + inserted.len();
@@ -227,6 +230,9 @@ impl Buffer {
         if let Some(mut text) = rebuilt {
             text.push_str(&self.text[prev..]);
             self.text = text.into();
+        }
+        if let Some(tracked) = self.tracked_ranges.upgrade() {
+            map_tracked_ranges(&mut tracked.borrow_mut(), &ranges);
         }
         self.origins = self.origins.edited(&ranges, original.len_bytes(), origin);
         self.index.update(&self.text, &ranges);
@@ -266,11 +272,12 @@ impl Buffer {
         let mut tracked = tracked.as_ref().map(|ranges| ranges.borrow_mut());
         for (at, old, new) in entry.ordered(direction) {
             let end = at + old.len();
+            let edits = [ByteEdit { old: at..end, new_end: at + new.len() }];
             if let Some(ranges) = &mut tracked {
-                map_tracked_ranges(ranges, at, old.len(), new.len());
+                map_tracked_ranges(ranges, &edits);
             }
             text.replace_range(at..end, new);
-            self.index.update(text, &[ByteEdit { old: at..end, new_end: at + new.len() }]);
+            self.index.update(text, &edits);
         }
         self.rope.take();
         self.markdown = Default::default();

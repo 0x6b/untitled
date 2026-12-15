@@ -1604,6 +1604,19 @@ mod line_command_tests {
     }
 
     #[test]
+    fn tracked_quotes_and_points_follow_a_multi_selection_edit_and_undo() {
+        let mut e = editor("a  b  c", &[(0, 1), (3, 4), (6, 7)], 1);
+        let tracked = e.buffer.track_ranges(vec![
+            Some(4..6), Some(2..5), Some(1..3), Some(3..3), Some(4..4),
+        ]);
+        e.run_action(ReplaceWithYanked, &mut vec!["猫".into()]);
+        assert_eq!(e.buffer.text.as_str(), "猫  猫  猫");
+        assert_eq!(*tracked.borrow(), [Some(8..10), None, Some(3..5), None, Some(8..8)]);
+        keys(&mut e, "u");
+        assert_eq!(*tracked.borrow(), [Some(4..6), None, Some(1..3), None, Some(4..4)]);
+    }
+
+    #[test]
     fn replace_repeats_the_last_register_and_uses_document_line_endings() {
         let mut e = editor("a b c\r\n", &[(0, 1), (2, 3), (4, 5)], 1);
         keys(&mut e, "2");
