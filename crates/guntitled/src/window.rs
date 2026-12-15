@@ -1342,6 +1342,24 @@ impl Workspace {
         self.session.zoom_steps = self.session.zoom_steps.saturating_add(steps).clamp(-5, 14);
         self.changed(cx);
     }
+    fn finish_command(&mut self, outcome: Outcome, w: &mut Window, cx: &mut Context<Self>) {
+        match outcome {
+            Outcome::Done => self.changed(cx),
+            Outcome::OpenExternal(target) => {
+                if let Err(err) = untitled_host::open_external(target) {
+                    self.session.active().msg = err.to_string();
+                }
+                self.changed(cx);
+            }
+            Outcome::QuitAll => {
+                if self.checkpoint(cx) {
+                    w.remove_window();
+                }
+            }
+            Outcome::Close(last) => self.close_tab(self.session.panes.active(), last, w, cx),
+        }
+    }
+
     fn key(&mut self, ev: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         use PrefixCommand::Gui;
 
@@ -1479,10 +1497,10 @@ impl Workspace {
             }
         }
         if let Some(PrefixCommand::Workspace(command)) = binding {
-            s.run_workspace(command);
+            let outcome = s.run_workspace(command);
             w.prevent_default();
             cx.stop_propagation();
-            self.changed(cx);
+            self.finish_command(outcome, w, cx);
             return;
         }
         if !key.modifiers.platform
@@ -1502,12 +1520,13 @@ impl Workspace {
             };
             let mods =
                 if key.modifiers.control { KeyModifiers::CONTROL } else { KeyModifiers::ALT };
-            if code.is_some_and(|k| {
-                s.workspace_key(k, mods) || s.active().modified_key(k, mods)
+            if let Some(outcome) = code.and_then(|k| {
+                s.workspace_key(k, mods)
+                    .or_else(|| s.active().modified_key(k, mods).then_some(Outcome::Done))
             }) {
                 w.prevent_default();
                 cx.stop_propagation();
-                self.changed(cx);
+                self.finish_command(outcome, w, cx);
                 return;
             }
         }
@@ -1589,8 +1608,8 @@ impl Workspace {
         };
         w.prevent_default();
         cx.stop_propagation();
-        if s.workspace_key(k, KeyModifiers::NONE) {
-            self.changed(cx);
+        if let Some(outcome) = s.workspace_key(k, KeyModifiers::NONE) {
+            self.finish_command(outcome, w, cx);
             return;
         }
         let shortcut = Builtin::space_shortcut(s.active().pending(), k);
@@ -1611,8 +1630,8 @@ impl Workspace {
             self.run_gui(command, w, cx);
             return;
         }
-        if s.goto_tab(k) {
-            self.changed(cx);
+        if let Some(outcome) = s.goto_tab(k) {
+            self.finish_command(outcome, w, cx);
             return;
         }
         if s.active().completion_key(k, GuiCommand::NAMES) {
@@ -1631,20 +1650,8 @@ impl Workspace {
                     clipboard(cx, &mut self.clipboard, text)
                 })
             };
-            match outcome {
-                Outcome::Done => (),
-                Outcome::QuitAll => {
-                    if self.checkpoint(cx) {
-                        w.remove_window();
-                    }
-                    return;
-                }
-                Outcome::Close(last) => {
-                    let index = s.panes.active();
-                    self.close_tab(index, last, w, cx);
-                    return;
-                }
-            }
+            self.finish_command(outcome, w, cx);
+            return;
         } else {
             let pane = s.panes.focus();
             let editor = s.active();

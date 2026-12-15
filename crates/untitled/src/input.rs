@@ -205,11 +205,11 @@ impl Input {
             {
                 return Action::None;
             }
-            if session.workspace_key(key.code, key.modifiers) {
-                return Action::None;
+            if let Some(outcome) = session.workspace_key(key.code, key.modifiers) {
+                return Action::Command(outcome);
             }
-            if session.tabs.len() > 1 && session.goto_tab(key.code) {
-                return Action::None;
+            if session.tabs.len() > 1 && let Some(outcome) = session.goto_tab(key.code) {
+                return Action::Command(outcome);
             }
         }
         let ed = session.active();

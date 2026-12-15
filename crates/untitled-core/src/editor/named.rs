@@ -289,7 +289,7 @@ impl Session {
         if let Some(action) = Action::parse(name) {
             e.run_action(action, register);
         } else if let Some(command) = WorkspaceCommand::lookup(name) {
-            self.run_workspace(command);
+            return self.run_workspace(command);
         } else if let Some(command) = SpaceCommand::lookup(name) {
             e.run_space(command, clipboard);
         } else if let Some((command, arg)) = Builtin::parse(name) {
@@ -299,7 +299,7 @@ impl Session {
         }
         Outcome::Done
     }
-    pub fn run_workspace(&mut self, command: WorkspaceCommand) {
+    pub fn run_workspace(&mut self, command: WorkspaceCommand) -> Outcome {
         use WorkspaceCommand::*;
         match command {
             NextBuffer | PreviousBuffer => self.cycle_tab(command == NextBuffer),
@@ -314,16 +314,19 @@ impl Session {
                 }
             }
             OpenLink => {
-                if let Err(err) = self.open_link() {
-                    self.active().msg = err.to_string();
+                match self.open_link() {
+                    Ok(outcome) => return outcome,
+                    Err(err) => self.active().msg = err.to_string(),
                 }
             }
         }
+        Outcome::Done
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
+    OpenExternal(std::ffi::OsString),
     Done,
     Close(LastTab),
     QuitAll,

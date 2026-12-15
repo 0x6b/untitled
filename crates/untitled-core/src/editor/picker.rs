@@ -19,7 +19,7 @@ use nucleo_matcher::{
 #[cfg(test)]
 use tempfile::tempdir;
 
-use super::{project_search::Search, session::Session, *};
+use super::{named::Outcome, project_search::Search, session::Session, *};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Step {
@@ -428,7 +428,7 @@ fn picker_respects_ignore_rules_and_preserves_dirty_buffer() -> Result<()> {
     session.tabs.push(e);
     session.active().start_picker(false)?;
     session.active().clipboard_paste("設計".into());
-    assert!(session.workspace_key(K::Enter, KeyModifiers::NONE));
+    assert_eq!(session.workspace_key(K::Enter, KeyModifiers::NONE), Some(Outcome::Done));
     assert_eq!(session.active().path, root.join("設計メモ.md"));
     assert_eq!(session.tabs[0].buffer.text(), "draft");
     assert!(session.tabs[0].mode() != Mode::Files);
@@ -525,20 +525,20 @@ impl Session {
         e.msg.clear();
         e.show_picker(picker);
     }
-    pub(super) fn workspace_picker_key(&mut self, key: K) -> bool {
+    pub(super) fn workspace_picker_key(&mut self, key: K) -> Option<Outcome> {
         if self.active().pending() == Pending::Space
             && let Some(PrefixCommand::Workspace(command)) =
                 PrefixCommand::bound(Pending::Space, key)
         {
             self.active().navigation().unwrap().pending = Pending::None;
             self.active().msg.clear();
-            self.run_workspace(command);
+            return Some(self.run_workspace(command));
         } else if key == K::Enter
             && let InputState::Picker(p) = &self.active().input
         {
             match &p.source {
                 Source::Files(_) => {
-                    let Some(path) = self.active().picked_path() else { return false };
+                    let path = self.active().picked_path()?;
                     self.active().close_picker();
                     if let Err(err) = self.add(Some(path)) {
                         self.active().msg = err.to_string();
@@ -561,12 +561,12 @@ impl Session {
                         }
                     }
                 }
-                Source::Headings { .. } => return false,
+                Source::Headings { .. } => return None,
             }
         } else {
-            return false;
+            return None;
         }
-        true
+        Some(Outcome::Done)
     }
 
     pub fn project_search_running(&self) -> bool {

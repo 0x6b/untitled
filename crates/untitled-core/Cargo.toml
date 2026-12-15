@@ -20,7 +20,6 @@ helix-core = { git = "https://github.com/0x6b/helix", rev = "72f8a20c4f8f0e2f2fc
 regex-cursor = "0.1.5"
 untitled-search = { path = "../untitled-search" }
 ignore = "0.4"
-open = "5"
 percent-encoding = "2"
 nucleo-matcher = "0.3"
 dirs = "7"

@@ -35,6 +35,7 @@ use untitled_ime::with_registered_word;
 
 use super::*;
 use crate::theme::Appearance;
+use super::named::Outcome;
 
 mod save;
 
@@ -468,43 +469,43 @@ impl<T> Session<T> {
     }
 }
 impl Session {
-    pub fn workspace_key(&mut self, key: K, mods: KeyModifiers) -> bool {
-        self.window_key(key, mods)
-            || if mods.is_empty() {
+    pub fn workspace_key(&mut self, key: K, mods: KeyModifiers) -> Option<Outcome> {
+        self.window_key(key, mods).or_else(|| {
+            if mods.is_empty() {
                 self.workspace_picker_key(key)
             } else {
-                self.picker_open(key, mods)
+                self.picker_open(key, mods).then_some(Outcome::Done)
             }
+        })
     }
 
-    fn window_key(&mut self, key: K, mods: KeyModifiers) -> bool {
+    fn window_key(&mut self, key: K, mods: KeyModifiers) -> Option<Outcome> {
         let shortcut = if key == K::BackTab {
             PrefixCommand::shortcut(K::Tab, mods | KeyModifiers::SHIFT)
         } else {
             PrefixCommand::shortcut(key, mods)
         };
         if let Some(PrefixCommand::Workspace(command)) = shortcut {
-            self.run_workspace(command);
-            return true;
+            return Some(self.run_workspace(command));
         }
         let e = self.active();
-        let Some(nav) = e.navigation() else { return false };
+        let nav = e.navigation()?;
         if nav.pending == Pending::Window {
             nav.pending = Pending::None;
             e.msg.clear();
             if matches!(mods, KeyModifiers::NONE | KeyModifiers::CONTROL) {
                 match PrefixCommand::bound(Pending::Window, key) {
-                    Some(PrefixCommand::Workspace(command)) => self.run_workspace(command),
+                    Some(PrefixCommand::Workspace(command)) => return Some(self.run_workspace(command)),
                     Some(PrefixCommand::Builtin(command)) => {
-                        self.builtin(command, "");
+                        return Some(self.builtin(command, ""));
                     }
                     _ => (),
                 }
             }
-            return true;
+            return Some(Outcome::Done);
         }
         if !matches!(nav.pending, Pending::None | Pending::Space) {
-            return false;
+            return None;
         }
         if (mods == KeyModifiers::CONTROL && key == K::Char('w'))
             || (mods.is_empty()
@@ -512,20 +513,19 @@ impl Session {
         {
             *nav = Navigation { pending: Pending::Window, count: 0 };
             e.msg.clear();
-            return true;
+            return Some(Outcome::Done);
         }
-        false
+        None
     }
-    pub fn goto_tab(&mut self, key: K) -> bool {
+    pub fn goto_tab(&mut self, key: K) -> Option<Outcome> {
         if self.active().pending() != Pending::Goto {
-            return false;
+            return None;
         }
         let Some(PrefixCommand::Workspace(command)) = PrefixCommand::bound(Pending::Goto, key)
         else {
-            return false;
+            return None;
         };
-        self.run_workspace(command);
-        true
+        Some(self.run_workspace(command))
     }
     pub(super) fn cycle_tab(&mut self, forward: bool) {
         let count = self.active().navigation().map_or(1, |nav| take(nav).count.max(1));
@@ -1044,7 +1044,7 @@ fn project_search_updates_for_literal_queries_and_visits_live_text() -> Result<(
     s.active().key(K::Esc);
     s.add(Some(path("origin.md")))?;
     assert!(s.active().space_key(K::Char(' '), |_| unreachable!()));
-    assert!(s.workspace_picker_key(K::Char('/')));
+    assert_eq!(s.workspace_picker_key(K::Char('/')), Some(Outcome::Done));
     s.active().clipboard_paste("other".into());
     assert!(s.project_search_running());
     s.active().prompt_replace(0..5, "[猫]");
@@ -1057,7 +1057,7 @@ fn project_search_updates_for_literal_queries_and_visits_live_text() -> Result<(
     assert_eq!(s.active().menu_rows(1, false), [MenuRow::plain("first.md:1:1  ·  [猫]", true)]);
     assert!(s.active().picker_nav(K::End));
     assert_eq!(s.active().menu_rows(1, false), [MenuRow::plain("notes.md:2:3  ·  e\u{301}犬[猫]", true)]);
-    assert!(s.workspace_picker_key(K::Enter));
+    assert_eq!(s.workspace_picker_key(K::Enter), Some(Outcome::Done));
     assert_eq!(s.tabs.len(), 2);
     let active = s.active();
     assert!(active.path.ends_with("notes.md"));
@@ -1077,10 +1077,17 @@ fn open_link_reuses_tabs_and_jumps_to_decoded_headings() -> Result<()> {
     s.add(Some(notes.clone()))?;
     s.add(Some(source))?;
     assert!(s.active().space_key(K::Char(' '), |_| unreachable!()));
-    assert!(s.workspace_picker_key(K::Char('o')));
+    assert_eq!(s.workspace_picker_key(K::Char('o')), Some(Outcome::Done));
     assert_eq!(s.tabs.len(), 2);
     assert_eq!(s.active().path, notes.canonicalize()?);
     assert_eq!(s.active().buffer.head, title.find("##").unwrap());
+    let mut external = Session::default();
+    external.tabs.push(Editor::from_text("[site](https://example.org/a)".into()));
+    assert!(external.active().space_key(K::Char(' '), |_| unreachable!()));
+    assert_eq!(
+        external.workspace_key(K::Char('o'), KeyModifiers::NONE),
+        Some(Outcome::OpenExternal("https://example.org/a".into()))
+    );
     Ok(())
 }
 
@@ -1099,7 +1106,7 @@ fn completed_buffer_command_switches_to_an_existing_draft() {
     assert_eq!(s.active().cmd, "buffer-picker");
     assert_eq!(s.submit_command(&mut Vec::new(), |_| unreachable!()), named::Outcome::Done);
     s.active().clipboard_paste("[scratch]".into());
-    assert!(s.workspace_picker_key(K::Enter));
+    assert_eq!(s.workspace_picker_key(K::Enter), Some(Outcome::Done));
     assert_eq!(s.active().buffer.text.as_str(), "猫");
     assert_eq!(s.tabs.len(), 2);
 }

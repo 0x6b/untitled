@@ -7,11 +7,10 @@ use std::{
 };
 
 use helix_core::Selection;
-use open::that_detached;
 use percent_encoding::percent_decode_str;
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
-use super::{Editor, session::Session};
+use super::{Editor, named::Outcome, session::Session};
 
 pub(super) fn paste_destination(
     text: &str,
@@ -189,12 +188,12 @@ impl Editor {
 }
 
 impl Session {
-    pub(super) fn open_link(&mut self) -> Result<()> {
+    pub(super) fn open_link(&mut self) -> Result<Outcome> {
         let active = self.active();
         let raw = target_at(&active.buffer.text, active.buffer.head)
             .ok_or_else(|| Error::new(ErrorKind::NotFound, "No link under cursor"))?;
         match parse_target(&raw, &active.path)? {
-            Target::Here(fragment) => active.jump_to_fragment(&fragment),
+            Target::Here(fragment) => active.jump_to_fragment(&fragment).map(|()| Outcome::Done),
             Target::Text(path, fragment) => {
                 let path = path.canonicalize()?;
                 if !path.is_file() {
@@ -207,10 +206,10 @@ impl Session {
                 if let Some(fragment) = fragment {
                     self.active().jump_to_fragment(&fragment)?;
                 }
-                Ok(())
+                Ok(Outcome::Done)
             }
-            Target::External(url) => that_detached(url),
-            Target::Attachment(path) => that_detached(path.canonicalize()?),
+            Target::External(url) => Ok(Outcome::OpenExternal(url.into())),
+            Target::Attachment(path) => Ok(Outcome::OpenExternal(path.canonicalize()?.into_os_string())),
         }
     }
 }
