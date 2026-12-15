@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     cmp::Reverse,
     fs::read_dir,
     path::{MAIN_SEPARATOR, is_separator},
@@ -14,7 +15,7 @@ use picker::Step;
 pub(super) struct Completion {
     pub(super) start: usize,
     selected: Option<usize>,
-    names: Vec<String>,
+    names: Vec<Cow<'static, str>>,
 }
 
 impl Editor {
@@ -58,7 +59,7 @@ impl Editor {
                 })
                 .collect();
             hits.sort_unstable();
-            let names = hits.into_iter().map(|(_, _, name)| name.to_owned()).collect();
+            let names = hits.into_iter().map(|(_, _, name)| Cow::Borrowed(name)).collect();
             self.apply_candidates(0, names, backward);
             return;
         }
@@ -91,14 +92,19 @@ impl Editor {
             })
             .collect();
         hits.sort_unstable();
-        let names = hits.into_iter().map(|(_, _, name)| name).collect();
+        let names = hits.into_iter().map(|(_, _, name)| Cow::Owned(name)).collect();
         self.apply_candidates(start, names, backward);
     }
-    pub(super) fn apply_candidates(&mut self, start: usize, names: Vec<String>, backward: bool) {
+    pub(super) fn apply_candidates(
+        &mut self,
+        start: usize,
+        names: Vec<Cow<'static, str>>,
+        backward: bool,
+    ) {
         let Some(first) = names.first() else { return };
         let last = names.last().unwrap();
         let typed = &self.cmd[start..];
-        let mut common = first.as_str();
+        let mut common = first.as_ref();
         for name in &names[1..] {
             let len: usize = common
                 .chars()
@@ -128,7 +134,7 @@ impl Editor {
         self.completion.iter().flat_map(move |menu| {
             let start = menu.selected.unwrap_or(0) / limit.max(1) * limit;
             menu.names.iter().enumerate().skip(start).take(limit)
-                .map(|(i, name)| (name.as_str(), Some(i) == menu.selected))
+                .map(|(i, name)| (name.as_ref(), Some(i) == menu.selected))
         })
     }
 }
