@@ -1,4 +1,5 @@
 use std::{
+    cell::LazyCell,
     collections::HashMap,
     io::{Error, Result},
     path::{Path, PathBuf},
@@ -21,7 +22,7 @@ const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
 /// Zero-based line and grapheme column in the searched text.
 pub struct Hit {
-    pub path: PathBuf,
+    pub path: Arc<Path>,
     pub line: usize,
     pub column: usize,
     pub snippet: String,
@@ -95,6 +96,7 @@ fn scan(
             continue;
         }
         let path = entry.path();
+        let shared_path = LazyCell::new(|| Arc::<Path>::from(path));
         let sink = UTF8(|number, content: &str| {
             if cancelled.load(Relaxed) {
                 return Ok(false);
@@ -116,7 +118,7 @@ fn scan(
                 .collect();
             if tx
                 .send(Hit {
-                    path: path.to_owned(),
+                    path: Arc::clone(&shared_path),
                     line: number as usize - 1,
                     column,
                     snippet,
@@ -147,9 +149,10 @@ fn searches_in_path_order_with_live_text_and_a_global_limit() -> Result<()> {
     let job = Job::start(dir.path().into(), "[猫]".into(), [(first.as_path(), &live)])?;
     let hits: Vec<_> = job.results.iter().collect();
     assert_eq!(hits.len(), 1000);
-    assert_eq!(hits[0].path, first);
+    assert_eq!(hits[0].path.as_ref(), first);
     assert_eq!((hits[0].line, hits[0].column), (0, 2));
-    assert_eq!(hits[999].path, second);
+    assert_eq!(hits[999].path.as_ref(), second);
+    assert!(Arc::ptr_eq(&hits[1].path, &hits[999].path));
     assert_eq!(hits[999].line, 998);
     Ok(())
 }

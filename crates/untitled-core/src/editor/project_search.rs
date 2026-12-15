@@ -12,7 +12,7 @@ use untitled_search::{Hit, Job};
 enum State {
     Idle(&'static str),
     Pending { due: Instant, query: String },
-    Running(Job),
+    Running { job: Job, relative: String },
 }
 
 pub(super) struct Search {
@@ -22,7 +22,7 @@ pub(super) struct Search {
 }
 
 pub(super) struct SearchResult {
-    pub path: PathBuf,
+    pub path: Arc<Path>,
     pub position: Position,
     pub label: String,
 }
@@ -71,9 +71,9 @@ impl Search {
                 self.state = State::Idle("Could not start search");
                 return true;
             };
-            self.state = State::Running(job);
+            self.state = State::Running { job, relative: String::new() };
         }
-        let State::Running(job) = &self.state else {
+        let State::Running { job, relative } = &mut self.state else {
             return false;
         };
         let before = self.results.len();
@@ -85,11 +85,13 @@ impl Search {
                     column,
                     snippet,
                 }) => {
-                    let relative = path
-                        .strip_prefix(&self.root)
-                        .unwrap_or(&path)
-                        .to_string_lossy()
-                        .replace(char::is_control, "�");
+                    if self.results.last().is_none_or(|last| !Arc::ptr_eq(&last.path, &path)) {
+                        *relative = path
+                            .strip_prefix(&self.root)
+                            .unwrap_or(&path)
+                            .to_string_lossy()
+                            .replace(char::is_control, "�");
+                    }
                     self.results.push(SearchResult {
                         path,
                         position: Position::new(line, column),

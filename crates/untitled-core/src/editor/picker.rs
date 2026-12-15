@@ -537,7 +537,7 @@ impl Session {
                 }
                 Source::Search(search) => {
                     if let Some(result) = search.results.get(p.selected) {
-                        let (path, position) = (result.path.clone(), result.position);
+                        let (path, position) = (result.path.to_path_buf(), result.position);
                         self.active().close_picker();
                         if let Err(err) = self.add(Some(path)) {
                             self.active().msg = err.to_string();
