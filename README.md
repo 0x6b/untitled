@@ -20,7 +20,7 @@ A minimal Markdown editor, just for my needs.
 
 - Long lines wrap with two extra columns of indentation beyond the line's original indent when space allows. At the end of the file, the editor keeps a blank row marked `~` below the last row as you type. Neither change adds characters to the file.
 - The mouse wheel scrolls smoothly. The primary caret glides into place on a click or keyboard movement, but follows typing and IME composition immediately.
-- `:toggle-typing-sound` turns on Turquoise Tealios key sounds while typing in Insert mode. Run it again to silence them. Sound starts off each time you launch the editor.
+- `:toggle-typing-sound` turns Turquoise Tealios key sounds on or off in Insert mode. Sound is off by default. The desktop editor remembers your choice across restarts.
 - The current Markdown heading stays on one line at the top as you scroll. Click it to jump back.
 - [Paste a screenshot](docs/USAGE.md#markdown-paste) with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> in a saved Markdown file to save a PNG in `./images` and insert its relative link. The editor adds the first alt text you enter to the timestamp in the filename.
 - Live Markdown preview in the browser, including unsaved edits. In the editor, [Markdown images get inline thumbnails and links show compact labels in Normal mode](docs/USAGE.md#markdown-display).

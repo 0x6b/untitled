@@ -436,6 +436,7 @@ struct Workspace {
     panel_heights: PanelHeights,
     panel_resize: Option<PanelResize>,
     show_input_origins: bool,
+    typing_sound_enabled: bool,
     typing_sound: Option<TypingSound>,
     review: Option<Review>,
     review_request: Option<Task<()>>,
@@ -480,6 +481,9 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
     let panel_heights = PanelHeights::load(&file.with_file_name("gui-panel-heights.json"))
         .inspect_err(|err| failure("gui.panel_heights_load_failed", err))
         .unwrap_or_default();
+    let typing_sound_enabled = typing_sound::load_enabled(&file)
+        .inspect_err(|err| failure("gui.typing_sound_load_failed", err))
+        .unwrap_or(false);
     let file_browser_width = (|| -> Result<Option<f32>> {
         let bytes = match std::fs::read(file.with_file_name("gui-file-browser-width.json")) {
             Ok(bytes) => bytes,
@@ -626,7 +630,8 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                             panel_heights,
                             panel_resize: None,
                             show_input_origins: false,
-                            typing_sound: None,
+                            typing_sound_enabled,
+                            typing_sound: TypingSound::open(typing_sound_enabled),
                             review: None,
                             review_request: None,
                             shift_tap: ShiftTap::Idle,
@@ -875,15 +880,7 @@ impl Workspace {
                 self.changed(cx);
             }
             GuiCommand::ToggleTypingSound => {
-                self.session.active().msg = if self.typing_sound.take().is_some() {
-                    "Typing sound off"
-                } else if let Ok(sound) = TypingSound::open() {
-                    self.typing_sound = Some(sound);
-                    "Typing sound on: Turquoise Tealios (Insert mode)"
-                } else {
-                    "Typing sound unavailable: cannot open audio output"
-                }
-                .into();
+                self.toggle_typing_sound();
                 cx.notify();
             }
             GuiCommand::ToggleInputOrigins => {

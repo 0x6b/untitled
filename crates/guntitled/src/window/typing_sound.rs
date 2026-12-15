@@ -1,6 +1,8 @@
 use std::{
     collections::HashMap,
-    io::Cursor,
+    fs,
+    io::{self, Cursor, ErrorKind},
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -9,14 +11,51 @@ use std::{
 
 use gpui::{KeyDownEvent, Window};
 use rodio::{
-    Decoder, OutputStream, OutputStreamBuilder, Source, StreamError, buffer::SamplesBuffer,
-    cpal::BufferSize, source::Done,
+    Decoder, OutputStream, OutputStreamBuilder, Source, buffer::SamplesBuffer, cpal::BufferSize,
+    source::Done,
 };
+use tempfile::NamedTempFile;
 use untitled_core::editor::Mode;
+use untitled_host::runtime_log::failure;
 
 use super::Workspace;
 
+const SETTING: &str = "gui-typing-sound.json";
+
+pub(super) fn load_enabled(session: &Path) -> io::Result<bool> {
+    match fs::read(session.with_file_name(SETTING)) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+
+fn save_enabled(session: &Path, enabled: bool) -> io::Result<()> {
+    let mut tmp = NamedTempFile::new_in(session.parent().unwrap())?;
+    serde_json::to_writer(&mut tmp, &enabled)?;
+    tmp.persist(session.with_file_name(SETTING))?;
+    Ok(())
+}
+
 impl Workspace {
+    pub(super) fn toggle_typing_sound(&mut self) {
+        self.typing_sound_enabled = !self.typing_sound_enabled;
+        self.typing_sound = TypingSound::open(self.typing_sound_enabled);
+        let msg = &mut self.session.active().msg;
+        *msg = if !self.typing_sound_enabled {
+            "Typing sound off"
+        } else if self.typing_sound.is_some() {
+            "Typing sound on: Turquoise Tealios (Insert mode)"
+        } else {
+            "Typing sound enabled but audio output unavailable"
+        }
+        .into();
+        if let Err(err) = save_enabled(&self.file, self.typing_sound_enabled) {
+            failure("gui.typing_sound_save_failed", &err);
+            msg.push_str(" (setting not saved)");
+        }
+    }
+
     pub(super) fn insert_sound(&mut self, w: &Window) -> Option<&mut TypingSound> {
         let sound = self.typing_sound.as_mut()?;
         if w.is_window_active()
@@ -39,12 +78,17 @@ pub(super) struct TypingSound {
 }
 
 impl TypingSound {
-    pub(super) fn open() -> Result<Self, StreamError> {
-        let mut stream = OutputStreamBuilder::from_default_device()?
+    pub(super) fn open(enabled: bool) -> Option<Self> {
+        if !enabled {
+            return None;
+        }
+        let mut stream = OutputStreamBuilder::from_default_device()
+            .ok()?
             .with_buffer_size(BufferSize::Fixed(256))
-            .open_stream_or_fallback()?;
+            .open_stream_or_fallback()
+            .ok()?;
         stream.log_on_drop(false);
-        Ok(Self {
+        Some(Self {
             stream,
             playing: Arc::default(),
             keys: Tealios::load(),
@@ -138,6 +182,17 @@ impl Tealios {
         };
         self.held.insert(key.key.clone(), up.clone());
         Some(down.clone())
+    }
+}
+
+#[test]
+fn typing_sound_defaults_to_off_and_remembers_both_choices() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = dir.path().join("session-v3.sqlite");
+    assert!(!load_enabled(&session).unwrap());
+    for enabled in [true, false] {
+        save_enabled(&session, enabled).unwrap();
+        assert_eq!(load_enabled(&session).unwrap(), enabled);
     }
 }
 
