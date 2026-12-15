@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use rusqlite::{Connection, Result, params};
+use rusqlite::{Connection, OptionalExtension, Result, Row, params};
 use untitled_openai::{Message, Role};
 
 pub struct Store(Connection);
@@ -13,22 +13,23 @@ pub struct Thread {
     pub messages: Vec<Message>,
 }
 
-fn read_message(row: &rusqlite::Row<'_>) -> Result<Message> {
-    let role = match row.get_ref(0)?.as_str()? {
-        "user" => Role::User,
-        "assistant" => Role::Assistant,
-        _ => {
-            return Err(rusqlite::Error::FromSqlConversionFailure(
-                0,
-                rusqlite::types::Type::Text,
-                "invalid message role".into(),
-            ));
-        }
-    };
-    Ok(Message {
-        role,
-        content: row.get(1)?,
-    })
+pub struct ThreadSummary {
+    pub id: i64,
+    pub document: Option<String>,
+    pub title: String,
+    pub has_draft: bool,
+}
+
+fn read_role(role: &str) -> Result<Role> {
+    match role {
+        "user" => Ok(Role::User),
+        "assistant" => Ok(Role::Assistant),
+        _ => Err(rusqlite::Error::FromSqlConversionFailure(
+            0,
+            rusqlite::types::Type::Text,
+            "invalid message role".into(),
+        )),
+    }
 }
 
 impl Store {
@@ -54,30 +55,65 @@ impl Store {
     }
 
     pub fn latest(&self) -> Result<Option<Thread>> {
-        Ok(self.threads(1)?.pop())
+        self.0
+            .query_row(
+                "SELECT id, document, draft FROM threads ORDER BY updated DESC LIMIT 1",
+                [],
+                |row| self.read_thread(row),
+            )
+            .optional()
     }
 
-    pub fn load(&self) -> Result<Vec<Thread>> {
-        self.threads(-1)
+    pub fn load(&self, id: i64) -> Result<Thread> {
+        self.0.query_row(
+            "SELECT id, document, draft FROM threads WHERE id = ?",
+            [id],
+            |row| self.read_thread(row),
+        )
     }
 
-    fn threads(&self, limit: i64) -> Result<Vec<Thread>> {
-        let mut threads = self
+    fn read_thread(&self, row: &Row<'_>) -> Result<Thread> {
+        let id = row.get(0)?;
+        let messages = self
             .0
-            .prepare("SELECT id, document, draft FROM threads ORDER BY updated DESC LIMIT ?")?;
-        let mut messages = self
-            .0
-            .prepare("SELECT role, body FROM messages WHERE thread_id = ? ORDER BY position")?;
-        threads
-            .query_map([limit], |row| {
-                let id = row.get(0)?;
-                Ok(Thread {
-                    id,
-                    document: row.get(1)?,
-                    draft: row.get(2)?,
-                    messages: messages
-                        .query_map([id], read_message)?
-                        .collect::<Result<_>>()?,
+            .prepare("SELECT role, body FROM messages WHERE thread_id = ? ORDER BY position")?
+            .query_map([id], |row| {
+                Ok(Message {
+                    role: read_role(row.get_ref(0)?.as_str()?)?,
+                    content: row.get(1)?,
+                })
+            })?
+            .collect::<Result<_>>()?;
+        Ok(Thread {
+            id,
+            document: row.get(1)?,
+            draft: row.get(2)?,
+            messages,
+        })
+    }
+
+    pub fn summaries(&self) -> Result<Vec<ThreadSummary>> {
+        self.0
+            .prepare(
+                "SELECT m.role, t.id, t.document, COALESCE(m.body, t.draft), t.draft != ''
+             FROM threads t LEFT JOIN messages m ON m.thread_id = t.id AND m.position = 0
+             ORDER BY t.updated DESC",
+            )?
+            .query_map([], |row| {
+                if let Some(role) = row.get_ref(0)?.as_str_or_null()? {
+                    read_role(role)?;
+                }
+                let first = row.get_ref(3)?.as_str()?.trim();
+                let title = first
+                    .lines()
+                    .find(|line| !line.is_empty() && !line.starts_with("> "))
+                    .or_else(|| first.lines().next())
+                    .unwrap_or("Untitled");
+                Ok(ThreadSummary {
+                    id: row.get(1)?,
+                    document: row.get(2)?,
+                    title: title.to_owned(),
+                    has_draft: row.get(4)?,
                 })
             })?
             .collect()
@@ -157,9 +193,12 @@ mod tests {
         drop(store);
 
         let mut store = Store::open(&path)?;
-        let loaded = store.load()?;
-        assert_eq!(loaded[0], other);
-        assert_eq!(loaded[1], chat);
+        let loaded = store.summaries()?;
+        assert_eq!(loaded[0].title, "未送信");
+        assert!(loaded[0].has_draft);
+        assert_eq!(loaded[1].title, "こんにちは🌍");
+        assert!(!loaded[1].has_draft);
+        assert_eq!(store.load(loaded[1].id)?, chat);
         assert_eq!(store.latest()?.as_ref(), Some(&other));
         chat.messages[1].content.push_str("事");
         chat.messages.push(Message {
@@ -171,7 +210,9 @@ mod tests {
         assert_eq!(store.0.total_changes() - before, 3);
         assert_eq!(chat.id, id);
         assert_eq!(store.latest()?.as_ref(), Some(&chat));
-        assert_eq!(store.load()?, [chat, other]);
+        let loaded = store.summaries()?;
+        assert_eq!(store.load(loaded[0].id)?, chat);
+        assert_eq!(store.load(loaded[1].id)?, other);
         Ok(())
     }
 
@@ -204,7 +245,13 @@ mod tests {
             INSERT INTO messages VALUES (1, 0, 'invalid', 'old');",
         )?;
         assert_eq!(store.latest()?.unwrap().draft, "new");
-        assert!(store.load().is_err());
+        assert!(store.summaries().is_err());
+        store.0.execute_batch(
+            "UPDATE messages SET role = 'user';
+             INSERT INTO messages VALUES (1, 1, 'invalid', 'unread reply');",
+        )?;
+        assert_eq!(store.summaries()?[1].title, "old");
+        assert!(store.load(1).is_err());
         Ok(())
     }
 }

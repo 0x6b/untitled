@@ -1,5 +1,5 @@
 use super::{
-    chat_store::{Store, Thread},
+    chat_store::{Store, Thread, ThreadSummary},
     *,
 };
 use untitled_core::theme::{Theme, highlight_scopes};
@@ -11,7 +11,7 @@ type Spans = Vec<(Range<usize>, usize)>;
 enum Screen {
     Compose,
     History {
-        threads: Vec<Thread>,
+        threads: Vec<ThreadSummary>,
         selected: usize,
         related: usize,
     },
@@ -95,11 +95,11 @@ impl Chat {
     }
 
     fn history(&mut self, document: Option<&str>) {
-        let Ok(mut threads) = self.store.load() else {
+        let Ok(mut threads) = self.store.summaries() else {
             self.notice = "Cannot read conversations".into();
             return;
         };
-        let related = |t: &Thread| document.is_some() && t.document.as_deref() == document;
+        let related = |t: &ThreadSummary| document.is_some() && t.document.as_deref() == document;
         threads.sort_by_key(|t| !related(t));
         let related = threads.iter().take_while(|t| related(t)).count();
         self.screen = Screen::History {
@@ -320,10 +320,10 @@ impl Workspace {
             } => match key.key.as_str() {
                 "j" | "down" if *selected + 1 < threads.len() => *selected += 1,
                 "k" | "up" => *selected = selected.saturating_sub(1),
-                "enter" if !threads.is_empty() => {
-                    let thread = threads.remove(*selected);
-                    chat.resume(thread);
-                }
+                "enter" if !threads.is_empty() => match chat.store.load(threads[*selected].id) {
+                    Ok(thread) => chat.resume(thread),
+                    Err(_) => chat.notice = "Cannot read conversation".into(),
+                },
                 "escape" => {
                     chat.screen = Screen::Compose;
                     chat.scroll.scroll_to_bottom();
@@ -503,16 +503,6 @@ impl Chat {
                         }));
                         rows += 1;
                     }
-                    let first = thread
-                        .messages
-                        .first()
-                        .map_or(&thread.draft, |m| &m.content)
-                        .trim();
-                    let name = first
-                        .lines()
-                        .find(|line| !line.is_empty() && !line.starts_with("> "))
-                        .or_else(|| first.lines().next())
-                        .unwrap_or("Untitled");
                     if i == *current {
                         self.scroll.scroll_to_item(rows);
                     }
@@ -525,8 +515,8 @@ impl Chat {
                             })
                             .child(format!(
                                 "{}{}",
-                                if thread.draft.is_empty() { "" } else { "• " },
-                                name
+                                if thread.has_draft { "• " } else { "" },
+                                thread.title
                             )),
                     );
                     rows += 1;
@@ -742,6 +732,7 @@ mod tests {
         };
         assert_eq!(related, 1);
         assert_eq!(threads[0].document.as_deref(), Some("scratch"));
-        assert_eq!(threads[1].draft, "newer");
+        assert_eq!(threads[0].title, "短く");
+        assert_eq!(threads[1].title, "newer");
     }
 }
