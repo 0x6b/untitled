@@ -225,7 +225,7 @@ impl Chat {
         let id = self.active.thread.id;
         let (tx, rx) = unbounded();
         let worker = cx.background_executor().spawn(async move {
-            untitled_openai::chat(&messages, |text| tx.try_send(text.to_owned()).is_ok())
+            untitled_openai::chat(&messages, serde_json::json!([]), |_, _| unreachable!(), |text| tx.try_send(text.to_owned()).is_ok())
         });
         self.active.request = Some(cx.spawn(async move |view, cx| {
             while let Ok(mut chunk) = rx.recv().await {

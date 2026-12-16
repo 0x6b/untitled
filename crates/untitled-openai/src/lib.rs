@@ -130,20 +130,59 @@ pub struct Message {
     pub content: String,
 }
 
-/// Stream a reply to the supplied conversation outside the UI thread.
-/// Returning false from `delta` stops the request without an error.
-pub fn chat(messages: &[Message], mut delta: impl FnMut(&str) -> bool) -> Result<(), String> {
-    let key = api_key("Chat")?;
-    let response = post(
-        RESPONSES,
-        key.trim(),
-        &chat_request(&chat_model(), messages),
-    )?;
-    read_chat(BufReader::new(response), &mut delta)
+/// Keep tool results and encrypted reasoning local to this turn.
+pub fn chat(
+    messages: &[Message],
+    tools: Value,
+    mut call: impl FnMut(&str, &Value) -> Value,
+    mut delta: impl FnMut(&str) -> bool,
+) -> Result<(), String> {
+    let key = api_key("Ed")?;
+    let mut request = chat_request(&chat_model(), messages);
+    request["tools"] = tools;
+    for _ in 0..32 {
+        if !delta("") {
+            return Err("Stopped".into());
+        }
+        let response = post(RESPONSES, key.trim(), &request)?;
+        let output = read_chat(BufReader::new(response), &mut delta)?;
+        if !continue_chat(&mut request, output, &mut call)? {
+            return Ok(());
+        }
+    }
+    Err("Ed reached the tool limit. Try a narrower request.".into())
+}
+
+fn continue_chat(
+    request: &mut Value,
+    output: Vec<Value>,
+    call: &mut impl FnMut(&str, &Value) -> Value,
+) -> Result<bool, String> {
+    let mut results = Vec::new();
+    for item in output.iter().filter(|item| item["type"] == "function_call") {
+        let (Some(id), Some(name), Some(args)) = (
+            item["call_id"].as_str(),
+            item["name"].as_str(),
+            item["arguments"].as_str(),
+        ) else {
+            return Err("Invalid tool call.".into());
+        };
+        let args = from_str(args).map_err(|_| "Invalid tool arguments.")?;
+        results.push(json!({"type":"function_call_output", "call_id":id,
+            "output":call(name, &args).to_string()}));
+    }
+    if results.is_empty() {
+        return Ok(false);
+    }
+    let input = request["input"].as_array_mut().unwrap();
+    input.extend(output);
+    input.extend(results);
+    Ok(true)
 }
 
 fn chat_request(model: &str, messages: &[Message]) -> Value {
-    json!({"model": model, "input": messages, "stream": true, "store": false})
+    json!({"model": model, "input": messages, "stream": true, "store": false,
+        "include":["reasoning.encrypted_content"], "parallel_tool_calls":false})
 }
 
 #[derive(Deserialize)]
@@ -155,7 +194,10 @@ enum ChatEvent<'a> {
         delta: std::borrow::Cow<'a, str>,
     },
     #[serde(rename = "response.completed")]
-    Completed,
+    Completed {
+        #[serde(default)]
+        response: Value,
+    },
     #[serde(rename = "response.incomplete")]
     Incomplete,
     #[serde(rename = "response.failed", alias = "error")]
@@ -177,7 +219,10 @@ fn read_event(
         if reader.read_line(line)? == 0 {
             return Ok(false);
         }
-        let line = line.strip_suffix("\r\n").or_else(|| line.strip_suffix('\n')).unwrap_or(line);
+        let line = line
+            .strip_suffix("\r\n")
+            .or_else(|| line.strip_suffix('\n'))
+            .unwrap_or(line);
         // SSE joins the data fields of an event with newlines, ignoring other fields.
         if let Some(value) = line.strip_prefix("data:") {
             data.push_str(value);
@@ -188,7 +233,10 @@ fn read_event(
     }
 }
 
-fn read_chat(mut reader: impl BufRead, mut delta: impl FnMut(&str) -> bool) -> Result<(), String> {
+fn read_chat(
+    mut reader: impl BufRead,
+    mut delta: impl FnMut(&str) -> bool,
+) -> Result<Vec<Value>, String> {
     const INVALID: &str = "OpenAI returned an invalid chat response.";
     const INCOMPLETE: &str = "OpenAI did not complete the reply.";
     let mut line = String::new();
@@ -204,11 +252,19 @@ fn read_chat(mut reader: impl BufRead, mut delta: impl FnMut(&str) -> bool) -> R
             ChatEvent::Text { delta: text } => {
                 received_text |= !text.is_empty();
                 if !delta(&text) {
-                    return Ok(());
+                    return Ok(Vec::new());
                 }
             }
-            ChatEvent::Completed if received_text => return Ok(()),
-            ChatEvent::Completed => return Err("OpenAI returned no text.".into()),
+            ChatEvent::Completed { mut response } => {
+                let output = response["output"]
+                    .as_array_mut()
+                    .map(std::mem::take)
+                    .unwrap_or_default();
+                if !received_text && !output.iter().any(|item| item["type"] == "function_call") {
+                    return Err("OpenAI returned no text.".into());
+                }
+                return Ok(output);
+            }
             ChatEvent::Incomplete => return Err(INCOMPLETE.into()),
             ChatEvent::Failed => return Err("OpenAI could not generate a reply.".into()),
             ChatEvent::Refused => return Err("OpenAI declined to answer.".into()),
@@ -279,13 +335,39 @@ mod tests {
                 content: "日本語で".into(),
             },
         ];
+        let body = chat_request("test-model", &messages);
+        assert_eq!(body["store"], false);
+        assert_eq!(body["stream"], true);
         assert_eq!(
-            chat_request("test-model", &messages),
-            json!({"model": "test-model", "store": false, "stream": true, "input": [
+            body["input"],
+            json!([
                 {"role": "user", "content": "Hello"},
                 {"role": "assistant", "content": "Hi!"},
                 {"role": "user", "content": "日本語で"}
-            ]})
+            ])
+        );
+    }
+
+    #[test]
+    fn tool_only_turn_replays_reasoning_and_matches_call_id() {
+        let output = json!([{"type":"reasoning","encrypted_content":"opaque"},
+            {"type":"function_call","name":"read_selection","call_id":"c1","arguments":"{}"}]);
+        let event = json!({"type":"response.completed","response":{"output":output}});
+        let stream = format!("data: {event}\n\n");
+        let items = read_chat(stream.as_bytes(), |_| panic!()).unwrap();
+        let mut request = chat_request("test", &[]);
+        assert!(
+            continue_chat(&mut request, items, &mut |name, _| {
+                assert_eq!(name, "read_selection");
+                json!("雨")
+            })
+            .unwrap()
+        );
+        assert_eq!(request["input"][0], output[0]);
+        assert_eq!(request["input"][1], output[1]);
+        assert_eq!(
+            request["input"][2],
+            json!({"type":"function_call_output","call_id":"c1","output":"\"雨\""})
         );
     }
 
