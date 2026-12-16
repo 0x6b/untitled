@@ -73,6 +73,8 @@ impl Server {
                             include_str!("../../../assets/preview/LICENSE-github-markdown-css"),
                             "\n",
                             include_str!("../../../assets/preview/LICENSE-gh-mdp"),
+                            "\nAlert icons adapted from Primer Octicons (https://github.com/primer/octicons)\n",
+                            include_str!("../../../assets/preview/LICENSE-octicons"),
                             "\n*/\n",
                             include_str!("../../../assets/preview/github-markdown.min.css")
                         ),

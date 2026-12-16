@@ -14,6 +14,25 @@ body { margin: 0; background: var(--bg); font-family: -apple-system, BlinkMacSys
 .main-content { flex: 1; min-width: 0; }
 .markdown-body { background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 32px 40px; min-height: calc(100vh - 150px); }
 .markdown-body pre code { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; font-size: 13px; }
+/* Draw icons in the trusted stylesheet without allowing SVG in Markdown. */
+.markdown-alert-title::before {
+  content: ""; width: 16px; height: 16px; margin-right: 8px; background: currentColor;
+}
+.markdown-alert-note > .markdown-alert-title::before {
+  clip-path: path(evenodd, "M0 8a8 8 0 1 0 16 0a8 8 0 1 0 -16 0M1.5 8a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0 -13 0M7 5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0M6.5 7H9v3.5h1V12H6v-1.5h1.25v-2H6.5Z");
+}
+.markdown-alert-tip > .markdown-alert-title::before {
+  clip-path: path("M5 11C5 9 2.5 8 2.5 5.5a5.5 5.5 0 0 1 11 0C13.5 8 11 9 11 11H9.5C9.5 8.5 12 8 12 5.5a4 4 0 0 0 -8 0C4 8 6.5 8.5 6.5 11ZM5 12h6v1.5H5ZM6 14.5h4V16H6Z");
+}
+.markdown-alert-important > .markdown-alert-title::before {
+  clip-path: path(evenodd, "M2 0H14Q16 0 16 2V11Q16 13 14 13H8L4 16H3V13H2Q0 13 0 11V2Q0 0 2 0ZM1.5 1.5H14.5V11.5H7.5L4.5 13.75V11.5H1.5ZM7.2 3h1.6v4H7.2ZM7 9a1 1 0 1 0 2 0a1 1 0 1 0 -2 0");
+}
+.markdown-alert-warning > .markdown-alert-title::before {
+  clip-path: path(evenodd, "M6.5 1Q8 -1 9.5 1L16 13Q16.5 15 14 15H2Q-.5 15 0 13ZM8 1.5L1.6 13.5H14.4ZM7.2 5h1.6v4H7.2ZM7 11a1 1 0 1 0 2 0a1 1 0 1 0 -2 0");
+}
+.markdown-alert-caution > .markdown-alert-title::before {
+  clip-path: path(evenodd, "M5 0H11L16 5V11L11 16H5L0 11V5ZM5.6 1.5H10.4L14.5 5.6V10.4L10.4 14.5H5.6L1.5 10.4V5.6ZM7.2 4h1.6v5H7.2ZM7 11a1 1 0 1 0 2 0a1 1 0 1 0 -2 0");
+}
 @media (max-width: 1100px) { .layout { padding: 32px 16px; } }
 </style>
 <div class="layout"><main class="main-content markdown-body"></main></div>

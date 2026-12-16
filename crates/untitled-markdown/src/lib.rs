@@ -1,7 +1,7 @@
 use std::{borrow::Cow, sync::LazyLock};
 
 use ammonia::Builder;
-use pulldown_cmark::{Event, Options, Parser, html::push_html};
+use pulldown_cmark::{BlockQuoteKind, Event, Options, Parser, Tag, TagEnd, html::push_html};
 use regex::Regex;
 
 // GFM displays filtered tags literally. Drop authored inputs before the Markdown
@@ -28,6 +28,18 @@ static PREVIEW: LazyLock<Builder> = LazyLock::new(|| {
                 .collect(),
         )
         .generic_attributes(["align", "dir", "id", "lang", "title"].into())
+        .add_allowed_classes(
+            "div",
+            [
+                "markdown-alert",
+                "markdown-alert-note",
+                "markdown-alert-tip",
+                "markdown-alert-important",
+                "markdown-alert-warning",
+                "markdown-alert-caution",
+            ],
+        )
+        .add_allowed_classes("p", ["markdown-alert-title"])
         .tag_attributes(
             [
                 ("a", ["href", "name"].into()),
@@ -71,10 +83,38 @@ impl HtmlTarget {
         let mut options = Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH;
         if self == Self::Clipboard {
             options |= Options::ENABLE_FOOTNOTES;
+        } else {
+            options |= Options::ENABLE_GFM;
         }
+        let mut depth = 0;
         let events = Parser::new_ext(markdown, options).map(|event| {
-            let (Event::Html(mut raw) | Event::InlineHtml(mut raw)) = event else {
-                return event;
+            match event {
+                Event::Start(_) => depth += 1,
+                Event::End(_) => depth -= 1,
+                _ => {}
+            }
+            let mut raw = match event {
+                Event::Start(Tag::BlockQuote(Some(kind))) => {
+                    let (class, title) = match kind {
+                        BlockQuoteKind::Note => ("note", "Note"),
+                        BlockQuoteKind::Tip => ("tip", "Tip"),
+                        BlockQuoteKind::Important => ("important", "Important"),
+                        BlockQuoteKind::Warning => ("warning", "Warning"),
+                        BlockQuoteKind::Caution => ("caution", "Caution"),
+                    };
+                    // GitHub only supports top-level alerts. The parser already consumed the marker.
+                    if depth > 1 {
+                        return Event::Html(format!("<blockquote>[!{}]\n", class.to_ascii_uppercase()).into());
+                    }
+                    return Event::Html(format!(
+                        "<div class=\"markdown-alert markdown-alert-{class}\">\n<p class=\"markdown-alert-title\">{title}</p>\n"
+                    ).into());
+                }
+                Event::End(TagEnd::BlockQuote(Some(_))) if depth == 0 => {
+                    return Event::Html("</div>\n".into());
+                }
+                Event::Html(raw) | Event::InlineHtml(raw) => raw,
+                _ => return event,
             };
             if self == Self::Clipboard {
                 return Event::Text(raw);
@@ -92,6 +132,55 @@ impl HtmlTarget {
             Self::Clipboard => html,
             Self::Preview => PREVIEW.clean(&html).to_string(),
         }
+    }
+}
+
+#[test]
+fn preview_renders_github_alerts() {
+    for title in ["Note", "Tip", "Important", "Warning", "Caution"] {
+        let marker = format!("[!{}]", title.to_ascii_uppercase());
+        let md = format!("> {marker}\n> **本文**\n>\n> - `code`\n\nafter");
+        let html = HtmlTarget::Preview.render(&md);
+        assert!(html.contains(&format!(
+            "<div class=\"markdown-alert markdown-alert-{}\">",
+            title.to_ascii_lowercase()
+        )));
+        assert!(html.contains(&format!("<p class=\"markdown-alert-title\">{title}</p>")));
+        assert!(html.contains("<strong>本文</strong>"));
+        assert!(html.contains("<li><code>code</code></li>"));
+        assert!(html.contains("</div>\n<p>after</p>"));
+        assert!(HtmlTarget::Clipboard.render(&md).contains(&marker));
+    }
+}
+
+#[test]
+fn preview_keeps_non_alert_quotes_and_code_literal() {
+    let html = HtmlTarget::Preview.render(
+        "> normal\n\n> [!OTHER]\n> text\n\n> [!NOTE] inline\n\n> > [!TIP]\n> > nested\n\n- > [!IMPORTANT]\n  > item\n\n```\n> [!WARNING]\n```\n\n`> [!CAUTION]`",
+    );
+    assert!(!html.contains("markdown-alert"));
+    assert_eq!(html.matches("<blockquote>").count(), 6);
+    for marker in [
+        "[!OTHER]",
+        "[!NOTE] inline",
+        "[!TIP]",
+        "[!IMPORTANT]",
+        "&gt; [!WARNING]",
+        "&gt; [!CAUTION]",
+    ] {
+        assert!(html.contains(marker), "{html}");
+    }
+}
+
+#[test]
+fn preview_sanitizes_alert_contents() {
+    let html = HtmlTarget::Preview.render(
+        "> [!WARNING]\n> <div class='bad' onclick='x'><svg onload='x'></svg><a href='javascript:x'>link</a></div>",
+    );
+    assert!(html.contains("markdown-alert-warning"));
+    assert!(html.contains("link"));
+    for blocked in ["bad", "onclick", "svg", "onload", "javascript:"] {
+        assert!(!html.contains(blocked));
     }
 }
 
