@@ -54,11 +54,11 @@ impl Store {
         Ok(Self(db))
     }
 
-    pub fn latest(&self) -> Result<Option<Thread>> {
+    pub fn latest(&self, document: Option<&str>) -> Result<Option<Thread>> {
         self.0
             .query_row(
-                "SELECT id, document, draft FROM threads ORDER BY updated DESC LIMIT 1",
-                [],
+                "SELECT id, document, draft FROM threads WHERE document IS ? ORDER BY updated DESC LIMIT 1",
+                [document],
                 |row| self.read_thread(row),
             )
             .optional()
@@ -199,7 +199,9 @@ mod tests {
         assert_eq!(loaded[1].title, "こんにちは🌍");
         assert!(!loaded[1].has_draft);
         assert_eq!(store.load(loaded[1].id)?, chat);
-        assert_eq!(store.latest()?.as_ref(), Some(&other));
+        assert_eq!(store.latest(None)?.as_ref(), Some(&other));
+        assert_eq!(store.latest(Some("日本語.md"))?.as_ref(), Some(&chat));
+        assert!(store.latest(Some("unknown"))?.is_none());
         chat.messages[1].content.push_str("事");
         chat.messages.push(Message {
             role: Role::User,
@@ -209,7 +211,7 @@ mod tests {
         store.save(&mut chat)?;
         assert_eq!(store.0.total_changes() - before, 3);
         assert_eq!(chat.id, id);
-        assert_eq!(store.latest()?.as_ref(), Some(&chat));
+        assert_eq!(store.latest(Some("日本語.md"))?.as_ref(), Some(&chat));
         let loaded = store.summaries()?;
         assert_eq!(store.load(loaded[0].id)?, chat);
         assert_eq!(store.load(loaded[1].id)?, other);
@@ -232,7 +234,7 @@ mod tests {
         };
         assert!(store.save(&mut chat).is_err());
         assert_eq!(chat.id, 0);
-        assert!(store.latest()?.is_none());
+        assert!(store.latest(None)?.is_none());
         Ok(())
     }
 
@@ -244,7 +246,7 @@ mod tests {
             INSERT INTO threads VALUES (1, NULL, '', 1), (2, NULL, 'new', 2);
             INSERT INTO messages VALUES (1, 0, 'invalid', 'old');",
         )?;
-        assert_eq!(store.latest()?.unwrap().draft, "new");
+        assert_eq!(store.latest(None)?.unwrap().draft, "new");
         assert!(store.summaries().is_err());
         store.0.execute_batch(
             "UPDATE messages SET role = 'user';

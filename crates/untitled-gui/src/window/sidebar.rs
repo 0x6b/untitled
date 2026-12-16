@@ -220,7 +220,7 @@ impl Workspace {
     pub(super) fn toggle_file_browser(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(chat) = &mut self.sidebar.chat {
             if chat.marked.is_some() { return; }
-            chat.visible = false;
+            chat.hide();
         }
         if self.sidebar.browser.take().is_some() {
             self.finish_sidebar_resize(cx);
@@ -384,13 +384,14 @@ impl Workspace {
 impl Sidebar {
     pub(super) fn panel(
         &mut self,
-        current: &Path,
+        (editor, review): (&Editor, Option<&Review>),
         sidebar_width: f32,
         (cell_width, line_height): (f32, f32),
         theme: &'static Theme,
         w: &mut Window,
         cx: &mut Context<Workspace>,
     ) -> (Option<Stateful<Div>>, Option<Div>) {
+        let current = editor.path.as_path();
         let sz = w.viewport_size();
         let active = theme["ui.bufferline.active"];
         let inactive = theme["ui.statusline.inactive"];
@@ -507,7 +508,7 @@ impl Sidebar {
                         FileOrder::Created => "Sort: Created",
                     }))
         }).or_else(|| chat.map(|chat| chat.panel(
-            &self.focus, sidebar_width, cell_width, theme, w, cx,
+            &self.focus, (editor, review), (sidebar_width, cell_width), theme, w, cx,
         )));
         (sidebar, overlay)
     }

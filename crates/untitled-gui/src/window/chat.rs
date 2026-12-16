@@ -27,20 +27,38 @@ pub(super) struct Chat {
     pub marked: Option<Range<usize>>,
     pub prompt: Editor,
     store: Store,
-    thread: Thread,
+    document: Option<String>,
+    selected: HashMap<String, i64>,
+    active: Conversation,
+    background: HashMap<i64, Conversation>,
     message_spans: Vec<Spans>,
     screen: Screen,
     scroll: ScrollHandle,
+}
+
+#[derive(Default)]
+struct Conversation {
+    thread: Thread,
     request: Option<Task<()>>,
     notice: String,
     unsaved: bool,
 }
 
+impl Conversation {
+    fn awaiting_reply(&self) -> bool {
+        self.thread.messages.last().is_some_and(|m| m.role == Role::User)
+    }
+
+    fn persist(&mut self, store: &mut Store) {
+        self.unsaved = store.save(&mut self.thread).is_err();
+    }
+}
+
 impl Chat {
     fn open(path: &Path, document: Option<String>) -> rusqlite::Result<Self> {
         let store = Store::open(path)?;
-        let thread = store.latest()?.unwrap_or_else(|| Thread {
-            document,
+        let thread = store.latest(document.as_deref())?.unwrap_or_else(|| Thread {
+            document: document.clone(),
             ..Default::default()
         });
         let mut chat = Self {
@@ -48,28 +66,63 @@ impl Chat {
             marked: None,
             prompt: Editor::default(),
             store,
-            thread: Thread::default(),
+            document,
+            selected: HashMap::new(),
+            active: Conversation::default(),
+            background: HashMap::new(),
             message_spans: Vec::new(),
             screen: Screen::Compose,
             scroll: ScrollHandle::new(),
-            request: None,
-            notice: String::new(),
-            unsaved: false,
         };
         chat.resume(thread);
         Ok(chat)
     }
 
     fn resume(&mut self, thread: Thread) {
+        if self.active.request.is_some() {
+            self.background.insert(self.active.thread.id, take(&mut self.active));
+        }
+        self.active = self.background.remove(&thread.id).unwrap_or_else(|| Conversation {
+            thread,
+            ..Default::default()
+        });
+        self.marked = None;
         self.prompt = Editor::default();
         self.prompt.set_mode(Mode::Files);
         self.prompt.rows = 6;
-        self.prompt.cmd.clone_from(&thread.draft);
-        self.thread = thread;
+        self.prompt.cmd.clone_from(&self.active.thread.draft);
         self.message_spans.clear();
         self.screen = Screen::Compose;
-        self.notice.clear();
         self.scroll.scroll_to_bottom();
+    }
+
+    fn follow(&mut self, document: Option<&str>) -> bool {
+        if self.document.as_deref() == document {
+            return true;
+        }
+        if !self.flush() {
+            return false;
+        }
+        // An explicitly opened conversation from another document is temporary.
+        if let Some(id) = &self.document && self.active.thread.document.as_ref() == Some(id) {
+            self.selected.insert(id.clone(), self.active.thread.id);
+        }
+        let thread = match document.and_then(|id| self.selected.get(id)) {
+            Some(0) => Ok(None),
+            Some(&id) => self.store.load(id).map(Some),
+            None => self.store.latest(document),
+        };
+        let Ok(thread) = thread else { return false };
+        self.document = document.map(str::to_owned);
+        self.resume(thread.unwrap_or_else(|| Thread {
+            document: self.document.clone(),
+            ..Default::default()
+        }));
+        true
+    }
+
+    pub fn hide(&mut self) {
+        self.visible = false;
     }
 
     pub fn composing(&self) -> bool {
@@ -77,26 +130,29 @@ impl Chat {
     }
 
     fn persist(&mut self) {
-        self.unsaved = self.store.save(&mut self.thread).is_err();
+        self.active.persist(&mut self.store);
     }
 
     pub fn flush(&mut self) -> bool {
-        if self.unsaved {
+        if self.active.unsaved {
             self.persist();
         }
-        !self.unsaved
+        for chat in self.background.values_mut().filter(|chat| chat.unsaved) {
+            chat.persist(&mut self.store);
+        }
+        !self.active.unsaved && !self.background.values().any(|chat| chat.unsaved)
     }
 
     pub fn save_draft(&mut self) {
-        if self.thread.draft != self.prompt.cmd {
-            self.thread.draft.clone_from(&self.prompt.cmd);
+        if self.active.thread.draft != self.prompt.cmd {
+            self.active.thread.draft.clone_from(&self.prompt.cmd);
             self.persist();
         }
     }
 
     fn history(&mut self, document: Option<&str>) {
         let Ok(mut threads) = self.store.summaries() else {
-            self.notice = "Cannot read conversations".into();
+            self.active.notice = "Cannot read conversations".into();
             return;
         };
         let related = |t: &ThreadSummary| document.is_some() && t.document.as_deref() == document;
@@ -117,7 +173,7 @@ impl Chat {
     fn quote(&mut self, editor: &Editor) {
         let selected = &editor.buffer.text()[editor.external_selection()];
         if selected.is_empty() {
-            self.notice = "Select text in the editor first".into();
+            self.active.notice = "Select text in the editor first".into();
             return;
         }
         let mut quote = String::new();
@@ -136,7 +192,7 @@ impl Chat {
 
     // Freeze the message while navigating so streaming cannot move the selection.
     fn read(&mut self, position: usize) {
-        let Some(Message { content: text, .. }) = self.thread.messages.get(position) else {
+        let Some(Message { content: text, .. }) = self.active.thread.messages.get(position) else {
             return;
         };
         let editor = Box::new(Editor::from_text(text.clone()));
@@ -148,36 +204,30 @@ impl Chat {
         };
     }
 
-    fn awaiting_reply(&self) -> bool {
-        self.thread
-            .messages
-            .last()
-            .is_some_and(|m| m.role == Role::User)
-    }
-
     fn send(&mut self, cx: &mut Context<Workspace>) {
-        if self.request.is_some() {
+        if self.active.request.is_some() {
             return;
         }
         if !self.prompt.cmd.trim().is_empty() {
-            self.thread.messages.push(Message {
+            self.active.thread.messages.push(Message {
                 role: Role::User,
-                content: take(&mut self.thread.draft),
+                content: take(&mut self.active.thread.draft),
             });
             self.prompt.prompt_replace(0..self.prompt.cmd.len(), "");
             self.persist();
         }
-        if self.unsaved || !self.awaiting_reply() {
+        if self.active.unsaved || !self.active.awaiting_reply() {
             return;
         }
-        self.notice.clear();
+        self.active.notice.clear();
         self.scroll.scroll_to_bottom();
-        let messages = self.thread.messages.clone();
+        let messages = self.active.thread.messages.clone();
+        let id = self.active.thread.id;
         let (tx, rx) = unbounded();
         let worker = cx.background_executor().spawn(async move {
             untitled_openai::chat(&messages, |text| tx.try_send(text.to_owned()).is_ok())
         });
-        self.request = Some(cx.spawn(async move |view, cx| {
+        self.active.request = Some(cx.spawn(async move |view, cx| {
             while let Ok(mut chunk) = rx.recv().await {
                 cx.background_executor()
                     .timer(Duration::from_millis(40))
@@ -187,7 +237,8 @@ impl Chat {
                 }
                 if view
                     .update(cx, |v, cx| {
-                        let chat = v.sidebar.chat.as_mut().unwrap();
+                        let panel = v.sidebar.chat.as_mut().unwrap();
+                        let chat = panel.background.get_mut(&id).unwrap_or(&mut panel.active);
                         if chat.awaiting_reply() {
                             chat.thread.messages.push(Message {
                                 role: Role::Assistant,
@@ -195,10 +246,12 @@ impl Chat {
                             });
                         }
                         chat.thread.messages.last_mut().unwrap().content.push_str(&chunk);
-                        chat.message_spans.truncate(chat.thread.messages.len() - 1);
-                        chat.persist();
-                        if chat.composing() {
-                            chat.scroll.scroll_to_bottom();
+                        chat.persist(&mut panel.store);
+                        if panel.active.thread.id == id {
+                            panel.message_spans.truncate(panel.active.thread.messages.len() - 1);
+                            if panel.composing() {
+                                panel.scroll.scroll_to_bottom();
+                            }
                         }
                         cx.notify();
                     })
@@ -209,10 +262,13 @@ impl Chat {
             }
             let result = worker.await;
             let _ = view.update(cx, |v, cx| {
-                let chat = v.sidebar.chat.as_mut().unwrap();
+                let panel = v.sidebar.chat.as_mut().unwrap();
+                let chat = panel.background.get_mut(&id).unwrap_or(&mut panel.active);
                 chat.request = None;
-                chat.notice = result.err().unwrap_or_default();
-                cx.notify();
+                if let Err(error) = result {
+                    chat.notice = error;
+                }
+                v.changed(cx);
             });
         }));
     }
@@ -238,7 +294,7 @@ impl Workspace {
             if chat.marked.is_some() {
                 return;
             }
-            chat.visible = false;
+            chat.hide();
             self.handle.focus(w);
         } else {
             if self.sidebar.chat.is_none() {
@@ -272,6 +328,10 @@ impl Workspace {
     ) -> bool {
         use KeyModifiers as M;
         let chat = self.sidebar.chat.as_mut().unwrap();
+        if !chat.follow(self.session.active().persistent_document_id()) {
+            self.handle.focus(w);
+            return true;
+        }
         if chat.marked.is_some() {
             return false;
         }
@@ -285,14 +345,14 @@ impl Workspace {
             chat.save_draft();
             return true;
         }
-        chat.notice.clear();
-        if mods == M::CONTROL && key.key == "c" && chat.request.take().is_some() {
-            chat.notice = "Stopped".into();
+        chat.active.notice.clear();
+        if mods == M::CONTROL && key.key == "c" && chat.active.request.take().is_some() {
+            chat.active.notice = "Stopped".into();
             return true;
         }
         if mods == M::CONTROL && matches!(key.key.as_str(), "l" | "n") {
-            if chat.request.is_some() {
-                chat.notice = "Reply in progress".into();
+            if chat.active.request.is_some() {
+                chat.active.notice = "Reply in progress".into();
                 return true;
             }
             if !chat.flush() {
@@ -317,7 +377,7 @@ impl Workspace {
                 "k" | "up" => *selected = selected.saturating_sub(1),
                 "enter" if !threads.is_empty() => match chat.store.load(threads[*selected].id) {
                     Ok(thread) => chat.resume(thread),
-                    Err(_) => chat.notice = "Cannot read conversation".into(),
+                    Err(_) => chat.active.notice = "Cannot read conversation".into(),
                 },
                 "escape" => {
                     chat.screen = Screen::Compose;
@@ -349,7 +409,7 @@ impl Workspace {
                     if !text.is_empty() {
                         self.register = vec![text.to_owned()];
                         cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
-                        chat.notice = "Copied".into();
+                        chat.active.notice = "Copied".into();
                     }
                 }
                 "h" | "j" | "k" | "l" | "w" | "b" | "e" | "v" | "x" | "g" | ";" | "left"
@@ -363,7 +423,7 @@ impl Workspace {
             Screen::Compose => {
                 match (key.key.as_str(), mods) {
                     ("escape", _) => self.handle.focus(w),
-                    ("tab", _) => chat.read(chat.thread.messages.len().saturating_sub(1)),
+                    ("tab", _) => chat.read(chat.active.thread.messages.len().saturating_sub(1)),
                     ("enter", M::CONTROL) => {
                         if !ev.is_held {
                             chat.send(cx);
@@ -457,12 +517,16 @@ impl Chat {
     pub fn panel(
         &mut self,
         focus: &FocusHandle,
-        width: f32,
-        cell: f32,
+        (editor, _review): (&Editor, Option<&Review>),
+        (width, cell): (f32, f32),
         theme: &Theme,
         w: &mut Window,
         cx: &mut Context<Workspace>,
     ) -> Stateful<Div> {
+        if !self.follow(editor.persistent_document_id()) {
+            return div().id("chat").w(px(width)).p_3().child("Cannot switch conversations. Check chat.sqlite.");
+        }
+        let chat = &self.active;
         let focused = focus.is_focused(w);
         let chrome = theme["ui.statusline.inactive"];
         let selected = theme["ui.menu.selected"];
@@ -522,7 +586,7 @@ impl Chat {
                 editor,
                 spans,
             } => {
-                counter = Some(format!("{}/{}", *position + 1, self.thread.messages.len()));
+                counter = Some(format!("{}/{}", *position + 1, chat.thread.messages.len()));
                 editor.wrap_cols = cols;
                 let text = editor.buffer.text();
                 let layout = editor.buffer.layout(cols);
@@ -542,11 +606,11 @@ impl Chat {
             Screen::Compose => {
                 self.prompt.wrap_cols = cols;
                 bottom = bottom.border_t_1().border_color(border).py_1();
-                if self.thread.messages.is_empty() {
+                if chat.thread.messages.is_empty() {
                     body = body.child(label().child("New conversation"))
                         .child(div().px(px(14.)).child("Only this conversation is sent to OpenAI. Editor text is never attached automatically."));
                 }
-                for (i, message) in self.thread.messages.iter().enumerate() {
+                for (i, message) in chat.thread.messages.iter().enumerate() {
                     let text = &message.content;
                     if i == self.message_spans.len() {
                         self.message_spans
@@ -568,7 +632,7 @@ impl Chat {
                         )));
                     }
                 }
-                if self.request.is_some() {
+                if chat.request.is_some() {
                     body = body.child(row().child("…"));
                 }
                 let value = if focused {
@@ -621,10 +685,10 @@ impl Chat {
                 }
             }
         }
-        let notice = if self.unsaved {
+        let notice = if chat.unsaved {
             "Chat not saved"
         } else {
-            &self.notice
+            &chat.notice
         };
         div()
             .id("chat")
@@ -694,6 +758,29 @@ mod tests {
     }
 
     #[test]
+    fn returning_to_a_tab_restores_the_selected_thread_even_if_older() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chat.sqlite");
+        let mut chat = Chat::open(&path, Some("a".into())).unwrap();
+        chat.insert("first");
+        chat.save_draft();
+        let first = chat.active.thread.id;
+        chat.resume(Thread { document: Some("a".into()), ..Default::default() });
+        chat.insert("second");
+        chat.save_draft();
+        chat.resume(chat.store.load(first).unwrap());
+        assert!(chat.follow(Some("b")));
+        assert!(chat.prompt.cmd.is_empty());
+        chat.insert("other");
+        chat.save_draft();
+        assert!(chat.follow(Some("a")));
+        assert_eq!(chat.prompt.cmd, "first");
+        drop(chat);
+        let chat = Chat::open(&path, Some("a".into())).unwrap();
+        assert_eq!(chat.prompt.cmd, "second");
+    }
+
+    #[test]
     fn quote_only_the_selection_and_restore_the_unsent_draft() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("chat.sqlite");
@@ -708,14 +795,15 @@ mod tests {
         drop(chat);
 
         let mut chat = Chat::open(&path, Some("other".into())).unwrap();
+        assert!(chat.prompt.cmd.is_empty());
+        assert!(chat.follow(Some("scratch")));
         assert_eq!(chat.prompt.cmd, "> 雨\n> 駅\n短く");
-        assert!(chat.thread.messages.is_empty());
-        chat.resume(Thread {
-            document: Some("other".into()),
-            ..Default::default()
-        });
+        assert!(chat.active.thread.messages.is_empty());
+        assert!(chat.follow(Some("other")));
         chat.insert("newer");
         chat.save_draft();
+        assert!(chat.follow(Some("scratch")));
+        assert_eq!(chat.prompt.cmd, "> 雨\n> 駅\n短く");
         chat.history(Some("scratch"));
         let Screen::History {
             threads, related, ..

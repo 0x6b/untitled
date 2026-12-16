@@ -1279,7 +1279,7 @@ impl Render for Workspace {
         let bar = self.tabs.render(s, &self.ghosttext, theme, line_height, w, cx);
         let browser_border = rgb(theme["ui.window"].fg.unwrap());
         let (sidebar, overlay) = self.sidebar.panel(
-            &s.tabs[index].path, sidebar_width, (cell_width, line_height), theme, w, cx,
+            (&s.tabs[index], self.reviews.get(s.tabs[index].buffer.document_id())), sidebar_width, (cell_width, line_height), theme, w, cx,
         );
         let stacked = s.panes.horizontal();
         let mut panes = div().relative().flex().flex_1().min_h_0().min_w_0().when(stacked, Styled::flex_col);
