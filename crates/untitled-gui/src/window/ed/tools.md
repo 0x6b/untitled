@@ -24,6 +24,14 @@ Send one non-overlapping batch to Review in the {scope}. Each `original` must ma
 
 Create a separate draft in a background tab. Returns `{created:title}`.
 
+## search_conversations
+
+Find a literal, case-sensitive phrase in past questions and Ed replies linked to documents. Excludes this conversation and unsent drafts. `current_document` restricts the search to this tab; `all` searches across documents. Both scopes respect `kinds`. Returns up to 10 matching messages, most recently updated conversations first: `{output}`. Position is zero-based; role is user or assistant. A null `next_cursor` ends the search.
+
+## read_conversation
+
+Read a `search_conversations` hit with `context` messages on each side. Returns `{output}` in chronological order, up to 8192 characters per message. For more of one message, pass its position and non-null `next_cursor` as `cursor`. Continuations omit surrounding messages.
+
 ## list_documents
 
 List open tabs then closed drafts of all kinds. Returns `{output}`. Saved revision number `current` and Unix milliseconds `updated_at` are null before the first checkpoint. Use `read_document` when `closed` is false. Only the active tab accepts edits.

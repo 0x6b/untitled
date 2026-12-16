@@ -1,3 +1,4 @@
+use super::super::chat_store::{ConversationHit, ConversationPage};
 use super::{Action, Document, Receipt, ToolResult, history::*, lines::*};
 use schemars::{JsonSchema, Schema, SchemaGenerator, generate::SchemaSettings};
 use serde::{Deserialize, Serialize};
@@ -151,6 +152,38 @@ pub(super) struct SearchHistory {
     pub cursor: Option<usize>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Scope {
+    CurrentDocument,
+    All,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SearchConversations {
+    #[schemars(length(min = 1, max = 256))]
+    pub query: String,
+    pub scope: Scope,
+    #[schemars(description = KINDS, schema_with = "kinds_schema", length(min = 1, max = 3))]
+    pub kinds: Option<Vec<Kind>>,
+    #[schemars(description = CURSOR, range(min = 0))]
+    pub cursor: Option<i64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ReadConversation {
+    #[schemars(range(min = 1))]
+    pub conversation_id: i64,
+    #[schemars(range(min = 0))]
+    pub position: i64,
+    #[schemars(range(min = 0, max = 5))]
+    pub context: i64,
+    #[schemars(description = CURSOR, range(min = 0))]
+    pub cursor: Option<i64>,
+}
+
 #[derive(Serialize, JsonSchema)]
 pub(super) struct Page<T> {
     pub results: Vec<T>,
@@ -279,6 +312,8 @@ tools! {
         list_revisions(ListRevisions) -> Page<RevisionInfo>,
         read_revision(ReadRevision) -> TextPage,
         diff_revisions(DiffRevisions) -> RevisionDiff,
+        search_conversations(SearchConversations) -> Page<ConversationHit>,
+        read_conversation(ReadConversation) -> ConversationPage,
     }
     actions {
         propose_edits(ProposeEdits),
@@ -360,7 +395,7 @@ mod tests {
         );
         assert_eq!(edit["start_line"]["type"], json!(["integer", "null"]));
         assert_eq!(edit["start_line"]["minimum"], 1);
-        for name in ["search_history"] {
+        for name in ["search_conversations", "search_history"] {
             let kinds = &tool(name)["parameters"]["properties"]["kinds"];
             assert_eq!(kinds["type"], json!(["array", "null"]));
             assert_eq!(

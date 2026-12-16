@@ -1,3 +1,4 @@
+use super::super::chat_store::{ConversationHit, ConversationPage, Store};
 use super::{
     Action, Document, Lines, ToolResult,
     lines::{TextPage, excerpt},
@@ -141,6 +142,81 @@ impl Document {
             }
         }
         Ok(Page::new(results, cursor, PAGE))
+    }
+
+    fn search_ids(&self, kinds: &[Kind], scope: Scope) -> ToolResult<Vec<String>> {
+        if let Scope::CurrentDocument = scope {
+            let id = self.current.as_ref().ok_or("No document ID")?;
+            let tab = self.tabs.get(id).ok_or(UNAVAILABLE)?;
+            return Ok(kinds
+                .contains(&tab.kind)
+                .then(|| id.clone())
+                .into_iter()
+                .collect());
+        }
+        let mut ids: Vec<_> = self
+            .tabs
+            .iter()
+            .filter(|(_, tab)| kinds.contains(&tab.kind))
+            .map(|(id, _)| id.clone())
+            .collect();
+        ids.extend(
+            archive::documents(&self.history)
+                .map_err(|_| UNAVAILABLE)?
+                .into_iter()
+                .filter(|d| !self.tabs.contains_key(&d.id) && kinds.contains(&d.kind))
+                .map(|d| d.id),
+        );
+        Ok(ids)
+    }
+
+    pub(super) fn search_conversations(
+        &self,
+        args: SearchConversations,
+    ) -> ToolResult<Page<ConversationHit>> {
+        let query = args.query.as_str();
+        if query.trim().is_empty() || query.contains('\0') || query.chars().count() > 256 {
+            return Err("Expected 1 to 256 characters");
+        }
+        let cursor = args.cursor.unwrap_or_default();
+        if cursor < 0 {
+            return Err("Invalid cursor");
+        }
+        let ids = self.search_ids(&kinds(args.kinds)?, args.scope)?;
+        let rows = Store::search(
+            &self.history.with_file_name("chat.sqlite"),
+            self.thread,
+            &ids,
+            query,
+            cursor,
+        )
+        .map_err(|_| "Cannot search past chats")?;
+        Ok(Page::new(rows, cursor as usize, 10))
+    }
+
+    pub(super) fn read_conversation(&self, args: ReadConversation) -> ToolResult<ConversationPage> {
+        let id = args.conversation_id;
+        if id <= 0 || id == self.thread {
+            return Err("Expected a past conversation ID");
+        }
+        if args.position < 0 {
+            return Err("Invalid position");
+        }
+        if !(0..=5).contains(&args.context) {
+            return Err("Expected context from 0 to 5");
+        }
+        let cursor = args.cursor.unwrap_or_default();
+        if cursor < 0 {
+            return Err("Invalid cursor");
+        }
+        Store::context(
+            &self.history.with_file_name("chat.sqlite"),
+            id,
+            args.position,
+            args.context,
+            cursor,
+        )
+        .map_err(|_| "Past message unavailable; search_conversations again")
     }
 
     pub(super) fn list_documents(&self, args: Cursor) -> ToolResult<Page<DocumentInfo>> {

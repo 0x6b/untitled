@@ -39,6 +39,7 @@ pub(super) struct Document {
     selection: Range<usize>,
     current: Option<String>,
     history: PathBuf,
+    thread: i64,
     acted: bool,
 }
 
@@ -64,8 +65,8 @@ pub(super) fn label(editor: &Editor) -> String {
 }
 
 impl Document {
-    pub fn capture_tabs(session: &mut Session, history: PathBuf) -> (Target, Self) {
-        let (target, mut doc) = Self::capture(session.active(), history);
+    pub fn capture_tabs(session: &mut Session, history: PathBuf, thread: i64) -> (Target, Self) {
+        let (target, mut doc) = Self::capture(session.active(), history, thread);
         doc.tabs = session
             .tabs
             .iter()
@@ -84,7 +85,7 @@ impl Document {
         (target, doc)
     }
 
-    fn capture(editor: &mut Editor, history: PathBuf) -> (Target, Self) {
+    fn capture(editor: &mut Editor, history: PathBuf, thread: i64) -> (Target, Self) {
         let text = editor.buffer.snapshot();
         let selection = editor.external_selection();
         let scope = if selection.is_empty() {
@@ -106,6 +107,7 @@ impl Document {
                 selection,
                 current: editor.persistent_document_id().map(str::to_owned),
                 history,
+                thread,
                 acted: false,
             },
         )
@@ -210,6 +212,7 @@ impl Document {
                     "read_document" => "tab text",
                     "get_outline" => "outline",
                     "find" => "matches",
+                    "search_conversations" | "read_conversation" => "past chats",
                     "list_documents" | "search_history" | "list_revisions" | "read_revision"
                     | "diff_revisions" | "restore_revision" | "open_document" => "history",
                     _ => "",
@@ -330,7 +333,7 @@ mod tests {
     #[test]
     fn invalid_arguments_never_reach_the_gui_or_consume_the_action() {
         let mut session = draft();
-        let (_, mut doc) = Document::capture_tabs(&mut session, PathBuf::new());
+        let (_, mut doc) = Document::capture_tabs(&mut session, PathBuf::new(), 1);
         let edit = json!({"operation":"replace", "original":"雨", "replacement":"雪",
             "start_line":null, "end_line":null, "reason":"天候"});
         for (key, value) in [
@@ -357,7 +360,7 @@ mod tests {
     #[test]
     fn insertions_keep_the_anchor_and_undo_independently() {
         let mut session = draft();
-        let (target, mut doc) = Document::capture_tabs(&mut session, PathBuf::new());
+        let (target, mut doc) = Document::capture_tabs(&mut session, PathBuf::new(), 1);
         let before = json!({"operation":"insert_before","original":"雨","replacement":"春の","reason":"季節"});
         let after =
             json!({"operation":"insert_after","original":"雨","replacement":"。","reason":"句点"});
@@ -398,7 +401,7 @@ mod tests {
         session.add(None).unwrap();
         session.active().replace(0, 0, "現稿");
         session.tabs[i].replace(0, 0, "別案\n未保存\n");
-        let (_, mut doc) = Document::capture_tabs(&mut session, db);
+        let (_, mut doc) = Document::capture_tabs(&mut session, db, 1);
         session.tabs[i].replace(0, 0, "送信後\n");
         let list = doc.call("list_documents", &json!({}));
         let rows = list["results"].as_array().unwrap();
@@ -444,7 +447,7 @@ mod tests {
         let editor = session.active();
         let id = editor.buffer.document_id().clone();
         let existing = editor.buffer.track_ranges(vec![Some(0..3)]);
-        let (target, mut doc) = Document::capture(editor, PathBuf::new());
+        let (target, mut doc) = Document::capture(editor, PathBuf::new(), 1);
         editor.set_external_selection(0..0);
         editor.replace(0, 0, "春の");
         assert_eq!(existing.borrow()[0], Some(6..9));
@@ -455,7 +458,7 @@ mod tests {
         let other = session.active();
         other.replace(0, 0, "海");
         let other_id = other.buffer.document_id().clone();
-        let (second, mut other_doc) = Document::capture(other, PathBuf::new());
+        let (second, mut other_doc) = Document::capture(other, PathBuf::new(), 2);
         other_doc.invoke(
             "propose_edits",
             &json!({"edits":[{"operation":"replace","original":"海","replacement":"川","reason":"場所"}]}),
@@ -501,7 +504,7 @@ mod tests {
     #[test]
     fn edited_scope_cannot_be_retargeted_to_an_identical_passage() {
         let mut session = draft();
-        let (target, mut doc) = Document::capture(session.active(), PathBuf::new());
+        let (target, mut doc) = Document::capture(session.active(), PathBuf::new(), 1);
         session.active().set_external_selection(6..6);
         session.active().replace(6, 9, "風");
         let mut reviews = HashMap::new();
@@ -525,7 +528,7 @@ mod tests {
         let mut session = draft();
         let panes = session.panes;
         session.active().set_external_selection(0..0);
-        let (target, mut doc) = Document::capture(session.active(), PathBuf::new());
+        let (target, mut doc) = Document::capture(session.active(), PathBuf::new(), 1);
         assert!(
             doc.call(
                 "propose_edits",
@@ -548,7 +551,7 @@ mod tests {
     #[test]
     fn outline_excludes_fenced_examples() {
         let mut editor = Editor::from_text("# 雨\n\n```\n# code\n```\n\n春\n---\n".into());
-        let (_, mut doc) = Document::capture(&mut editor, PathBuf::new());
+        let (_, mut doc) = Document::capture(&mut editor, PathBuf::new(), 1);
         assert_eq!(
             doc.call("get_outline", &json!({}))["headings"],
             json!([{"line":1,"level":1,"text":"# 雨"},{"line":7,"level":2,"text":"春\n---"}])
@@ -562,7 +565,7 @@ mod tests {
     #[test]
     fn batch_is_atomic_and_line_bounds_disambiguate() {
         let mut editor = Editor::from_text("雨\n雨\n雪".into());
-        let (_, mut doc) = Document::capture(&mut editor, PathBuf::new());
+        let (_, mut doc) = Document::capture(&mut editor, PathBuf::new(), 1);
         let rain = json!({"operation":"replace","original":"雨","replacement":"霧","start_line":2,"end_line":2,"reason":"朝"});
         let snow = json!({"operation":"replace","original":"雪","replacement":"霜","reason":"朝"});
         assert!(doc.call("propose_edits", &json!({"edits":[rain,rain]}))["error"].is_string());
@@ -575,6 +578,118 @@ mod tests {
             Ok(Receipt::Proposed(edits.len()))
         });
         assert_eq!(result["proposed"], 2);
+    }
+
+    #[test]
+    fn conversation_search_only_returns_sent_messages_from_other_threads() {
+        use super::super::chat_store::{Store, Thread};
+        use untitled_openai::{Message, Role};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chat.sqlite");
+        let mut store = Store::open(&path).unwrap();
+        let db = dir.path().join("session.sqlite");
+        let mut session = Session::restore(&db).unwrap();
+        session.add(None).unwrap();
+        let other_id = session
+            .active()
+            .persistent_document_id()
+            .unwrap()
+            .to_owned();
+        session.add(None).unwrap();
+        session.active().ghosttext_connected = true;
+        let ghost_id = session
+            .active()
+            .persistent_document_id()
+            .unwrap()
+            .to_owned();
+        session.persist(&db).unwrap();
+        session.add(None).unwrap();
+        let mut past = Thread {
+            document: session.active().persistent_document_id().map(str::to_owned),
+            draft: "雨の下書き".into(),
+            messages: vec![Message {
+                role: Role::Assistant,
+                content: format!("{}雨音", "橋".repeat(8192)),
+            }],
+            ..Default::default()
+        };
+        store.save(&mut past).unwrap();
+        let mut other = Thread {
+            document: Some(other_id),
+            messages: vec![
+                Message {
+                    role: Role::User,
+                    content: "雨の日".into()
+                };
+                10
+            ],
+            ..Default::default()
+        };
+        store.save(&mut other).unwrap();
+        let mut ghost = Thread {
+            document: Some(ghost_id),
+            messages: other.messages.clone(),
+            ..Default::default()
+        };
+        store.save(&mut ghost).unwrap();
+        let mut active = Thread {
+            document: past.document.clone(),
+            messages: other.messages.clone(),
+            ..Default::default()
+        };
+        store.save(&mut active).unwrap();
+        let (_, mut doc) = Document::capture_tabs(&mut session, db, active.id);
+        let name = "search_conversations";
+        let mut args = json!({"query":"雨","scope":"current_document","cursor":null});
+        assert!(tools::tools(false).to_string().contains(name));
+        let one = doc.call(name, &args);
+        assert_eq!(one["results"].as_array().unwrap().len(), 1);
+        let hit = &one["results"][0];
+        assert_eq!(hit["role"], "assistant");
+        assert_eq!(hit["truncated"], true);
+        assert_eq!(hit["excerpt"], format!("{}雨音", "橋".repeat(398)));
+        args["scope"] = json!("all");
+        let first = doc.call(name, &args);
+        assert_eq!(first["next_cursor"], 10);
+        assert_eq!(first["results"][0]["conversation_id"], other.id);
+        assert_eq!(first["results"][0]["position"], 9);
+        let ghost_hits = doc.call(
+            name,
+            &json!({"query":"雨","scope":"all","kinds":["ghosttext"]}),
+        );
+        assert_eq!(ghost_hits["results"][0]["conversation_id"], ghost.id);
+        assert_eq!(ghost_hits["next_cursor"], Value::Null);
+        assert_eq!(
+            doc.call(
+                name,
+                &json!({"query":"雨","scope":"current_document","kinds":["ghosttext"]})
+            )["results"],
+            json!([])
+        );
+        let mut read = json!({"conversation_id":other.id,"position":8,"context":1});
+        let context = doc.call("read_conversation", &read);
+        let messages = context["messages"].as_array().unwrap();
+        assert_eq!(
+            messages
+                .iter()
+                .map(|m| m["position"].as_i64().unwrap())
+                .collect::<Vec<_>>(),
+            [7, 8, 9]
+        );
+        assert_eq!(messages[1]["text"], "雨の日");
+        read["conversation_id"] = json!(active.id);
+        assert!(doc.call("read_conversation", &read)["error"].is_string());
+        read["conversation_id"] = hit["conversation_id"].clone();
+        read["position"] = hit["position"].clone();
+        let context = doc.call("read_conversation", &read);
+        assert_eq!(context["messages"][0]["text"], "橋".repeat(8192));
+        read["cursor"] = context["messages"][0]["next_cursor"].clone();
+        let tail = doc.call("read_conversation", &read);
+        assert_eq!(tail["messages"][0]["text"], "雨音");
+        assert_eq!(tail["messages"][0]["next_cursor"], Value::Null);
+        assert!(!context.to_string().contains("下書き"));
+        args["cursor"] = first["next_cursor"].clone();
+        assert_eq!(doc.call(name, &args), one);
     }
 
     #[test]
@@ -593,7 +708,7 @@ mod tests {
         session.active().ghosttext_connected = true;
         session.active().replace(0, 0, &text);
         session.persist(&db).unwrap();
-        let (target, mut doc) = Document::capture(session.active(), db);
+        let (target, mut doc) = Document::capture(session.active(), db, 1);
         let defaults = doc.call("search_history", &json!({"query":"雨","kinds":null}));
         let mut kinds = defaults["results"]
             .as_array()

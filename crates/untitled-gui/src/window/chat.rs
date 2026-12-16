@@ -239,7 +239,7 @@ impl Chat {
         self.active.target = ed::label(session.active());
         self.active.sources.clear();
         self.show_disclosure = false;
-        let (target, document) = ed::Document::capture_tabs(session, db.to_owned());
+        let (target, document) = ed::Document::capture_tabs(session, db.to_owned(), id);
         let (tx, rx) = unbounded();
         let (confirm, confirmations) = std::sync::mpsc::channel();
         let worker = cx.background_executor().spawn(async move { document.run(&messages, tx, confirmations) });
@@ -797,7 +797,7 @@ impl Chat {
             })
             .when(self.composing() && self.show_disclosure, |d| {
                 d.child(div().flex_none().px(px(14.)).py_2()
-                    .child("Ed can send unsaved text from all tabs, saved versions, closed drafts, and GhostText to OpenAI."))
+                    .child("Ed can send unsaved text from all tabs, saved versions, closed drafts, GhostText and past chats to OpenAI."))
             })
             .child(bottom)
     }
