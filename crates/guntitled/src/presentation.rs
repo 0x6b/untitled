@@ -7,12 +7,13 @@ use std::{
 use crossterm::event::KeyCode;
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use untitled_core::editor::{Editor, Mode, TextVersion};
-use untitled_layout::RowIndex;
+use untitled_layout::{Layout, RowIndex};
 
 #[derive(Default)]
 pub struct MarkdownPresentation {
     version: Option<TextVersion>,
     path: PathBuf,
+    insert_lines: Vec<usize>,
     pub images: ImageLinks,
     pub text: String,
     pub index: RowIndex,
@@ -29,14 +30,29 @@ struct Label {
 }
 
 impl MarkdownPresentation {
-    pub fn update(&mut self, path: &Path, version: &TextVersion, text: &str) {
+    pub fn prepare(&mut self, editor: &Editor, original: &Layout<'_>, focused: bool) {
+        let mut lines = Vec::new();
+        if focused && editor.mode() == Mode::Insert {
+            for (cursor, _) in editor.buffer.spans().cursors(original) {
+                let start = original.text[..cursor.at].rfind('\n').map_or(0, |at| at + 1);
+                if lines.last() != Some(&start) {
+                    lines.push(start);
+                }
+            }
+        }
+        self.update(&editor.path, editor.buffer.text_version(), original.text, &lines);
+    }
+
+    pub fn update(&mut self, path: &Path, version: &TextVersion, text: &str, lines: &[usize]) {
         if !untitled_core::editor::is_markdown(path) {
             *self = Self::default();
             return;
         }
-        if self.path == path && self.version.as_ref() == Some(version) {
+        if self.path == path && self.version.as_ref() == Some(version) && self.insert_lines == lines {
             return;
         }
+        self.insert_lines.clear();
+        self.insert_lines.extend_from_slice(lines);
         self.path = path.to_owned();
         self.images = ImageLinks::default();
         let dir = path.parent().filter(|_| path.is_absolute());
@@ -47,10 +63,19 @@ impl MarkdownPresentation {
         self.text.clear();
         self.index = RowIndex::default();
         let mut copied = 0;
+        let mut expanded = false;
         for (event, source) in
             Parser::new_ext(text, Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS)
                 .into_offset_iter()
         {
+            // Tight list items have no Paragraph event. Include indentation and quote markers.
+            if !lines.is_empty() && matches!(event, Event::Start(
+                Tag::Paragraph | Tag::Heading { .. } | Tag::Item | Tag::TableHead | Tag::TableRow
+            )) {
+                let start = text[..source.start].rfind('\n').map_or(0, |at| at + 1);
+                let next = lines.partition_point(|&at| at < start);
+                expanded = lines.get(next).is_some_and(|&at| at < source.end);
+            }
             match (&event, &mut title) {
                 (Event::Start(Tag::Heading { level, .. }), _) => {
                     title = Some(format!("{} ", "#".repeat(*level as usize)));
@@ -73,7 +98,7 @@ impl MarkdownPresentation {
                 }
                 _ => continue,
             };
-            if source.start < copied || text[source.clone()].contains('\n') {
+            if expanded || source.start < copied || text[source.clone()].contains('\n') {
                 continue;
             }
             let first = source.start + prefix;
@@ -98,12 +123,6 @@ impl MarkdownPresentation {
 
     pub fn is_empty(&self) -> bool {
         self.labels.is_empty()
-    }
-
-    pub fn compact(&self, editor: &Editor) -> bool {
-        !self.is_empty()
-            && (editor.mode() == Mode::Select
-                || editor.mode() == Mode::Normal && editor.external_selection().is_empty())
     }
 
     pub fn sticky_heading(&self, top: usize) -> Option<(usize, &str)> {
@@ -157,8 +176,8 @@ impl MarkdownPresentation {
         if !matches!(editor.mode(), Mode::Normal | Mode::Select) {
             return false;
         }
-        self.update(&editor.path, editor.buffer.text_version(), editor.buffer.text());
-        if !self.compact(editor) {
+        self.update(&editor.path, editor.buffer.text_version(), editor.buffer.text(), &[]);
+        if self.is_empty() {
             return false;
         }
         let cells = self.index.layout(&self.text, editor.wrap_cols);
@@ -167,6 +186,61 @@ impl MarkdownPresentation {
             if selecting { self.source_boundary(at) } else { self.source_at(at) }
         })
     }
+}
+
+#[test]
+fn only_insert_cursors_expand_their_markdown_paragraphs() {
+    let source = "# [章](a)\n本文\n![図](map.png) [補足](b)\n\n- [次](c)\n- [末](d)";
+    let mut editor = Editor::from_text(source.into());
+    editor.path = "note.md".into();
+    editor.set_mode(Mode::Insert);
+    let mut view = MarkdownPresentation::default();
+    let compact = "# [章]\n本文\n[図] [補足]\n\n- [次]\n- [末]";
+    for (at, expected) in [
+        (source.find("本文").unwrap(), "# [章]\n本文\n![図](map.png) [補足](b)\n\n- [次]\n- [末]"),
+        (source.find("\n\n").unwrap() + 1, compact),
+        (source.len(), "# [章]\n本文\n[図] [補足]\n\n- [次]\n- [末](d)"),
+    ] {
+        editor.set_external_selection(at..at);
+        view.prepare(&editor, &editor.buffer.layout(6), true);
+        assert_eq!(view.text, expected);
+        assert_eq!(view.source_at(view.display_at(at)), at);
+    }
+    view.prepare(&editor, &editor.buffer.layout(6), false);
+    assert_eq!(view.text, compact);
+    editor.set_mode(Mode::Normal);
+    view.prepare(&editor, &editor.buffer.layout(6), true);
+    assert_eq!(view.text, compact);
+}
+
+#[cfg(feature = "ime")]
+#[test]
+fn preedit_between_compact_links_maps_back_to_the_document() {
+    use crossterm::event::KeyModifiers;
+
+    let source = "[前](long-url)\n\n本文\n\n[後](url)";
+    let mut editor = Editor::from_text(source.into());
+    editor.path = "note.md".into();
+    editor.wrap_cols = 6;
+    let at = source.find("本文").unwrap();
+    editor.set_external_selection(at..at);
+    assert!(editor.japanese_key(KeyCode::F(2), KeyModifiers::NONE));
+    for c in "neko".chars() {
+        assert!(editor.japanese_key(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+    let original = editor.buffer.layout(editor.wrap_cols);
+    let mut view = MarkdownPresentation::default();
+    view.prepare(&editor, &original, true);
+    view.index.layout(&view.text, editor.wrap_cols);
+    let display = editor
+        .japanese_display_on(&original, &view.text, &view.index, |at| view.display_at(at))
+        .unwrap();
+    let cells = display.layout();
+    let preedit = editor.japanese_preedit().unwrap();
+    assert_eq!(cells.text, format!("[前]\n\n{preedit}本文\n\n[後]"));
+    assert_eq!(view.source_at(display.source(display.primary.start).0), at);
+    let after = cells.text.find('後').unwrap();
+    assert_eq!(view.source_at(display.source(after).0), source.find('後').unwrap());
 }
 
 #[test]
@@ -180,7 +254,6 @@ fn compact_selection_moves_by_visible_cells_and_yanks_source() {
     editor.key_with_register(KeyCode::Char('v'), &mut register);
     editor.key_with_register(KeyCode::Char('2'), &mut register);
     assert!(view.move_cursor(&mut editor, KeyCode::Right));
-    assert!(view.compact(&editor));
     assert_eq!(view.text, "[猫][図]後");
     assert_eq!(&source[editor.external_selection()], "[猫](https://example.org)");
     assert!(view.move_cursor(&mut editor, KeyCode::Char('l')));
@@ -191,10 +264,14 @@ fn compact_selection_moves_by_visible_cells_and_yanks_source() {
     assert_eq!(editor.buffer.highlight(view.source_at(5)), None);
     editor.key_with_register(KeyCode::Char('3'), &mut register);
     assert!(view.move_cursor(&mut editor, KeyCode::Char('l')));
+    let before = view.display_at(editor.buffer.head());
     editor.key_with_register(KeyCode::Char('y'), &mut register);
     assert_eq!(register, ["[猫](https://example.org)![図](map.png)"]);
     assert_eq!(editor.buffer.text(), source);
-    assert!(!view.compact(&editor));
+    assert!(editor.mode() == Mode::Normal && !editor.external_selection().is_empty());
+    view.prepare(&editor, &editor.buffer.layout(40), true);
+    assert_eq!(view.text, "[猫][図]後");
+    assert_eq!(view.display_at(editor.buffer.head()), before);
 }
 
 #[test]
@@ -216,7 +293,7 @@ fn backward_image_selection_keeps_its_anchor_and_edits_source() {
     assert_eq!(editor.buffer.head(), 1);
     editor.key_with_register(KeyCode::Char('c'), &mut register);
     assert_eq!(editor.buffer.text(), "ab\n123456");
-    assert!(!view.compact(&editor));
+    assert!(editor.mode() == Mode::Insert);
     assert!(!view.move_cursor(&mut editor, KeyCode::Char('l')));
     editor.key_with_register(KeyCode::Char('l'), &mut register);
     assert_eq!(editor.buffer.text(), "alb\n123456");
@@ -226,13 +303,13 @@ fn backward_image_selection_keeps_its_anchor_and_edits_source() {
 fn sticky_heading_tracks_only_the_last_fully_scrolled_heading() {
     let mut labels = MarkdownPresentation::default();
     let text = "章\n===\n本文\n## [次](url) `節`\n```\n# fake\n```\n終";
-    labels.update(Path::new("note.md"), &TextVersion::default(), text);
+    labels.update(Path::new("note.md"), &TextVersion::default(), text, &[]);
     assert_eq!(labels.sticky_heading(0), None);
     assert_eq!(labels.sticky_heading(text.find("本文").unwrap()), Some((0, "# 章")));
     let second = text.find("##").unwrap();
     assert_eq!(labels.sticky_heading(second), None);
     assert_eq!(labels.sticky_heading(second + 4), None);
     assert_eq!(labels.sticky_heading(text.find('終').unwrap()), Some((second, "## 次 節")));
-    labels.update(Path::new("note.md"), &TextVersion::default(), "本文");
+    labels.update(Path::new("note.md"), &TextVersion::default(), "本文", &[]);
     assert_eq!(labels.sticky_heading(3), None);
 }

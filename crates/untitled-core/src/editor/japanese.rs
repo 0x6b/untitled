@@ -97,27 +97,39 @@ impl Editor {
     }
 
     pub fn japanese_display(&self, original: &Layout<'_>) -> Option<JapaneseDisplay> {
+        self.japanese_display_on(original, original.text, &self.buffer.index.borrow(), |at| at)
+    }
+
+    /// Insert preedits into the same text and row index the pane will paint.
+    pub fn japanese_display_on(
+        &self,
+        original: &Layout<'_>,
+        base: &str,
+        index: &RowIndex,
+        display_at: impl Fn(usize) -> usize,
+    ) -> Option<JapaneseDisplay> {
         if self.mode() != Mode::Insert {
             return None;
         }
         let preedit = self.japanese_preedit()?;
         let count = self.buffer.spans.ranges.len().max(1);
-        let mut text = String::with_capacity(original.text.len() + count * preedit.len());
+        let mut text = String::with_capacity(base.len() + count * preedit.len());
         let mut edits = Vec::with_capacity(count);
         let mut previous = 0;
         let mut primary = 0..0;
         for (cursor, active) in self.buffer.spans.cursors(original) {
-            text.push_str(&original.text[previous..cursor.at]);
+            let at = display_at(cursor.at);
+            text.push_str(&base[previous..at]);
             let start = text.len();
             text.push_str(&preedit);
-            edits.push(ByteEdit { old: cursor.at..cursor.at, new_end: text.len() });
+            edits.push(ByteEdit { old: at..at, new_end: text.len() });
             if active {
                 primary = start..text.len();
             }
-            previous = cursor.at;
+            previous = at;
         }
-        text.push_str(&original.text[previous..]);
-        let mut index = self.buffer.index.borrow().clone();
+        text.push_str(&base[previous..]);
+        let mut index = index.clone();
         index.update(&text, &edits);
         Some(JapaneseDisplay {
             text,

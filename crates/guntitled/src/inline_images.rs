@@ -78,7 +78,7 @@ fn same_second_pastes_keep_both_png_files_beside_the_document() -> io::Result<()
         let link = editor.buffer.text();
         assert_eq!(link, format!("![](./images/{stamp}{suffix}.png)"));
         let mut view = crate::presentation::MarkdownPresentation::default();
-        view.update(&path, editor.buffer.text_version(), link);
+        view.update(&path, editor.buffer.text_version(), link, &[]);
         let Some((_, ImageSource::Local(file))) = view.images.at_row(0, link.len()) else {
             panic!("expected an inline thumbnail");
         };
@@ -171,7 +171,7 @@ fn image_links_keep_local_paths_and_accept_only_https_remote_sources() {
     let dir = std::env::current_dir().unwrap();
     let mut view = crate::presentation::MarkdownPresentation::default();
     let version = untitled_core::editor::TextVersion::default();
-    view.update(&dir.join("note.md"), &version, text);
+    view.update(&dir.join("note.md"), &version, text, &[]);
     assert!(view.text.starts_with("[remote]\n[local]"));
     let mut images = view.images.links.iter();
     assert!(matches!(images.next(), Some((0, ImageSource::Remote(url)))
@@ -179,7 +179,7 @@ fn image_links_keep_local_paths_and_accept_only_https_remote_sources() {
     assert!(matches!(images.next(), Some((at, ImageSource::Local(path)))
         if *at == text.find("![local]").unwrap() && *path == dir.join("assets/map key.png")));
     assert!(images.next().is_none());
-    view.update(Path::new("note.md"), &version, text);
+    view.update(Path::new("note.md"), &version, text, &[]);
     assert!(view.images.is_empty());
     assert!(!view.is_empty());
 }

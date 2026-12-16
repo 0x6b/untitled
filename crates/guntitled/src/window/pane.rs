@@ -148,17 +148,24 @@ impl Workspace {
         let cursorlines: HashSet<_> =
             e.buffer.spans().cursors(&original).map(|(c, _)| c.line).collect();
         e.top = e.top.min(head.row).max((head.row + 1).saturating_sub(rows));
-        let ime = p == s.panes.focus() && self.terminal.focused().is_none() && e.japanese_enabled();
-        let display = ime.then(|| e.japanese_display(&original)).flatten();
+        let focused = p == s.panes.focus() && self.terminal.focused().is_none();
         let labels = &mut pane.presentation;
-        labels.update(&e.path, e.buffer.text_version(), e.buffer.text());
-        let compact = labels.compact(e);
+        labels.prepare(e, &original, focused);
+        let compact = !labels.is_empty();
         let label_layout = compact.then(|| {
             labels.index.set_wide_glyphs(WIDE_GLYPHS);
             labels.index.set_wrap_indent(WRAP_INDENT);
             labels.index.layout(&labels.text, e.wrap_cols)
         });
-        let display_at = |at| if compact { labels.display_at(at) } else { at };
+        let display_at = |at| labels.display_at(at);
+        let ime = focused && e.japanese_enabled();
+        let display = if !ime {
+            None
+        } else if compact {
+            e.japanese_display_on(&original, &labels.text, &labels.index, display_at)
+        } else {
+            e.japanese_display(&original)
+        };
         let cursors: HashMap<_, _> = e.buffer.spans().cursors(&original)
             .map(|(c, p)| (display_at(c.at), p)).collect();
         let primary = display
@@ -181,10 +188,8 @@ impl Workspace {
         let reserved = padding.min(rows - 1);
         let first_row = if compact { cells.at(display_at(original.row_start(e.top))).row } else { e.top };
         let mut top = first_row.max((panel_line + 1).saturating_sub(rows - reserved));
-        let source = |at| if compact { (labels.source_at(at), None) } else {
-            display.as_ref().map_or((at, None), |d| d.source(at))
-        };
-        let boundary = |at| if compact { labels.source_boundary(at) } else { source(at).0 };
+        let base = |at| display.as_ref().map_or((at, None), |d| d.source(at));
+        let boundary = |at| labels.source_boundary(base(at).0);
         let links = &labels.images;
         let motion = &mut pane.motion;
         let remaining = motion.as_ref().map_or(0., |m| m.from.remaining(m.start.elapsed()));
@@ -225,7 +230,7 @@ impl Workspace {
                 };
                 let Some(cell) = std::iter::once(first)
                     .chain(glyphs)
-                    .find(|c| if compact { c.at == display_at(start) } else { source(c.at) == (start, None) })
+                    .find(|c| base(c.at) == (display_at(start), None))
                 else {
                     continue;
                 };
@@ -296,7 +301,7 @@ impl Workspace {
         let painted_top = if compact { original.at(boundary(cells.row_start(top))).row } else { top };
         let image_rows = Rc::new(image_rows);
         let visible = cells.visible_bytes(top, rows);
-        let visible = source(visible.start).0..source(visible.end).0;
+        let visible = boundary(visible.start)..boundary(visible.end);
         let mut hits = (display.is_some() || compact).then(|| vec![Vec::new(); rows]);
         let spans = pane.colors.visible_spans(p, e, visible, cx);
         let mut mark_at = review.filter(|r| r.owns(&e.buffer)).map(Review::mark_at);
@@ -371,7 +376,8 @@ impl Workspace {
             .map(|(start, end)| (rgb(theme[start].fg.unwrap()), rgb(theme[end].fg.unwrap())))
         });
         let styled = cells.cells_from_row(top).take_while(|c| c.row < top + rows).map(|c| {
-            let (byte, local) = source(c.at);
+            let (at, local) = base(c.at);
+            let byte = labels.source_at(at);
             let composing = local.is_some();
             if let Some(hits) = &mut hits {
                 hits[c.row - top].push((c.col, byte));
@@ -387,13 +393,13 @@ impl Workspace {
                 } else {
                     None
                 };
-            let run_style = run_style.or_else(|| (compact && labels.contains(c.at)).then_some("ui.menu"));
+            let run_style = run_style.or_else(|| (compact && labels.contains(at)).then_some("ui.menu"));
             let cursor = if p != s.panes.focus() {
                 None
             } else if display.is_some() && c.at == caret.at {
                 Some(true)
             } else if !composing {
-                cursors.get(&(if compact { c.at } else { byte })).copied()
+                cursors.get(&at).copied()
                     .filter(|primary| !primary || display.is_none())
             } else {
                 None
