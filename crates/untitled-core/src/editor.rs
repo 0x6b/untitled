@@ -63,6 +63,30 @@ pub struct MenuRow {
 }
 
 impl MenuRow {
+    /// Place a candidate page around the visible clause without changing the viewport.
+    pub fn candidate_panel(
+        mut page: Vec<Self>,
+        clause: Range<usize>,
+        rows: usize,
+        border: usize,
+    ) -> Option<(usize, Vec<Self>)> {
+        let above = clause.start;
+        let below = rows.saturating_sub(clause.end);
+        let upwards = page.len() + border > below && above > below;
+        let space = if upwards { above } else { below };
+        let len = page.len().min(space.saturating_sub(border));
+        if len == 0 {
+            return None;
+        }
+        // Keep the original page numbers in sync with the IME's digit shortcuts.
+        let selected = page.iter().position(|row| row.selected).unwrap_or(0);
+        let start = (selected + 1).saturating_sub(len);
+        page.truncate(start + len);
+        page.drain(..start);
+        let top = if upwards { above - len - border } else { clause.end };
+        Some((top, page))
+    }
+
     fn plain(label: impl Into<Cow<'static, str>>, selected: bool) -> Self {
         Self { label: label.into(), selected, binding: None }
     }

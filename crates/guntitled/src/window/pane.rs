@@ -178,9 +178,8 @@ impl Workspace {
                 .map_or(0, |(at, _)| at);
             cells.at(r.start + last).row.min(caret.row)
         });
-        let menu_height = if anchor.is_some() { menu_rows.len() } else { 0 };
         let padding = if panel_line == cells.last_row() { EOF_PADDING } else { 0 };
-        let reserved = menu_height.max(padding).min(rows - 1);
+        let reserved = padding.min(rows - 1);
         let first_row = if compact { cells.at(display_at(original.row_start(e.top))).row } else { e.top };
         let mut top = first_row.max((panel_line + 1).saturating_sub(rows - reserved));
         let source = |at| if compact { (labels.source_at(at), None) } else {
@@ -287,6 +286,13 @@ impl Workspace {
         let sticky_rows = usize::from(sticky.is_some());
         let rows = rows - sticky_rows;
         let top_y = image_rows.row_top(top);
+        let (menu_top, menu_rows) = if let Some(anchor) = &anchor {
+            let start = image_rows.text_top(anchor.row).saturating_sub(top_y);
+            let end = image_rows.row_top(panel_line + 1) - top_y;
+            MenuRow::candidate_panel(menu_rows, start..end, rows, 0).unwrap_or_default()
+        } else {
+            (0, menu_rows)
+        };
         let rows = image_rows.row_at(top_y + rows + clipped.ceil() as usize - 1) + 1 - top;
         let painted_top = if compact { original.at(boundary(cells.row_start(top))).row } else { top };
         let image_rows = Rc::new(image_rows);
@@ -806,8 +812,8 @@ impl Workspace {
                     let col = (anchor.col + margin).min(cols - width);
                     menu = menu
                         .left(inset + px(cell_width * col as f32))
-                        .top(px(line_height
-                            * (sticky_rows + image_rows.row_top(panel_line + 1) - top_y) as f32))
+                        .top(px(line_height * (sticky_rows + menu_top) as f32))
+                        .h(px(line_height * menu_rows.len() as f32))
                         .w(px(cell_width * width as f32))
                         .rounded_md()
                         .border_1()
@@ -822,7 +828,7 @@ impl Workspace {
                         div()
                             .px_3()
                             .truncate()
-                            .when(candidate_panel, |row| row.flex_none().h(px(line_height)))
+                            .when(candidate_panel, |row| row.h(px(line_height)))
                             .when(selected, |row| row.bg(rgb(style.bg.unwrap())))
                             .text_color(rgb(style.fg.unwrap()))
                             .child(StyledText::new(label).with_highlights(

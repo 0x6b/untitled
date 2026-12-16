@@ -4,6 +4,18 @@ use session::Session;
 use super::*;
 
 #[test]
+fn candidate_panel_fits_around_the_whole_clause_and_keeps_selection_visible() {
+    let page = || (1..=4).map(|i| MenuRow::plain(i.to_string(), i == 4)).collect();
+    let panel = |clause, rows, border| MenuRow::candidate_panel(page(), clause, rows, border);
+    assert_eq!(panel(6..8, 12, 0), Some((8, page())));
+    assert_eq!(panel(6..8, 11, 0), Some((2, page())));
+    assert_eq!(panel(6..8, 13, 2), Some((0, page())));
+    assert_eq!(panel(11..12, 12, 2), Some((5, page())));
+    assert_eq!(panel(4..5, 8, 2), Some((0, page().split_off(2))));
+    assert_eq!(panel(2..3, 5, 2), None);
+}
+
+#[test]
 fn command_completion_aligns_shortcuts_with_the_longest_visible_name() {
     let mut e = Editor {
         input: Mode::Command.into(),

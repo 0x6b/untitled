@@ -154,14 +154,8 @@ fn draw(
     let start = cells.at(active.as_ref().map_or(primary.start, |r| r.start));
     let caret = cells.at(active.as_ref().map_or(primary.end, |r| r.end));
     let panel_row = panel_anchor.map_or(caret.row, |byte| cells.at(byte).row);
-    let panel_height =
-        if ime && !lines.is_empty() && w - margin >= 6 { lines.len() + 2 } else { 0 };
-    let caret_rows = rows - panel_height;
     ed.top = ed.top.min(head.row).max((head.row + 1).saturating_sub(rows.max(1)));
-    let top = ed
-        .top
-        .max((panel_row + 1).saturating_sub(caret_rows.max(1)))
-        .max((caret.row + 1).saturating_sub(rows.max(1)));
+    let top = ed.top.max((caret.row + 1).saturating_sub(rows.max(1)));
     let source = |at| display.as_ref().map_or((at, None), |d| d.source(at));
     let visible = cells.visible_bytes(top, rows);
     let visible = source(visible.start).0..source(visible.end).0;
@@ -321,11 +315,14 @@ fn draw(
         }
     }
     if ime {
-        if panel_height > 0 {
+        let clause = start.row.saturating_sub(top)..(panel_row + 1).saturating_sub(top);
+        if w - margin >= 6
+            && let Some((first, lines)) = MenuRow::candidate_panel(lines, clause, rows, 2)
+        {
+            let panel_height = lines.len() + 2;
             let width = (lines.iter().map(|row| row.label.width()).max().unwrap() + 4)
                 .min(w - margin);
             let col = (margin + start.col).min(w - width) as u16;
-            let first = (panel_row + 1).saturating_sub(top);
             let border = theme["ui.menu"];
             for i in 0..panel_height {
                 let row = &mut body[first + i];
@@ -485,6 +482,33 @@ fn draw(
     terminal_out.flush()?;
     std::mem::swap(previous, current);
     Ok((menu_top as u16, hits, clock_deadline))
+}
+
+#[cfg(all(test, feature = "ime"))]
+#[test]
+fn opening_candidates_keeps_the_bottom_line_in_place() {
+    use crossterm::event::{KeyCode as K, KeyModifiers as M};
+
+    let mut ed = Editor::from_text("line\n".repeat(20));
+    ed.rows = 12;
+    ed.wrap_cols = 60;
+    ed.press_text(15, 0, 1);
+    ed.japanese_key(K::F(2), M::NONE);
+    for c in "kanji".chars() {
+        ed.japanese_key(K::Char(c), M::NONE);
+    }
+    let theme = Session::<Editor>::default().appearance.theme(true);
+    let mut cache = PaneCache::default();
+    let mut paint = |ed: &mut Editor| {
+        let (_, hits, _) =
+            draw(ed, &mut std::io::sink(), &mut cache, theme, true, (0, 0, 64, 13), None).unwrap();
+        hits.unwrap()[11][0]
+    };
+    let before = paint(&mut ed);
+    ed.japanese_key(K::Char(' '), M::NONE);
+    assert!(ed.japanese_active_clause().is_some());
+    assert_eq!(paint(&mut ed), before);
+    assert!(String::from_utf8_lossy(&cache.previous[12 + 10]).contains('╰'));
 }
 
 impl Renderer {
