@@ -1,8 +1,12 @@
 [package]
-name = "guntitled"
+name = "untitled-gui"
 version.workspace = true
 edition = "2024"
 license.workspace = true
+
+[[bin]]
+name = "untitled"
+path = "src/main.rs"
 
 [features]
 default = ["ime", "textlint"]

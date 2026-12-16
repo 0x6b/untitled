@@ -49,12 +49,12 @@ Standard Firefox requires a [Mozilla-signed add-on](https://extensionworkshop.co
    ```
 
    Prepare a separate [source ZIP](https://extensionworkshop.com/documentation/publish/source-code-submission/) for the minified build: include the patched GhostText source with your manifest changes, build configuration, `package-lock.json`, and instructions with the OS, Node.js and npm versions used and the exact build commands. Exclude `.git/`, `node_modules/`, `distribution/`, caches, and credentials.
-4. Sign in to the [Firefox Add-ons Developer Hub](https://addons.mozilla.org/developers/addon/submit/). Choose **On your own**, not **On this site**. Upload `ghosttext-firefox.zip` and supply the source ZIP when prompted. In the review notes, explain the loopback connection and how to test it with `guntitled`. Address any validation or review issues before downloading the signed `.xpi` from **My Submissions**. See [Mozilla's self-distribution walkthrough](https://extensionworkshop.com/documentation/publish/submitting-an-add-on/#self-distribution).
+4. Sign in to the [Firefox Add-ons Developer Hub](https://addons.mozilla.org/developers/addon/submit/). Choose **On your own**, not **On this site**. Upload `ghosttext-firefox.zip` and supply the source ZIP when prompted. In the review notes, explain the loopback connection and how to test it with `untitled`. Address any validation or review issues before downloading the signed `.xpi` from **My Submissions**. See [Mozilla's self-distribution walkthrough](https://extensionworkshop.com/documentation/publish/submitting-an-add-on/#self-distribution).
 5. Remove any temporary copy and open **Add-ons and themes** (`about:addons`). From the gear menu, choose **Install Add-on From File…** and select the signed `.xpi`. To update, reuse the same add-on ID, bump the version, submit it under the existing unlisted add-on, and install the new signed `.xpi`. Do not edit the `.xpi` after signing.
 
 ## Check the connection
 
-Disable the store copy or use a separate browser profile to avoid mixing the two versions. Start `guntitled`, focus a non-sensitive `textarea`, and click the GhostText toolbar icon. A dedicated GhostText tab should open in Untitled. Try editing in both directions, moving the selection without typing, and clicking **Browser ↗** to return to the field.
+Disable the store copy or use a separate browser profile to avoid mixing the two versions. Start `untitled`, focus a non-sensitive `textarea`, and click the GhostText toolbar icon. A dedicated GhostText tab should open in Untitled. Try editing in both directions, moving the selection without typing, and clicking **Browser ↗** to return to the field.
 
 Connected tabs show the site favicon when the extension can read it, or `👻` otherwise. For example, the extension skips favicons hosted on another origin. A disconnected tab shows a slashed ghost. Untitled does not fetch favicons or save them to the session database.
 
@@ -80,7 +80,7 @@ If you save `/chat/*`, the same connection can follow `/chat/new` → `/chat/123
 
 This cannot submit through keyboard-only controls or sites that require a trusted click. It does not send uncommitted IME text. Use **Browser ↗** to finish manually when needed. The status reports a submission request, not confirmation that the site accepted it.
 
-Keep the extension's server port at the default `4001`; no Native Messaging host or untitled configuration file is needed. GhostText sends the field contents to the loopback listener, but the protocol does not authenticate either peer. A different local process that owns that port could receive text and, with this patch, request form submission. Verify that `guntitled` is listening before connecting, use a trusted extension, and do not grant broader site permissions unless needed.
+Keep the extension's server port at the default `4001`; no Native Messaging host or untitled configuration file is needed. GhostText sends the field contents to the loopback listener, but the protocol does not authenticate either peer. A different local process that owns that port could receive text and, with this patch, request form submission. Verify that `untitled` is listening before connecting, use a trusted extension, and do not grant broader site permissions unless needed.
 
 Untitled saves the text and a random connection ID in its local session database. If the connection drops unexpectedly, the patched extension retries up to five times, waiting 0.5, 1, 2, 4, and 8 seconds before successive attempts. A successful reconnection resets the retry count. Untitled resumes the existing tab, even after an editor restart, only if the ID, page URL, and draft text match.
 

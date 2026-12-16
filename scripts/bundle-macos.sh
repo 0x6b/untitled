@@ -8,8 +8,8 @@ fi
 
 cd "$(dirname "$0")/.."
 target_dir=${CARGO_TARGET_DIR:-target}
-cargo build --locked --profile dist -p guntitled --bin guntitled --target-dir "$target_dir"
-package=$(cargo pkgid --locked -p guntitled)
+cargo build --locked --profile dist -p untitled-gui --bin untitled --target-dir "$target_dir"
+package=$(cargo pkgid --locked -p untitled-gui)
 version=${package##*#}
 version=${version##*@}
 
@@ -19,7 +19,7 @@ trap 'rm -rf "$stage"' EXIT
 contents="$stage/Untitled.app/Contents"
 iconset="$stage/untitled.iconset"
 mkdir -p "$contents/MacOS" "$contents/Resources" "$iconset"
-install -m 755 "$target_dir/dist/guntitled" "$contents/MacOS/guntitled"
+install -m 755 "$target_dir/dist/untitled" "$contents/MacOS/untitled"
 
 for size in 16 32 128 256 512; do
     retina=$((size * 2))
@@ -35,7 +35,7 @@ cat > "$contents/Info.plist" <<EOF
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleExecutable</key><string>guntitled</string>
+    <key>CFBundleExecutable</key><string>untitled</string>
     <key>CFBundleIconFile</key><string>untitled.icns</string>
     <key>CFBundleIdentifier</key><string>io.warpnine.untitled</string>
     <key>CFBundleName</key><string>Untitled</string>

@@ -238,7 +238,7 @@ The standard extension sends the browser selection on connection and text input.
 
 **Review.** Set `OPENAI_API_KEY` in the GUI process environment. The default model is `gpt-5-mini`; set `OPENAI_MODEL` to choose another Responses API model that supports Structured Outputs. The request starts immediately, with response storage disabled, and leaves the editor usable while waiting. Editing the submitted text before the response arrives discards the result. Afterward, edits, including Undo and Redo, remove only findings they touch; the remaining findings follow the text. Removed findings do not return on Undo. The lower panel is shared with the terminal without stopping its shell.
 
-**Lint.** The GUI enables the embedded textlint rules by default. Lint checks unsaved text without sending it to OpenAI; it needs no API key, Node.js, or configuration file. Lint and Review share the panel and keys; only findings with a fix can be accepted. Run `guntitled --textlint-licenses` for the embedded dependency notices, or build with `--no-default-features --features ime` to omit textlint and keep Japanese input.
+**Lint.** The GUI enables the embedded textlint rules by default. Lint checks unsaved text without sending it to OpenAI; it needs no API key, Node.js, or configuration file. Lint and Review share the panel and keys; only findings with a fix can be accepted. The Windows ZIP includes the embedded dependency notices in `docs/licenses/windows-arm64/THIRD_PARTY_NOTICES.txt`. Build with `--no-default-features --features ime` to omit textlint and keep Japanese input.
 
 ## Desktop panels and input origins
 

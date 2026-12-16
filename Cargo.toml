@@ -2,8 +2,8 @@
 members = [
     "crates/untitled-core",
     "crates/untitled-host",
-    "crates/untitled",
-    "crates/guntitled",
+    "crates/untitled-tui",
+    "crates/untitled-gui",
     "crates/untitled-ime",
     "crates/untitled-ghosttext",
     "crates/untitled-openai",

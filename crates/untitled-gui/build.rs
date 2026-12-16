@@ -52,9 +52,9 @@ fn main() {
 
     #[cfg(windows)]
     {
-        println!("cargo:rerun-if-changed=guntitled.rc");
+        println!("cargo:rerun-if-changed=untitled.rc");
         println!("cargo:rerun-if-changed=../../assets/icon/untitled.ico");
-        compile("guntitled.rc", NONE)
+        compile("untitled.rc", NONE)
             .manifest_required()
             .expect("embed the Windows application icon");
     }

@@ -21,7 +21,7 @@ use untitled_host::runtime_log::LogOptions;
 use window::run;
 
 #[derive(Parser)]
-#[command(version)]
+#[command(name = env!("CARGO_BIN_NAME"), version)]
 struct Args {
     #[command(flatten)]
     log: LogOptions,
@@ -66,7 +66,7 @@ fn main() -> Result<()> {
     if let Some(path) = args.open_tab {
         #[cfg(windows)]
         attach_console();
-        return args.log.run("guntitled.open_tab", || open(&path));
+        return args.log.run("untitled.open_tab", || open(&path));
     }
-    args.log.run("guntitled.started", || run(args.paths))
+    args.log.run("untitled.started", || run(args.paths))
 }

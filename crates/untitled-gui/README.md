@@ -1,4 +1,4 @@
-# guntitled — desktop editor
+# untitled — desktop editor
 
 Press <kbd>F2</kbd> in Normal mode to start [built-in Japanese input](../../docs/USAGE.md#built-in-japanese-input), or in Insert mode to toggle it. It uses the same embedded dictionary and conversion keys as the terminal editor, independently of the OS IME.
 
@@ -11,15 +11,15 @@ Run `uopen 'draft notes.md'` in the panel to open a path relative to the shell's
 Build from the workspace root with stable Rust:
 
 ```sh
-cargo build --release --locked -p guntitled
-target/release/guntitled notes.md
+cargo build --release --locked -p untitled-gui
+target/release/untitled notes.md
 ```
 
 The desktop and terminal editors share a SQLite session. The local database retains draft text, edit history, and full GhostText URLs, including query strings and fragments. If it cannot open, quit both editors and back up the database and any SQLite sidecar files before moving them aside to start a fresh session.
 
 Every SQLite table records `created_at` and `updated_at` as Unix milliseconds (UTC). On revisions, these mark the first and last edits in the Undo group. On the other tables, they mark the first and latest writes of the row.
 
-For distribution, `cargo build --profile dist --locked -p guntitled` enables ThinLTO and writes the executable to `target/dist/`.
+For distribution, `cargo build --profile dist --locked -p untitled-gui` enables ThinLTO and writes the executable to `target/dist/`.
 
 **macOS:** With stable Rust and the Xcode Command Line Tools installed, run the following from the workspace root:
 
@@ -30,12 +30,12 @@ open target/Untitled.app
 
 The script packages the native `dist` build with its app icon. If `CARGO_TARGET_DIR` is set, look for `Untitled.app` there instead. You can move the bundle to Applications for local use. The script does not use a Developer ID or notarize the bundle.
 
-To install from the workspace, use `cargo install --locked --path crates/guntitled`. Without `--locked`, Cargo can resolve transitive dependencies to versions not compatible with the bundled textlint build.
+To install from the workspace, use `cargo install --locked --path crates/untitled-gui`. Without `--locked`, Cargo can resolve transitive dependencies to versions not compatible with the bundled textlint build.
 
-**Linux and WSLg:** GPUI uses Vulkan with X11 or Wayland. On Ubuntu or Debian, if the linker cannot find `xcb`, `xkbcommon`, or `xkbcommon-x11`, install `libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev` with `apt`. If GPUI reports `UnsupportedVersion` under WSLg, run `env -u WAYLAND_DISPLAY target/release/guntitled notes.md` to use X11 (`DISPLAY` must be set).
+**Linux and WSLg:** GPUI uses Vulkan with X11 or Wayland. On Ubuntu or Debian, if the linker cannot find `xcb`, `xkbcommon`, or `xkbcommon-x11`, install `libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev` with `apt`. If GPUI reports `UnsupportedVersion` under WSLg, run `env -u WAYLAND_DISPLAY target/release/untitled notes.md` to use X11 (`DISPLAY` must be set).
 
-**Windows ARM64:** Use the `aarch64-pc-windows-msvc` toolchain, MSVC ARM64 C++ Build Tools, and a Windows SDK containing `fxc.exe`. Set `GPUI_FXC_PATH` to that executable if the build cannot locate it. Associate Markdown files with `guntitled.exe` to open them without a console window.
+**Windows ARM64:** Use the `aarch64-pc-windows-msvc` toolchain, MSVC ARM64 C++ Build Tools, and a Windows SDK containing `fxc.exe`. Set `GPUI_FXC_PATH` to that executable if the build cannot locate it. Associate Markdown files with `untitled.exe` to open them without a console window.
 
-See [runtime logs](../../README.md#runtime-logs) for log locations, retention, and `guntitled --log-level`.
+See [runtime logs](../../README.md#runtime-logs) for log locations, retention, and `untitled --log-level`.
 
 The GUI embeds [Warpnine Mono Regular and Bold](https://github.com/0x6b/warpnine-fonts/releases/tag/v2026-07-31.1). Emoji use the system's Apple Color Emoji on macOS and the bundled Noto Color Emoji elsewhere. On Linux, fonts are cached under `$XDG_CACHE_HOME/untitled/fonts-v1` (default `~/.cache/untitled/fonts-v1`). See the [font licenses](../../assets/fonts) and the [Japanese input notices](../untitled-ime/assets/NOTICE). The Windows ZIP includes these notices and a `SOURCE.txt` pointing to the exact build source.

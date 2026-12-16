@@ -1,8 +1,12 @@
 [package]
-name = "untitled"
+name = "untitled-tui"
 version.workspace = true
 edition = "2024"
 license.workspace = true
+
+[[bin]]
+name = "ut"
+path = "src/main.rs"
 
 [features]
 default = ["ime"]

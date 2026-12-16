@@ -7,13 +7,13 @@ param(
 $ErrorActionPreference = 'Stop'
 $messages = Get-Content -LiteralPath $BuildMessages | ForEach-Object { $_ | ConvertFrom-Json }
 $executables = @($messages | Where-Object {
-    $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'guntitled' -and $_.executable
+    $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'untitled' -and $_.executable
 } | Select-Object -ExpandProperty executable -Unique)
 $outputs = @($messages | Where-Object {
     $_.reason -eq 'build-script-executed' -and $_.package_id -match '#textlint-v8@0\.5\.2$'
 } | Select-Object -ExpandProperty out_dir -Unique)
 if ($executables.Count -ne 1 -or $outputs.Count -ne 1) {
-    throw 'Expected one guntitled executable and one textlint-v8 0.5.2 build output'
+    throw 'Expected one untitled executable and one textlint-v8 0.5.2 build output'
 }
 $notice = Join-Path $outputs[0] 'THIRD_PARTY_NOTICES.txt'
 foreach ($marker in @('V8 prebuilt target: aarch64-pc-windows-msvc', 'EMBEDDED NPM PACKAGES', 'KUROMOJIN ANALYZER AND DICTIONARY', 'Nara Institute of Science', 'NO WARRANTY')) {
@@ -24,7 +24,7 @@ foreach ($marker in @('V8 prebuilt target: aarch64-pc-windows-msvc', 'EMBEDDED N
 
 $stage = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid()))
 try {
-    Copy-Item -LiteralPath $executables[0] -Destination (Join-Path $stage 'guntitled.exe')
+    Copy-Item -LiteralPath $executables[0] -Destination (Join-Path $stage 'untitled.exe')
     foreach ($path in @(
         'LICENSE', 'LICENSE-MPL-2.0',
         'assets/fonts/LICENSE-Warpnine', 'assets/fonts/LICENSE-Emoji',
@@ -58,7 +58,7 @@ try {
     @"
 Untitled for Windows ARM64
 
-Before running guntitled.exe, install the Microsoft Visual C++ v14 Redistributable
+Before running untitled.exe, install the Microsoft Visual C++ v14 Redistributable
 for ARM64 if it is not already installed: https://aka.ms/vc14/vc_redist.arm64.exe
 The ZIP does not include the installer or its DLLs.
 

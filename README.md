@@ -34,13 +34,13 @@ A minimal Markdown editor, just for my needs.
 ## Usage
 
 ```console
-$ untitled notes.md        # Open in the terminal
-$ guntitled notes.md:12:3  # Open in a desktop window at line 12, column 3
+$ ut notes.md             # Open in the terminal
+$ untitled notes.md:12:3  # Open in a desktop window at line 12, column 3
 ```
 
-Either command accepts multiple files. Lines and columns start at 1; columns count graphemes, not bytes or screen cells. Opening a file with `guntitled`, including by double-clicking an associated file in Explorer, uses the running desktop window if there is one. An already-open file is selected without discarding edits.
+Either command accepts multiple files. Lines and columns start at 1; columns count graphemes, not bytes or screen cells. Opening a file with `untitled`, including by double-clicking an associated file in Explorer, uses the running desktop window if there is one. An already-open file is selected without discarding edits.
 
-On Windows, put `guntitled.exe` in a permanent folder. From that folder, run `.\guntitled.exe --write-file-association-script` to create `register-file-association.cmd`. Review and run the script to add untitled to **Open with** for `.md` files. To make it the default, select untitled in **Settings → Apps → Default apps**.
+On Windows, put `untitled.exe` in a permanent folder. From that folder, run `.\untitled.exe --write-file-association-script` to create `register-file-association.cmd`. Review and run the script to add untitled to **Open with** for `.md` files. To make it the default, select untitled in **Settings → Apps → Default apps**.
 
 Run either editor without arguments to resume the shared SQLite session (`session-v3.sqlite`). Quit one before opening the other. The previous `session-v2.json` is left untouched and is not imported. Drafts are saved locally without encryption, separately from your files. After a crash, the most recent keystrokes may be missing.
 
@@ -48,7 +48,7 @@ To edit browser text fields in the desktop editor, see the [GhostText build and 
 
 See the [usage guide](docs/USAGE.md) for commands, [tabs](docs/USAGE.md#tabs), and [mouse controls](docs/USAGE.md#mouse-controls). The [Helix keymap reference](docs/KEYMAP.md) lists supported keys and differences from Helix.
 
-For source builds, see the [terminal editor](crates/untitled/README.md), [desktop editor](crates/guntitled/README.md), or [shared library](crates/untitled-core/README.md). Add `--no-default-features` to omit the built-in IME and its dictionary; in the desktop build this also disables textlint unless you add `--features textlint`.
+For source builds, see the [terminal editor](crates/untitled-tui/README.md), [desktop editor](crates/untitled-gui/README.md), or [shared library](crates/untitled-core/README.md). Add `--no-default-features` to omit the built-in IME and its dictionary; in the desktop build this also disables textlint unless you add `--features textlint`.
 
 ## Runtime logs
 

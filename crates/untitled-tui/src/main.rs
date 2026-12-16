@@ -11,7 +11,7 @@ use clap::Parser;
 use untitled_host::runtime_log::LogOptions;
 
 #[derive(Parser)]
-#[command(version)]
+#[command(name = env!("CARGO_BIN_NAME"), version)]
 struct Args {
     #[command(flatten)]
     log: LogOptions,
@@ -21,5 +21,5 @@ struct Args {
 
 fn main() -> Result<()> {
     let args = Args::parse();
-    args.log.run("untitled.started", || run(args.paths))
+    args.log.run("ut.started", || run(args.paths))
 }

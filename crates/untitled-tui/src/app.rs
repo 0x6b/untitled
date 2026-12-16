@@ -49,7 +49,7 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
     let mut watch = DiskWatch::new(move |paths| {
         let _ = tx.send(paths);
     });
-    runtime_log::event("untitled.terminal_ready");
+    runtime_log::event("ut.terminal_ready");
     'screen: loop {
         watch.track(session.tabs.iter().filter_map(|ed| ed.path.parent()));
         let paths = rx.try_iter().flatten().collect();

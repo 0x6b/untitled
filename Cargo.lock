@@ -3247,52 +3247,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "12101ecc8225ea6d675bc70263074eab6169079621c2186fe0c66590b2df9681"
 
 [[package]]
-name = "guntitled"
-version = "0.9.0"
-dependencies = [
- "arboard",
- "async-channel 2.5.0",
- "axum",
- "base64 0.22.1",
- "block2",
- "clap",
- "crossterm",
- "dirs 7.0.0",
- "embed-resource",
- "gpui",
- "image",
- "imara-diff",
- "interprocess",
- "jiff",
- "objc2",
- "objc2-app-kit",
- "percent-encoding",
- "portable-pty",
- "pulldown-cmark 0.13.6",
- "raw-window-handle",
- "rio-vt",
- "rusqlite",
- "serde_json",
- "tempfile",
- "textlint-v8",
- "tokio",
- "tokio-stream",
- "ttf-parser 0.25.1",
- "unicode-segmentation",
- "unicode-width 0.2.3",
- "untitled-core",
- "untitled-ghosttext",
- "untitled-host",
- "untitled-layout",
- "untitled-markdown",
- "untitled-openai",
- "uuid",
- "widestring",
- "windows-sys 0.101.0",
- "zed-reqwest",
-]
-
-[[package]]
 name = "gzip-header"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9570,20 +9524,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
 
 [[package]]
-name = "untitled"
-version = "0.9.0"
-dependencies = [
- "clap",
- "crossterm",
- "terminal-colorsaurus",
- "unicode-segmentation",
- "unicode-width 0.2.3",
- "untitled-core",
- "untitled-host",
- "untitled-layout",
-]
-
-[[package]]
 name = "untitled-core"
 version = "0.9.0"
 dependencies = [
@@ -9634,6 +9574,52 @@ dependencies = [
  "tokio",
  "untitled-layout",
  "url",
+]
+
+[[package]]
+name = "untitled-gui"
+version = "0.9.0"
+dependencies = [
+ "arboard",
+ "async-channel 2.5.0",
+ "axum",
+ "base64 0.22.1",
+ "block2",
+ "clap",
+ "crossterm",
+ "dirs 7.0.0",
+ "embed-resource",
+ "gpui",
+ "image",
+ "imara-diff",
+ "interprocess",
+ "jiff",
+ "objc2",
+ "objc2-app-kit",
+ "percent-encoding",
+ "portable-pty",
+ "pulldown-cmark 0.13.6",
+ "raw-window-handle",
+ "rio-vt",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "textlint-v8",
+ "tokio",
+ "tokio-stream",
+ "ttf-parser 0.25.1",
+ "unicode-segmentation",
+ "unicode-width 0.2.3",
+ "untitled-core",
+ "untitled-ghosttext",
+ "untitled-host",
+ "untitled-layout",
+ "untitled-markdown",
+ "untitled-openai",
+ "uuid",
+ "widestring",
+ "windows-sys 0.101.0",
+ "zed-reqwest",
 ]
 
 [[package]]
@@ -9740,6 +9726,20 @@ dependencies = [
  "tree-sitter-json",
  "tree-sitter-md",
  "tree-sitter-toml-ng",
+]
+
+[[package]]
+name = "untitled-tui"
+version = "0.9.0"
+dependencies = [
+ "clap",
+ "crossterm",
+ "terminal-colorsaurus",
+ "unicode-segmentation",
+ "unicode-width 0.2.3",
+ "untitled-core",
+ "untitled-host",
+ "untitled-layout",
 ]
 
 [[package]]

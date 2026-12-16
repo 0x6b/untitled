@@ -1,8 +1,8 @@
 @echo off
 setlocal DisableDelayedExpansion
-set "EXE=%~dp0guntitled.exe"
+set "EXE=%~dp0untitled.exe"
 if not exist "%EXE%" (
-  echo Place this script next to guntitled.exe before running it.
+  echo Place this script next to untitled.exe before running it.
   exit /b 1
 )
 
