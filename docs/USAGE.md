@@ -140,7 +140,23 @@ On Linux the file is `$XDG_DATA_HOME/untitled/ime-dictionary.tsv` (`~/.local/sha
 
 ## Desktop chat
 
-Press <kbd>F8</kbd> or run `:chat` to open or focus Chat in the file browser's sidebar. Set `OPENAI_API_KEY` before launching the GUI. Chat uses `gpt-5.4` by default; `OPENAI_CHAT_MODEL` overrides it independently of Review.
+Press <kbd>F8</kbd> or run `:ed` (also `:chat`) to open or focus Ed in the right sidebar. Set `OPENAI_API_KEY` before launching the GUI. Ed uses `gpt-5.4` by default; `OPENAI_CHAT_MODEL` overrides it independently of Review. Choose a model that supports function calling.
+
+**Ed can send unsaved text from any open tab to OpenAI.** Ed reads tabs as they were when you sent the message. Only the active tab at that point can receive proposals. Selecting a passage limits edits to that passage without restricting reading. Ed can request the primary selection, Markdown headings, literal matches, or pages of text by line number. The sidebar shows what Ed read for the latest request.
+
+Try “Take the last sentence from the notes tab and insert it after the introduction here.” Ed can propose inserting text before or after a passage without replacing it. You can review each insertion separately.
+
+**Ed searches saved files and scratch drafts by default, including their past chats.** Ask for a specific kind or say “include GhostText” to search browser drafts too. This search filter does not hide GhostText from the document list or prevent Ed from reading an open tab. GhostText entries appear as `GhostText` without the browser host, page URL or field ID. Asking Ed to open one creates a scratch copy without reconnecting to the browser.
+
+Ed sends the results it retrieves to OpenAI without asking again, including document titles, saved versions, differences, and matching messages. It does not upload the entire archive on each send. The archive includes closed drafts and undo branches.
+
+Try “What titles did you suggest for my rainy walk in our earlier chats?” Ed can search for literal text and read up to five messages on either side of a match. These tools exclude the current conversation and unsent chat drafts. The sidebar shows `Read: past chats` when Ed uses them.
+
+Try “Find the paragraph about the river I deleted and recover that version in a scratch tab.” Ed searches saved checkpoints, so very recent edits may be missing. Restoring a revision creates a separate draft. Asking to reopen a document uses its existing tab, bound file on disk, or closed scratch. If the file is gone, Ed opens its last checkpoint in a new scratch tab without recreating the file. Ed cannot choose an arbitrary file path.
+
+Try selecting a paragraph and asking “Shorten this in Review.” Press <kbd>Esc</kbd> to return to the editor, then <kbd>Alt</kbd>+<kbd>N</kbd> to visit each change. [Accept or decline it](#review-and-lint) as usual. One undo reverses one accepted edit. If you edit the submitted selection while waiting, Ed drops the proposal. With no selection the whole document is the target. To keep both versions, ask Ed to write an alternative in a new scratch tab. It opens in the background.
+
+Once you accept or decline every change in Ed’s proposal, the sidebar shows the totals under the reply. Until another review replaces it in that tab, each message in that tab and conversation sends Ed the totals, the original and proposed text of each change, and your decision. This takes no separate API request. Editing a marked passage by hand invalidates that suggestion and suppresses the feedback.
 
 Drafts and messages use the editor's Markdown syntax colors. While you read a message, the counter at the bottom shows its position in the conversation (for example, `2/5`). If a reply is still streaming, you read a snapshot. Return to the draft and press <kbd>Tab</kbd> again to see the latest text.
 
@@ -151,14 +167,16 @@ Drafts and messages use the editor's Markdown syntax colors. While you read a me
 | <kbd>Ctrl</kbd>+<kbd>Q</kbd> | Quote the editor's primary selection in the draft without sending it. |
 | <kbd>Enter</kbd> / <kbd>Ctrl</kbd>+<kbd>V</kbd> | Insert a newline / paste text. The built-in Japanese input works here too. |
 | <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Send the draft. If no reply arrived, press again with an empty draft to retry. |
-| <kbd>Ctrl</kbd>+<kbd>C</kbd> | Stop receiving a reply and keep the text received so far. Stop before switching conversations. |
+| <kbd>Ctrl</kbd>+<kbd>C</kbd> | Stop receiving a reply and keep the text received so far. Proposals already in Review and tabs already opened stay in place. Stop before switching conversations. |
 | <kbd>Tab</kbd> | Read the latest message. <kbd>&#91;</kbd> / <kbd>&#93;</kbd> move between messages. Streaming continues without moving the selection. |
 | <kbd>h</kbd> / <kbd>j</kbd> / <kbd>k</kbd> / <kbd>l</kbd>, <kbd>w</kbd>, <kbd>b</kbd>, <kbd>e</kbd>, <kbd>v</kbd>, <kbd>x</kbd> | Move, select or extend by line in the read-only message. |
 | <kbd>y</kbd> / <kbd>Y</kbd> | Copy the selection / entire message as plain text to the register and system clipboard. |
 | <kbd>Tab</kbd> or <kbd>Esc</kbd> while reading | Return to the draft. |
-| <kbd>Esc</kbd> / <kbd>F8</kbd> in the draft | Focus the editor / hide Chat. |
+| <kbd>Esc</kbd> / <kbd>F8</kbd> in the draft | Focus the editor / hide Ed. |
 
-Switching documents does not switch conversations. Chat saves messages and drafts unencrypted in `chat.sqlite` next to the session database. Each send includes the entire current conversation, including earlier quotes. Longer conversations can cost more. Start a new one to reset the context. Chat disables response storage (`store: false`) and never attaches editor text automatically.
+Ed follows the active tab. Returning to a document restores its selected conversation and unsent draft. After a restart, Ed opens that document’s most recently updated conversation, or a blank one if none exists. Replies in progress continue in their original conversations. You can still open another document’s conversation with <kbd>Ctrl</kbd>+<kbd>L</kbd> without switching tabs. New requests use the active tab.
+
+Ed saves messages and drafts unencrypted in `chat.sqlite` next to the session database. Each send includes the entire current conversation, including earlier quotes and replies. Ed only sends tool results during the current turn and disables response storage (`store: false`). A turn can use up to 32 API requests including the final reply. Start a new conversation to reset the context.
 
 ## Desktop file browser
 
@@ -226,6 +244,8 @@ The browser preview renders common GitHub-style HTML, including `<details>`, `<r
 The standard extension sends the browser selection on connection and text input. The patched extension also syncs selection-only changes in native text fields. Sync uses one range and does not send selection direction or secondary editor selections. See the [Chrome and Firefox setup guide](ghosttext/README.md) for the patch and form submission limits.
 
 ## Review and lint
+
+Each tab keeps its own review, including pending requests, your place and whether the panel is visible. You can leave a proposal pending in one tab and review another. Starting `:review` or `:lint` replaces only that tab’s review. Ed waits for you to finish any pending review in the target tab before it can offer another proposal. Closing a tab discards its review.
 
 | Key or command | Where | Action |
 |---|---|---|
