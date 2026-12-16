@@ -13,7 +13,7 @@ mod textlint;
 mod window;
 #[cfg(windows)]
 mod windows_ime;
-use std::{env::current_dir, io::Result, path::PathBuf};
+use std::{io::Result, path::PathBuf};
 
 use clap::Parser;
 use ipc::open;
@@ -25,6 +25,7 @@ use window::run;
 struct Args {
     #[command(flatten)]
     log: LogOptions,
+    #[cfg(windows)]
     /// Write the Windows file association script to the current directory.
     #[arg(long, group = "utility", conflicts_with = "paths")]
     write_file_association_script: bool,
@@ -52,10 +53,10 @@ fn main() -> Result<()> {
         attach_console();
         err.exit()
     });
+    #[cfg(windows)]
     if args.write_file_association_script {
-        use std::{fs::File, io::Write};
+        use std::{env::current_dir, fs::File, io::Write};
 
-        #[cfg(windows)]
         attach_console();
         let path = current_dir()?.join("register-file-association.cmd");
         File::create_new(&path)?
