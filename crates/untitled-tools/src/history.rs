@@ -1,4 +1,3 @@
-use super::conversations::{self, ConversationHit, ConversationPage};
 use super::{
     Action, Document, Lines, ToolResult,
     lines::{TextPage, excerpt},
@@ -9,9 +8,35 @@ use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::HashSet;
 use untitled_core::editor::archive::{self, Kind};
+use untitled_store::chat::{self, Role};
 
 const UNAVAILABLE: &str = "Document or revision unavailable";
 const PAGE: usize = 20;
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct ConversationPage {
+    conversation_id: i64,
+    messages: Vec<PastMessage>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct PastMessage {
+    position: i64,
+    #[schemars(with = "String")]
+    role: Role,
+    text: String,
+    next_cursor: Option<i64>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct ConversationHit {
+    conversation_id: i64,
+    position: i64,
+    #[schemars(with = "String")]
+    role: Role,
+    excerpt: String,
+    truncated: bool,
+}
 
 #[derive(Serialize, JsonSchema)]
 pub(super) struct DocumentInfo {
@@ -183,15 +208,26 @@ impl Document {
             return Err("Invalid cursor");
         }
         let ids = self.search_ids(&kinds(args.kinds)?, args.scope)?;
-        let rows = conversations::search(
-            &self.history.with_file_name("chat.sqlite"),
+        const LIMIT: usize = 10;
+        let rows = chat::search(
+            &self.history,
             self.thread,
             &ids,
             query,
             cursor,
+            LIMIT as i64 + 1,
         )
-        .map_err(|_| "Cannot search past chats")?;
-        Ok(Page::new(rows, cursor as usize, 10))
+        .map_err(|_| "Cannot search past chats")?
+        .into_iter()
+        .map(|row| ConversationHit {
+            conversation_id: row.conversation_id,
+            position: row.position,
+            role: row.role,
+            excerpt: row.text,
+            truncated: row.truncated,
+        })
+        .collect();
+        Ok(Page::new(rows, cursor as usize, LIMIT))
     }
 
     pub(super) fn read_conversation(&self, args: ReadConversation) -> ToolResult<ConversationPage> {
@@ -209,14 +245,27 @@ impl Document {
         if cursor < 0 {
             return Err("Invalid cursor");
         }
-        conversations::context(
-            &self.history.with_file_name("chat.sqlite"),
-            id,
-            args.position,
-            args.context,
-            cursor,
-        )
-        .map_err(|_| "Past message unavailable; search_conversations again")
+        const SIZE: i64 = 8192;
+        const MISSING: &str = "Past message unavailable; search_conversations again";
+        let radius = if cursor == 0 { args.context } else { 0 };
+        let rows = chat::context(&self.history, id, args.position, radius, cursor, SIZE)
+            .map_err(|_| MISSING)?;
+        if !rows.iter().any(|row| row.position == args.position) {
+            return Err(MISSING);
+        }
+        let messages = rows
+            .into_iter()
+            .map(|row| PastMessage {
+                position: row.position,
+                role: row.role,
+                text: row.text,
+                next_cursor: row.truncated.then(|| cursor + SIZE),
+            })
+            .collect();
+        Ok(ConversationPage {
+            conversation_id: id,
+            messages,
+        })
     }
 
     pub(super) fn list_documents(&self, args: Cursor) -> ToolResult<Page<DocumentInfo>> {

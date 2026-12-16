@@ -1,5 +1,7 @@
 //! Session checkpoints and persistent revision history.
 
+pub mod chat;
+
 use std::{
     collections::BTreeMap,
     fs,

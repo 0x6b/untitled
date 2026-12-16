@@ -9601,7 +9601,6 @@ dependencies = [
  "pulldown-cmark 0.13.6",
  "raw-window-handle",
  "rio-vt",
- "rusqlite",
  "serde_json",
  "tempfile",
  "textlint-v8",
@@ -9616,6 +9615,7 @@ dependencies = [
  "untitled-layout",
  "untitled-markdown",
  "untitled-openai",
+ "untitled-store",
  "untitled-tools",
  "uuid",
  "widestring",
@@ -9714,6 +9714,7 @@ dependencies = [
  "toasty-driver-sqlite",
  "tokio",
  "untitled-history",
+ "url",
 ]
 
 [[package]]
@@ -9736,13 +9737,13 @@ dependencies = [
  "imara-diff",
  "jiff",
  "pulldown-cmark 0.13.6",
- "rusqlite",
  "schemars",
  "serde",
  "serde_json",
  "tempfile",
  "unicode-segmentation",
  "untitled-core",
+ "untitled-store",
 ]
 
 [[package]]

@@ -1,6 +1,7 @@
 use super::{DocumentId, Editor, Review, Session};
 use serde_json::Value;
 use std::collections::HashMap;
+use untitled_store::chat;
 use untitled_tools::{Action, Target, ToolResult};
 pub(super) use untitled_tools::{Document, Receipt};
 
@@ -54,12 +55,22 @@ pub(super) fn apply(
 
 pub(super) fn run(
     mut document: Document,
-    messages: &[untitled_openai::Message],
+    messages: Vec<chat::Message>,
     tx: async_channel::Sender<Update>,
     confirmations: std::sync::mpsc::Receiver<ToolResult<Receipt>>,
 ) -> Result<(), String> {
+    let messages: Vec<_> = messages
+        .into_iter()
+        .map(|m| untitled_openai::Message {
+            role: match m.role {
+                chat::Role::User => untitled_openai::Role::User,
+                chat::Role::Assistant => untitled_openai::Role::Assistant,
+            },
+            content: m.content,
+        })
+        .collect();
     untitled_openai::chat(
-        messages,
+        &messages,
         functions(&document),
         |name, args| {
             let source = match name {
@@ -256,8 +267,7 @@ mod tests {
 
     #[test]
     fn conversation_search_only_returns_sent_messages_from_other_threads() {
-        use super::super::chat_store::{Store, Thread};
-        use untitled_openai::{Message, Role};
+        use untitled_store::chat::{Message, Role, Store, Thread};
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("chat.sqlite");
         let mut store = Store::open(&path).unwrap();

@@ -8,12 +8,12 @@ license.workspace = true
 imara-diff.workspace = true
 jiff.workspace = true
 pulldown-cmark.workspace = true
-rusqlite.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 unicode-segmentation.workspace = true
 untitled-core.workspace = true
+untitled-store.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

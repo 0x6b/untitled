@@ -1,10 +1,7 @@
-use super::{
-    chat_store::{Store, Thread, ThreadSummary},
-    *,
-};
+use super::*;
 use untitled_core::theme::{Theme, highlight_scopes};
 use untitled_layout::RowIndex;
-use untitled_openai::{Message, Role};
+use untitled_store::chat::{Message, Role, Store, Thread, ThreadSummary};
 
 type Spans = Vec<(Range<usize>, usize)>;
 
@@ -58,7 +55,7 @@ impl Conversation {
 }
 
 impl Chat {
-    fn open(path: &Path, document: Option<String>) -> rusqlite::Result<Self> {
+    fn open(path: &Path, document: Option<String>) -> std::io::Result<Self> {
         let store = Store::open(path)?;
         let thread = store.latest(document.as_deref())?.unwrap_or_else(|| Thread {
             document: document.clone(),
@@ -242,7 +239,7 @@ impl Chat {
         let (target, document) = ed::Document::capture_tabs(session, db.to_owned(), id);
         let (tx, rx) = unbounded();
         let (confirm, confirmations) = std::sync::mpsc::channel();
-        let worker = cx.background_executor().spawn(async move { ed::run(document, &messages, tx, confirmations) });
+        let worker = cx.background_executor().spawn(async move { ed::run(document, messages, tx, confirmations) });
         self.active.request = Some(cx.spawn(async move |view, cx| {
             let mut receipt = false;
             while let Ok(first) = rx.recv().await {
@@ -361,7 +358,7 @@ impl Workspace {
                     .active()
                     .persistent_document_id()
                     .map(str::to_owned);
-                match Chat::open(&self.file.with_file_name("chat.sqlite"), document) {
+                match Chat::open(&untitled_store::chat::path(&self.file), document) {
                     Ok(chat) => self.sidebar.chat = Some(chat),
                     Err(_) => {
                         self.session.active().msg = "Cannot open chat.sqlite".into();
@@ -808,7 +805,7 @@ mod tests {
     use super::{Chat, Editor, Screen, Thread, highlight_scopes, row_highlights};
     use crate::review::Review;
     use untitled_core::theme::Appearance;
-    use untitled_openai::{Message, Role};
+    use untitled_store::chat::{Message, Role};
 
     #[test]
     fn only_the_latest_fully_decided_proposal_in_this_thread_reports_feedback() {

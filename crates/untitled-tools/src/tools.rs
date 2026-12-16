@@ -1,4 +1,3 @@
-use super::conversations::{ConversationHit, ConversationPage};
 use super::{Action, Document, Receipt, ToolResult, history::*, lines::*};
 use schemars::{JsonSchema, Schema, SchemaGenerator, generate::SchemaSettings};
 use serde::{Deserialize, Serialize};

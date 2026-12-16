@@ -1,6 +1,5 @@
 //! Capture a turn on the editor thread, dispatch tools on its snapshot, and
 //! return actions to the editor thread for validation against the live session.
-mod conversations;
 mod history;
 mod lines;
 mod tools;
