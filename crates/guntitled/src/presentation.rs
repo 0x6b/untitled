@@ -4,9 +4,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crossterm::event::KeyCode;
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
-use unicode_segmentation::UnicodeSegmentation;
-use untitled_core::editor::TextVersion;
+use untitled_core::editor::{Editor, Mode, TextVersion};
 use untitled_layout::RowIndex;
 
 #[derive(Default)]
@@ -100,6 +100,12 @@ impl MarkdownPresentation {
         self.labels.is_empty()
     }
 
+    pub fn compact(&self, editor: &Editor) -> bool {
+        !self.is_empty()
+            && (editor.mode() == Mode::Select
+                || editor.mode() == Mode::Normal && editor.external_selection().is_empty())
+    }
+
     pub fn sticky_heading(&self, top: usize) -> Option<(usize, &str)> {
         let i = self.headings.partition_point(|(span, _)| span.start <= top);
         let (span, title) = self.headings.get(i.checked_sub(1)?)?;
@@ -147,26 +153,73 @@ impl MarkdownPresentation {
         }
     }
 
-    pub fn skip_hidden(&self, at: usize, forward: bool) -> usize {
-        let Some(l) = self.labels.get(self.labels.partition_point(|l| l.source.end <= at)) else {
-            return at;
-        };
-        if (l.source.start..l.first).contains(&at) {
-            if forward {
-                l.first
-            } else {
-                self.text[..l.display.start]
-                    .grapheme_indices(true)
-                    .next_back()
-                    .filter(|(_, g)| !g.ends_with('\n'))
-                    .map_or(l.first, |(i, _)| self.source_at(i))
-            }
-        } else if (l.end..l.source.end).contains(&at) {
-            if forward { self.source_at(l.display.end) } else { l.last }
-        } else {
-            at
+    pub fn move_cursor(&mut self, editor: &mut Editor, key: KeyCode) -> bool {
+        if !matches!(editor.mode(), Mode::Normal | Mode::Select) {
+            return false;
         }
+        self.update(&editor.path, editor.buffer.text_version(), editor.buffer.text());
+        if !self.compact(editor) {
+            return false;
+        }
+        let cells = self.index.layout(&self.text, editor.wrap_cols);
+        let selecting = editor.mode() == Mode::Select;
+        editor.move_on_display(key, &cells, |at| self.display_at(at), |at| {
+            if selecting { self.source_boundary(at) } else { self.source_at(at) }
+        })
     }
+}
+
+#[test]
+fn compact_selection_moves_by_visible_cells_and_yanks_source() {
+    let source = "[猫](https://example.org)![図](map.png)後";
+    let mut editor = Editor::from_text(source.into());
+    editor.path = "note.md".into();
+    editor.wrap_cols = 40;
+    let mut view = MarkdownPresentation::default();
+    let mut register = Vec::new();
+    editor.key_with_register(KeyCode::Char('v'), &mut register);
+    editor.key_with_register(KeyCode::Char('2'), &mut register);
+    assert!(view.move_cursor(&mut editor, KeyCode::Right));
+    assert!(view.compact(&editor));
+    assert_eq!(view.text, "[猫][図]後");
+    assert_eq!(&source[editor.external_selection()], "[猫](https://example.org)");
+    assert!(view.move_cursor(&mut editor, KeyCode::Char('l')));
+    assert_eq!(view.display_at(editor.buffer.head()), "[猫]".len());
+    assert!(view.move_cursor(&mut editor, KeyCode::Left));
+    assert_eq!(view.display_at(editor.buffer.head()), "[猫".len());
+    assert_eq!(editor.buffer.highlight(view.source_at(4)), Some(true));
+    assert_eq!(editor.buffer.highlight(view.source_at(5)), None);
+    editor.key_with_register(KeyCode::Char('3'), &mut register);
+    assert!(view.move_cursor(&mut editor, KeyCode::Char('l')));
+    editor.key_with_register(KeyCode::Char('y'), &mut register);
+    assert_eq!(register, ["[猫](https://example.org)![図](map.png)"]);
+    assert_eq!(editor.buffer.text(), source);
+    assert!(!view.compact(&editor));
+}
+
+#[test]
+fn backward_image_selection_keeps_its_anchor_and_edits_source() {
+    let mut editor = Editor::from_text("a![図](map.png)b\n123456".into());
+    editor.path = "note.markdown".into();
+    editor.wrap_cols = 8;
+    let mut view = MarkdownPresentation::default();
+    let mut register = Vec::new();
+    editor.key_with_register(KeyCode::Char('3'), &mut register);
+    assert!(view.move_cursor(&mut editor, KeyCode::Right));
+    editor.key_with_register(KeyCode::Char('v'), &mut register);
+    assert!(view.move_cursor(&mut editor, KeyCode::Down));
+    assert_eq!(&editor.buffer.text()[editor.buffer.head()..], "56");
+    assert!(view.move_cursor(&mut editor, KeyCode::Up));
+    for _ in 0..2 {
+        assert!(view.move_cursor(&mut editor, KeyCode::Char('h')));
+    }
+    assert_eq!(editor.buffer.head(), 1);
+    editor.key_with_register(KeyCode::Char('c'), &mut register);
+    assert_eq!(editor.buffer.text(), "ab\n123456");
+    assert!(!view.compact(&editor));
+    assert!(!view.move_cursor(&mut editor, KeyCode::Char('l')));
+    editor.key_with_register(KeyCode::Char('l'), &mut register);
+    assert_eq!(editor.buffer.text(), "alb\n123456");
 }
 
 #[test]

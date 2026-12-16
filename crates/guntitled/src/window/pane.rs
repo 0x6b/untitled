@@ -152,8 +152,7 @@ impl Workspace {
         let display = ime.then(|| e.japanese_display(&original)).flatten();
         let labels = &mut pane.presentation;
         labels.update(&e.path, e.buffer.text_version(), e.buffer.text());
-        let compact = e.mode() == Mode::Normal && e.external_selection().is_empty()
-            && !labels.is_empty();
+        let compact = labels.compact(e);
         let label_layout = compact.then(|| {
             labels.index.set_wide_glyphs(WIDE_GLYPHS);
             labels.index.set_wrap_indent(WRAP_INDENT);

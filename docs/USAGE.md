@@ -183,7 +183,7 @@ Scroll with the mouse wheel over the preview. It covers the rightmost 70% of the
 
 <kbd>Space</kbd> <kbd>o</kbd> supports links with a heading fragment such as `notes.md#決定事項`.
 
-In the desktop editor, supported inline links and image labels in `.md` and `.markdown` files appear as `[label]` in Normal mode when no text is selected. The display hides the destination without changing the file. Switch to Insert or Select mode to see the source, or press <kbd>Space</kbd> <kbd>o</kbd> to open the link under the cursor.
+In the desktop editor, supported inline links and images in `.md` and `.markdown` files appear as `[label]` in Select mode and in Normal mode with no text selected. Selecting the whole `[label]` with the arrow keys and pressing <kbd>y</kbd> copies the original Markdown, including the destination. Switch to Insert mode to see the source, or press <kbd>Space</kbd> <kbd>o</kbd> to open the link under the cursor. The terminal editor always shows the source.
 
 Once a heading scrolls out of view, its title stays at the top of the pane on a single dimmed line. The number of `#` marks shows its level. Click it to return to the heading. Only the most recent heading appears, even in nested sections.
 

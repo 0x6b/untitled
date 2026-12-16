@@ -1204,17 +1204,8 @@ impl Workspace {
         } else {
             let pane = s.panes.focus();
             let editor = s.active();
-            let horizontal = mode == Mode::Normal && editor.pending() == Pending::None
-                && editor.external_selection().is_empty();
-            editor.key_with_register(k, &mut self.register);
-            if horizontal && editor.external_selection().is_empty()
-                && matches!(k, KeyCode::Char('h' | 'l') | KeyCode::Left | KeyCode::Right)
-            {
-                let labels = &mut self.panes[pane].presentation;
-                labels.update(&editor.path, editor.buffer.text_version(), editor.buffer.text());
-                let at = labels.skip_hidden(editor.buffer.head(),
-                    matches!(k, KeyCode::Char('l') | KeyCode::Right));
-                editor.set_external_selection(at..at);
+            if !self.panes[pane].presentation.move_cursor(editor, k) {
+                editor.key_with_register(k, &mut self.register);
             }
         }
         self.changed(cx);
