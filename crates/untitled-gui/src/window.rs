@@ -434,8 +434,7 @@ struct Workspace {
     panel_heights: PanelHeights,
     panel_resize: Option<PanelResize>,
     show_input_origins: bool,
-    review: Option<Review>,
-    review_request: Option<Task<()>>,
+    reviews: HashMap<DocumentId, Review>,
     shift_tap: ShiftTap,
     tabs: TabStrip,
     zoom_scroll: f32,
@@ -620,8 +619,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                             panel_heights,
                             panel_resize: None,
                             show_input_origins: false,
-                            review: None,
-                            review_request: None,
+                            reviews: HashMap::new(),
                             shift_tap: ShiftTap::Idle,
                             tabs: TabStrip::default(),
                             zoom_scroll: 0.,
@@ -819,9 +817,10 @@ impl Workspace {
                     editor.msg = "Select text before starting a review".into();
                 } else {
                     let selected = editor.buffer.text()[scope.clone()].to_owned();
-                    self.review = Some(Review::start(editor, scope, source));
+                    let id = editor.buffer.document_id().clone();
+                    let mut review = Review::start(editor, scope, source);
                     self.terminal.hide();
-                    self.review_request = Some(cx.spawn(async move |view, cx| {
+                    review.request = Some(cx.spawn(async move |view, cx| {
                         let (selected, result) = match source {
                             #[cfg(feature = "textlint")]
                             Source::Textlint => lint(selected).await,
@@ -837,7 +836,7 @@ impl Workspace {
                             }
                         };
                         let _ = view.update(cx, |v, cx| {
-                            if let Some(review) = &mut v.review
+                            if let Some(review) = v.reviews.get_mut(&id)
                                 && let Some(editor) =
                                     v.session.tabs.iter_mut().find(|e| review.owns(&e.buffer))
                             {
@@ -846,6 +845,7 @@ impl Workspace {
                             }
                         });
                     }));
+                    self.reviews.insert(editor.buffer.document_id().clone(), review);
                     self.changed(cx);
                     return;
                 }
@@ -853,7 +853,7 @@ impl Workspace {
             }
             GuiCommand::ToggleReview | GuiCommand::NextReview | GuiCommand::PreviousReview => {
                 let editor = self.session.active();
-                if let Some(review) = self.review.as_mut().filter(|r| r.owns(&editor.buffer)) {
+                if let Some(review) = self.reviews.get_mut(editor.buffer.document_id()) {
                     if command == GuiCommand::ToggleReview {
                         review.visible = self.terminal.visible() || !review.visible;
                     } else {
@@ -896,13 +896,18 @@ impl Workspace {
         self.session.tabs[index].finish_image_label(false);
         self.autosave.take();
         let active = self.session.panes.active() == index;
+        let id = self.session.tabs[index].buffer.document_id().clone();
         if let Err(e) = self.session.close_tab_at(index, &self.file, last) {
             self.session.active().msg = format!("Close failed: {e}");
-        } else if self.session.tabs.is_empty() {
-            w.remove_window();
-            return;
-        } else if active {
-            self.composition = Composition::Idle;
+        } else {
+            self.reviews.remove(&id);
+            if self.session.tabs.is_empty() {
+                w.remove_window();
+                return;
+            }
+            if active {
+                self.composition = Composition::Idle;
+            }
         }
         cx.notify();
     }
@@ -1037,7 +1042,9 @@ impl Workspace {
             if key.modifiers == (Modifiers { alt: true, ..Default::default() })
                 && matches!(key.key.as_str(), "a" | "d")
             {
-                if !ev.is_held && !self.terminal.visible() && let Some(review) = &mut self.review {
+                if !ev.is_held && !self.terminal.visible()
+                    && let Some(review) = self.reviews.get_mut(s.active().buffer.document_id())
+                {
                     review.decide(s.active(), key.key == "a");
                     self.changed(cx);
                 }
@@ -1278,9 +1285,9 @@ impl Render for Workspace {
         let mut panes = div().relative().flex().flex_1().min_h_0().min_w_0().when(stacked, Styled::flex_col);
         let count = s.panes.tabs().len();
         let review = self
-            .review
-            .as_mut()
-            .filter(|r| !self.terminal.visible() && r.visible && r.owns(&s.tabs[index].buffer))
+            .reviews
+            .get_mut(s.tabs[index].buffer.document_id())
+            .filter(|r| !self.terminal.visible() && r.visible)
             .map(|r| {
                 r.follow_cursor(s.tabs[index].buffer.head());
                 &*r
@@ -1317,15 +1324,16 @@ impl Render for Workspace {
         let pane_width = (viewport_width - sidebar_space) / if stacked { 1. } else { count as f32 };
         let cols = ((pane_width - 13.) / cell_width).max(1.) as usize;
         let mut frame = PaneFrame {
-            theme, cell_width, line_height, cols, rows, show_review: review.is_some(),
+            theme, cell_width, line_height, cols, rows,
             image_assets: HashMap::new(), clock_refresh: None, keyboard_caret: None,
         };
         for p in 0..count {
             panes = panes.child(self.render_pane(p, &mut frame, w, cx));
         }
-        let PaneFrame { image_assets, keyboard_caret, clock_refresh, show_review, .. } = frame;
-        let review = self.review.as_ref().filter(|_| show_review);
+        let PaneFrame { image_assets, keyboard_caret, clock_refresh, .. } = frame;
         let s = &mut self.session;
+        let review = self.reviews.get(s.tabs[index].buffer.document_id())
+            .filter(|r| !self.terminal.visible() && r.visible);
         if let Some(next) = clock_refresh {
             if matches!(self.startup_weather, Weather::Idle) {
                 self.startup_weather = Weather::Fetching(());

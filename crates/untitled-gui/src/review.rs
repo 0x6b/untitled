@@ -55,6 +55,7 @@ struct Item {
 }
 
 pub struct Review {
+    pub request: Option<Task<()>>,
     source: Source,
     document: DocumentId,
     ranges: Rc<TrackedRanges>,
@@ -72,6 +73,7 @@ impl Review {
             editor.set_external_selection(start..start);
         }
         Self {
+            request: None,
             source,
             document: editor.buffer.document_id().clone(),
             ranges,

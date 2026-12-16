@@ -112,7 +112,6 @@ pub(super) struct PaneFrame {
     pub(super) line_height: f32,
     pub(super) cols: usize,
     pub(super) rows: usize,
-    pub(super) show_review: bool,
     pub(super) image_assets: HashMap<ThumbnailSource, ThumbnailState>,
     pub(super) clock_refresh: Option<Duration>,
     pub(super) keyboard_caret: Option<(usize, Point<Pixels>, TextVersion, usize, Mode, usize)>,
@@ -129,7 +128,6 @@ impl Workspace {
         let PaneFrame { theme, cell_width, line_height, cols, rows, .. } = *frame;
         let s = &mut self.session;
         let stacked = s.panes.horizontal();
-        let review = self.review.as_ref().filter(|_| frame.show_review);
         let pane = &mut self.panes[p];
         let tab = s.panes.tabs()[p];
         let e = &mut s.tabs[tab];
@@ -304,7 +302,8 @@ impl Workspace {
         let visible = boundary(visible.start)..boundary(visible.end);
         let mut hits = (display.is_some() || compact).then(|| vec![Vec::new(); rows]);
         let spans = pane.colors.visible_spans(p, e, visible, cx);
-        let mut mark_at = review.filter(|r| r.owns(&e.buffer)).map(Review::mark_at);
+        let mut mark_at = self.reviews.get(e.buffer.document_id())
+            .filter(|r| r.visible && !self.terminal.visible()).map(Review::mark_at);
         let divider = !stacked && p == 1;
         let inset = if divider { px(12.) } else { px(13.) };
         let new_row = || div().flex().flex_none().pl(inset).h(px(line_height));
