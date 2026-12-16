@@ -201,6 +201,8 @@ With a single cursor, paste starts Insert mode inside `[]`. Type alt text and pr
 
 ## Markdown preview and editing
 
+The browser preview renders common GitHub-style HTML, including `<details>`, `<ruby>`, and `<kbd>`. It hides HTML comments outside code, strips unsupported attributes, and blocks image and video loading. Copying formatted HTML still escapes raw HTML from the document.
+
 | Key or command | Where | Action |
 |---|---|---|
 | <kbd>Space</kbd> <kbd>v</kbd> (Normal or Select) / `:open-preview` | GUI | Open a live Markdown preview of this tab in the default browser, including unsaved edits. Closing the editor tab ends its preview. |

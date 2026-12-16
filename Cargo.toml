@@ -40,6 +40,7 @@ untitled-search = { path = "crates/untitled-search" }
 untitled-store = { path = "crates/untitled-store" }
 untitled-syntax = { path = "crates/untitled-syntax" }
 
+ammonia = "4.2.6"
 arboard = { version = "3.7", default-features = false }
 async-channel = "2"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
@@ -73,6 +74,7 @@ percent-encoding = "2"
 portable-pty = "0.9"
 pulldown-cmark = { version = "0.13", default-features = false }
 raw-window-handle = "0.6"
+regex = "1"
 regex-cursor = "0.1.5"
 reqwest = { package = "zed-reqwest", version = "=0.12.15-zed", default-features = false, features = ["rustls-tls-native-roots"] }
 rio-vt = { version = "0.5.32", default-features = false }
