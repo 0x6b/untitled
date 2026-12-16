@@ -9602,6 +9602,8 @@ dependencies = [
  "raw-window-handle",
  "rio-vt",
  "rusqlite",
+ "schemars",
+ "serde",
  "serde_json",
  "tempfile",
  "textlint-v8",

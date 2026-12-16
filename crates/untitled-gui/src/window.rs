@@ -2,6 +2,7 @@ mod autosave;
 mod chat;
 mod chat_store;
 mod colors;
+mod ed;
 mod ghosttext;
 mod input;
 mod markdown;

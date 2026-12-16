@@ -52,11 +52,13 @@ pub struct Finding {
 struct Item {
     reason: String,
     fix: Option<(String, String)>,
+    accepted: Option<bool>,
 }
 
 pub struct Review {
     pub request: Option<Task<()>>,
     source: Source,
+    ed_message: Option<(i64, usize)>,
     document: DocumentId,
     ranges: Rc<TrackedRanges>,
     pub visible: bool,
@@ -75,6 +77,7 @@ impl Review {
         Self {
             request: None,
             source,
+            ed_message: None,
             document: editor.buffer.document_id().clone(),
             ranges,
             visible: true,
@@ -96,7 +99,7 @@ impl Review {
         selected: &str,
         result: Result<Vec<Finding>, String>,
     ) {
-        let scope = self.ranges.borrow_mut()[0].take();
+        let scope = self.ranges.borrow_mut().pop().flatten();
         let mut findings = match result {
             Ok(findings) => findings,
             Err(message) => {
@@ -133,7 +136,7 @@ impl Review {
                     })
                     .unzip();
                 ranges.extend([Some(offset(finding.range.0)), edit]);
-                Item { reason: finding.reason, fix }
+                Item { reason: finding.reason, fix, accepted: None }
             })
             .collect();
         self.ranges = buffer.track_ranges(ranges);
@@ -144,14 +147,66 @@ impl Review {
         &self.document == buffer.document_id()
     }
 
+    pub fn busy(&self) -> bool {
+        // Before finish, even an invalidated scope still has a worker in flight.
+        self.ranges.borrow().len() == 1 || self.pending_marks().next().is_some()
+    }
+
+    pub fn proposal(buffer: &mut Buffer, edits: Vec<(Range<usize>, String, String)>, message: (i64, usize)) -> Self {
+        let mut ranges = Vec::with_capacity(2 * edits.len());
+        let items = edits.into_iter().map(|(range, after, reason)| {
+            let before = buffer.text()[range.clone()].to_owned();
+            ranges.extend([Some(range.clone()), Some(range)]);
+            Item { reason, fix: Some((before, after)), accepted: None }
+        }).collect();
+        Self {
+            request: None,
+            source: Source::OpenAi,
+            ed_message: Some(message),
+            document: buffer.document_id().clone(),
+            ranges: buffer.track_ranges(ranges),
+            visible: true,
+            items,
+            active: Some(0),
+            status: None,
+        }
+    }
+
+    // The active Review owns the receipt. Replacing it retires the previous proposal.
+    pub fn feedback(&self, thread: i64) -> Option<(usize, String)> {
+        let (owner, position) = self.ed_message?;
+        if thread != owner || self.items.iter().any(|item| item.accepted.is_none()) {
+            return None;
+        }
+        let accepted = self.items.iter().filter(|i| i.accepted == Some(true)).count();
+        let declined = self.items.len() - accepted;
+        Some((position, format!("Accepted: {accepted} · Declined: {declined}")))
+    }
+
+    pub fn feedback_context(&self, thread: i64) -> Option<(usize, String)> {
+        let (position, summary) = self.feedback(thread)?;
+        let changes = self.items.iter().map(|item| {
+            let (original, replacement) = item.fix.as_ref()?;
+            Some(serde_json::json!({
+                "original": original,
+                "replacement": replacement,
+                "decision": if item.accepted? { "accepted" } else { "declined" },
+            }))
+        }).collect::<Option<Vec<_>>>()?;
+        Some((position, format!("{summary}\n{}", serde_json::Value::Array(changes))))
+    }
+
     fn pending(&self, ranges: &[Option<Range<usize>>], i: usize) -> bool {
         ranges[2 * i].is_some() && (self.items[i].fix.is_none() || ranges[2 * i + 1].is_some())
     }
 
     pub fn follow_cursor(&mut self, byte: usize) -> Option<usize> {
         let ranges = self.ranges.borrow();
-        let contains =
-            |i| self.pending(&ranges, i) && ranges[2 * i].as_ref().unwrap().contains(&byte);
+        let contains = |i| {
+            self.pending(&ranges, i) && ranges[2 * i].as_ref().is_some_and(|r| {
+                r.contains(&byte) || (r.is_empty() && r.start == byte)
+            })
+        };
         // Keep the current finding when multiple markers cover this byte.
         let i = self
             .active
@@ -190,6 +245,7 @@ impl Review {
             }
         }
         self.ranges.borrow_mut()[2 * i] = None;
+        self.items[i].accepted = Some(accept);
     }
 
     fn pending_marks(&self) -> impl Iterator<Item = (Range<usize>, bool)> {
@@ -215,9 +271,10 @@ impl Review {
         move |byte| {
             // Starts are sorted, but nested findings can end in either order.
             while let Some((range, active)) = marks.next_if(|(r, _)| r.start <= byte) {
-                end = end.max(range.end);
+                let mark_end = range.end + usize::from(range.is_empty());
+                end = end.max(mark_end);
                 if active {
-                    active_end = range.end;
+                    active_end = mark_end;
                 }
             }
             (byte < end).then_some(byte < active_end)

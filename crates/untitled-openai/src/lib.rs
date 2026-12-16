@@ -182,7 +182,8 @@ fn continue_chat(
 
 fn chat_request(model: &str, messages: &[Message]) -> Value {
     json!({"model": model, "input": messages, "stream": true, "store": false,
-        "include":["reasoning.encrypted_content"], "parallel_tool_calls":false})
+        "include":["reasoning.encrypted_content"], "parallel_tool_calls":false,
+        "instructions":include_str!("ed.md")})
 }
 
 #[derive(Deserialize)]

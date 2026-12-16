@@ -100,12 +100,13 @@ impl Buffer {
     pub fn typed_percent(&self) -> Option<usize> {
         self.origins.typed_percent(&self.text)
     }
-    /// Track a set of byte ranges until its owner drops the returned handle or replaces it.
+    /// Track a set of byte ranges until its owner drops the returned handle.
     /// Edits outside a range shift it; edits inside it (or at an empty range) invalidate it
     /// permanently.
     pub fn track_ranges(&mut self, ranges: Vec<Option<ops::Range<usize>>>) -> Rc<TrackedRanges> {
         let ranges = Rc::new(RefCell::new(ranges));
-        self.tracked_ranges = Rc::downgrade(&ranges);
+        self.tracked_ranges.retain(|r| r.strong_count() > 0);
+        self.tracked_ranges.push(Rc::downgrade(&ranges));
         ranges
     }
 
@@ -273,7 +274,7 @@ impl Buffer {
             text.push_str(&self.text[prev..]);
             self.text = text.into();
         }
-        if let Some(tracked) = self.tracked_ranges.upgrade() {
+        for tracked in self.tracked_ranges.iter().filter_map(|r| r.upgrade()) {
             map_tracked_ranges(&mut tracked.borrow_mut(), &ranges);
         }
         self.origins = self.origins.edited(&ranges, original.len_bytes(), origin);
@@ -310,13 +311,11 @@ impl Buffer {
             journal.current = id;
         }
         let text = Arc::make_mut(&mut self.text);
-        let tracked = self.tracked_ranges.upgrade();
-        let mut tracked = tracked.as_ref().map(|ranges| ranges.borrow_mut());
         for (at, old, new) in entry.ordered(direction) {
             let end = at + old.len();
             let edits = [ByteEdit { old: at..end, new_end: at + new.len() }];
-            if let Some(ranges) = &mut tracked {
-                map_tracked_ranges(ranges, &edits);
+            for tracked in self.tracked_ranges.iter().filter_map(|r| r.upgrade()) {
+                map_tracked_ranges(&mut tracked.borrow_mut(), &edits);
             }
             text.replace_range(at..end, new);
             self.index.get_mut().update(text, &edits);

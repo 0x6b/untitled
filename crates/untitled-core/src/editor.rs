@@ -259,7 +259,7 @@ pub struct Buffer {
     #[serde(skip)]
     text_version: TextVersion,
     #[serde(skip)]
-    tracked_ranges: Weak<TrackedRanges>,
+    tracked_ranges: Vec<Weak<TrackedRanges>>,
     #[serde(skip)]
     origins: Arc<Origins>,
     #[serde(skip)]

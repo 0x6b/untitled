@@ -34,12 +34,15 @@ pub(super) struct Chat {
     message_spans: Vec<Spans>,
     screen: Screen,
     scroll: ScrollHandle,
+    show_disclosure: bool,
 }
 
 #[derive(Default)]
 struct Conversation {
     thread: Thread,
     request: Option<Task<()>>,
+    target: String,
+    sources: Vec<&'static str>,
     notice: String,
     unsaved: bool,
 }
@@ -73,6 +76,7 @@ impl Chat {
             message_spans: Vec::new(),
             screen: Screen::Compose,
             scroll: ScrollHandle::new(),
+            show_disclosure: true,
         };
         chat.resume(thread);
         Ok(chat)
@@ -204,7 +208,15 @@ impl Chat {
         };
     }
 
-    fn send(&mut self, cx: &mut Context<Workspace>) {
+    fn context(&self, review: Option<&Review>) -> Vec<Message> {
+        let mut messages = self.active.thread.messages.clone();
+        if let Some((position, feedback)) = review.and_then(|r| r.feedback_context(self.active.thread.id)) {
+            messages[position].content.push_str(&format!("\n\nWriter's decisions in Review: {feedback}"));
+        }
+        messages
+    }
+
+    fn send(&mut self, session: &mut Session, review: Option<&Review>, cx: &mut Context<Workspace>) {
         if self.active.request.is_some() {
             return;
         }
@@ -221,24 +233,66 @@ impl Chat {
         }
         self.active.notice.clear();
         self.scroll.scroll_to_bottom();
-        let messages = self.active.thread.messages.clone();
+        let messages = self.context(review);
         let id = self.active.thread.id;
+        let message = (id, messages.len());
+        self.active.target = ed::label(session.active());
+        self.active.sources.clear();
+        self.show_disclosure = false;
+        let (target, document) = ed::Document::capture(session.active());
         let (tx, rx) = unbounded();
-        let worker = cx.background_executor().spawn(async move {
-            untitled_openai::chat(&messages, serde_json::json!([]), |_, _| unreachable!(), |text| tx.try_send(text.to_owned()).is_ok())
-        });
+        let (confirm, confirmations) = std::sync::mpsc::channel();
+        let worker = cx.background_executor().spawn(async move { document.run(&messages, tx, confirmations) });
         self.active.request = Some(cx.spawn(async move |view, cx| {
-            while let Ok(mut chunk) = rx.recv().await {
+            let mut receipt = false;
+            while let Ok(first) = rx.recv().await {
                 cx.background_executor()
                     .timer(Duration::from_millis(40))
                     .await;
-                while let Ok(text) = rx.try_recv() {
-                    chunk.push_str(&text);
-                }
                 if view
                     .update(cx, |v, cx| {
                         let panel = v.sidebar.chat.as_mut().unwrap();
                         let chat = panel.background.get_mut(&id).unwrap_or(&mut panel.active);
+                        let mut chunk = String::new();
+                        let mut applied = false;
+                        for update in std::iter::once(first).chain(std::iter::from_fn(|| rx.try_recv().ok())) {
+                            match update {
+                                ed::Update::Text(text) => {
+                                    if receipt {
+                                        chat.thread.messages.last_mut().unwrap().content.clear();
+                                        receipt = false;
+                                    }
+                                    chunk.push_str(&text);
+                                }
+                                ed::Update::Apply(action) => {
+                                    let result = action.apply(&target, &mut v.session, &mut v.reviews, message);
+                                    let _ = confirm.send(result.map(|(value, notice)| {
+                                        applied = true;
+                                        // Keep a reply for feedback even if streaming stops after the action.
+                                        if chat.awaiting_reply() && chunk.is_empty() {
+                                            chunk = if matches!(value, ed::Receipt::Proposed(_)) {
+                                                "Sent suggestions to Review.".into()
+                                            } else {
+                                                notice.clone()
+                                            };
+                                            receipt = true;
+                                        }
+                                        chat.notice = notice;
+                                        value
+                                    }));
+                                    break;
+                                }
+                                ed::Update::Read(source) => {
+                                    if !chat.sources.contains(&source) {
+                                        chat.sources.push(source);
+                                    }
+                                }
+                            }
+                        }
+                        if chunk.is_empty() {
+                            if applied { v.changed(cx); } else { cx.notify(); }
+                            return;
+                        }
                         if chat.awaiting_reply() {
                             chat.thread.messages.push(Message {
                                 role: Role::Assistant,
@@ -253,7 +307,11 @@ impl Chat {
                                 panel.scroll.scroll_to_bottom();
                             }
                         }
-                        cx.notify();
+                        if applied {
+                            v.changed(cx);
+                        } else {
+                            cx.notify();
+                        }
                     })
                     .is_err()
                 {
@@ -426,7 +484,8 @@ impl Workspace {
                     ("tab", _) => chat.read(chat.active.thread.messages.len().saturating_sub(1)),
                     ("enter", M::CONTROL) => {
                         if !ev.is_held {
-                            chat.send(cx);
+                            let review = self.reviews.get(self.session.active().buffer.document_id());
+                            chat.send(&mut self.session, review, cx);
                         }
                     }
                     ("enter", M::NONE | M::SHIFT) => chat.insert("\n"),
@@ -517,7 +576,7 @@ impl Chat {
     pub fn panel(
         &mut self,
         focus: &FocusHandle,
-        (editor, _review): (&Editor, Option<&Review>),
+        (editor, review): (&Editor, Option<&Review>),
         (width, cell): (f32, f32),
         theme: &Theme,
         w: &mut Window,
@@ -607,9 +666,11 @@ impl Chat {
                 self.prompt.wrap_cols = cols;
                 bottom = bottom.border_t_1().border_color(border).py_1();
                 if chat.thread.messages.is_empty() {
-                    body = body.child(label().child("New conversation"))
-                        .child(div().px(px(14.)).child("Only this conversation is sent to OpenAI. Editor text is never attached automatically."));
+                    body = body.child(label().child("Ask Ed"))
+                        .child(div().px(px(14.)).child("Ask about this draft or select a passage to focus on. You approve edits in Review."))
+                        .child(row().mt_3().child("Ctrl+Enter to send"));
                 }
+                let feedback = review.and_then(|r| r.feedback(chat.thread.id));
                 for (i, message) in chat.thread.messages.iter().enumerate() {
                     let text = &message.content;
                     if i == self.message_spans.len() {
@@ -619,7 +680,7 @@ impl Chat {
                     let spans = &self.message_spans[i];
                     body = body.child(label().child(match message.role {
                         Role::User => "You",
-                        Role::Assistant => "OpenAI",
+                        Role::Assistant => "Ed",
                     }));
                     let layout = RowIndex::default().layout(text, cols);
                     for i in 0..=layout.last_row() {
@@ -630,6 +691,13 @@ impl Chat {
                             theme,
                             None,
                         )));
+                    }
+                    if let Some((_, summary)) = feedback.as_ref().filter(|(position, _)| *position == i) {
+                        body = body.child(row().mt_2().font_weight(FontWeight::BOLD).child(summary.clone()));
+                    }
+                    if i + (if chat.awaiting_reply() { 1 } else { 2 }) == chat.thread.messages.len() && !chat.sources.is_empty() {
+                        body = body.child(div().px(px(14.)).mt_1().italic()
+                            .child(format!("Read: {}", chat.sources.join(", "))));
                     }
                 }
                 if chat.request.is_some() {
@@ -710,6 +778,11 @@ impl Chat {
                     }
                 }),
             )
+            .when(self.composing(), |d| {
+                let target = if chat.request.is_some() { chat.target.clone() } else { ed::label(editor) };
+                d.child(row().py_2().border_b_1().border_color(border)
+                    .child(format!("Ed · {target}")))
+            })
             .child(body)
             .when(counter.is_some() || !notice.is_empty(), |d| {
                 d.child(
@@ -722,6 +795,10 @@ impl Chat {
                         .children(counter),
                 )
             })
+            .when(self.composing() && self.show_disclosure, |d| {
+                d.child(div().flex_none().px(px(14.)).py_2()
+                    .child("Ed can send unsaved text from this tab to OpenAI."))
+            })
             .child(bottom)
     }
 }
@@ -729,7 +806,47 @@ impl Chat {
 #[cfg(test)]
 mod tests {
     use super::{Chat, Editor, Screen, Thread, highlight_scopes, row_highlights};
+    use crate::review::Review;
     use untitled_core::theme::Appearance;
+    use untitled_openai::{Message, Role};
+
+    #[test]
+    fn only_the_latest_fully_decided_proposal_in_this_thread_reports_feedback() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut chat = Chat::open(&dir.path().join("chat.sqlite"), None).unwrap();
+        chat.active.thread.messages = vec![
+            Message { role: Role::User, content: "Revise".into() },
+            Message { role: Role::Assistant, content: "Two suggestions".into() },
+        ];
+        chat.persist();
+        let id = chat.active.thread.id;
+        let mut editor = Editor::from_text("猫と犬".into());
+        let mut review = Review::proposal(&mut editor.buffer, vec![
+            (0..3, "子猫".into(), "first".into()),
+            (6..9, "子犬".into(), "second".into()),
+        ], (id, 1));
+        review.decide(&mut editor, true);
+        assert_eq!(chat.context(Some(&review)), chat.active.thread.messages);
+        review.step(&mut editor, true);
+        review.decide(&mut editor, false);
+        assert_eq!(editor.buffer.text(), "子猫と犬");
+        let context = chat.context(Some(&review));
+        let (summary, changes) = context[1].content.rsplit_once('\n').unwrap();
+        assert!(summary.ends_with("Accepted: 1 · Declined: 1"));
+        assert_eq!(serde_json::from_str::<serde_json::Value>(changes).unwrap(), serde_json::json!([
+            {"original":"猫", "replacement":"子猫", "decision":"accepted"},
+            {"original":"犬", "replacement":"子犬", "decision":"declined"}
+        ]));
+        assert!(review.feedback(id + 1).is_none());
+        assert_eq!(chat.active.thread.messages[1].content, "Two suggestions");
+
+        let next = Review::proposal(&mut editor.buffer, vec![(0..6, "ねこ".into(), "third".into())], (id, 1));
+        assert_eq!(chat.context(Some(&next)), chat.active.thread.messages);
+        editor.set_external_selection(0..0);
+        editor.replace(0, 6, "猫");
+        assert!(next.marks().is_empty());
+        assert!(next.feedback(id).is_none());
+    }
 
     #[test]
     fn selection_splits_wrapped_inline_code_at_utf8_boundaries() {
