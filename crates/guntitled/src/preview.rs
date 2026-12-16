@@ -3,6 +3,7 @@ use std::{
     convert::Infallible,
     io::Result,
     net::{Ipv4Addr, TcpListener},
+    path::{Component, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -15,6 +16,7 @@ use axum::{
     routing::get,
     serve,
 };
+use image::ImageFormat;
 use serde_json::to_string;
 use tokio::{
     net,
@@ -28,17 +30,65 @@ use untitled_core::editor::{DocumentId, Editor, TextVersion};
 use untitled_markdown::HtmlTarget;
 use uuid::Uuid;
 
-type Pages = Arc<Mutex<HashMap<String, Receiver<Arc<String>>>>>;
+struct Page {
+    document: PathBuf,
+    html: Receiver<Arc<String>>,
+}
+
+type Pages = Arc<Mutex<HashMap<String, Page>>>;
 
 async fn page(State(pages): State<Pages>, Path(id): Path<String>) -> Response {
     if !pages.lock().unwrap().contains_key(&id) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    ([ ("content-security-policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"), ("referrer-policy", "no-referrer"), ("cache-control", "no-store") ], Html(include_str!("preview.html"))).into_response()
+    (
+        [
+            ("content-security-policy", "default-src 'none'; img-src 'self'; script-src 'unsafe-inline'; \
+                style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; \
+                frame-ancestors 'none'; form-action 'none'"),
+            ("referrer-policy", "no-referrer"),
+            ("cache-control", "no-store"),
+        ],
+        Html(include_str!("preview.html")),
+    ).into_response()
+}
+
+fn local_image(document: &std::path::Path, name: &str) -> Option<(&'static str, Vec<u8>)> {
+    let path = std::path::Path::new(name);
+    if !document.is_absolute()
+        || name.contains([':', '\\', '\0'])
+        || !path.components().all(|part| matches!(part, Component::Normal(_)))
+    {
+        return None;
+    }
+    let format = ImageFormat::from_path(path).ok()?;
+    if !matches!(format, ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Gif) {
+        return None;
+    }
+    let root = document.parent()?.canonicalize().ok()?;
+    let file = root.join(path).canonicalize().ok()?;
+    if !file.starts_with(root) {
+        return None;
+    }
+    let bytes = crate::inline_images::read_local(file).ok()?;
+    (image::guess_format(&bytes).ok()? == format).then_some((format.to_mime_type(), bytes))
+}
+
+async fn image(State(pages): State<Pages>, Path((id, name)): Path<(String, String)>) -> Response {
+    let Some(document) = pages.lock().unwrap().get(&id).map(|page| page.document.clone()) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(Some((mime, bytes))) = spawn_blocking(move || local_image(&document, &name)).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    (
+        [("content-type", mime), ("x-content-type-options", "nosniff"), ("cache-control", "no-store")],
+        bytes,
+    ).into_response()
 }
 
 async fn events(State(pages): State<Pages>, Path(id): Path<String>) -> Response {
-    let Some(rx) = pages.lock().unwrap().get(&id).cloned() else {
+    let Some(rx) = pages.lock().unwrap().get(&id).map(|page| page.html.clone()) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     Sse::new(
@@ -81,8 +131,9 @@ impl Server {
                     )
                 }),
             )
-            .route("/{id}", get(page))
+            .route("/{id}/", get(page))
             .route("/{id}/events", get(events))
+            .route("/{id}/{*name}", get(image))
             .with_state(pages.clone());
         let listener = {
             let _enter = runtime.enter();
@@ -122,10 +173,10 @@ impl Previews {
         }
         let server = self.server.as_ref().unwrap();
         let id = Uuid::new_v4().to_string();
-        let url = format!("http://127.0.0.1:{}/{id}", server.port);
+        let url = format!("http://127.0.0.1:{}/{id}/", server.port);
         let (source, mut text) = channel(editor.buffer.snapshot());
         let (output, rx) = channel(Arc::default());
-        server.pages.lock().unwrap().insert(id.clone(), rx);
+        server.pages.lock().unwrap().insert(id.clone(), Page { document: editor.path.clone(), html: rx });
         server.runtime.spawn(async move {
             loop {
                 let snapshot = text.borrow_and_update().clone();
@@ -155,7 +206,10 @@ impl Previews {
         for editor in editors {
             let Some(preview) = self.tabs.get_mut(editor.buffer.document_id()) else { continue };
             preview.seen = true;
-            if &preview.version != editor.buffer.text_version() {
+            let mut pages = server.pages.lock().unwrap();
+            let page = pages.get_mut(&preview.id).unwrap();
+            if &preview.version != editor.buffer.text_version() || page.document != editor.path {
+                page.document.clone_from(&editor.path);
                 preview.version = editor.buffer.text_version().clone();
                 preview.source.send_replace(editor.buffer.snapshot());
             }
@@ -173,6 +227,45 @@ impl Previews {
             server.runtime.shutdown_background();
         }
     }
+}
+
+#[test]
+fn preview_serves_only_local_images_for_live_documents() -> Result<()> {
+    use std::fs;
+
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("notes");
+    fs::create_dir_all(dir.join("images"))?;
+    let file = dir.join("images/猫 1.png");
+    image::DynamicImage::new_rgb8(3, 2).save(&file).unwrap();
+    fs::copy(&file, root.path().join("outside.png"))?;
+    fs::write(dir.join("fake.png"), "<script>alert(1)</script>")?;
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(root.path().join("outside.png"), dir.join("link.png"))?;
+
+    let mut previews = Previews::default();
+    let mut editors = [Editor::default(), Editor::default()];
+    let url = reqwest::Url::parse(&previews.open(&editors[0])?).unwrap();
+    let other = previews.open(&editors[1])?;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let runtime = Builder::new_current_thread().enable_all().build()?;
+    let get = |path: &str| runtime.block_on(client.get(url.join(path).unwrap()).send()).unwrap();
+    let src = "./images/猫%201.png";
+    let page = get("");
+    assert!(page.headers()["content-security-policy"].to_str().unwrap().contains("img-src 'self';"));
+    assert_eq!(get(src).status(), StatusCode::NOT_FOUND);
+
+    editors[0].path = dir.join("note.md");
+    previews.sync(&editors);
+    let response = get(src);
+    assert_eq!(response.headers()["content-type"], "image/png");
+    assert_eq!(runtime.block_on(response.bytes()).unwrap(), fs::read(file)?);
+    for path in ["..%2Foutside.png", "link.png", "fake.png", &format!("{other}{src}")] {
+        assert_eq!(get(path).status(), StatusCode::NOT_FOUND, "{path}");
+    }
+    previews.sync(&editors[1..]);
+    assert_eq!(get(src).status(), StatusCode::NOT_FOUND);
+    Ok(())
 }
 
 #[test]

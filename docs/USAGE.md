@@ -201,7 +201,7 @@ With a single cursor, paste starts Insert mode inside `[]`. Type alt text and pr
 
 ## Markdown preview and editing
 
-The browser preview renders common GitHub-style HTML, including `<details>`, `<ruby>`, and `<kbd>`. It hides HTML comments outside code, strips unsupported attributes, and blocks image and video loading. Copying formatted HTML still escapes raw HTML from the document.
+The browser preview renders common GitHub-style HTML, including `<details>`, `<ruby>`, and `<kbd>`. For saved documents, it loads PNG, JPEG, WebP, and GIF images up to 16 MiB from relative paths within the document’s directory, such as `![](./images/photo.png)`. It blocks remote images and videos, hides HTML comments outside code, and strips unsupported attributes. Copying formatted HTML still escapes raw HTML from the document.
 
 | Key or command | Where | Action |
 |---|---|---|

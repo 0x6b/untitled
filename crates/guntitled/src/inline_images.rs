@@ -284,7 +284,7 @@ async fn fetch_remote(url: Url) -> Result<Vec<u8>, ThumbnailError> {
     Ok(bytes)
 }
 
-fn read_local(path: PathBuf) -> Result<Vec<u8>, ThumbnailError> {
+pub(crate) fn read_local(path: PathBuf) -> Result<Vec<u8>, ThumbnailError> {
     let io_error = |err: io::Error| {
         Code(match err.kind() {
             io::ErrorKind::NotFound => "ENOENT",
