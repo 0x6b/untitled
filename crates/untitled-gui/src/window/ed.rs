@@ -1,12 +1,13 @@
 use super::{Arc, DocumentId, Editor, InputOrigin, Range, Rc, Review, Session};
 use crate::review::Graphemes;
 use lines::{Lines, Matches, Outline, SelectionPage, TextPage};
-use std::collections::HashMap;
+use std::{collections::HashMap, path::PathBuf};
 use tools::{CreateScratch, Cursor, Find, GetOutline, ProposeEdits, ReadDocument};
+mod history;
 mod lines;
 mod tools;
 use serde_json::{Value, json};
-use untitled_core::editor::TrackedRanges;
+use untitled_core::editor::{TrackedRanges, archive};
 
 type ToolResult<T> = Result<T, &'static str>;
 
@@ -15,6 +16,7 @@ type ToolResult<T> = Result<T, &'static str>;
 pub(super) enum Receipt {
     Proposed(usize),
     Created(String),
+    Opened(String),
 }
 
 // Only the immutable snapshot crosses into the network worker.
@@ -25,9 +27,18 @@ pub(super) struct Target {
     original: Range<usize>,
 }
 
+struct Tab {
+    title: String,
+    kind: archive::Kind,
+    text: Arc<String>,
+}
+
 pub(super) struct Document {
     text: Arc<String>,
+    tabs: std::collections::BTreeMap<String, Tab>,
     selection: Range<usize>,
+    current: Option<String>,
+    history: PathBuf,
     acted: bool,
 }
 
@@ -40,6 +51,7 @@ pub(super) enum Update {
 pub(super) enum Action {
     Edits(Vec<(Range<usize>, String, String)>),
     Scratch(String),
+    Open(String),
 }
 
 pub(super) fn label(editor: &Editor) -> String {
@@ -52,7 +64,27 @@ pub(super) fn label(editor: &Editor) -> String {
 }
 
 impl Document {
-    pub fn capture(editor: &mut Editor) -> (Target, Self) {
+    pub fn capture_tabs(session: &mut Session, history: PathBuf) -> (Target, Self) {
+        let (target, mut doc) = Self::capture(session.active(), history);
+        doc.tabs = session
+            .tabs
+            .iter()
+            .filter_map(|e| {
+                let (kind, title) = archive::describe(e);
+                Some((
+                    e.persistent_document_id()?.to_owned(),
+                    Tab {
+                        kind,
+                        title,
+                        text: e.buffer.snapshot(),
+                    },
+                ))
+            })
+            .collect();
+        (target, doc)
+    }
+
+    fn capture(editor: &mut Editor, history: PathBuf) -> (Target, Self) {
         let text = editor.buffer.snapshot();
         let selection = editor.external_selection();
         let scope = if selection.is_empty() {
@@ -70,7 +102,10 @@ impl Document {
             target,
             Self {
                 text,
+                tabs: Default::default(),
                 selection,
+                current: editor.persistent_document_id().map(str::to_owned),
+                history,
                 acted: false,
             },
         )
@@ -102,7 +137,17 @@ impl Document {
     }
 
     fn read_document(&self, args: ReadDocument) -> ToolResult<TextPage> {
-        Lines::new(&self.text).read(args.start_line, args.end_line)
+        let text = match args.document_id {
+            None => &self.text,
+            Some(id) => {
+                &self
+                    .tabs
+                    .get(&id)
+                    .ok_or("Tab not open; use read_revision for saved text")?
+                    .text
+            }
+        };
+        Lines::new(text).read(args.start_line, args.end_line)
     }
 
     fn get_outline(&self, args: GetOutline) -> ToolResult<Outline> {
@@ -156,9 +201,17 @@ impl Document {
             |name, args| {
                 let source = match name {
                     "read_selection" => "selection",
+                    "read_document"
+                        if !args["document_id"].is_null()
+                            && args["document_id"].as_str() != self.current.as_deref() =>
+                    {
+                        "other tabs"
+                    }
                     "read_document" => "tab text",
                     "get_outline" => "outline",
                     "find" => "matches",
+                    "list_documents" | "search_history" | "list_revisions" | "read_revision"
+                    | "diff_revisions" | "restore_revision" | "open_document" => "history",
                     _ => "",
                 };
                 if !source.is_empty() {
@@ -189,6 +242,20 @@ impl Action {
         message: (i64, usize),
     ) -> ToolResult<(Receipt, String)> {
         match self {
+            Action::Open(id) => {
+                let panes = session.panes;
+                let result = session.open_archived(&id).map(|_| {
+                    let editor = session.active();
+                    let title = editor.title();
+                    if editor.persistent_document_id() == Some(&id) {
+                        (Receipt::Opened(title.clone()), format!("Opened {title}"))
+                    } else {
+                        (Receipt::Created(title.clone()), format!("Created {title}"))
+                    }
+                });
+                session.panes = panes;
+                result.map_err(|_| "Could not reopen this document.")
+            }
             Action::Scratch(text) => {
                 let panes = session.panes;
                 session
@@ -263,7 +330,7 @@ mod tests {
     #[test]
     fn invalid_arguments_never_reach_the_gui_or_consume_the_action() {
         let mut session = draft();
-        let (_, mut doc) = Document::capture(session.active());
+        let (_, mut doc) = Document::capture_tabs(&mut session, PathBuf::new());
         let edit = json!({"operation":"replace", "original":"雨", "replacement":"雪",
             "start_line":null, "end_line":null, "reason":"天候"});
         for (key, value) in [
@@ -290,7 +357,7 @@ mod tests {
     #[test]
     fn insertions_keep_the_anchor_and_undo_independently() {
         let mut session = draft();
-        let (target, mut doc) = Document::capture(session.active());
+        let (target, mut doc) = Document::capture_tabs(&mut session, PathBuf::new());
         let before = json!({"operation":"insert_before","original":"雨","replacement":"春の","reason":"季節"});
         let after =
             json!({"operation":"insert_after","original":"雨","replacement":"。","reason":"句点"});
@@ -320,12 +387,64 @@ mod tests {
     }
 
     #[test]
+    fn read_another_tab_at_send_time_without_changing_the_edit_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("session.sqlite");
+        let mut session = Session::restore(&db).unwrap();
+        session.add(None).unwrap();
+        let i = session.panes.active();
+        session.active().replace(0, 0, "保存済み");
+        session.persist(&db).unwrap();
+        session.add(None).unwrap();
+        session.active().replace(0, 0, "現稿");
+        session.tabs[i].replace(0, 0, "別案\n未保存\n");
+        let (_, mut doc) = Document::capture_tabs(&mut session, db);
+        session.tabs[i].replace(0, 0, "送信後\n");
+        let list = doc.call("list_documents", &json!({}));
+        let rows = list["results"].as_array().unwrap();
+        assert_eq!(rows.len(), session.tabs.len());
+        assert!(
+            rows.iter()
+                .any(|row| row["active"] == true && row["current"].is_null())
+        );
+        let tab = list["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| {
+                row["active"] == false
+                    && row["closed"] == false
+                    && row["document_id"] == session.tabs[i].persistent_document_id().unwrap()
+            })
+            .unwrap();
+        assert_eq!(
+            doc.call(
+                "read_document",
+                &json!({"document_id":tab["document_id"],"start_line":2,"end_line":2})
+            )["text"],
+            "未保存\n"
+        );
+        assert_eq!(
+            doc.call("read_document", &json!({"document_id":null}))["text"],
+            "現稿"
+        );
+        assert!(doc.call("read_document", &json!({"document_id":"missing"}))["error"].is_string());
+        assert!(
+            doc.call(
+                "propose_edits",
+                &json!({"edits":[{"operation":"replace","original":"別案","replacement":"差替","reason":"推敲"}]})
+            )["error"]
+                .is_string()
+        );
+    }
+
+    #[test]
     fn background_proposal_follows_selection_without_replacing_active_review() {
         let mut session = draft();
         let editor = session.active();
         let id = editor.buffer.document_id().clone();
         let existing = editor.buffer.track_ranges(vec![Some(0..3)]);
-        let (target, mut doc) = Document::capture(editor);
+        let (target, mut doc) = Document::capture(editor, PathBuf::new());
         editor.set_external_selection(0..0);
         editor.replace(0, 0, "春の");
         assert_eq!(existing.borrow()[0], Some(6..9));
@@ -336,7 +455,7 @@ mod tests {
         let other = session.active();
         other.replace(0, 0, "海");
         let other_id = other.buffer.document_id().clone();
-        let (second, mut other_doc) = Document::capture(other);
+        let (second, mut other_doc) = Document::capture(other, PathBuf::new());
         other_doc.invoke(
             "propose_edits",
             &json!({"edits":[{"operation":"replace","original":"海","replacement":"川","reason":"場所"}]}),
@@ -382,7 +501,7 @@ mod tests {
     #[test]
     fn edited_scope_cannot_be_retargeted_to_an_identical_passage() {
         let mut session = draft();
-        let (target, mut doc) = Document::capture(session.active());
+        let (target, mut doc) = Document::capture(session.active(), PathBuf::new());
         session.active().set_external_selection(6..6);
         session.active().replace(6, 9, "風");
         let mut reviews = HashMap::new();
@@ -406,7 +525,7 @@ mod tests {
         let mut session = draft();
         let panes = session.panes;
         session.active().set_external_selection(0..0);
-        let (target, mut doc) = Document::capture(session.active());
+        let (target, mut doc) = Document::capture(session.active(), PathBuf::new());
         assert!(
             doc.call(
                 "propose_edits",
@@ -429,7 +548,7 @@ mod tests {
     #[test]
     fn outline_excludes_fenced_examples() {
         let mut editor = Editor::from_text("# 雨\n\n```\n# code\n```\n\n春\n---\n".into());
-        let (_, mut doc) = Document::capture(&mut editor);
+        let (_, mut doc) = Document::capture(&mut editor, PathBuf::new());
         assert_eq!(
             doc.call("get_outline", &json!({}))["headings"],
             json!([{"line":1,"level":1,"text":"# 雨"},{"line":7,"level":2,"text":"春\n---"}])
@@ -443,7 +562,7 @@ mod tests {
     #[test]
     fn batch_is_atomic_and_line_bounds_disambiguate() {
         let mut editor = Editor::from_text("雨\n雨\n雪".into());
-        let (_, mut doc) = Document::capture(&mut editor);
+        let (_, mut doc) = Document::capture(&mut editor, PathBuf::new());
         let rain = json!({"operation":"replace","original":"雨","replacement":"霧","start_line":2,"end_line":2,"reason":"朝"});
         let snow = json!({"operation":"replace","original":"雪","replacement":"霜","reason":"朝"});
         assert!(doc.call("propose_edits", &json!({"edits":[rain,rain]}))["error"].is_string());
@@ -456,5 +575,81 @@ mod tests {
             Ok(Receipt::Proposed(edits.len()))
         });
         assert_eq!(result["proposed"], 2);
+    }
+
+    #[test]
+    fn ghosttext_history_is_searchable_and_opens_as_an_independent_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("session.sqlite");
+        let mut session = Session::restore(&db).unwrap();
+        let file = dir.path().join("GhostText");
+        std::fs::write(&file, "").unwrap();
+        session.add(Some(file)).unwrap();
+        session.active().replace(0, 0, "雨の原稿");
+        session.add(None).unwrap();
+        session.active().replace(0, 0, "雨の下書き");
+        session.add(None).unwrap();
+        let text = (1..=21).map(|n| format!("雨{n}\n")).collect::<String>();
+        session.active().ghosttext_connected = true;
+        session.active().replace(0, 0, &text);
+        session.persist(&db).unwrap();
+        let (target, mut doc) = Document::capture(session.active(), db);
+        let defaults = doc.call("search_history", &json!({"query":"雨","kinds":null}));
+        let mut kinds = defaults["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["kind"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        kinds.sort_unstable();
+        assert_eq!(kinds, ["saved", "scratch"]);
+        assert_eq!(
+            doc.call("search_history", &json!({"query":"雨","kinds":["saved"]}))["results"][0]["excerpt"],
+            "雨の原稿"
+        );
+        assert!(doc.call("search_history", &json!({"query":"雨","kinds":[]}))["error"].is_string());
+        let mut query = json!({"query":"雨","kinds":["ghosttext"]});
+        assert!(tools::tools(false).to_string().contains("search_history"));
+        let hits = doc.call("search_history", &query);
+        assert_eq!(hits["next_cursor"], 20, "{hits}");
+        let hit = &hits["results"][0];
+        assert_eq!(hit["kind"], "ghosttext");
+        assert_eq!(
+            doc.call(
+                "search_history",
+                &json!({"query":"雨","document_id":hit["document_id"]})
+            )["results"],
+            json!([])
+        );
+        query["cursor"] = hits["next_cursor"].clone();
+        assert_eq!(
+            doc.call("search_history", &query)["results"][0]["excerpt"],
+            "雨21"
+        );
+        let revision = json!({"document_id":hit["document_id"],"revision":hit["revision"]});
+        assert_eq!(doc.call("read_revision", &revision)["text"], text);
+        assert_eq!(
+            doc.call(
+                "search_history",
+                &json!({"query":"雨","kinds":["ghosttext","saved"],"until":"1970-01-01"})
+            )["results"],
+            json!([])
+        );
+        assert_eq!(hit["title"], "GhostText");
+        session.active().replace(0, 3, "風");
+        let result = doc.invoke(
+            "open_document",
+            &json!({"document_id":hit["document_id"]}),
+            |action| {
+                action
+                    .apply(&target, &mut session, &mut HashMap::new(), (1, 1))
+                    .map(|r| r.0)
+            },
+        );
+        assert_eq!(result["created"], session.tabs.last().unwrap().title());
+        assert!(session.active().buffer.text().starts_with('風'));
+        assert_eq!(session.tabs.last().unwrap().buffer.text(), text);
+        let copy = session.tabs.last().unwrap();
+        assert!(!copy.ghosttext_connected && copy.ghosttext_source.is_none());
     }
 }

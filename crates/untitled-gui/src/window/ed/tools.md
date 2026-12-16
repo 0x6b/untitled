@@ -2,7 +2,7 @@
 
 ## read_document
 
-Read the current tab as of send time, including unsaved text, by inclusive line range. Returns `{output}`. Up to 200 lines or 32 KiB. If more text is needed, use a non-null `next_line` as `start_line`.
+Read an open tab as of send time, including unsaved text, by inclusive line range. Other tabs are read-only. Returns `{output}`. Up to 200 lines or 32 KiB. If more text is needed, use a non-null `next_line` as `start_line`.
 
 ## read_selection
 
@@ -23,3 +23,31 @@ Send one non-overlapping batch to Review in the {scope}. Each `original` must ma
 ## create_scratch
 
 Create a separate draft in a background tab. Returns `{created:title}`.
+
+## list_documents
+
+List open tabs then closed drafts of all kinds. Returns `{output}`. Saved revision number `current` and Unix milliseconds `updated_at` are null before the first checkpoint. Use `read_document` when `closed` is false. Only the active tab accepts edits.
+
+## search_history
+
+Search literal text across saved revisions and branches. A document UUID narrows the selected `kinds`. Returns distinct matching lines as `{output}`. Timestamps are Unix milliseconds.
+
+## list_revisions
+
+List revisions newest first, including branches. Returns `{output}`, timestamps in Unix milliseconds.
+
+## read_revision
+
+Read a saved version by inclusive line range. Returns `{output}` as in `read_document`.
+
+## diff_revisions
+
+Compare two saved versions. Returns `{output}` with a unified line diff.
+
+## restore_revision
+
+Copy a saved version into a new scratch tab without changing the source. Returns `{created:title}`.
+
+## open_document
+
+Open or reuse a background tab. Returns `{opened:title}`. For missing files and GhostText, create a scratch copy from the last checkpoint without recreating the file or connecting to the browser; returns `{created:title}`. The current turn still reads its original snapshots.

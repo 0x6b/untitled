@@ -1,14 +1,20 @@
-use super::{Action, Document, Receipt, ToolResult, lines::*};
-use schemars::{JsonSchema, generate::SchemaSettings};
-use serde::Deserialize;
+use super::{Action, Document, Receipt, ToolResult, history::*, lines::*};
+use schemars::{JsonSchema, Schema, SchemaGenerator, generate::SchemaSettings};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use untitled_core::editor::archive::Kind;
 
+const DOCUMENT: &str = "Document UUID from list_documents, or null for the current tab.";
 const LINE: &str = "1-based document line; null leaves this bound open.";
 const CURSOR: &str = "null for the first page, otherwise next_cursor from the same query.";
+const REVISION: &str = "Revision number returned by a history tool.";
+const KINDS: &str = "Use null for saved files and scratch drafts. List specific kinds to narrow the search or include ghosttext when the writer asks for it.";
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ReadDocument {
+    #[schemars(description = DOCUMENT)]
+    pub document_id: Option<String>,
     #[schemars(description = LINE, range(min = 1))]
     pub start_line: Option<usize>,
     #[schemars(description = LINE, range(min = 1))]
@@ -71,6 +77,84 @@ pub(super) struct ProposeEdits {
 #[serde(deny_unknown_fields)]
 pub(super) struct CreateScratch {
     pub text: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct OpenDocument {
+    pub document_id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ListRevisions {
+    #[schemars(description = DOCUMENT)]
+    pub document_id: Option<String>,
+    #[schemars(description = CURSOR)]
+    pub cursor: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ReadRevision {
+    #[schemars(description = DOCUMENT)]
+    pub document_id: Option<String>,
+    #[schemars(description = REVISION, range(min = 0))]
+    pub revision: i64,
+    #[schemars(description = LINE, range(min = 1))]
+    pub start_line: Option<usize>,
+    #[schemars(description = LINE, range(min = 1))]
+    pub end_line: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RestoreRevision {
+    #[schemars(description = DOCUMENT)]
+    pub document_id: Option<String>,
+    #[schemars(description = REVISION, range(min = 0))]
+    pub revision: i64,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DiffRevisions {
+    #[schemars(description = DOCUMENT)]
+    pub document_id: Option<String>,
+    #[schemars(description = REVISION, range(min = 0))]
+    pub from: i64,
+    #[schemars(description = REVISION, range(min = 0))]
+    pub to: i64,
+}
+
+// Keep the editor's archive independent of GUI schema generation.
+fn kinds_schema(generator: &mut SchemaGenerator) -> Schema {
+    let mut schema = generator.subschema_for::<Option<Vec<String>>>();
+    schema.as_object_mut().unwrap()["items"]["enum"] =
+        json!([Kind::Saved, Kind::Scratch, Kind::GhostText]);
+    schema
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SearchHistory {
+    pub query: String,
+    #[schemars(description = KINDS, schema_with = "kinds_schema", length(min = 1, max = 3))]
+    pub kinds: Option<Vec<Kind>>,
+    /// Restrict to a UUID, or null for all documents of the selected kinds.
+    pub document_id: Option<String>,
+    /// Inclusive UTC date YYYY-MM-DD or null.
+    pub since: Option<String>,
+    /// Inclusive UTC date YYYY-MM-DD or null.
+    pub until: Option<String>,
+    #[schemars(description = CURSOR)]
+    pub cursor: Option<usize>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct Page<T> {
+    pub results: Vec<T>,
+    pub next_cursor: Option<usize>,
 }
 
 const DESCRIPTIONS: &str = include_str!("tools.md");
@@ -190,10 +274,17 @@ tools! {
         read_selection(Cursor) -> SelectionPage,
         get_outline(GetOutline) -> Outline,
         find(Find) -> Matches,
+        list_documents(Cursor) -> Page<DocumentInfo>,
+        search_history(SearchHistory) -> Page<HistoryHit>,
+        list_revisions(ListRevisions) -> Page<RevisionInfo>,
+        read_revision(ReadRevision) -> TextPage,
+        diff_revisions(DiffRevisions) -> RevisionDiff,
     }
     actions {
         propose_edits(ProposeEdits),
         create_scratch(CreateScratch),
+        restore_revision(RestoreRevision),
+        open_document(OpenDocument),
     }
 }
 
@@ -269,6 +360,16 @@ mod tests {
         );
         assert_eq!(edit["start_line"]["type"], json!(["integer", "null"]));
         assert_eq!(edit["start_line"]["minimum"], 1);
+        for name in ["search_history"] {
+            let kinds = &tool(name)["parameters"]["properties"]["kinds"];
+            assert_eq!(kinds["type"], json!(["array", "null"]));
+            assert_eq!(
+                kinds["items"]["enum"],
+                json!(["saved", "scratch", "ghosttext"])
+            );
+            assert_eq!(kinds["minItems"], 1, "{kinds}");
+            assert_eq!(kinds["maxItems"], 3);
+        }
         let description = tool("find")["description"].as_str().unwrap();
         assert!(
             description.contains("matches:[{line,text,truncated}]")

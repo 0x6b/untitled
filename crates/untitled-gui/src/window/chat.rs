@@ -216,7 +216,7 @@ impl Chat {
         messages
     }
 
-    fn send(&mut self, session: &mut Session, review: Option<&Review>, cx: &mut Context<Workspace>) {
+    fn send(&mut self, session: &mut Session, review: Option<&Review>, db: &Path, cx: &mut Context<Workspace>) {
         if self.active.request.is_some() {
             return;
         }
@@ -239,7 +239,7 @@ impl Chat {
         self.active.target = ed::label(session.active());
         self.active.sources.clear();
         self.show_disclosure = false;
-        let (target, document) = ed::Document::capture(session.active());
+        let (target, document) = ed::Document::capture_tabs(session, db.to_owned());
         let (tx, rx) = unbounded();
         let (confirm, confirmations) = std::sync::mpsc::channel();
         let worker = cx.background_executor().spawn(async move { document.run(&messages, tx, confirmations) });
@@ -485,7 +485,7 @@ impl Workspace {
                     ("enter", M::CONTROL) => {
                         if !ev.is_held {
                             let review = self.reviews.get(self.session.active().buffer.document_id());
-                            chat.send(&mut self.session, review, cx);
+                            chat.send(&mut self.session, review, &self.file, cx);
                         }
                     }
                     ("enter", M::NONE | M::SHIFT) => chat.insert("\n"),
@@ -797,7 +797,7 @@ impl Chat {
             })
             .when(self.composing() && self.show_disclosure, |d| {
                 d.child(div().flex_none().px(px(14.)).py_2()
-                    .child("Ed can send unsaved text from this tab to OpenAI."))
+                    .child("Ed can send unsaved text from all tabs, saved versions, closed drafts, and GhostText to OpenAI."))
             })
             .child(bottom)
     }
