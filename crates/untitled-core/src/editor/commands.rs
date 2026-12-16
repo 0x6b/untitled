@@ -51,6 +51,17 @@ use super::is_json;
 // Helix's Markdown language config uses two-column tabs and a two-space indent.
 const MARKDOWN_TAB_WIDTH: usize = 2;
 
+fn visual_target(cells: &Layout<'_>, at: usize, range: Range, down: bool, n: usize) -> (usize, u32) {
+    let here = cells.at(at);
+    let col = range.old_visual_position.map_or(here.col as u32, |(_, col)| col);
+    let row = if down {
+        (here.row + n).min(cells.last_row())
+    } else {
+        here.row.saturating_sub(n)
+    };
+    (cells.at_col(row, col as usize).at, col)
+}
+
 #[derive(Clone, Copy)]
 enum PasteAt {
     Before,
@@ -181,6 +192,63 @@ impl Editor {
             return false;
         }
         self.run_action(action, &mut Vec::new());
+        true
+    }
+    /// Move through visible cells while keeping all selections in document bytes.
+    pub fn move_on_display(
+        &mut self,
+        key: K,
+        cells: &Layout<'_>,
+        display_at: impl Fn(usize) -> usize,
+        source_at: impl Fn(usize) -> usize,
+    ) -> bool {
+        let Some(action @ (MoveCharLeft | MoveCharRight | MoveVisualLineUp | MoveVisualLineDown)) =
+            Action::bound(Binding::Normal(key))
+        else {
+            return false;
+        };
+        let extend = self.mode() == Mode::Select;
+        let Some(nav) = self.navigation() else { return false };
+        if nav.pending != Pending::None {
+            return false;
+        }
+        let n = take(&mut nav.count).max(1);
+        self.msg.clear();
+        let doc = self.buffer.document();
+        let text = doc.slice(..);
+        let source = |at| doc.byte_to_char(source_at(at));
+        let next = |at: usize, count| {
+            cells.text[at..].grapheme_indices(true).nth(count)
+                .map_or(cells.text.len(), |(i, _)| at + i)
+        };
+        let sel = self.buffer.selection(&doc).transform(|r| {
+            let at = display_at(doc.char_to_byte(r.cursor(text)));
+            let mut visual = None;
+            let to = match action {
+                MoveCharLeft => cells.text[..at].grapheme_indices(true).nth_back(n - 1)
+                    .map_or(0, |(i, _)| i),
+                MoveCharRight => next(at, n),
+                _ => {
+                    let (to, col) = visual_target(cells, at, r, action == MoveVisualLineDown, n);
+                    visual = Some((0, col));
+                    to
+                }
+            };
+            let mut range = if extend {
+                // The last visible cell can cover several source characters.
+                let anchor = display_at(doc.char_to_byte(r.flip().cursor(text)));
+                if anchor <= to {
+                    Range::new(source(anchor), source(next(to, 1)))
+                } else {
+                    Range::new(source(next(anchor, 1)), source(to))
+                }
+            } else {
+                Range::point(source(to))
+            };
+            range.old_visual_position = visual;
+            range
+        });
+        self.buffer.set_selection(&doc, sel);
         true
     }
     fn page(&mut self, down: bool, half: bool, extend: bool) {
@@ -1386,16 +1454,9 @@ impl Editor {
                         && cells.last_row() > cells.last_line()
                     {
                         let at = doc.char_to_byte(r.cursor(t));
-                        let here = cells.at(at);
-                        let col = r.old_visual_position.map_or(here.col, |(_, v)| v as usize);
-                        let row = if dir == Direction::Forward {
-                            (here.row + n).min(cells.last_row())
-                        } else {
-                            here.row.saturating_sub(n)
-                        };
-                        let mut range =
-                            r.put_cursor(t, doc.byte_to_char(cells.at_col(row, col).at), extend);
-                        range.old_visual_position = Some((0, col as u32));
+                        let (to, col) = visual_target(cells, at, r, dir == Direction::Forward, n);
+                        let mut range = r.put_cursor(t, doc.byte_to_char(to), extend);
+                        range.old_visual_position = Some((0, col));
                         return range;
                     }
                     f(
