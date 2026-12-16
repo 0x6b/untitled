@@ -3,6 +3,8 @@ use std::{borrow::Cow, sync::LazyLock};
 use ammonia::Builder;
 use pulldown_cmark::{BlockQuoteKind, Event, Options, Parser, Tag, TagEnd, html::push_html};
 use regex::Regex;
+use regex::Captures;
+
 
 // GFM displays filtered tags literally. Drop authored inputs before the Markdown
 // renderer adds task checkboxes. The sanitizer still checks the complete HTML.
@@ -119,7 +121,7 @@ impl HtmlTarget {
             if self == Self::Clipboard {
                 return Event::Text(raw);
             }
-            if let Cow::Owned(html) = TAGFILTER.replace_all(&raw, |captures: &regex::Captures| {
+            if let Cow::Owned(html) = TAGFILTER.replace_all(&raw, |captures: &Captures| {
                 captures.get(1).map_or_else(String::new, |tag| format!("&lt;{}", tag.as_str()))
             }) {
                 raw = html.into();

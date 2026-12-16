@@ -1,8 +1,22 @@
 use super::*;
 use untitled_core::theme::Theme;
+use chat::Chat;
+use fs::File;
+use fs::metadata;
+#[cfg(test)]
+use fs::write;
+use markdown::highlights;
+use serde_json::to_writer;
+use std::env::current_dir;
+use std::fs::read_dir;
+#[cfg(test)]
+use tempfile::tempdir;
+#[cfg(test)]
+use untitled_core::theme::Appearance;
+
 
 pub(super) struct Sidebar {
-    pub(super) chat: Option<chat::Chat>,
+    pub(super) chat: Option<Chat>,
     pub(super) browser: Option<FileBrowser>,
     pub(super) focus: FocusHandle,
     pub(super) width: Option<f32>,
@@ -42,7 +56,7 @@ impl BrowserEntry {
             }
         }
         self.directory || *self.text.get_or_init(|| {
-            fs::File::open(&self.path).ok().is_some_and(|mut file| text_file_prefix(&mut file).is_some())
+            File::open(&self.path).ok().is_some_and(|mut file| text_file_prefix(&mut file).is_some())
         })
     }
 }
@@ -68,7 +82,7 @@ struct FilePreview {
 
 impl FilePreview {
     fn read(path: PathBuf) -> Self {
-        let bytes = fs::File::open(&path).ok().and_then(|mut file| {
+        let bytes = File::open(&path).ok().and_then(|mut file| {
             let mut bytes = text_file_prefix(&mut file)?;
             if bytes.len() == 512 {
                 file.take(8192 - 512).read_to_end(&mut bytes).ok()?;
@@ -94,16 +108,16 @@ impl FilePreview {
 
 #[core::prelude::v1::test]
 fn preview_highlights_only_markdown_at_displayed_byte_offsets() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempdir().unwrap();
     for name in ["notes.md", "notes.MARKDOWN", "notes.txt"] {
         let path = dir.path().join(name);
-        fs::write(&path, "日本語\r\n\r\n`code`").unwrap();
+        write(&path, "日本語\r\n\r\n`code`").unwrap();
         let preview = FilePreview::read(path);
         assert_eq!(preview.text.as_ref(), "日本語\n\n`code`");
         if name == "notes.txt" {
             assert!(preview.spans.is_empty());
         } else {
-            let theme = untitled_core::theme::Appearance::Light.theme(false);
+            let theme = Appearance::Light.theme(false);
             let at = preview.text.find("code").unwrap();
             let (_, scope) = preview.spans.iter().find(|(r, _)| r.contains(&at)).unwrap();
             assert_eq!(theme.syntax[*scope].fg, theme["markup.raw"].fg);
@@ -113,7 +127,7 @@ fn preview_highlights_only_markdown_at_displayed_byte_offsets() {
 
 impl FileBrowser {
     fn read(dir: PathBuf, order: FileOrder) -> Self {
-        let entries = std::fs::read_dir(&dir).map(|entries| {
+        let entries = read_dir(&dir).map(|entries| {
             entries
                 .filter_map(Result::ok)
                 .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
@@ -157,7 +171,7 @@ impl FileBrowser {
                 // Keep directories and equal or unavailable timestamps in name order.
                 let first_file = entries.partition_point(|entry| entry.directory);
                 entries[first_file..].sort_by_cached_key(|entry| {
-                    Reverse(fs::metadata(&entry.path).ok().and_then(|metadata| match order {
+                    Reverse(metadata(&entry.path).ok().and_then(|metadata| match order {
                         FileOrder::Modified => metadata.modified().ok(),
                         FileOrder::Created => metadata.created().ok(),
                         FileOrder::Name => None,
@@ -183,16 +197,16 @@ impl FileBrowser {
 
 #[core::prelude::v1::test]
 fn browser_filters_names_before_inspecting_files() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempdir().unwrap();
     let note = dir.path().join("Ａ猫.md");
     let other = dir.path().join("B.md");
-    fs::write(&note, "猫").unwrap();
-    fs::write(&other, "\0").unwrap();
+    write(&note, "猫").unwrap();
+    write(&other, "\0").unwrap();
     let mut browser = FileBrowser::read(dir.path().into(), FileOrder::Name);
     assert_eq!(browser.visible().next(), Some((true, dir.path().parent().unwrap())));
     browser.filter = "ａ猫".into();
     assert_eq!(browser.visible().collect::<Vec<_>>(), [(false, note.as_path())]);
-    fs::write(&other, "now text").unwrap();
+    write(&other, "now text").unwrap();
     browser.sort(FileOrder::Modified);
     browser.filter = "b".into();
     assert_eq!(browser.visible().collect::<Vec<_>>(), [(false, other.as_path())]);
@@ -206,7 +220,7 @@ impl Workspace {
             let save = || -> Result<()> {
                 let path = self.file.with_file_name("gui-file-browser-width.json");
                 let mut tmp = NamedTempFile::new_in(path.parent().unwrap())?;
-                serde_json::to_writer(&mut tmp, &resize.width)?;
+                to_writer(&mut tmp, &resize.width)?;
                 tmp.persist(path)?;
                 Ok(())
             };
@@ -228,7 +242,7 @@ impl Workspace {
         } else if !self.composition.is_active()
             && !self.terminal.composing()
         {
-            let dir = self.session.active().path.parent().map_or_else(std::env::current_dir, |dir| {
+            let dir = self.session.active().path.parent().map_or_else(current_dir, |dir| {
                 Ok(dir.to_owned())
             });
             match dir {
@@ -456,7 +470,7 @@ impl Sidebar {
                     p.path.file_name().unwrap().to_string_lossy().replace(char::is_control, "�")
                 });
                 let text = file.map_or_else(|| StyledText::new("Select a file with j/k"), |p| {
-                    StyledText::new(p.text.clone()).with_highlights(markdown::highlights(&p.spans, theme))
+                    StyledText::new(p.text.clone()).with_highlights(highlights(&p.spans, theme))
                 });
                 overlay = Some(div().absolute().top_0().right_0().h_full().w(relative(0.7))
                     .flex().flex_col().occlude().overflow_hidden()

@@ -7,6 +7,11 @@ use helix_core::{
 
 use super::{Buffer, HistoryDirection, InputOrigin, Revision, Spans};
 use untitled_layout::ByteEdit;
+use jiff::Timestamp;
+use super::DocumentId;
+use super::TextVersion;
+use untitled_layout::Layout;
+
 
 pub type TrackedRanges = RefCell<Vec<Option<ops::Range<usize>>>>;
 
@@ -14,14 +19,11 @@ pub type TrackedRanges = RefCell<Vec<Option<ops::Range<usize>>>>;
 fn map_tracked_ranges(ranges: &mut [Option<ops::Range<usize>>], edits: &[ByteEdit]) {
     for slot in ranges {
         let Some(range) = slot else { continue };
-        let edit = match edits {
-            [edit] => edit,
-            _ => {
-                // The last relevant edit includes the cumulative shift from all earlier edits.
-                let i = edits.partition_point(|e| e.old.start < range.end || e.old.start == range.start);
-                let Some(edit) = edits[..i].last() else { continue };
-                edit
-            }
+        let edit = if let [edit] = edits { edit } else {
+            // The last relevant edit includes the cumulative shift from all earlier edits.
+            let i = edits.partition_point(|e| e.old.start < range.end || e.old.start == range.start);
+            let Some(edit) = edits[..i].last() else { continue };
+            edit
         };
         if edit.old.start == range.start && edit.old.start == range.end {
             *slot = None;
@@ -58,11 +60,11 @@ impl Buffer {
         self.text.clone()
     }
 
-    pub fn document_id(&self) -> &super::DocumentId {
+    pub fn document_id(&self) -> &DocumentId {
         &self.document_id
     }
 
-    pub fn text_version(&self) -> &super::TextVersion {
+    pub fn text_version(&self) -> &TextVersion {
         &self.text_version
     }
 
@@ -88,7 +90,7 @@ impl Buffer {
         self.index.borrow().gutter(&self.text, cols)
     }
 
-    pub fn layout(&self, cols: usize) -> untitled_layout::Layout<'_> {
+    pub fn layout(&self, cols: usize) -> Layout<'_> {
         self.index.borrow_mut().layout(&self.text, cols)
     }
 
@@ -210,10 +212,10 @@ impl Buffer {
             }
             return;
         }
-        let now = self.journal.as_ref().map(|_| jiff::Timestamp::now().as_millisecond());
+        let now = self.journal.as_ref().map(|_| Timestamp::now().as_millisecond());
         match undo {
             UndoStep::New(before) => self.undo.push_back(Revision::new(
-                self.journal.as_mut().map_or((0, 0), |journal| journal.advance()),
+                self.journal.as_mut().map_or((0, 0), super::revision_sqlite::Journal::advance),
                 now.unwrap_or_default(),
                 before.unwrap_or_else(|| Spans::capture(&doc, &self.selection(&doc))),
                 self.origins.clone(),
@@ -274,7 +276,7 @@ impl Buffer {
             text.push_str(&self.text[prev..]);
             self.text = text.into();
         }
-        for tracked in self.tracked_ranges.iter().filter_map(|r| r.upgrade()) {
+        for tracked in self.tracked_ranges.iter().filter_map(std::rc::Weak::upgrade) {
             map_tracked_ranges(&mut tracked.borrow_mut(), &ranges);
         }
         self.origins = self.origins.edited(&ranges, original.len_bytes(), origin);
@@ -314,7 +316,7 @@ impl Buffer {
         for (at, old, new) in entry.ordered(direction) {
             let end = at + old.len();
             let edits = [ByteEdit { old: at..end, new_end: at + new.len() }];
-            for tracked in self.tracked_ranges.iter().filter_map(|r| r.upgrade()) {
+            for tracked in self.tracked_ranges.iter().filter_map(std::rc::Weak::upgrade) {
                 map_tracked_ranges(&mut tracked.borrow_mut(), &edits);
             }
             text.replace_range(at..end, new);

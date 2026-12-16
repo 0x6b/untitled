@@ -6,6 +6,8 @@ use session::{LastTab, absolute};
 use session::user_dictionary_path;
 
 use super::{action::Action, session::Session, *};
+use std::ffi::OsString;
+
 
 macro_rules! commands {
     ($ty:ident { $($(#[$attr:meta])* $variant:ident: $name:literal $(| $alias:literal)*),+ $(,)? }) => {
@@ -347,7 +349,7 @@ impl Session {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
-    OpenExternal(std::ffi::OsString),
+    OpenExternal(OsString),
     Done,
     Close(LastTab),
     QuitAll,

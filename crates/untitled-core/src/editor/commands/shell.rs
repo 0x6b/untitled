@@ -5,6 +5,9 @@ use std::{
 };
 
 use super::*;
+#[cfg(windows)]
+use crate::wsl::shell_command;
+
 
 fn run(mut shell: Command, input: Option<&str>) -> Result<String> {
     let child = shell
@@ -61,7 +64,7 @@ impl Editor {
         let dir = self.working_dir()?;
         let shell = || {
             #[cfg(windows)]
-            let command = crate::wsl::shell_command(&dir.to_string_lossy(), &self.cmd);
+            let command = shell_command(&dir.to_string_lossy(), &self.cmd);
             #[cfg(not(windows))]
             let command = {
                 let mut command = Command::new("sh");

@@ -3,6 +3,16 @@ use std::io::ErrorKind;
 use tempfile::TempPath;
 
 use super::*;
+#[cfg(test)]
+use std::fs::create_dir;
+#[cfg(test)]
+use std::fs::write;
+use std::iter::once;
+#[cfg(test)]
+use tempfile::NamedTempFile;
+#[cfg(test)]
+use tempfile::tempdir;
+
 
 pub(in crate::editor) struct PastedImage {
     start: usize,
@@ -40,7 +50,7 @@ impl Editor {
         self.cancel_japanese();
         let r = sel.primary();
         let end = if self.mode() == Mode::Insert { r.to() } else { r.from() };
-        let tx = Transaction::change(&doc, std::iter::once((r.from(), end, Some(link.into()))))
+        let tx = Transaction::change(&doc, once((r.from(), end, Some(link.into()))))
             .with_selection(Selection::point(r.from() + 2));
         self.set_mode(Mode::Insert);
         self.apply_sourced(doc, sel, &tx, Placement::Transaction, Some(InputOrigin::Paste));
@@ -90,7 +100,7 @@ impl Editor {
                     let from = doc.byte_to_char(at);
                     let tx = Transaction::change(
                         &doc,
-                        std::iter::once((from, from + name.len(), Some(new.into()))),
+                        once((from, from + name.len(), Some(new.into()))),
                     );
                     self.apply_sourced(
                         doc,
@@ -114,12 +124,12 @@ impl Editor {
 
 #[test]
 fn image_label_renames_once_and_undo_never_restores_the_old_path() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = tempdir()?;
     let dir = root.path().join("images");
-    std::fs::create_dir(&dir)?;
-    std::fs::write(dir.join("stamp-港-灯台.png"), "original")?;
+    create_dir(&dir)?;
+    write(dir.join("stamp-港-灯台.png"), "original")?;
     let mut e = Editor { path: root.path().join("散歩.md"), ..Default::default() };
-    e.paste_image(tempfile::NamedTempFile::new_in(&dir)?.into_temp_path(), "stamp")?;
+    e.paste_image(NamedTempFile::new_in(&dir)?.into_temp_path(), "stamp")?;
     assert_eq!(e.buffer.head, 2);
     assert!(e.mode() == Mode::Insert);
     for c in "港/灯台".chars() {

@@ -1,15 +1,22 @@
 use super::*;
+use sql::query;
+use sql::statement;
+#[cfg(test)]
+use tempfile::Builder;
+#[cfg(test)]
+use tempfile::tempdir;
+
 
 impl Store {
     fn execute(&self, sql: &str) -> Result<()> {
         self.runtime
-            .block_on(sql::statement(sql).exec(&mut self.db.clone()))
+            .block_on(statement(sql).exec(&mut self.db.clone()))
             .map_err(Error::other)?;
         Ok(())
     }
     fn changes(&self) -> Result<i64> {
         self.runtime
-            .block_on(sql::query("SELECT total_changes()").exec(&mut self.db.clone()))
+            .block_on(query("SELECT total_changes()").exec(&mut self.db.clone()))
             .and_then(scalar)
             .map_err(Error::other)
     }
@@ -17,7 +24,7 @@ impl Store {
 
 #[test]
 fn searching_never_creates_a_database_and_treats_wildcards_literally() -> Result<()> {
-    let dir = tempfile::Builder::new().prefix("原稿 # %").tempdir()?;
+    let dir = Builder::new().prefix("原稿 # %").tempdir()?;
     let session = dir.path().join("session.sqlite");
     let documents = ["doc".to_owned()];
     let find = |query| search(&session, 0, &documents, query, 0, 10);
@@ -36,7 +43,7 @@ fn searching_never_creates_a_database_and_treats_wildcards_literally() -> Result
 
 #[test]
 fn resumes_stream_and_draft_in_save_order() -> Result<()> {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempdir().unwrap();
     let path = dir.path().join("chat.sqlite");
     let mut store = Store::open(&path)?;
     let mut chat = Thread {
@@ -73,7 +80,7 @@ fn resumes_stream_and_draft_in_save_order() -> Result<()> {
     assert_eq!(store.latest(None)?.as_ref(), Some(&other));
     assert_eq!(store.latest(Some("日本語.md"))?.as_ref(), Some(&chat));
     assert!(store.latest(Some("unknown"))?.is_none());
-    chat.messages[1].content.push_str("事");
+    chat.messages[1].content.push('事');
     chat.messages.push(Message {
         role: Role::User,
         content: "続けて".into(),

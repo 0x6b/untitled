@@ -8,6 +8,8 @@ use crossterm::event::KeyCode;
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use untitled_core::editor::{Editor, Mode, TextVersion};
 use untitled_layout::{Layout, RowIndex};
+use untitled_core::editor::is_markdown;
+
 
 #[derive(Default)]
 pub struct MarkdownPresentation {
@@ -44,7 +46,7 @@ impl MarkdownPresentation {
     }
 
     pub fn update(&mut self, path: &Path, version: &TextVersion, text: &str, lines: &[usize]) {
-        if !untitled_core::editor::is_markdown(path) {
+        if !is_markdown(path) {
             *self = Self::default();
             return;
         }
@@ -53,7 +55,7 @@ impl MarkdownPresentation {
         }
         self.insert_lines.clear();
         self.insert_lines.extend_from_slice(lines);
-        self.path = path.to_owned();
+        path.clone_into(&mut self.path);
         self.images = ImageLinks::default();
         let dir = path.parent().filter(|_| path.is_absolute());
         self.version = Some(version.clone());

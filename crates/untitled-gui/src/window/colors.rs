@@ -64,8 +64,8 @@ impl PaneColors {
         self.requested.clone()
     }
 
-    fn finish(&mut self, request: HighlightRequest, spans: Vec<(Range<usize>, usize)>) {
-        if self.requested.as_ref() == Some(&request) {
+    fn finish(&mut self, request: &HighlightRequest, spans: Vec<(Range<usize>, usize)>) {
+        if self.requested.as_ref() == Some(request) {
             self.spans = spans;
             self.state = HighlightState::Ready;
         } else {
@@ -109,19 +109,19 @@ fn highlights_keep_overlapping_colors_and_discard_stale_results() {
     editor.replace(0, 0, "ab\ncd\n");
     let mut colors = PaneColors::default();
     let initial = colors.request(&editor, 0..6).unwrap();
-    colors.finish(initial, vec![(0..2, 1), (3..5, 2)]);
+    colors.finish(&initial, vec![(0..2, 1), (3..5, 2)]);
     assert!(colors.request(&editor, 0..6).is_none());
     let scrolling = colors.request(&editor, 1..6).unwrap();
     assert_eq!(colors.spans, [(1..2, 1), (3..5, 2)]);
     editor.set_external_selection(0..0);
     editor.replace(0, 1, "x");
     assert!(colors.request(&editor, 0..6).is_none());
-    colors.finish(scrolling, vec![(1..6, 3)]);
+    colors.finish(&scrolling, vec![(1..6, 3)]);
     assert_eq!(colors.spans, [(3..5, 2)]);
     let edited = colors.request(&editor, 0..6).unwrap();
     editor.path = "note.json".into();
     assert!(colors.request(&editor, 0..6).is_none());
-    colors.finish(edited, vec![(0..6, 4)]);
+    colors.finish(&edited, vec![(0..6, 4)]);
     assert!(colors.spans.is_empty());
     assert!(colors.request(&editor, 0..6).unwrap().json);
 }
@@ -149,7 +149,7 @@ impl PaneColors {
                     let colors = &mut v.panes[p].colors;
                     // The cache checks source text even when the request is stale.
                     colors.cache = cache;
-                    colors.finish(request, spans);
+                    colors.finish(&request, spans);
                     // If the result was stale, render schedules only the latest request.
                     cx.notify();
                 });

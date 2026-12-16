@@ -16,6 +16,12 @@ use grep_regex::RegexMatcherBuilder;
 use grep_searcher::{BinaryDetection, SearcherBuilder, sinks::UTF8};
 use ignore::WalkBuilder;
 use unicode_segmentation::UnicodeSegmentation;
+#[cfg(test)]
+use std::fs::write;
+use std::result;
+#[cfg(test)]
+use tempfile::tempdir;
+
 
 const MAX_HITS: usize = 1000;
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
@@ -58,7 +64,7 @@ impl Job {
         Ok(Self { cancelled, results })
     }
 
-    pub fn try_recv(&self) -> std::result::Result<Hit, TryRecvError> {
+    pub fn try_recv(&self) -> result::Result<Hit, TryRecvError> {
         self.results.try_recv()
     }
 }
@@ -140,11 +146,11 @@ fn scan(
 
 #[test]
 fn searches_in_path_order_with_live_text_and_a_global_limit() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = tempdir()?;
     let first = dir.path().join("a");
     let second = dir.path().join("b");
-    std::fs::write(&second, "[猫]\n".repeat(1100))?;
-    std::fs::write(&first, "stale")?;
+    write(&second, "[猫]\n".repeat(1100))?;
+    write(&first, "stale")?;
     let live = Arc::new("e\u{301}犬[猫]".to_owned());
     let job = Job::start(dir.path().into(), "[猫]".into(), [(first.as_path(), &live)])?;
     let hits: Vec<_> = job.results.iter().collect();

@@ -31,10 +31,13 @@ use crate::{
     render::Renderer,
     screen::Screen,
 };
+use untitled_host::open_external;
+use untitled_host::runtime_log::debug;
+
 
 pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
     let (mut session, file, _lock) =
-        Session::open(paths, runtime_log::debug).inspect_err(|err| failure("session.open_failed", err))?;
+        Session::open(paths, debug).inspect_err(|err| failure("session.open_failed", err))?;
     let system_dark = matches!(
         terminal_colorsaurus::theme_mode(Default::default()),
         Ok(terminal_colorsaurus::ThemeMode::Dark)
@@ -105,7 +108,7 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
         match input.handle(event, &mut session, frame, &mut out, &mut checkpoint) {
             Action::None | Action::Command(Outcome::Done) => (),
             Action::Command(Outcome::OpenExternal(target)) => {
-                if let Err(err) = untitled_host::open_external(target) {
+                if let Err(err) = open_external(target) {
                     session.active().msg = err.to_string();
                 }
             }

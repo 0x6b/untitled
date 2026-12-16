@@ -4,6 +4,15 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use untitled_ghosttext::{
     Bridge, Connection, EditorUpdate, MAX_RECONNECT_ATTEMPTS, Selection, SubmitResult,
 };
+use image::Frame;
+use image::ImageFormat;
+use image::ImageReader;
+use image::Limits;
+use std::io::Cursor;
+use untitled_ghosttext::EditorUpdate::State;
+use untitled_ghosttext::EditorUpdate::Submit;
+use uuid::Uuid;
+
 struct GhostField {
     outgoing: Sender<EditorUpdate>,
     can_focus: bool,
@@ -17,18 +26,18 @@ fn ghosttext_favicon(encoded: &str) -> Option<Arc<RenderImage>> {
     }
     let png = STANDARD.decode(encoded).ok()?;
     let mut reader =
-        image::ImageReader::with_format(std::io::Cursor::new(png), image::ImageFormat::Png);
-    let mut limits = image::Limits::default();
+        ImageReader::with_format(Cursor::new(png), ImageFormat::Png);
+    let mut limits = Limits::default();
     limits.max_image_width = Some(32);
     limits.max_image_height = Some(32);
     limits.max_alloc = Some(1024 * 1024);
     reader.limits(limits);
     let mut rgba = reader.decode().ok()?.into_rgba8();
     // GPUI expects BGRA pixels.
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
-    Some(Arc::new(RenderImage::new([image::Frame::new(rgba)])))
+    Some(Arc::new(RenderImage::new([Frame::new(rgba)])))
 }
 
 impl Workspace {
@@ -62,7 +71,7 @@ impl Workspace {
             outgoing,
         } = connection;
         let field_id = match field_id {
-            Some(id) => match uuid::Uuid::parse_str(&id) {
+            Some(id) => match Uuid::parse_str(&id) {
                 Ok(id) if page_url.is_some() => Some(id),
                 _ => return,
             },
@@ -215,7 +224,7 @@ impl Workspace {
                         let text_changed = text != last;
                         if (text_changed || selection != last_selection)
                             && outgoing
-                                .try_send(EditorUpdate::State {
+                                .try_send(State {
                                     text: text_changed.then(|| text.clone()),
                                     selection: Selection::from_bytes(&text, selection.clone()),
                                 })
@@ -314,7 +323,7 @@ impl GhostText {
         } else {
             let text = editor.buffer.snapshot();
             let selection = Selection::from_bytes(&text, editor.external_selection());
-            match field.outgoing.try_send(EditorUpdate::Submit { text, selection }) {
+            match field.outgoing.try_send(Submit { text, selection }) {
                 Ok(()) => "GhostText: requesting form submission…",
                 Err(TrySendError::Full(_)) => "GhostText: connection busy; try again",
                 Err(TrySendError::Closed(_)) => "GhostText disconnected",

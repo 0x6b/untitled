@@ -2,6 +2,16 @@ use super::*;
 use untitled_core::theme::{Theme, highlight_scopes};
 use untitled_layout::RowIndex;
 use untitled_store::chat::{Message, Role, Store, Thread, ThreadSummary};
+use ed::Document;
+use ed::Update;
+use ed::apply;
+use ed::run;
+use markdown::highlights;
+use std::io::Result;
+use std::iter::from_fn;
+use std::iter::once;
+use std::sync::mpsc::channel;
+
 
 type Spans = Vec<(Range<usize>, usize)>;
 
@@ -55,7 +65,7 @@ impl Conversation {
 }
 
 impl Chat {
-    fn open(path: &Path, document: Option<String>) -> std::io::Result<Self> {
+    fn open(path: &Path, document: Option<String>) -> Result<Self> {
         let store = Store::open(path)?;
         let thread = store.latest(document.as_deref())?.unwrap_or_else(|| Thread {
             document: document.clone(),
@@ -236,10 +246,10 @@ impl Chat {
         self.active.target = ed::label(session.active());
         self.active.sources.clear();
         self.show_disclosure = false;
-        let (target, document) = ed::Document::capture_tabs(session, db.to_owned(), id);
+        let (target, document) = Document::capture_tabs(session, db.to_owned(), id);
         let (tx, rx) = unbounded();
-        let (confirm, confirmations) = std::sync::mpsc::channel();
-        let worker = cx.background_executor().spawn(async move { ed::run(document, messages, tx, confirmations) });
+        let (confirm, confirmations) = channel();
+        let worker = cx.background_executor().spawn(async move { run(document, messages, &tx, &confirmations) });
         self.active.request = Some(cx.spawn(async move |view, cx| {
             let mut receipt = false;
             while let Ok(first) = rx.recv().await {
@@ -252,17 +262,17 @@ impl Chat {
                         let chat = panel.background.get_mut(&id).unwrap_or(&mut panel.active);
                         let mut chunk = String::new();
                         let mut applied = false;
-                        for update in std::iter::once(first).chain(std::iter::from_fn(|| rx.try_recv().ok())) {
+                        for update in once(first).chain(from_fn(|| rx.try_recv().ok())) {
                             match update {
-                                ed::Update::Text(text) => {
+                                Update::Text(text) => {
                                     if receipt {
                                         chat.thread.messages.last_mut().unwrap().content.clear();
                                         receipt = false;
                                     }
                                     chunk.push_str(&text);
                                 }
-                                ed::Update::Apply(action) => {
-                                    let result = ed::apply(action, &target, &mut v.session, &mut v.reviews, message);
+                                Update::Apply(action) => {
+                                    let result = apply(action, &target, &mut v.session, &mut v.reviews, message);
                                     let _ = confirm.send(result.map(|(value, notice)| {
                                         applied = true;
                                         // Keep a reply for feedback even if streaming stops after the action.
@@ -279,7 +289,7 @@ impl Chat {
                                     }));
                                     break;
                                 }
-                                ed::Update::Read(source) => {
+                                Update::Read(source) => {
                                     if !chat.sources.contains(&source) {
                                         chat.sources.push(source);
                                     }
@@ -542,7 +552,7 @@ fn row_highlights<'a>(
     let offset = row.start;
     let syntax = |part: Range<usize>| {
         let first = spans.partition_point(|(r, _)| r.end <= part.start);
-        markdown::highlights(&spans[first..], theme)
+        highlights(&spans[first..], theme)
             .take_while(move |(r, _)| part.start < part.end && r.start < part.end)
             .map(move |(r, style)| {
                 (
@@ -806,10 +816,13 @@ mod tests {
     use crate::review::Review;
     use untitled_core::theme::Appearance;
     use untitled_store::chat::{Message, Role};
+    #[cfg(test)]
+    use tempfile::tempdir;
+
 
     #[test]
     fn only_the_latest_fully_decided_proposal_in_this_thread_reports_feedback() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempdir().unwrap();
         let mut chat = Chat::open(&dir.path().join("chat.sqlite"), None).unwrap();
         chat.active.thread.messages = vec![
             Message { role: Role::User, content: "Revise".into() },
@@ -873,7 +886,7 @@ mod tests {
 
     #[test]
     fn returning_to_a_tab_restores_the_selected_thread_even_if_older() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempdir().unwrap();
         let path = dir.path().join("chat.sqlite");
         let mut chat = Chat::open(&path, Some("a".into())).unwrap();
         chat.insert("first");
@@ -896,7 +909,7 @@ mod tests {
 
     #[test]
     fn quote_only_the_selection_and_restore_the_unsent_draft() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempdir().unwrap();
         let path = dir.path().join("chat.sqlite");
         let mut editor = Editor::from_text("before雨\n駅after".into());
         let mut chat = Chat::open(&path, Some("scratch".into())).unwrap();

@@ -6,6 +6,8 @@ use pulldown_cmark::{Event, Parser, Tag};
 use schemars::JsonSchema;
 use serde::Serialize;
 use std::ops::Range;
+use std::iter::once;
+
 
 #[derive(Serialize, JsonSchema)]
 pub(super) struct SelectionPage {
@@ -62,7 +64,7 @@ const MAX_BYTES: usize = 32 * 1024;
 
 impl<'a> Lines<'a> {
     pub fn new(text: &'a str) -> Self {
-        let starts = std::iter::once(0)
+        let starts = once(0)
             .chain(text.match_indices('\n').map(|(i, _)| i + 1))
             .collect();
         Self { text, starts }
@@ -127,7 +129,7 @@ impl<'a> Lines<'a> {
         })
     }
 
-    pub fn find(&self, args: Find) -> ToolResult<Matches> {
+    pub fn find(&self, args: &Find) -> ToolResult<Matches> {
         let query = args.query.as_str();
         if query.is_empty() {
             return Err("Missing query");
@@ -264,7 +266,7 @@ mod tests {
         assert!(lines.read(Some(0), None).is_err());
         assert!(lines.read(Some(3), Some(2)).is_err());
         let page = lines
-            .find(Find {
+            .find(&Find {
                 query: "雨".into(),
                 start_line: Some(2),
                 context: 0,

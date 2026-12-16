@@ -151,7 +151,7 @@ pub(super) struct SearchHistory {
     pub cursor: Option<usize>,
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Scope {
     CurrentDocument,
@@ -271,7 +271,7 @@ macro_rules! tools {
                 let invalid = |_| "Invalid arguments. Check the tool's field names, types and allowed values.";
                 match name {
                     $(stringify!($read) => {
-                        let output: $output = self.$read(<$input>::deserialize(args).map_err(invalid)?)?;
+                        let output: $output = self.$read(&<$input>::deserialize(args).map_err(invalid)?)?;
                         Ok(json!(output))
                     },)*
                     $(stringify!($action) => {

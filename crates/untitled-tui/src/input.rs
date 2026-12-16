@@ -12,16 +12,17 @@ use crossterm::{
     execute,
 };
 use untitled_host::{clipboard::RichClipboard, runtime_log::failure};
-use untitled_core::{
-    editor::{
+use untitled_core::editor::{
         Mode,
         named::{Builtin, ClipboardRequest, Outcome},
         session::Session,
-    },
-    watch,
-};
+    };
 
 use crate::{checkpoint::Checkpoint, render::Frame};
+#[cfg(all(all (test , feature = "ime"), test))]
+use std::io::sink;
+use untitled_core::watch::sync;
+
 
 pub(crate) enum Action {
     None,
@@ -175,7 +176,7 @@ impl Input {
         *last_click = None;
         if matches!(event, Event::FocusLost | Event::FocusGained) {
             *shifts_held = [false; 2];
-            let result = watch::sync(&mut session.tabs, event == Event::FocusLost, failure);
+            let result = sync(&mut session.tabs, event == Event::FocusLost, failure);
             if result.changed || result.failed {
                 checkpoint.schedule();
             }
@@ -309,7 +310,7 @@ fn clipboard(
 #[cfg(all(test, feature = "ime"))]
 #[test]
 fn tab_shortcuts_keep_candidates_and_live_input_separate() {
-    use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers as M};
+    use crossterm::event::KeyEvent;
 
     let mut input = Input::default();
     let mut session = Session::default();
@@ -319,29 +320,29 @@ fn tab_shortcuts_keep_candidates_and_live_input_separate() {
             Event::Key(KeyEvent::new(code, mods)),
             session,
             Frame { tab_hits: Vec::new(), text_rects: [None, None], clock_deadline: None },
-            &mut std::io::sink(),
+            &mut sink(),
             &mut checkpoint,
         );
     };
     session.new_scratch();
-    press(&mut session, K::F(2), M::NONE);
+    press(&mut session, KeyCode::F(2), KeyModifiers::NONE);
     for c in "kanji  ".chars() {
-        press(&mut session, K::Char(c), M::NONE);
+        press(&mut session, KeyCode::Char(c), KeyModifiers::NONE);
     }
     let selected = session.active().japanese_preedit().unwrap().into_owned();
     session.new_scratch();
-    press(&mut session, K::F(2), M::NONE);
-    press(&mut session, K::Char('a'), M::NONE);
-    press(&mut session, K::BackTab, M::CONTROL);
+    press(&mut session, KeyCode::F(2), KeyModifiers::NONE);
+    press(&mut session, KeyCode::Char('a'), KeyModifiers::NONE);
+    press(&mut session, KeyCode::BackTab, KeyModifiers::CONTROL);
     assert_eq!(session.panes.active(), 0);
     assert!(session.active().japanese_active_clause().is_some());
-    press(&mut session, K::Tab, M::CONTROL);
+    press(&mut session, KeyCode::Tab, KeyModifiers::CONTROL);
     assert_eq!(session.panes.active(), 1);
     assert_eq!(session.active().japanese_preedit().as_deref(), Some("あ"));
-    let primary = if cfg!(target_os = "macos") { M::SUPER } else { M::CONTROL };
-    press(&mut session, K::Char('1'), primary);
+    let primary = if cfg!(target_os = "macos") { KeyModifiers::SUPER } else { KeyModifiers::CONTROL };
+    press(&mut session, KeyCode::Char('1'), primary);
     assert!(session.tabs.iter().all(|e| e.buffer.text().is_empty()));
-    press(&mut session, K::Enter, M::NONE);
+    press(&mut session, KeyCode::Enter, KeyModifiers::NONE);
     assert_eq!(session.tabs[0].buffer.text(), selected);
     assert!(session.tabs[1].buffer.text().is_empty());
 }
@@ -376,7 +377,7 @@ fn kitty_alternate_letters_use_the_held_shift_keys() {
             Event::Key(KeyEvent::new_with_kind(code, mods, kind)),
             &mut session,
             Frame { tab_hits: Vec::new(), text_rects: [None, None], clock_deadline: None },
-            &mut std::io::sink(),
+            &mut sink(),
             &mut checkpoint,
         );
     }

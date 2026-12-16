@@ -14,6 +14,12 @@ use toasty::{
 use toasty_driver_sqlite::{JournalMode, Sqlite};
 use tokio::runtime::{Builder, Runtime};
 use url::Url;
+use serde_json::to_string;
+use std::path::absolute;
+use super::run;
+use toasty::sql::Query;
+use toasty::sql::statement;
+
 
 #[cfg(test)]
 mod tests;
@@ -108,7 +114,7 @@ impl Store {
                     .build(Sqlite::open(path).journal_mode(JournalMode::Wal))
                     .await?;
                 // Preserve the existing constraints for new and pre-Toasty databases.
-                sql::statement(
+                statement(
                     "CREATE TABLE IF NOT EXISTS threads (
                 id INTEGER PRIMARY KEY, document TEXT, draft TEXT NOT NULL,
                 updated INTEGER NOT NULL UNIQUE
@@ -116,7 +122,7 @@ impl Store {
                 )
                 .exec(&mut db)
                 .await?;
-                sql::statement(
+                statement(
                     "CREATE TABLE IF NOT EXISTS messages (
                 thread_id INTEGER NOT NULL REFERENCES threads(id), position INTEGER NOT NULL,
                 role TEXT NOT NULL CHECK (role IN ('user', 'assistant')), body TEXT NOT NULL,
@@ -283,11 +289,11 @@ pub struct Excerpt {
 }
 
 // Keep the size limit in SQLite so a page never loads entire long replies.
-fn excerpts(session: &Path, query: sql::Query) -> Result<Vec<Excerpt>> {
-    let mut uri = Url::from_file_path(std::path::absolute(path(session))?)
-        .map_err(|_| Error::other("Invalid chat database path"))?;
+fn excerpts(session: &Path, query: Query) -> Result<Vec<Excerpt>> {
+    let mut uri = Url::from_file_path(absolute(path(session))?)
+        .map_err(|()| Error::other("Invalid chat database path"))?;
     uri.set_query(Some("mode=ro"));
-    super::run(async {
+    run(async {
         let mut db = Db::builder()
             .build(Sqlite::open(uri.as_str()))
             .await
@@ -346,5 +352,5 @@ pub fn search(
          FROM threads t JOIN messages m ON m.thread_id = t.id
          WHERE t.id != ?2 AND t.document IN (SELECT value FROM json_each(?3)) AND instr(m.body, ?1) > 0
          ORDER BY t.updated DESC, m.position DESC LIMIT ?5 OFFSET ?4"
-    ).bind(query).bind(exclude).bind(serde_json::to_string(documents)?).bind(cursor).bind(limit))
+    ).bind(query).bind(exclude).bind(to_string(documents)?).bind(cursor).bind(limit))
 }

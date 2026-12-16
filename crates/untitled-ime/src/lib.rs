@@ -22,6 +22,9 @@ use shizuku::{
     to_katakana, user_dictionary,
 };
 use unicode_segmentation::UnicodeSegmentation;
+use std::array::from_fn;
+use std::cmp::Reverse;
+
 
 /// Load the local learning store on the thread that handles composition.
 pub fn load_history(path: PathBuf) {
@@ -920,7 +923,7 @@ struct RomanRule {
 }
 
 static ROMAJI: LazyLock<[Vec<RomanRule>; 256]> = LazyLock::new(|| {
-    let mut rules = std::array::from_fn(|_| Vec::new());
+    let mut rules = from_fn(|_| Vec::new());
     for line in include_str!("../assets/romaji.tsv")
         .lines()
         .filter(|line| !line.starts_with('#'))
@@ -936,7 +939,7 @@ static ROMAJI: LazyLock<[Vec<RomanRule>; 256]> = LazyLock::new(|| {
         rules[key.as_bytes()[0] as usize].push(RomanRule { key, kana, consumed });
     }
     for group in &mut rules {
-        group.sort_by_key(|rule| std::cmp::Reverse(rule.key.len()));
+        group.sort_by_key(|rule| Reverse(rule.key.len()));
     }
     rules
 });

@@ -8,6 +8,25 @@ use crate::editor::{
     buffer::{Placement, SelectionForm, UndoStep},
     named::Outcome,
 };
+#[cfg(test)]
+use jiff::Timestamp;
+#[cfg(test)]
+use std::cmp::Reverse;
+#[cfg(test)]
+use std::env::var_os;
+#[cfg(all(test, unix))]
+use std::os::unix::fs::symlink;
+#[cfg(test)]
+use std::thread::spawn;
+#[cfg(test)]
+use store::inspection::timestamps;
+#[cfg(test)]
+use super::super::GhostTextSource;
+#[cfg(test)]
+use tempfile::tempdir;
+#[cfg(test)]
+use uuid::Uuid;
+
 
 fn keys(e: &mut Editor, keys: &str) {
     for c in keys.chars() {
@@ -34,7 +53,7 @@ fn select(e: &mut Editor) {
 
 #[test]
 fn missing_database_is_initialized_but_invalid_database_is_preserved() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = tempdir()?;
     let db = dir.path().join("session.sqlite");
     let session = Session::restore(&db)?;
     assert!(session.tabs.is_empty());
@@ -51,7 +70,7 @@ fn missing_database_is_initialized_but_invalid_database_is_preserved() -> Result
 
 #[test]
 fn failed_close_keeps_the_tab_and_preserves_the_last_checkpoint() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = tempdir()?;
     let db = dir.path().join("session.sqlite");
     let backup = dir.path().join("backup.sqlite");
     let mut session = Session::restore(&db)?;
@@ -78,7 +97,7 @@ fn failed_close_keeps_the_tab_and_preserves_the_last_checkpoint() -> Result<()> 
 fn timestamps_distinguish_group_edits_from_checkpoints() -> Result<()> {
     use std::{thread::sleep, time::Duration};
 
-    let dir = tempfile::tempdir()?;
+    let dir = tempdir()?;
     let db = dir.path().join("timestamps.sqlite");
     let file = dir.path().join("note.txt");
     fs::write(&file, "before")?;
@@ -86,14 +105,14 @@ fn timestamps_distinguish_group_edits_from_checkpoints() -> Result<()> {
     let mut session = Session::restore(&db)?;
     session.add(Some(file.clone()))?;
     let id = document_id(session.active()).unwrap().to_owned();
-    let clock = || jiff::Timestamp::now().as_millisecond();
+    let clock = || Timestamp::now().as_millisecond();
     let first_edit = clock();
     keys(session.active(), "iA");
     let end_first_edit = clock();
     sleep(Duration::from_millis(10));
     session.persist(&db)?;
 
-    let read = || store::inspection::timestamps(&db, &id, &canonical_file, 2);
+    let read = || timestamps(&db, &id, &canonical_file, 2);
     let first = read()?;
     assert!((first_edit..=end_first_edit).contains(&first[0].0));
     assert_eq!(first[0].0, first[0].1);
@@ -127,7 +146,7 @@ fn timestamps_distinguish_group_edits_from_checkpoints() -> Result<()> {
 #[test]
 fn keys_and_recovery_across_processes() -> Result<()> {
     const CHILD: &str = "UNTITLED_REVISION_SQLITE_CHILD";
-    if let Some(folder) = std::env::var_os(CHILD) {
+    if let Some(folder) = var_os(CHILD) {
         let folder = PathBuf::from(folder);
         let db = folder.join("session.sqlite");
         let source = folder.join("note.txt");
@@ -179,7 +198,7 @@ fn keys_and_recovery_across_processes() -> Result<()> {
         assert_eq!(fs::read_to_string(source)?, "原本👩‍💻\n");
         return Ok(());
     }
-    let dir = tempfile::tempdir()?;
+    let dir = tempdir()?;
     let db = dir.path().join("session.sqlite");
     let source = dir.path().join("note.txt");
     fs::write(&source, "原本👩‍💻\n")?;
@@ -210,7 +229,7 @@ fn keys_and_recovery_across_processes() -> Result<()> {
 
 #[test]
 fn restore_follows_the_active_branch_across_history_pages() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = tempdir()?;
     let db = dir.path().join("branches.sqlite");
     let mut session = Session::restore(&db)?;
     session.add(None)?;
@@ -235,7 +254,7 @@ fn restore_follows_the_active_branch_across_history_pages() -> Result<()> {
 
 #[test]
 fn recovery_keeps_revisions_evicted_from_live_undo() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = tempdir()?;
     let db = dir.path().join("eviction.sqlite");
     let mut session = Session::restore(&db)?;
     session.add(None)?;
@@ -260,7 +279,7 @@ fn recovery_keeps_revisions_evicted_from_live_undo() -> Result<()> {
 
 #[test]
 fn file_reopen_keeps_identity_but_starts_at_disk_revision() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = tempdir()?;
     let db = dir.path().join("session.sqlite");
     let file = dir.path().join("note.txt");
     fs::write(&file, "原本\n")?;
@@ -315,7 +334,7 @@ fn file_reopen_keeps_identity_but_starts_at_disk_revision() -> Result<()> {
 
 #[test]
 fn late_autosave_cannot_replace_a_completed_close() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = tempdir()?;
     let db = dir.path().join("session.sqlite");
     let mut s = Session::restore(&db)?;
     s.add(None)?;
@@ -324,7 +343,7 @@ fn late_autosave_cannot_replace_a_completed_close() -> Result<()> {
     let stale = s.prepare_sqlite_checkpoint(&db)?;
     keys(s.active(), " and after\x1b");
     close(&mut s, &db)?;
-    std::thread::spawn(stale).join().unwrap()?;
+    spawn(stale).join().unwrap()?;
     let mut restored = Session::restore(&db)?;
     assert_ne!(document_id(restored.active()), Some(id.as_str()));
     assert!(restored.reopen_closed_tab()?);
@@ -339,7 +358,7 @@ fn late_autosave_cannot_replace_a_completed_close() -> Result<()> {
 fn save_as_keeps_both_path_identities_and_copies_branch_history() -> Result<()> {
     use crate::editor::named::Builtin;
 
-    let dir = tempfile::tempdir()?;
+    let dir = tempdir()?;
     let db = dir.path().join("session.sqlite");
     let source = dir.path().join("source.txt");
     let target = dir.path().join("target.txt");
@@ -347,7 +366,7 @@ fn save_as_keeps_both_path_identities_and_copies_branch_history() -> Result<()> 
     #[cfg(unix)]
     let target = {
         let alias = dir.path().join("alias");
-        std::os::unix::fs::symlink(dir.path(), &alias)?;
+        symlink(dir.path(), &alias)?;
         alias.join(target.file_name().unwrap())
     };
     let mut s = Session::restore(&db)?;
@@ -387,7 +406,7 @@ fn save_as_keeps_both_path_identities_and_copies_branch_history() -> Result<()> 
 
 #[test]
 fn scratch_reopen_keeps_uuid_and_continues_revision_numbers() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = tempdir()?;
     let db = dir.path().join("session.sqlite");
     let mut s = Session::restore(&db)?;
     s.add(None)?;
@@ -416,7 +435,7 @@ fn scratch_reopen_keeps_uuid_and_continues_revision_numbers() -> Result<()> {
 
 #[test]
 fn closing_scratch_discards_only_unedited_empty_tabs() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = tempdir()?;
     let db = dir.path().join("session.sqlite");
     let mut s = Session::restore(&db)?;
     for edit in ["iDeleted\x1b%d", "iUndone\x1bu"] {
@@ -451,7 +470,7 @@ fn closing_scratch_discards_only_unedited_empty_tabs() -> Result<()> {
 
 #[test]
 fn archive_visits_branches_and_opens_by_identity() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = tempdir()?;
     let db = dir.path().join("session.sqlite");
     let file = dir.path().join("猫.txt");
     fs::write(&file, "原本👩‍💻")?;
@@ -482,7 +501,7 @@ fn archive_visits_branches_and_opens_by_identity() -> Result<()> {
         versions.push((r, updated, text.to_owned()));
         true
     })?;
-    versions.sort_unstable_by_key(|v| std::cmp::Reverse(v.0));
+    versions.sort_unstable_by_key(|v| Reverse(v.0));
     assert_eq!(versions.len(), rows.len());
     for ((r, updated, text), (id, _, timestamp)) in versions.into_iter().zip(rows) {
         assert_eq!((r, updated), (id, timestamp));
@@ -520,19 +539,19 @@ fn archive_visits_branches_and_opens_by_identity() -> Result<()> {
 
 #[test]
 fn closed_ghosttext_replays_the_saved_head_as_a_detached_scratch() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = tempdir()?;
     let db = dir.path().join("session.sqlite");
     let mut s = Session::restore(&db)?;
     s.add(None)?;
     let e = s.active();
     let id = document_id(e).unwrap().to_owned();
     let page_url = "https://browser.example:8443/notes/%E7%8C%AB?draft=1&intent=edit#section";
-    let field_id = uuid::Uuid::new_v4();
+    let field_id = Uuid::new_v4();
     e.ghosttext_connected = true;
     s.persist(&db)?;
     assert!(archive::documents(&db)?.iter().any(|e| e.id == id && e.kind == archive::Kind::GhostText));
     let e = s.active();
-    e.ghosttext_source = Some(super::super::GhostTextSource {
+    e.ghosttext_source = Some(GhostTextSource {
         host: Some("browser.example".into()),
         page_url: Some(page_url.into()),
         field_id: Some(field_id),
@@ -617,7 +636,7 @@ fn compare_checkpoint_backends() -> Result<()> {
             let mut reopen = Vec::new();
             let mut capacity = 0;
             for _ in 0..5 {
-                let dir = tempfile::tempdir()?;
+                let dir = tempdir()?;
                 let path = dir.path().join(if sqlite { "bench.sqlite" } else { "bench.json" });
                 let mut s = Session::restore(&path)?;
                 s.add(None)?;
@@ -680,7 +699,7 @@ fn compare_checkpoint_backends() -> Result<()> {
             );
         }
     }
-    let dir = tempfile::tempdir()?;
+    let dir = tempdir()?;
     let path = dir.path().join("closed.sqlite");
     let mut s = Session::restore(&path)?;
     s.add(None)?;

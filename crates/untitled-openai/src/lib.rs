@@ -12,6 +12,10 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, from_str, json};
+use std::borrow::Cow;
+use std::io;
+use std::mem::take;
+
 
 const RESPONSES: &str = "https://api.openai.com/v1/responses";
 
@@ -223,7 +227,7 @@ enum ChatEvent<'a> {
     #[serde(rename = "response.output_text.delta")]
     Text {
         #[serde(borrow)]
-        delta: std::borrow::Cow<'a, str>,
+        delta: Cow<'a, str>,
     },
     #[serde(rename = "response.completed")]
     Completed {
@@ -244,7 +248,7 @@ fn read_event(
     reader: &mut impl BufRead,
     line: &mut String,
     data: &mut String,
-) -> std::io::Result<bool> {
+) -> io::Result<bool> {
     data.clear();
     loop {
         line.clear();
@@ -290,8 +294,7 @@ fn read_chat(
             ChatEvent::Completed { mut response } => {
                 let output = response["output"]
                     .as_array_mut()
-                    .map(std::mem::take)
-                    .unwrap_or_default();
+                    .map_or_default(take);
                 if !received_text && !output.iter().any(|item| item["type"] == "function_call") {
                     return Err("OpenAI returned no text.".into());
                 }

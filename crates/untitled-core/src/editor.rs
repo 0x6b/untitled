@@ -55,6 +55,15 @@ use unicode_segmentation::UnicodeSegmentation;
 use untitled_ime::JapaneseInput;
 
 use untitled_layout::{Cell, Layout, RowIndex};
+use commands::image::PastedImage;
+use completion::Completion;
+use regex_cursor::engines::meta::Regex;
+use revision_sqlite::Journal;
+use std::cell::RefCell;
+use std::env::current_dir;
+use std::io;
+use uuid::Uuid;
+
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct MenuRow {
@@ -264,12 +273,12 @@ pub struct Buffer {
     #[serde(skip)]
     origins: Arc<Origins>,
     #[serde(skip)]
-    index: std::cell::RefCell<RowIndex>,
+    index: RefCell<RowIndex>,
     baseline: Option<Arc<String>>,
     undo: VecDeque<Revision>,
     redo: VecDeque<Revision>,
     #[serde(skip)]
-    journal: Option<revision_sqlite::Journal>,
+    journal: Option<Journal>,
     #[serde(skip)]
     history_bytes: usize,
     spans: Spans,
@@ -286,7 +295,7 @@ pub struct Editor {
     #[serde(skip)]
     mouse_anchor: Option<(usize, bool)>, // byte offset, dragged
     #[serde(skip)]
-    pasted_image: Option<commands::image::PastedImage>,
+    pasted_image: Option<PastedImage>,
     #[serde(rename = "mode")]
     input: InputState,
     #[cfg(feature = "ime")]
@@ -302,9 +311,9 @@ pub struct Editor {
     #[serde(skip)]
     pub disk_conflict: bool,
     #[serde(skip)]
-    completion: Option<completion::Completion>,
+    completion: Option<Completion>,
     #[serde(skip)]
-    search_regex: Option<(String, regex_cursor::engines::meta::Regex)>,
+    search_regex: Option<(String, Regex)>,
     #[serde(skip)]
     last_search: String,
     pub cmd: String,
@@ -320,7 +329,7 @@ pub struct Editor {
 pub struct GhostTextSource {
     pub host: Option<String>,
     pub page_url: Option<String>,
-    pub field_id: Option<uuid::Uuid>,
+    pub field_id: Option<Uuid>,
 }
 
 impl Editor {
@@ -330,10 +339,10 @@ impl Editor {
         Self { buffer, ..Self::default() }
     }
 
-    pub fn working_dir(&self) -> std::io::Result<PathBuf> {
+    pub fn working_dir(&self) -> io::Result<PathBuf> {
         match self.path.parent() {
             Some(dir) if !dir.as_os_str().is_empty() => Ok(dir.to_owned()),
-            _ => std::env::current_dir(),
+            _ => current_dir(),
         }
     }
 

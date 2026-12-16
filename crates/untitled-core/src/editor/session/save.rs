@@ -1,6 +1,8 @@
 use super::*;
 #[cfg(feature = "ime")]
 use untitled_ime::validate_user_dictionary;
+use revision_sqlite::Journal;
+
 
 struct CheckedSave<'a> {
     editor: &'a mut Editor,
@@ -13,7 +15,7 @@ struct WrittenSave<'a> {
     editor: &'a mut Editor,
     path: PathBuf,
     formatted: Option<String>,
-    fork: Option<revision_sqlite::Journal>,
+    fork: Option<Journal>,
     #[cfg(feature = "ime")]
     dictionary: bool,
 }
@@ -33,8 +35,8 @@ impl Editor {
         CheckedSave { editor: self, path, existed: previous.is_some() }.write()?.commit()
     }
 
-    pub(super) fn sync_draft(&mut self, current: Option<Arc<String>>, save: bool) -> Result<bool> {
-        let conflict = current != self.buffer.baseline;
+    pub(super) fn sync_draft(&mut self, current: Option<&String>, save: bool) -> Result<bool> {
+        let conflict = current != self.buffer.baseline.as_deref();
         let changed = replace(&mut self.disk_conflict, conflict) != conflict;
         if !save || conflict {
             return Ok(changed);

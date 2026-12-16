@@ -8,6 +8,8 @@ use notify::{
 };
 
 use crate::runtime_log::debug;
+use std::mem::take;
+
 
 /// Watch directories rather than files so atomic replacements stay observable.
 pub struct DiskWatch {
@@ -43,7 +45,7 @@ impl DiskWatch {
             }
         }
         self.dirs.retain(|dir, seen| {
-            let keep = std::mem::take(seen);
+            let keep = take(seen);
             if !keep {
                 let _ = backend.unwatch(dir);
             }

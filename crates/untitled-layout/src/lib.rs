@@ -5,6 +5,8 @@ use unicode_width::UnicodeWidthStr;
 
 mod utf16;
 pub use utf16::{Surrogate, Utf16Range};
+use std::iter::from_fn;
+
 
 /// Ranges refer to the original text; ends include all earlier edits in the batch.
 pub struct ByteEdit {
@@ -88,7 +90,7 @@ fn edit_groups<'a>(
 ) -> impl Iterator<Item = (Range<usize>, isize)> + 'a {
     let line_at = |at| rows[rows.partition_point(|r| r.at <= at) - 1].line;
     let mut edits = edits.iter().peekable();
-    std::iter::from_fn(move || {
+    from_fn(move || {
         let mut edit = edits.next()?;
         let line = line_at(edit.old.start);
         let from = rows.partition_point(|r| r.line < line);

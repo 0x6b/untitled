@@ -4,6 +4,10 @@ use std::collections::HashMap;
 use untitled_store::chat;
 use untitled_tools::{Action, Target, ToolResult};
 pub(super) use untitled_tools::{Document, Receipt};
+use async_channel::Sender;
+use std::sync::mpsc::Receiver;
+use untitled_openai::function;
+
 
 pub(super) enum Update {
     Text(String),
@@ -24,7 +28,7 @@ fn functions(document: &Document) -> Value {
     document
         .tools()
         .into_iter()
-        .map(|tool| untitled_openai::function(tool.name, &tool.description, tool.input_schema))
+        .map(|tool| function(tool.name, &tool.description, tool.input_schema))
         .collect()
 }
 
@@ -56,8 +60,8 @@ pub(super) fn apply(
 pub(super) fn run(
     mut document: Document,
     messages: Vec<chat::Message>,
-    tx: async_channel::Sender<Update>,
-    confirmations: std::sync::mpsc::Receiver<ToolResult<Receipt>>,
+    tx: &Sender<Update>,
+    confirmations: &Receiver<ToolResult<Receipt>>,
 ) -> Result<(), String> {
     let messages: Vec<_> = messages
         .into_iter()
@@ -113,6 +117,9 @@ mod tests {
     use crossterm::event::KeyCode;
     use serde_json::json;
     use std::path::PathBuf;
+    #[cfg(test)]
+    use tempfile::tempdir;
+
 
     fn call(doc: &mut Document, name: &str, args: &Value) -> Value {
         doc.invoke(name, args, |_| panic!("unexpected action for {name}"))
@@ -268,7 +275,7 @@ mod tests {
     #[test]
     fn conversation_search_only_returns_sent_messages_from_other_threads() {
         use untitled_store::chat::{Message, Role, Store, Thread};
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempdir().unwrap();
         let path = dir.path().join("chat.sqlite");
         let mut store = Store::open(&path).unwrap();
         let db = dir.path().join("session.sqlite");

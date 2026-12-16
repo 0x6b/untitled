@@ -19,6 +19,18 @@ use super::{
     Editor, HistoryDirection, Mode, Revision,
     session::{CheckpointKind, Session},
 };
+use serde_json::from_slice;
+use std::mem::replace;
+use std::mem::take;
+use super::Buffer;
+use super::InputState;
+use super::InsertState;
+use untitled_store::bound_document;
+use untitled_store::has_binding;
+use untitled_store::load;
+use untitled_store::save;
+use uuid::Uuid;
+
 
 pub(super) struct Journal {
     database: PathBuf,
@@ -34,7 +46,7 @@ impl Journal {
     pub(super) fn new(database: &Path) -> Self {
         Self {
             database: database.to_owned(),
-            document: uuid::Uuid::new_v4().to_string(),
+            document: Uuid::new_v4().to_string(),
             current: 0,
             disk: 0,
             disk_undo_len: 0,
@@ -45,13 +57,13 @@ impl Journal {
     }
 
     pub(super) fn check_new_path(&self, path: &Path) -> Result<()> {
-        if self.database.try_exists()? && store::has_binding(&self.database, path)? {
+        if self.database.try_exists()? && has_binding(&self.database, path)? {
             return Err(Error::other("File already has SQLite history; open it separately"));
         }
         Ok(())
     }
 
-    pub(super) fn fork(&self, buffer: &super::Buffer) -> Result<Self> {
+    pub(super) fn fork(&self, buffer: &Buffer) -> Result<Self> {
         // The command checkpoints the source first, including branches outside live Undo.
         let mut revisions = store::revisions(&self.database, &self.document)?;
         for revision in buffer.undo.iter().chain(&buffer.redo) {
@@ -67,7 +79,7 @@ impl Journal {
 
     pub(super) fn advance(&mut self) -> (i64, i64) {
         self.last += 1;
-        (self.last, std::mem::replace(&mut self.current, self.last))
+        (self.last, replace(&mut self.current, self.last))
     }
 
     pub(super) fn retain(&mut self, revision: Revision) {
@@ -88,9 +100,9 @@ impl Editor {
             && let Some(journal) = &mut self.buffer.journal
         {
             // A write to the source file seals its revision; a SQLite checkpoint does not.
-            if let super::InputState::Insert(state @ super::InsertState::Grouped) = &mut self.input
+            if let InputState::Insert(state @ InsertState::Grouped) = &mut self.input
             {
-                *state = super::InsertState::Fresh;
+                *state = InsertState::Fresh;
             }
             journal.disk = journal.current;
             journal.disk_undo_len = self.buffer.undo.len();
@@ -101,7 +113,7 @@ impl Editor {
     pub(super) fn start_disk_history(&mut self, mut journal: Journal) {
         let baseline = self.buffer.baseline.clone();
         journal.current = 0;
-        self.buffer = super::Buffer { journal: Some(journal), ..Default::default() };
+        self.buffer = Buffer { journal: Some(journal), ..Default::default() };
         if let Some(text) = &baseline {
             self.replace_with_origin(0, 0, text, None);
         }
@@ -121,6 +133,7 @@ pub(super) fn is_database(path: &Path) -> bool {
     path.extension().is_some_and(|ext| ext == "sqlite")
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum ClosedTab<'a> {
     Archive(&'a Editor),
     Discard(&'a str),
@@ -223,7 +236,7 @@ pub(super) fn prepare_session(
         }
         // A late autosave must not overwrite a newer close, quit, or save-as checkpoint.
         *latest = ticket;
-        store::save(&path, &workspace, documents, discard)
+        save(&path, &workspace, documents, discard)
     })
 }
 
@@ -238,7 +251,7 @@ fn path_to(graph: &Graph, mut from: i64, to: i64) -> Result<VecDeque<Revision>> 
 }
 
 fn restore_editor(doc: Document, graph: &Graph, database: &Path) -> Result<Editor> {
-    let mut e: Editor = serde_json::from_slice(&doc.state)?;
+    let mut e: Editor = from_slice(&doc.state)?;
     e.attach_history(doc, graph, database)?;
     Ok(e)
 }
@@ -271,9 +284,9 @@ impl Editor {
 
 pub(super) fn reopen_file(path: &Path, mut editor: Editor) -> Result<Editor> {
     if path.try_exists()?
-        && let Some((mut doc, graph)) = store::bound_document(path, &editor.path)?
+        && let Some((mut doc, graph)) = bound_document(path, &editor.path)?
     {
-        let mut previous: Editor = serde_json::from_slice(&doc.state)?;
+        let mut previous: Editor = from_slice(&doc.state)?;
         let same_disk = previous.buffer.baseline == editor.buffer.baseline;
         doc.current = doc.disk;
         doc.active_tip = doc.disk;
@@ -298,7 +311,7 @@ pub(super) fn reopen_file(path: &Path, mut editor: Editor) -> Result<Editor> {
 
 pub(super) fn load_session(path: &Path) -> Result<Session> {
     let loaded =
-        store::load(path, |s: &mut Session<String>| std::mem::take(&mut s.tabs), restore_editor)?;
+        load(path, |s: &mut Session<String>| take(&mut s.tabs), restore_editor)?;
     let mut session = loaded.map_or_else(Session::default, |(s, editors)| s.with_tabs(editors));
     session.sqlite_history = Some(path.to_owned());
     Ok(session)
@@ -345,7 +358,7 @@ fn revision_parents(path: &Path, document: &str) -> Result<Vec<(i64, i64)>> {
 /// Read the text of an archived revision without changing ordinary Redo.
 pub fn read(path: &Path, id: &str, target: i64) -> Result<String> {
     let (doc, graph) = store::document(path, id)?;
-    let editor: Editor = serde_json::from_slice(&doc.state)?;
+    let editor: Editor = from_slice(&doc.state)?;
     let mut undo = path_to(&graph, doc.current, 0)?;
     let mut redo = path_to(&graph, target, 0)?;
     // Drop the shared tail; walk only back to the common ancestor.

@@ -7,8 +7,16 @@ use imara_diff::{Algorithm, BasicLineDiffPrinter, Diff, InternedInput};
 use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::HashSet;
-use untitled_core::editor::archive::{self, Kind};
-use untitled_store::chat::{self, Role};
+use untitled_core::editor::archive::Kind;
+use untitled_store::chat::Role;
+use jiff::Timestamp;
+use untitled_core::editor::archive::documents;
+use untitled_core::editor::archive::read;
+use untitled_core::editor::archive::revisions;
+use untitled_core::editor::archive::visit;
+use untitled_store::chat::context;
+use untitled_store::chat::search;
+
 
 const UNAVAILABLE: &str = "Document or revision unavailable";
 const PAGE: usize = 20;
@@ -91,48 +99,48 @@ impl<T> Page<T> {
     }
 }
 
-fn midnight(date: Option<String>) -> ToolResult<Option<i64>> {
+fn midnight(date: Option<&str>) -> ToolResult<Option<i64>> {
     let Some(date) = date else { return Ok(None) };
     if date.len() != 10 {
         return Err("Expected YYYY-MM-DD");
     }
     format!("{date}T00:00:00Z")
-        .parse::<jiff::Timestamp>()
+        .parse::<Timestamp>()
         .map(|t| Some(t.as_millisecond()))
         .map_err(|_| "Invalid UTC date")
 }
 
-fn kinds(filter: Option<Vec<Kind>>) -> ToolResult<Vec<Kind>> {
+fn kinds(filter: Option<&[Kind]>) -> ToolResult<&[Kind]> {
     match filter {
-        None => Ok(vec![Kind::Saved, Kind::Scratch]),
+        None => Ok(&[Kind::Saved, Kind::Scratch]),
         Some(kinds) if (1..=3).contains(&kinds.len()) => Ok(kinds),
         _ => Err("Use null or a list of saved, scratch, ghosttext"),
     }
 }
 
 impl Document {
-    pub(super) fn search_history(&self, args: SearchHistory) -> ToolResult<Page<HistoryHit>> {
-        let kinds = kinds(args.kinds)?;
+    pub(super) fn search_history(&self, args: &SearchHistory) -> ToolResult<Page<HistoryHit>> {
+        let kinds = kinds(args.kinds.as_deref())?;
         let query = args.query.as_str();
         if query.is_empty() {
             return Err("Missing query");
         }
-        let since = midnight(args.since)?.unwrap_or(i64::MIN);
-        let until = midnight(args.until)?.map_or(i64::MAX, |t| t + 86_400_000);
+        let since = midnight(args.since.as_deref())?.unwrap_or(i64::MIN);
+        let until = midnight(args.until.as_deref())?.map_or(i64::MAX, |t| t + 86_400_000);
         if since >= until {
             return Err("Invalid date range");
         }
         let cursor = args.cursor.unwrap_or_default();
         let mut results = Vec::new();
         let mut skip = cursor;
-        for doc in archive::documents(&self.history).map_err(|_| UNAVAILABLE)? {
+        for doc in documents(&self.history).map_err(|_| UNAVAILABLE)? {
             if !kinds.contains(&doc.kind)
                 || args.document_id.as_ref().is_some_and(|id| id != &doc.id)
             {
                 continue;
             }
             let mut seen = HashSet::new();
-            archive::visit(&self.history, &doc.id, |revision, updated_at, text| {
+            visit(&self.history, &doc.id, |revision, updated_at, text| {
                 if !(since..until).contains(&updated_at) {
                     return true;
                 }
@@ -186,7 +194,7 @@ impl Document {
             .map(|(id, _)| id.clone())
             .collect();
         ids.extend(
-            archive::documents(&self.history)
+            documents(&self.history)
                 .map_err(|_| UNAVAILABLE)?
                 .into_iter()
                 .filter(|d| !self.tabs.contains_key(&d.id) && kinds.contains(&d.kind))
@@ -197,7 +205,7 @@ impl Document {
 
     pub(super) fn search_conversations(
         &self,
-        args: SearchConversations,
+        args: &SearchConversations,
     ) -> ToolResult<Page<ConversationHit>> {
         let query = args.query.as_str();
         if query.trim().is_empty() || query.contains('\0') || query.chars().count() > 256 {
@@ -207,9 +215,9 @@ impl Document {
         if cursor < 0 {
             return Err("Invalid cursor");
         }
-        let ids = self.search_ids(&kinds(args.kinds)?, args.scope)?;
+        let ids = self.search_ids(kinds(args.kinds.as_deref())?, args.scope)?;
         const LIMIT: usize = 10;
-        let rows = chat::search(
+        let rows = search(
             &self.history,
             self.thread,
             &ids,
@@ -230,7 +238,7 @@ impl Document {
         Ok(Page::new(rows, cursor as usize, LIMIT))
     }
 
-    pub(super) fn read_conversation(&self, args: ReadConversation) -> ToolResult<ConversationPage> {
+    pub(super) fn read_conversation(&self, args: &ReadConversation) -> ToolResult<ConversationPage> {
         let id = args.conversation_id;
         if id <= 0 || id == self.thread {
             return Err("Expected a past conversation ID");
@@ -248,7 +256,7 @@ impl Document {
         const SIZE: i64 = 8192;
         const MISSING: &str = "Past message unavailable; search_conversations again";
         let radius = if cursor == 0 { args.context } else { 0 };
-        let rows = chat::context(&self.history, id, args.position, radius, cursor, SIZE)
+        let rows = context(&self.history, id, args.position, radius, cursor, SIZE)
             .map_err(|_| MISSING)?;
         if !rows.iter().any(|row| row.position == args.position) {
             return Err(MISSING);
@@ -268,8 +276,8 @@ impl Document {
         })
     }
 
-    pub(super) fn list_documents(&self, args: Cursor) -> ToolResult<Page<DocumentInfo>> {
-        let docs = archive::documents(&self.history).map_err(|_| UNAVAILABLE)?;
+    pub(super) fn list_documents(&self, args: &Cursor) -> ToolResult<Page<DocumentInfo>> {
+        let docs = documents(&self.history).map_err(|_| UNAVAILABLE)?;
         let open = self.tabs.iter().map(|(id, tab)| {
             let saved = docs.iter().find(|d| &d.id == id);
             DocumentInfo {
@@ -297,13 +305,13 @@ impl Document {
         Ok(Page::from_rows(open.chain(closed), args.cursor))
     }
 
-    pub(super) fn list_revisions(&self, args: ListRevisions) -> ToolResult<Page<RevisionInfo>> {
+    pub(super) fn list_revisions(&self, args: &ListRevisions) -> ToolResult<Page<RevisionInfo>> {
         let id = args
             .document_id
             .as_ref()
             .or(self.current.as_ref())
             .ok_or(UNAVAILABLE)?;
-        let rows = archive::revisions(&self.history, id).map_err(|_| UNAVAILABLE)?;
+        let rows = revisions(&self.history, id).map_err(|_| UNAVAILABLE)?;
         Ok(Page::from_rows(
             rows.into_iter()
                 .map(|(revision, parent, updated_at)| RevisionInfo {
@@ -317,15 +325,15 @@ impl Document {
 
     fn revision(&self, id: Option<&str>, revision: i64) -> ToolResult<String> {
         let id = id.or(self.current.as_deref()).ok_or(UNAVAILABLE)?;
-        archive::read(&self.history, id, revision).map_err(|_| UNAVAILABLE)
+        read(&self.history, id, revision).map_err(|_| UNAVAILABLE)
     }
 
-    pub(super) fn read_revision(&self, args: ReadRevision) -> ToolResult<TextPage> {
+    pub(super) fn read_revision(&self, args: &ReadRevision) -> ToolResult<TextPage> {
         let text = self.revision(args.document_id.as_deref(), args.revision)?;
         Lines::new(&text).read(args.start_line, args.end_line)
     }
 
-    pub(super) fn diff_revisions(&self, args: DiffRevisions) -> ToolResult<RevisionDiff> {
+    pub(super) fn diff_revisions(&self, args: &DiffRevisions) -> ToolResult<RevisionDiff> {
         let id = args.document_id.as_deref();
         let before = self.revision(id, args.from)?;
         let after = self.revision(id, args.to)?;
@@ -345,14 +353,12 @@ impl Document {
         Ok(RevisionDiff { diff, truncated })
     }
 
-    pub(super) fn restore_revision(&self, args: RestoreRevision) -> ToolResult<Action> {
-        Ok(Action::Scratch(
-            self.revision(args.document_id.as_deref(), args.revision)?,
-        ))
+    pub(super) fn restore_revision(&self, RestoreRevision { document_id, revision }: RestoreRevision) -> ToolResult<Action> {
+        Ok(Action::Scratch(self.revision(document_id.as_deref(), revision)?))
     }
 
     pub(super) fn open_document(&self, args: OpenDocument) -> ToolResult<Action> {
-        let doc = archive::documents(&self.history)
+        let doc = documents(&self.history)
             .map_err(|_| UNAVAILABLE)?
             .into_iter()
             .find(|d| d.id == args.document_id)
@@ -360,6 +366,6 @@ impl Document {
         if doc.kind == Kind::GhostText {
             return Ok(Action::Scratch(self.revision(Some(&doc.id), doc.current)?));
         }
-        Ok(Action::Open(doc.id))
+        Ok(Action::Open(args.document_id))
     }
 }

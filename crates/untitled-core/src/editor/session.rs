@@ -40,6 +40,19 @@ use super::named::Outcome;
 mod checkpoint;
 mod save;
 pub use checkpoint::CheckpointSchedule;
+use serde_json::from_slice;
+use std::cell::Cell;
+use std::sync::Mutex;
+use super::archive::check_editor;
+use super::revision_sqlite::Journal;
+use super::revision_sqlite::document_id;
+use super::revision_sqlite::is_database;
+use super::revision_sqlite::load_session;
+use super::revision_sqlite::prepare_session;
+use super::revision_sqlite::recover_document;
+use super::revision_sqlite::reopen_file;
+use super::revision_sqlite::save_session;
+
 
 fn disk(path: &Path) -> Result<Option<Arc<String>>> {
     match fs::read_to_string(path) {
@@ -169,7 +182,7 @@ impl Editor {
         }
         let current = disk(&self.path)?;
         if self.buffer.dirty {
-            return self.sync_draft(current, save_edits);
+            return self.sync_draft(current.as_deref(), save_edits);
         }
         let warning_changed = take(&mut self.disk_conflict);
         match current {
@@ -318,7 +331,7 @@ pub struct Session<T = Editor> {
     #[serde(skip)]
     pub(super) sqlite_history: Option<PathBuf>,
     #[serde(skip)]
-    pub(super) sqlite_writer: (std::cell::Cell<u64>, Arc<std::sync::Mutex<u64>>),
+    pub(super) sqlite_writer: (Cell<u64>, Arc<Mutex<u64>>),
 }
 
 #[derive(Default, Serialize)]
@@ -358,20 +371,20 @@ impl CheckpointKind {
                 return tab;
             }
         } else {
-            tab.baseline = e.buffer.baseline.clone();
+            tab.baseline.clone_from(&e.buffer.baseline);
             tab.mode = e.mode();
-            tab.path = e.path.clone();
+            tab.path.clone_from(&e.path);
             tab.dirty = e.buffer.dirty;
-            tab.cmd = e.cmd.clone();
-            tab.msg = e.msg.clone();
+            tab.cmd.clone_from(&e.cmd);
+            tab.msg.clone_from(&e.msg);
             tab.top = e.top;
         }
         tab.spans = e.buffer.spans.clone();
         tab.head = e.buffer.head;
         match self {
             Self::Json => {
-                tab.undo = e.buffer.undo.clone();
-                tab.redo = e.buffer.redo.clone();
+                tab.undo.clone_from(&e.buffer.undo);
+                tab.redo.clone_from(&e.buffer.redo);
             }
             Self::Sqlite => {
                 // Keep browser drafts identifiable even when no source metadata was supplied.
@@ -585,10 +598,10 @@ impl Session {
         16. + 2. * f32::from(self.zoom_steps.clamp(-5, 14))
     }
     pub fn restore(path: &Path) -> Result<Self> {
-        let mut s = if cfg!(test) && !super::revision_sqlite::is_database(path) {
+        let mut s = if cfg!(test) && !is_database(path) {
             load(path)?.unwrap_or_default()
         } else {
-            super::revision_sqlite::load_session(path)?
+            load_session(path)?
         };
         if !s.tabs.iter_mut().all(Editor::validate_history)
             || (!s.tabs.is_empty() && s.panes.tabs().iter().any(|&p| p >= s.tabs.len()))
@@ -645,8 +658,8 @@ impl Session {
         Ok(s)
     }
     pub fn persist(&self, path: &Path) -> Result<()> {
-        if !cfg!(test) || super::revision_sqlite::is_database(path) {
-            return super::revision_sqlite::save_session(self, path, None);
+        if !cfg!(test) || is_database(path) {
+            return save_session(self, path, None);
         }
         if self.tabs.iter().any(|e| e.ghosttext_connected) {
             self.stage_checkpoint(path.to_owned())()?.persist(path)?;
@@ -658,7 +671,7 @@ impl Session {
         &self,
         path: &Path,
     ) -> Result<impl FnOnce() -> Result<()> + Send + use<>> {
-        super::revision_sqlite::prepare_session(self, path, None)
+        prepare_session(self, path, None)
     }
     pub(super) fn save_as(&mut self, arg: &str) -> Result<()> {
         let path = absolute(arg.as_ref())?;
@@ -725,17 +738,17 @@ impl Session {
     /// file gets a separate scratch so saving cannot recreate the old path.
     pub fn open_archived(&mut self, id: &str) -> Result<()> {
         if let Some(index) = self.tabs.iter().position(|e| e.persistent_document_id() == Some(id)) {
-            super::archive::check_editor(&self.tabs[index])?;
+            check_editor(&self.tabs[index])?;
             self.panes.select(index);
             return Ok(());
         }
         let db = self.sqlite_history.as_deref().ok_or_else(|| Error::other("No SQLite history"))?;
         let doc = untitled_store::checkpoint(db, id)?;
-        let editor: Editor = serde_json::from_slice(&doc.state)?;
-        super::archive::check_editor(&editor)?;
+        let editor: Editor = from_slice(&doc.state)?;
+        check_editor(&editor)?;
         if editor.path.as_os_str().is_empty() {
-            let recovered = super::revision_sqlite::recover_document(db, id)?;
-            super::archive::check_editor(&recovered)?;
+            let recovered = recover_document(db, id)?;
+            check_editor(&recovered)?;
             self.add_recovered_tab(recovered);
             return Ok(());
         }
@@ -770,7 +783,7 @@ impl Session {
                     return Err(Error::new(ErrorKind::NotFound, "Archived file is missing"));
                 }
                 let editor = if let Some(db) = &self.sqlite_history {
-                    super::revision_sqlite::reopen_file(db, editor)?
+                    reopen_file(db, editor)?
                 } else {
                     editor
                 };
@@ -785,7 +798,7 @@ impl Session {
             self.tabs.push(Editor {
                 scratch_number: self.last_scratch_number,
                 buffer: Buffer {
-                    journal: self.sqlite_history.as_deref().map(super::revision_sqlite::Journal::new),
+                    journal: self.sqlite_history.as_deref().map(Journal::new),
                     ..Default::default()
                 },
                 ..Default::default()
@@ -797,7 +810,7 @@ impl Session {
         if !editor.path.as_os_str().is_empty() {
             self.closed_tabs.retain(|closed| closed.path != editor.path);
         }
-        if let Some(id) = super::revision_sqlite::document_id(editor) {
+        if let Some(id) = document_id(editor) {
             self.closed_ids.retain(|closed| closed != id);
         }
         Ok(())
@@ -830,7 +843,7 @@ impl Session {
         Ok(true)
     }
     pub(super) fn add_recovered_tab(&mut self, mut editor: Editor) {
-        if let Some(id) = super::revision_sqlite::document_id(&editor) {
+        if let Some(id) = document_id(&editor) {
             self.closed_ids.retain(|closed| closed != id);
         }
         self.last_scratch_number += 1;

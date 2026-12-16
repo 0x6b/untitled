@@ -25,6 +25,9 @@ use rio_vt::{
 };
 
 use crate::ipc::Endpoint;
+#[cfg(windows)]
+use untitled_core::wsl::directory_args;
+
 
 #[derive(Clone)]
 struct Input(Sender<Vec<u8>>);
@@ -52,7 +55,7 @@ impl Terminal {
         #[cfg(windows)]
         let mut cmd = {
             let mut cmd = CommandBuilder::new("wsl.exe");
-            cmd.args(untitled_core::wsl::directory_args(&dir.to_string_lossy()));
+            cmd.args(directory_args(&dir.to_string_lossy()));
             cmd
         };
         #[cfg(not(windows))]

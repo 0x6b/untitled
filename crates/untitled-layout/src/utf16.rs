@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 /// Which boundary to use when an offset splits a surrogate pair.
+#[derive(Clone, Copy)]
 pub enum Surrogate {
     Before,
     After,

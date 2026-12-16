@@ -51,7 +51,7 @@ use dirs::cache_dir;
 use gpui::{Styled, prelude::*, *};
 use tempfile::NamedTempFile;
 use untitled_core::{
-    watch::{self, refresh},
+    watch::refresh,
     theme::{HighlightCache, highlight_scopes},
     editor::{
         DocumentId, Editor, GhostTextSource, InputOrigin, MenuRow, Mode, Pending, TextVersion,
@@ -86,6 +86,20 @@ use crate::{
     review::{Review, Source, resolve_openai},
     terminal::Terminal,
 };
+use crate::inline_images::paste;
+use serde_json::Value;
+use serde_json::from_slice;
+use serde_json::json;
+use serde_json::to_writer;
+use std::fs::read;
+#[cfg(target_os = "macos")]
+use std::future::ready;
+use std::mem::replace;
+use untitled_core::watch::sync;
+use untitled_host::open_external;
+use untitled_host::runtime_log::debug;
+use untitled_host::startup::fetch_weather;
+
 
 const FONTS: &[(&str, &[u8])] = &[
     ("WarpnineMono-Regular.ttf", include_bytes!("../../../assets/fonts/WarpnineMono-Regular.ttf")),
@@ -213,7 +227,7 @@ fn caption_command(w: &Window, area: WindowControlArea) {
         if unsafe { PostMessageW(handle.hwnd.get() as _, WM_SYSCOMMAND, command as usize, 0) } == 0 {
             failure("gui.caption.post", &Error::last_os_error());
         } else if matches!(area, WindowControlArea::Max) {
-            runtime_log::debug(if command == SC_RESTORE { "gui.caption.restore" } else { "gui.caption.maximize" });
+            debug(if command == SC_RESTORE { "gui.caption.restore" } else { "gui.caption.maximize" });
         }
     }
 }
@@ -353,12 +367,12 @@ struct PanelHeights {
 
 impl PanelHeights {
     fn load(path: &Path) -> Result<Self> {
-        let bytes = match fs::read(path) {
+        let bytes = match read(path) {
             Ok(bytes) => bytes,
             Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Self::default()),
             Err(err) => return Err(err),
         };
-        let value: serde_json::Value = serde_json::from_slice(&bytes)?;
+        let value: Value = from_slice(&bytes)?;
         let height = |key: &str| {
             value[key].as_f64().map(|h| h as f32).filter(|h| h.is_finite() && *h > 0.)
         };
@@ -367,8 +381,8 @@ impl PanelHeights {
 
     fn save(&self, path: &Path) -> Result<()> {
         let mut tmp = NamedTempFile::new_in(path.parent().unwrap())?;
-        let value = serde_json::json!({ "review": self.review, "terminal": self.terminal });
-        serde_json::to_writer(&mut tmp, &value)?;
+        let value = json!({ "review": self.review, "terminal": self.terminal });
+        to_writer(&mut tmp, &value)?;
         tmp.persist(path)?;
         Ok(())
     }
@@ -471,18 +485,18 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
     let registration = endpoint
         .publish(&endpoint_path)
         .inspect_err(|err| failure("ipc.publish_failed", err))?;
-    let session = Session::open_locked(&file, paths, runtime_log::debug)
+    let session = Session::open_locked(&file, paths, debug)
         .inspect_err(|err| failure("session.open_failed", err))?;
     let panel_heights = PanelHeights::load(&file.with_file_name("gui-panel-heights.json"))
         .inspect_err(|err| failure("gui.panel_heights_load_failed", err))
         .unwrap_or_default();
     let file_browser_width = (|| -> Result<Option<f32>> {
-        let bytes = match std::fs::read(file.with_file_name("gui-file-browser-width.json")) {
+        let bytes = match read(file.with_file_name("gui-file-browser-width.json")) {
             Ok(bytes) => bytes,
             Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
             Err(err) => return Err(err),
         };
-        let width: f32 = serde_json::from_slice(&bytes)?;
+        let width: f32 = from_slice(&bytes)?;
         Ok((width.is_finite() && width > 0.).then_some(width))
     })()
     .inspect_err(|err| failure("gui.file_browser_width_load_failed", err))
@@ -537,7 +551,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                                     }
                                     e
                                 });
-                            let result = watch::sync(tabs, lost, failure);
+                            let result = sync(tabs, lost, failure);
                             if result.failed {
                                 cx.notify();
                             }
@@ -645,7 +659,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                         cx.on_app_quit(|view, cx| {
                             // Save synchronously before GPUI drops the window and its worker.
                             view.checkpoint(cx);
-                            std::future::ready(())
+                            ready(())
                         })
                         .detach();
                     });
@@ -882,7 +896,7 @@ impl Workspace {
                 self.zoom(step, cx);
             }
             GuiCommand::ClipboardPaste => {
-                crate::inline_images::paste(self.session.active(), cx.read_from_clipboard());
+                paste(self.session.active(), cx.read_from_clipboard());
                 self.changed(cx);
             }
         }
@@ -919,7 +933,7 @@ impl Workspace {
         match outcome {
             Outcome::Done => self.changed(cx),
             Outcome::OpenExternal(target) => {
-                if let Err(err) = untitled_host::open_external(target) {
+                if let Err(err) = open_external(target) {
                     self.session.active().msg = err.to_string();
                 }
                 self.changed(cx);
@@ -1337,7 +1351,7 @@ impl Render for Workspace {
         if let Some(next) = clock_refresh {
             if matches!(self.startup_weather, Weather::Idle) {
                 self.startup_weather = Weather::Fetching(());
-                let fetch = cx.background_executor().spawn(async { startup::fetch_weather() });
+                let fetch = cx.background_executor().spawn(async { fetch_weather() });
                 cx.spawn(async move |view, cx| {
                     let line = fetch.await;
                     let _ = view.update(cx, |v, cx| {
@@ -1361,7 +1375,7 @@ impl Render for Workspace {
         } else {
             self.startup_clock_refresh = None;
         }
-        for (target, image) in std::mem::replace(&mut self.image_assets, image_assets) {
+        for (target, image) in replace(&mut self.image_assets, image_assets) {
             if !self.image_assets.contains_key(&target) {
                 cx.remove_asset::<Thumbnail>(&target);
                 if let ThumbnailState::Ready(image) = image {
@@ -1411,7 +1425,7 @@ impl Render for Workspace {
             .when(cfg!(windows), |root| {
                 root.on_mouse_move(cx.listener(|v, event, w, cx| {
                     if let Some(press) = v.tabs.drag_caption(event) {
-                        runtime_log::debug("gui.caption.drag");
+                        debug("gui.caption.drag");
                         drag_window(&press, w, cx);
                     }
                 }))
@@ -1453,7 +1467,7 @@ impl Render for Workspace {
                     caption_space
                         .on_mouse_down(MouseButton::Left, cx.listener(|v, event: &MouseDownEvent, w, _| {
                             if !w.is_fullscreen() {
-                                runtime_log::debug(match event.click_count {
+                                debug(match event.click_count {
                                     1 => "gui.caption.down",
                                     2 => "gui.caption.double",
                                     _ => "gui.caption.multi",

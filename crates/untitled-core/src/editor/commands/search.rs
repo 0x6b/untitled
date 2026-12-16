@@ -2,6 +2,8 @@ use helix_core::regex::escape;
 use regex_cursor::{Input, engines::meta::Regex, regex_automata::util::syntax::Config};
 
 use super::*;
+use std::mem::take;
+
 
 impl Editor {
     pub(super) fn search_selection(&mut self, doc: &Rope, sel: &Selection, boundaries: bool) {
@@ -45,7 +47,7 @@ impl Editor {
         }
         self.preview_search();
         if let InputState::Search(preview) = &mut self.input {
-            let SearchPreview { mode, origin, .. } = std::mem::take(preview);
+            let SearchPreview { mode, origin, .. } = take(preview);
             self.set_mode(mode);
             if accept && self.msg.is_empty() {
                 self.last_search = self.cmd.clone();

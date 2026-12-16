@@ -10,6 +10,10 @@ use untitled_store::{self as store, invalid_graph};
 
 pub use super::revision_sqlite::read;
 use super::{Editor, HistoryDirection, Revision};
+use serde_json::from_slice;
+use std::cmp::Reverse;
+use std::slice::from_mut;
+
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -49,7 +53,7 @@ pub(super) fn check_editor(editor: &Editor) -> Result<()> {
 /// List the most recently checkpointed documents first, without directory names.
 pub fn documents(path: &Path) -> Result<Vec<Entry>> {
     let mut entries = store::documents(path, |doc| {
-        let editor: Editor = serde_json::from_slice(&doc.state)?;
+        let editor: Editor = from_slice(&doc.state)?;
         let (kind, title) = describe(&editor);
         Ok(Entry {
             id: doc.id,
@@ -60,7 +64,7 @@ pub fn documents(path: &Path) -> Result<Vec<Entry>> {
             kind,
         })
     })?;
-    entries.sort_by_key(|entry| std::cmp::Reverse(entry.updated_at));
+    entries.sort_by_key(|entry| Reverse(entry.updated_at));
     Ok(entries)
 }
 
@@ -70,7 +74,7 @@ pub fn revisions(path: &Path, id: &str) -> Result<Vec<(i64, i64, i64)>> {
         .into_values()
         .map(|r| (r.ids.0, r.ids.1, r.timestamps.1))
         .collect();
-    rows.sort_unstable_by_key(|&(id, _, updated)| std::cmp::Reverse((updated, id)));
+    rows.sort_unstable_by_key(|&(id, _, updated)| Reverse((updated, id)));
     Ok(rows)
 }
 
@@ -92,7 +96,7 @@ pub fn visit(path: &Path, id: &str, mut f: impl FnMut(i64, i64, &str) -> bool) -
     let mut text = String::new();
     while let Some((id, direction)) = stack.pop() {
         let revision = graph.get_mut(&id).ok_or_else(invalid_graph)?;
-        text = Revision::replay(std::slice::from_mut(revision), text, direction)
+        text = Revision::replay(from_mut(revision), text, direction)
             .ok_or_else(invalid_graph)?;
         if direction == Redo {
             if !f(id, revision.timestamps.1, &text) {

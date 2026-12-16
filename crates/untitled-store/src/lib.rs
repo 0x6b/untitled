@@ -4,7 +4,6 @@ pub mod chat;
 
 use std::{
     collections::BTreeMap,
-    fs,
     future::Future,
     io::{Error, Result},
     path::{Path, PathBuf},
@@ -19,6 +18,15 @@ use toasty_driver_sqlite::Sqlite;
 
 use serde::{Serialize, de::DeserializeOwned};
 use untitled_history::Revision;
+use jiff::Timestamp;
+use serde_json::from_slice;
+use serde_json::to_string;
+use serde_json::to_vec;
+use std::fs::OpenOptions;
+use std::io::ErrorKind;
+use tempfile::NamedTempFile;
+use tokio::runtime::Builder;
+
 #[derive(Model)]
 struct Workspace {
     #[key]
@@ -54,7 +62,7 @@ struct FileBinding {
 }
 
 async fn file_binding(db: &mut dyn Executor, path: &Path) -> Result<Option<FileBinding>> {
-    FileBinding::filter_by_path(serde_json::to_string(path)?)
+    FileBinding::filter_by_path(to_string(path)?)
         .first()
         .exec(db)
         .await
@@ -73,12 +81,12 @@ struct Node {
 }
 
 fn run<T>(future: impl Future<Output = Result<T>>) -> Result<T> {
-    tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(future)
+    Builder::new_current_thread().enable_all().build()?.block_on(future)
 }
 
 async fn connect(path: &Path) -> Result<Db> {
     if !path.try_exists()? {
-        return Err(Error::new(std::io::ErrorKind::NotFound, "Session database is missing"));
+        return Err(Error::new(ErrorKind::NotFound, "Session database is missing"));
     }
     open_database(path).await
 }
@@ -98,7 +106,7 @@ impl Node {
         if self.parent < 0 || self.parent >= self.id {
             return Err(invalid_graph());
         }
-        let mut revision: Revision = serde_json::from_slice(&self.delta)?;
+        let mut revision: Revision = from_slice(&self.delta)?;
         revision.ids = (self.id, self.parent);
         revision.timestamps = (self.created_at, self.updated_at);
         Ok(revision)
@@ -253,7 +261,7 @@ pub fn save<T: Serialize>(
     run(async {
         let mut db = connect(path).await?;
         let mut tx = db.transaction().await.map_err(Error::other)?;
-        let now = jiff::Timestamp::now().as_millisecond();
+        let now = Timestamp::now().as_millisecond();
         for Checkpoint {
             document,
             current,
@@ -275,9 +283,9 @@ pub fn save<T: Serialize>(
             for r in revisions {
                 let (id, parent) = r.ids;
                 if id > saved {
-                    new.push((id, parent, r.timestamps, serde_json::to_vec(r)?));
+                    new.push((id, parent, r.timestamps, to_vec(r)?));
                 } else if id == saved && saved != 0 {
-                    update = Some((r.timestamps.1, serde_json::to_vec(r)?));
+                    update = Some((r.timestamps.1, to_vec(r)?));
                 }
             }
             if let Some((updated_at, delta)) = update {
@@ -315,7 +323,7 @@ pub fn save<T: Serialize>(
                 .disk_undo_len(*disk_undo_len as i64)
                 .last(*last)
                 .closed(*closed)
-                .state(serde_json::to_vec(state)?)
+                .state(to_vec(state)?)
                 .on_create(|c| c.created_at(now))
                 .updated_at(now)
                 .exec(&mut tx)
@@ -329,7 +337,7 @@ pub fn save<T: Serialize>(
                     }
                     None => {
                         FileBinding::create()
-                            .path(serde_json::to_string(path)?)
+                            .path(to_string(path)?)
                             .document(document)
                             .created_at(now)
                             .updated_at(now)
@@ -344,7 +352,7 @@ pub fn save<T: Serialize>(
             Document::filter_by_id(id).delete().exec(&mut tx).await.map_err(Error::other)?;
         }
         Workspace::upsert_by_id(0)
-            .state(serde_json::to_vec(workspace)?)
+            .state(to_vec(workspace)?)
             .on_create(|c| c.created_at(now))
             .updated_at(now)
             .exec(&mut tx)
@@ -364,12 +372,12 @@ pub fn load<W: DeserializeOwned, T>(
 ) -> Result<Option<(W, Vec<T>)>> {
     if !path.try_exists()? {
         // Publish only a complete schema. Never replace an existing database.
-        let temp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?.into_temp_path();
+        let temp = NamedTempFile::new_in(path.parent().unwrap())?.into_temp_path();
         run(async {
             let db = open_database(&temp).await?;
             db.push_schema().await.map_err(Error::other)
         })?;
-        fs::OpenOptions::new().write(true).open(&temp)?.sync_all()?;
+        OpenOptions::new().write(true).open(&temp)?.sync_all()?;
         temp.persist_noclobber(path).map_err(|err| err.error)?;
         return Ok(None);
     }
@@ -380,7 +388,7 @@ pub fn load<W: DeserializeOwned, T>(
         let Some(row) = row else {
             return Ok(None);
         };
-        let mut staged: W = serde_json::from_slice(&row.state)?;
+        let mut staged: W = from_slice(&row.state)?;
         let tabs = tab_ids(&mut staged);
         let mut editors = Vec::with_capacity(tabs.len());
         for id in tabs {

@@ -2,6 +2,9 @@ use serde_json::from_str;
 use session::Session;
 
 use super::*;
+#[cfg(test)]
+use untitled_layout::ByteEdit;
+
 
 #[test]
 fn candidate_panel_fits_around_the_whole_clause_and_keeps_selection_visible() {
@@ -356,7 +359,7 @@ fn hanging_indent_survives_row_restarts_edits_and_margin_clicks() {
     assert_eq!(layout.at_col(2, 5).glyph, "猫");
     assert_eq!(layout.at_col(2, 6).glyph, "Z");
     let new = text.replacen("  ", "\t", 1);
-    index.update(&new, &[untitled_layout::ByteEdit { old: 0..2, new_end: 1 }]);
+    index.update(&new, &[ByteEdit { old: 0..2, new_end: 1 }]);
     assert_eq!(index.layout(&new, 10).at_col(1, 0).col, 6);
     let narrow = index.layout(&new, 7);
     assert_eq!(narrow.at_col(1, 0).col, 0);

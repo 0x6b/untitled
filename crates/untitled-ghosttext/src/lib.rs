@@ -28,6 +28,9 @@ use tokio::{
     select,
     time::timeout,
 };
+use serde_json::Value;
+use url::Url;
+
 
 const PORT: u16 = 4001;
 const MAX_MESSAGE: usize = 1024 * 1024;
@@ -63,7 +66,7 @@ struct Handshake {
     #[serde(default)]
     resume: bool,
     resume_attempt: Option<u8>,
-    tab_appearance: Option<serde_json::Value>,
+    tab_appearance: Option<Value>,
     #[serde(default)]
     can_focus: bool,
     can_submit: Option<bool>,
@@ -91,8 +94,8 @@ pub enum SubmitResult {
 impl BrowserUpdate {
     pub fn redirected_page_url(&self, current: &str) -> Option<&str> {
         let next = self.page_url.as_deref()?;
-        let current = url::Url::parse(current).ok()?;
-        let page = url::Url::parse(next).ok()?;
+        let current = Url::parse(current).ok()?;
+        let page = Url::parse(next).ok()?;
         if page.origin() != current.origin()
             || page.query() != current.query()
             || page.fragment() != current.fragment()
@@ -153,7 +156,7 @@ pub struct Connection {
     pub field_id: Option<String>,
     pub resume: bool,
     pub resume_attempt: Option<u8>,
-    pub tab_appearance: Option<serde_json::Value>,
+    pub tab_appearance: Option<Value>,
     pub can_focus: bool,
     pub can_submit: bool,
     pub incoming: Receiver<BrowserUpdate>,
@@ -241,8 +244,8 @@ async fn sync(mut socket: WebSocket, accepted: Sender<Connection>) {
     let (incoming_tx, incoming) = bounded(1);
     let (outgoing, outgoing_rx) = bounded(1);
     let selection = selections.first().copied();
-    let page = page_url.as_deref().and_then(|url| url::Url::parse(url).ok());
-    let host = page.as_ref().and_then(url::Url::host_str).map(str::to_owned).or_else(|| {
+    let page = page_url.as_deref().and_then(|url| Url::parse(url).ok());
+    let host = page.as_ref().and_then(Url::host_str).map(str::to_owned).or_else(|| {
         host.parse::<Authority>()
             .ok()
             .filter(|authority| !authority.as_str().contains('@'))

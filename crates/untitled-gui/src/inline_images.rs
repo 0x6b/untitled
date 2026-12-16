@@ -36,18 +36,18 @@ pub fn paste(editor: &mut Editor, item: Option<ClipboardItem>) {
     }
 }
 
-fn clipboard_image(item: Option<ClipboardItem>) -> io::Result<image::DynamicImage> {
-    if let Some(ClipboardEntry::Image(image)) = item.as_ref().and_then(|i| i.entries().first()) {
-        let mut reader = image::ImageReader::new(Cursor::new(image.bytes())).with_guessed_format()?;
-        let mut limits = image::Limits::default();
+fn clipboard_image(item: Option<ClipboardItem>) -> io::Result<DynamicImage> {
+    if let Some(ClipboardEntry::Image(image)) = item.and_then(|i| i.into_entries().next()) {
+        let mut reader = ImageReader::new(Cursor::new(image.bytes())).with_guessed_format()?;
+        let mut limits = Limits::default();
         limits.max_alloc = Some(128 * 1024 * 1024);
         reader.limits(limits);
         return reader.decode().map_err(io::Error::other);
     }
     // GPUI handles encoded images but not Windows bitmap-only (DIB) clipboards.
     #[cfg(windows)]
-    if let Ok(data) = arboard::Clipboard::new().and_then(|mut c| c.get_image())
-        && let Some(rgba) = image::RgbaImage::from_raw(
+    if let Ok(data) = Clipboard::new().and_then(|mut c| c.get_image())
+        && let Some(rgba) = RgbaImage::from_raw(
             data.width as u32, data.height as u32, data.bytes.into_owned(),
         )
     {
@@ -56,9 +56,9 @@ fn clipboard_image(item: Option<ClipboardItem>) -> io::Result<image::DynamicImag
     Err(io::Error::other("No clipboard image"))
 }
 
-fn save_image(editor: &mut Editor, image: &image::DynamicImage, stamp: &str) -> io::Result<()> {
+fn save_image(editor: &mut Editor, image: &DynamicImage, stamp: &str) -> io::Result<()> {
     let dir = editor.path.with_file_name("images");
-    std::fs::create_dir_all(&dir)?;
+    create_dir_all(&dir)?;
     let mut file = NamedTempFile::new_in(&dir)?;
     image.write_to(file.as_file_mut(), image::ImageFormat::Png).map_err(io::Error::other)?;
     editor.paste_image(file.into_temp_path(), stamp)
@@ -66,18 +66,18 @@ fn save_image(editor: &mut Editor, image: &image::DynamicImage, stamp: &str) -> 
 
 #[test]
 fn same_second_pastes_keep_both_png_files_beside_the_document() -> io::Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = tempdir()?;
     let path = root.path().join("note.md");
     let stamp = "2026-12-13_14-32-05";
     for (width, suffix) in [(3, ""), (5, "-2")] {
-        let image = image::DynamicImage::new_rgba8(width, 2);
+        let image = DynamicImage::new_rgba8(width, 2);
         let mut editor = Editor::default();
         editor.path = path.clone();
         save_image(&mut editor, &image, stamp)?;
         editor.finish_image_label(true);
         let link = editor.buffer.text();
         assert_eq!(link, format!("![](./images/{stamp}{suffix}.png)"));
-        let mut view = crate::presentation::MarkdownPresentation::default();
+        let mut view = MarkdownPresentation::default();
         view.update(&path, editor.buffer.text_version(), link, &[]);
         let Some((_, ImageSource::Local(file))) = view.images.at_row(0, link.len()) else {
             panic!("expected an inline thumbnail");
@@ -91,17 +91,17 @@ fn same_second_pastes_keep_both_png_files_beside_the_document() -> io::Result<()
 
 #[test]
 fn failed_image_paste_does_not_insert_a_broken_link() -> io::Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = tempdir()?;
     let mut editor = Editor::default();
     let mut bytes = Cursor::new(Vec::new());
-    image::DynamicImage::new_rgba8(3, 2).write_to(&mut bytes, image::ImageFormat::Png).unwrap();
-    let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes.into_inner());
+    DynamicImage::new_rgba8(3, 2).write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    let image = Image::from_bytes(gpui::ImageFormat::Png, bytes.into_inner());
     paste(&mut editor, Some(ClipboardItem::new_image(&image)));
     assert!(editor.msg.contains("Save as Markdown"));
     assert!(editor.buffer.text().is_empty());
 
     editor.path = root.path().join("note.md");
-    std::fs::write(root.path().join("images"), "existing file")?;
+    write(root.path().join("images"), "existing file")?;
     paste(&mut editor, Some(ClipboardItem::new_image(&image)));
     assert!(editor.msg.starts_with("Paste image:"));
     assert!(editor.buffer.text().is_empty());
@@ -168,9 +168,9 @@ fn image_links_keep_local_paths_and_accept_only_https_remote_sources() {
         ![insecure](http://example.org/image.png)\n\
         ![credentials](https://user:password@example.org/image.png)\n\
         `![code](https://example.org/image.png)`";
-    let dir = std::env::current_dir().unwrap();
-    let mut view = crate::presentation::MarkdownPresentation::default();
-    let version = untitled_core::editor::TextVersion::default();
+    let dir = current_dir().unwrap();
+    let mut view = MarkdownPresentation::default();
+    let version = TextVersion::default();
     view.update(&dir.join("note.md"), &version, text, &[]);
     assert!(view.text.starts_with("[remote]\n[local]"));
     let mut images = view.images.links.iter();
@@ -188,12 +188,12 @@ pub struct Thumbnail;
 
 #[derive(Clone, Copy)]
 pub enum ThumbnailError {
-    Http(reqwest::StatusCode),
+    Http(StatusCode),
     Code(&'static str),
 }
 
-impl std::fmt::Display for ThumbnailError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for ThumbnailError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Http(status) => f.write_str(status.as_str()),
             Self::Code(code) => f.write_str(code),
@@ -202,6 +202,34 @@ impl std::fmt::Display for ThumbnailError {
 }
 
 use ThumbnailError::{Code, Http};
+#[cfg(windows)]
+use arboard::Clipboard;
+#[cfg(test)]
+use crate::presentation::MarkdownPresentation;
+#[cfg(test)]
+use gpui::Image;
+use image::DynamicImage;
+use image::Frame;
+use image::ImageReader;
+use image::Limits;
+#[cfg(windows)]
+use image::RgbaImage;
+use image::guess_format;
+use reqwest::StatusCode;
+#[cfg(test)]
+use std::env::current_dir;
+use std::fmt::Display;
+use std::fmt::Formatter;
+use std::fs::create_dir_all;
+#[cfg(test)]
+use std::fs::write;
+use std::io::ErrorKind;
+#[cfg(test)]
+use tempfile::tempdir;
+use tokio::runtime::Builder;
+#[cfg(test)]
+use untitled_core::editor::TextVersion;
+
 
 impl Asset for Thumbnail {
     type Source = ImageSource;
@@ -212,7 +240,12 @@ impl Asset for Thumbnail {
         _: &mut App,
     ) -> impl Future<Output = Self::Output> + Send + 'static {
         // GPUI runs asset loads on its background executor.
-        async move {
+        Self::load_source(source)
+    }
+}
+
+impl Thumbnail {
+    async fn load_source(source: ImageSource) -> Result<Arc<RenderImage>, ThumbnailError> {
             let (bytes, format) = match source {
                 ImageSource::Local(path) => (read_local(path)?, image::ImageFormat::Png),
                 ImageSource::Remote(url) => {
@@ -222,7 +255,7 @@ impl Asset for Thumbnail {
                         .spawn(fetch_remote(url))
                         .await
                         .map_err(|_| Code("EIO"))??;
-                    let format = image::guess_format(&bytes).map_err(|_| Code("EINVAL"))?;
+                    let format = guess_format(&bytes).map_err(|_| Code("EINVAL"))?;
                     if !matches!(
                         format,
                         image::ImageFormat::Png
@@ -235,7 +268,6 @@ impl Asset for Thumbnail {
                 }
             };
             Self::decode(bytes, format)
-        }
     }
 }
 
@@ -244,7 +276,7 @@ fn remote_allowed(url: &Url) -> bool {
 }
 
 static IMAGE_RUNTIME: LazyLock<Option<Runtime>> = LazyLock::new(|| {
-    tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().ok()
+    Builder::new_multi_thread().worker_threads(1).enable_all().build().ok()
 });
 
 async fn fetch_remote(url: Url) -> Result<Vec<u8>, ThumbnailError> {
@@ -287,9 +319,9 @@ async fn fetch_remote(url: Url) -> Result<Vec<u8>, ThumbnailError> {
 pub(crate) fn read_local(path: PathBuf) -> Result<Vec<u8>, ThumbnailError> {
     let io_error = |err: io::Error| {
         Code(match err.kind() {
-            io::ErrorKind::NotFound => "ENOENT",
-            io::ErrorKind::PermissionDenied => "EACCES",
-            io::ErrorKind::NotADirectory => "ENOTDIR",
+            ErrorKind::NotFound => "ENOENT",
+            ErrorKind::PermissionDenied => "EACCES",
+            ErrorKind::NotADirectory => "ENOTDIR",
             _ => "EIO",
         })
     };
@@ -314,24 +346,24 @@ impl Thumbnail {
         bytes: Vec<u8>,
         format: image::ImageFormat,
     ) -> Result<Arc<RenderImage>, ThumbnailError> {
-        let (width, height) = image::ImageReader::with_format(Cursor::new(&bytes), format)
+        let (width, height) = ImageReader::with_format(Cursor::new(&bytes), format)
             .into_dimensions()
             .map_err(|_| Code("EINVAL"))?;
         if width > 4096 || height > 4096 {
             return Err(Code("EFBIG"));
         }
-        let mut reader = image::ImageReader::with_format(Cursor::new(bytes), format);
-        let mut limits = image::Limits::default();
+        let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+        let mut limits = Limits::default();
         limits.max_image_width = Some(4096);
         limits.max_image_height = Some(4096);
         limits.max_alloc = Some(128 * 1024 * 1024);
         reader.limits(limits);
         let mut rgba =
             reader.decode().map_err(|_| Code("EINVAL"))?.thumbnail(512, 256).into_rgba8();
-        for pixel in rgba.chunks_exact_mut(4) {
+        for pixel in rgba.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2); // GPUI expects BGRA.
         }
-        Ok(Arc::new(RenderImage::new([image::Frame::new(rgba)])))
+        Ok(Arc::new(RenderImage::new([Frame::new(rgba)])))
     }
 }
 

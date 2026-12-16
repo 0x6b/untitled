@@ -47,6 +47,10 @@ use regex_cursor::{engines::meta::Regex, regex_automata::util::syntax::Config};
 use session::user_dictionary_path;
 
 use super::is_json;
+use link::paste_destination;
+use named::ClipboardRequest;
+use untitled_format::markdown;
+
 
 // Helix's Markdown language config uses two-column tabs and a two-space indent.
 const MARKDOWN_TAB_WIDTH: usize = 2;
@@ -402,7 +406,7 @@ impl Editor {
         if user_dictionary_path().is_ok_and(|path| path == self.path) {
             return Ok(None);
         }
-        untitled_format::markdown(&self.buffer.text, include_tables)
+        markdown(&self.buffer.text, include_tables)
     }
     pub fn apply_format(&mut self, output: &str) {
         let doc = self.buffer.document();
@@ -647,7 +651,7 @@ impl Editor {
         if selection
             && count == 1
             && (self.path.as_os_str().is_empty() || is_markdown(&self.path))
-            && let Some(url) = link::paste_destination(&self.buffer.text, &doc, &sel, &value)
+            && let Some(url) = paste_destination(&self.buffer.text, &doc, &sel, &value)
         {
             // Insert around the label so it keeps its original input provenance.
             let tx = Transaction::change(
@@ -680,7 +684,7 @@ impl Editor {
     pub fn space_key(
         &mut self,
         k: K,
-        clipboard: impl FnMut(named::ClipboardRequest) -> Result<String>,
+        clipboard: impl FnMut(ClipboardRequest) -> Result<String>,
     ) -> bool {
         let Some(nav) = self.navigation() else { return false };
         if nav.pending == Pending::Reload {
@@ -1652,6 +1656,11 @@ impl Editor {
 #[cfg(test)]
 mod line_command_tests {
     use super::*;
+    #[cfg(all(test, windows))]
+    use std::fs::write;
+    #[cfg(all(test, windows))]
+    use tempfile::Builder;
+
 
     fn editor(text: &str, ranges: &[(usize, usize)], primary: usize) -> Editor {
         Editor {
@@ -1758,10 +1767,10 @@ mod line_command_tests {
         let text = "test\nitest\ntest\n猫\n";
         let mut e = editor(text, &[(0, text.len())], 0);
         #[cfg(windows)]
-        let dir = tempfile::Builder::new().prefix("shell & dir ").tempdir().unwrap();
+        let dir = Builder::new().prefix("shell & dir ").tempdir().unwrap();
         #[cfg(windows)]
         {
-            std::fs::write(dir.path().join("cwd marker"), "").unwrap();
+            write(dir.path().join("cwd marker"), "").unwrap();
             e.path = dir.path().join("notes.md");
         }
         keys(&mut e, "|");

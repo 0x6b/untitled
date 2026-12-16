@@ -1,4 +1,6 @@
 use serde::{Deserialize, Serialize};
+use std::slice::from_ref;
+
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -28,7 +30,7 @@ impl Default for Panes {
 impl Panes {
     pub fn tabs(&self) -> &[usize] {
         match self {
-            Self::Single(tab) => std::slice::from_ref(tab),
+            Self::Single(tab) => from_ref(tab),
             Self::Split { tabs, .. } => tabs,
         }
     }

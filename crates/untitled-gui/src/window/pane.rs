@@ -1,5 +1,13 @@
 use super::*;
 use untitled_core::theme::Theme;
+use startup::clock;
+use std::iter::from_fn;
+use std::iter::once;
+use untitled_layout::Cell as LayoutCell;
+use untitled_layout::Layout;
+#[cfg(test)]
+use untitled_layout::RowIndex;
+
 
 #[derive(Default, PartialEq)]
 struct CellStyle {
@@ -15,13 +23,13 @@ struct CellStyle {
 // input-origin gradient needs its own cell even when its neighbors match.
 fn paint_cells<'a>(
     text: &'a str,
-    cells: impl Iterator<Item = (untitled_layout::Cell<'a>, CellStyle)>,
-) -> impl Iterator<Item = (untitled_layout::Cell<'a>, CellStyle)> {
+    cells: impl Iterator<Item = (LayoutCell<'a>, CellStyle)>,
+) -> impl Iterator<Item = (LayoutCell<'a>, CellStyle)> {
     let mut cells = cells.peekable();
-    let punctuation = |c: &untitled_layout::Cell<'_>| {
+    let punctuation = |c: &LayoutCell<'_>| {
         c.glyph.len() == 1 && c.glyph.as_bytes()[0].is_ascii_punctuation()
     };
-    std::iter::from_fn(move || {
+    from_fn(move || {
         let (mut c, style) = cells.next()?;
         if punctuation(&c) && !style.composing && style.cursor.is_none() && style.origin.is_none() {
             while cells.next_if(|(next, other)| {
@@ -38,7 +46,7 @@ fn paint_cells<'a>(
 #[core::prelude::v1::test]
 fn ligatures_preserve_columns_and_stop_at_wraps_and_cell_styles() {
     let text = "猫!=a->b=>cd==";
-    let layout = untitled_layout::RowIndex::default().layout(text, 6);
+    let layout = RowIndex::default().layout(text, 6);
     let cells = layout.cells_from_row(0).map(|c| {
         let mut style = CellStyle::default();
         match c.at {
@@ -226,7 +234,7 @@ impl Workspace {
                 let Some((start, target)) = links.at_row(boundary(first.at), boundary(end)) else {
                     continue;
                 };
-                let Some(cell) = std::iter::once(first)
+                let Some(cell) = once(first)
                     .chain(glyphs)
                     .find(|c| base(c.at) == (display_at(start), None))
                 else {
@@ -602,7 +610,7 @@ impl Workspace {
             && display.is_none()
             && let Some(row) = e.startup_clock_row(cols - margin, rows)
         {
-            let (clock, next) = startup::clock();
+            let (clock, next) = clock();
             frame.clock_refresh = Some(next);
             body = body.child(
                 div()
@@ -875,8 +883,8 @@ impl StatusLine<'_> {
     fn render(
         self,
         e: &Editor,
-        head: &untitled_layout::Cell<'_>,
-        original: &untitled_layout::Layout<'_>,
+        head: &LayoutCell<'_>,
+        original: &Layout<'_>,
         frame: &PaneFrame,
         cx: &mut Context<Workspace>,
     ) -> Div {

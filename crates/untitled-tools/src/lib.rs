@@ -11,8 +11,12 @@ pub use tools::Tool;
 use tools::{CreateScratch, Cursor, Find, GetOutline, ProposeEdits, ReadDocument};
 use unicode_segmentation::GraphemeCursor;
 use untitled_core::editor::{
-    DocumentId, Editor, InputOrigin, TrackedRanges, archive, session::Session,
+    DocumentId, Editor, InputOrigin, TrackedRanges, session::Session,
 };
+use std::collections::BTreeMap;
+use untitled_core::editor::archive::Kind;
+use untitled_core::editor::archive::describe;
+
 
 pub type ToolResult<T> = Result<T, &'static str>;
 
@@ -34,13 +38,13 @@ pub struct Target {
 
 struct Tab {
     title: String,
-    kind: archive::Kind,
+    kind: Kind,
     text: Arc<String>,
 }
 
 pub struct Document {
     text: Arc<String>,
-    tabs: std::collections::BTreeMap<String, Tab>,
+    tabs: BTreeMap<String, Tab>,
     selection: Range<usize>,
     current: Option<String>,
     history: PathBuf,
@@ -69,7 +73,7 @@ impl Document {
             .tabs
             .iter()
             .filter_map(|e| {
-                let (kind, title) = archive::describe(e);
+                let (kind, title) = describe(e);
                 Some((
                     e.persistent_document_id()?.to_owned(),
                     Tab {
@@ -129,20 +133,20 @@ impl Document {
             .unwrap_or_else(|error| json!({"error":error}))
     }
 
-    fn read_selection(&self, args: Cursor) -> ToolResult<SelectionPage> {
+    fn read_selection(&self, args: &Cursor) -> ToolResult<SelectionPage> {
         if self.selection.is_empty() {
             return Err("No selection. Use read_document.");
         }
         Lines::new(&self.text).selection(self.selection.clone(), args.cursor.unwrap_or_default())
     }
 
-    fn read_document(&self, args: ReadDocument) -> ToolResult<TextPage> {
-        let text = match args.document_id {
+    fn read_document(&self, args: &ReadDocument) -> ToolResult<TextPage> {
+        let text = match &args.document_id {
             None => &self.text,
             Some(id) => {
                 &self
                     .tabs
-                    .get(&id)
+                    .get(id)
                     .ok_or("Tab not open; use read_revision for saved text")?
                     .text
             }
@@ -150,11 +154,11 @@ impl Document {
         Lines::new(text).read(args.start_line, args.end_line)
     }
 
-    fn get_outline(&self, args: GetOutline) -> ToolResult<Outline> {
+    fn get_outline(&self, args: &GetOutline) -> ToolResult<Outline> {
         Lines::new(&self.text).outline(args.start_line)
     }
 
-    fn find(&self, args: Find) -> ToolResult<Matches> {
+    fn find(&self, args: &Find) -> ToolResult<Matches> {
         Lines::new(&self.text).find(args)
     }
 
@@ -202,7 +206,7 @@ impl Action {
         match self {
             Action::Open(id) => {
                 let panes = session.panes;
-                let result = session.open_archived(&id).map(|_| {
+                let result = session.open_archived(&id).map(|()| {
                     let editor = session.active();
                     let title = editor.title();
                     if editor.persistent_document_id() == Some(&id) {
@@ -262,6 +266,11 @@ impl Action {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(test)]
+    use std::fs::write;
+    #[cfg(test)]
+    use tempfile::tempdir;
+
 
     impl Document {
         fn call(&mut self, name: &str, args: &Value) -> Value {
@@ -319,7 +328,7 @@ mod tests {
 
     #[test]
     fn read_another_tab_at_send_time_without_changing_the_edit_target() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempdir().unwrap();
         let db = dir.path().join("session.sqlite");
         let mut session = Session::restore(&db).unwrap();
         session.add(None).unwrap();
@@ -426,11 +435,11 @@ mod tests {
 
     #[test]
     fn ghosttext_history_is_searchable_and_opens_as_an_independent_copy() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempdir().unwrap();
         let db = dir.path().join("session.sqlite");
         let mut session = Session::restore(&db).unwrap();
         let file = dir.path().join("GhostText");
-        std::fs::write(&file, "").unwrap();
+        write(&file, "").unwrap();
         session.add(Some(file)).unwrap();
         session.active().replace(0, 0, "雨の原稿");
         session.add(None).unwrap();

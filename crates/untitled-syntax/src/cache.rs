@@ -3,6 +3,9 @@ use std::{collections::HashMap, ops::Range};
 use tree_sitter::{InputEdit, Node, Point, Tree};
 
 use super::{CHUNK, MarkdownTree, highlight_file_scopes, highlight_window, restart, scopes};
+use std::mem::take;
+use super::parse_markdown;
+
 
 type Spans = Vec<(Range<usize>, usize)>;
 
@@ -17,7 +20,7 @@ pub struct HighlightCache {
 impl HighlightCache {
     fn parse(&mut self, text: &str) -> Tree {
         if text.len() > 2 * CHUNK {
-            return super::parse_markdown(text, None);
+            return parse_markdown(text, None);
         }
         if self.source != text {
             self.markdown.edit(|| difference(&self.source, text));
@@ -49,7 +52,7 @@ impl HighlightCache {
 
         // Tree-sitter's highlight API parses its own input, including injected
         // languages. Reuse only complete, independently parseable source blocks.
-        let mut previous = std::mem::take(&mut self.blocks);
+        let mut previous = take(&mut self.blocks);
         let mut out = Vec::new();
         for pair in cuts.windows(2) {
             let block = &slice[pair[0]..pair[1]];
@@ -126,7 +129,7 @@ fn incremental_windows_match_fresh_trees_across_utf8_and_line_edits() {
     let mut cache = HighlightCache::default();
     for text in ["# 春\r\n\r\n猫", "# 昔\r\n\r\n猫", "# 昔\n\n犬", "```\n犬", "", "鳥\n"] {
         let tree = cache.parse(text);
-        let fresh = super::parse_markdown(text, None);
+        let fresh = parse_markdown(text, None);
         assert_eq!(tree.root_node().to_sexp(), fresh.root_node().to_sexp());
         assert_eq!(tree.root_node().range(), fresh.root_node().range());
     }

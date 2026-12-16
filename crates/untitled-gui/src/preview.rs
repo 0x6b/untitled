@@ -29,6 +29,20 @@ use tokio_stream::{StreamExt, wrappers::WatchStream};
 use untitled_core::editor::{DocumentId, Editor, TextVersion};
 use untitled_markdown::HtmlTarget;
 use uuid::Uuid;
+use crate::inline_images::read_local;
+#[cfg(test)]
+use image::DynamicImage;
+use image::guess_format;
+#[cfg(test)]
+use reqwest::Client;
+#[cfg(test)]
+use reqwest::Url;
+use std::mem::take;
+#[cfg(all(test, unix))]
+use std::os::unix::fs::symlink;
+#[cfg(test)]
+use tempfile::tempdir;
+
 
 struct Page {
     document: PathBuf,
@@ -70,8 +84,8 @@ fn local_image(document: &std::path::Path, name: &str) -> Option<(&'static str, 
     if !file.starts_with(root) {
         return None;
     }
-    let bytes = crate::inline_images::read_local(file).ok()?;
-    (image::guess_format(&bytes).ok()? == format).then_some((format.to_mime_type(), bytes))
+    let bytes = read_local(file).ok()?;
+    (guess_format(&bytes).ok()? == format).then_some((format.to_mime_type(), bytes))
 }
 
 async fn image(State(pages): State<Pages>, Path((id, name)): Path<(String, String)>) -> Response {
@@ -215,7 +229,7 @@ impl Previews {
             }
         }
         self.tabs.retain(|_, preview| {
-            let live = std::mem::take(&mut preview.seen);
+            let live = take(&mut preview.seen);
             if !live {
                 server.pages.lock().unwrap().remove(&preview.id);
             }
@@ -233,21 +247,21 @@ impl Previews {
 fn preview_serves_only_local_images_for_live_documents() -> Result<()> {
     use std::fs;
 
-    let root = tempfile::tempdir()?;
+    let root = tempdir()?;
     let dir = root.path().join("notes");
     fs::create_dir_all(dir.join("images"))?;
     let file = dir.join("images/猫 1.png");
-    image::DynamicImage::new_rgb8(3, 2).save(&file).unwrap();
+    DynamicImage::new_rgb8(3, 2).save(&file).unwrap();
     fs::copy(&file, root.path().join("outside.png"))?;
     fs::write(dir.join("fake.png"), "<script>alert(1)</script>")?;
     #[cfg(unix)]
-    std::os::unix::fs::symlink(root.path().join("outside.png"), dir.join("link.png"))?;
+    symlink(root.path().join("outside.png"), dir.join("link.png"))?;
 
     let mut previews = Previews::default();
     let mut editors = [Editor::default(), Editor::default()];
-    let url = reqwest::Url::parse(&previews.open(&editors[0])?).unwrap();
+    let url = Url::parse(&previews.open(&editors[0])?).unwrap();
     let other = previews.open(&editors[1])?;
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = Client::builder().no_proxy().build().unwrap();
     let runtime = Builder::new_current_thread().enable_all().build()?;
     let get = |path: &str| runtime.block_on(client.get(url.join(path).unwrap()).send()).unwrap();
     let src = "./images/猫%201.png";

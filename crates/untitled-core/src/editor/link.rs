@@ -11,10 +11,13 @@ use percent_encoding::percent_decode_str;
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
 use super::{Editor, named::Outcome, session::Session};
+use helix_core::Rope;
+use url::Url;
+
 
 pub(super) fn paste_destination(
     text: &str,
-    doc: &helix_core::Rope,
+    doc: &Rope,
     sel: &Selection,
     url: &str,
 ) -> Option<String> {
@@ -24,7 +27,7 @@ pub(super) fn paste_destination(
         || url.contains(['<', '>', '\\'])
         || url.contains(char::is_whitespace)
         || url.contains(char::is_control)
-        || url::Url::parse(url).is_err()
+        || Url::parse(url).is_err()
     {
         return None;
     }

@@ -6,6 +6,8 @@ use untitled_layout::{Cell, Layout};
 
 mod origins;
 pub use origins::{InputOrigin, Origins};
+use std::iter::from_fn;
+
 
 // The UI, IME and persisted drafts use UTF-8 byte offsets. Convert only at the core boundary.
 #[derive(Default, Clone, Serialize, Deserialize)]
@@ -175,7 +177,7 @@ impl Revision {
         direction: HistoryDirection,
     ) -> impl Iterator<Item = (usize, &str, &str)> {
         let mut edits = self.edits.iter();
-        std::iter::from_fn(move || match direction {
+        from_fn(move || match direction {
             HistoryDirection::Undo => {
                 edits.next_back().map(|e| (e.at, e.inserted.as_str(), e.removed.as_str()))
             }

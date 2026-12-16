@@ -7,6 +7,9 @@ use untitled_core::{
     editor::{Buffer, DocumentId, Editor, TrackedRanges},
     theme::{Theme, highlight_scopes},
 };
+use serde_json::Value;
+use serde_json::json;
+
 
 #[derive(Clone, Copy)]
 pub enum Source {
@@ -187,13 +190,13 @@ impl Review {
         let (position, summary) = self.feedback(thread)?;
         let changes = self.items.iter().map(|item| {
             let (original, replacement) = item.fix.as_ref()?;
-            Some(serde_json::json!({
+            Some(json!({
                 "original": original,
                 "replacement": replacement,
                 "decision": if item.accepted? { "accepted" } else { "declined" },
             }))
         }).collect::<Option<Vec<_>>>()?;
-        Some((position, format!("{summary}\n{}", serde_json::Value::Array(changes))))
+        Some((position, format!("{summary}\n{}", Value::Array(changes))))
     }
 
     fn pending(&self, ranges: &[Option<Range<usize>>], i: usize) -> bool {

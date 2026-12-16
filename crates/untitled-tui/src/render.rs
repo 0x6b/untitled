@@ -24,6 +24,14 @@ use untitled_core::{
     theme::{HighlightCache, Theme},
 };
 use untitled_layout::whitespace_mark;
+#[cfg(all(all (test , feature = "ime"), test))]
+use crossterm::event::KeyCode;
+#[cfg(all(all (test , feature = "ime"), test))]
+use crossterm::event::KeyModifiers;
+#[cfg(all(all (test , feature = "ime"), test))]
+use std::io::sink;
+use std::mem::swap;
+
 
 #[derive(Default)]
 struct Colors {
@@ -480,32 +488,31 @@ fn draw(
     queue!(update, terminal::EndSynchronizedUpdate)?;
     terminal_out.write_all(&update)?;
     terminal_out.flush()?;
-    std::mem::swap(previous, current);
+    swap(previous, current);
     Ok((menu_top as u16, hits, clock_deadline))
 }
 
 #[cfg(all(test, feature = "ime"))]
 #[test]
 fn opening_candidates_keeps_the_bottom_line_in_place() {
-    use crossterm::event::{KeyCode as K, KeyModifiers as M};
 
     let mut ed = Editor::from_text("line\n".repeat(20));
     ed.rows = 12;
     ed.wrap_cols = 60;
     ed.press_text(15, 0, 1);
-    ed.japanese_key(K::F(2), M::NONE);
+    ed.japanese_key(KeyCode::F(2), KeyModifiers::NONE);
     for c in "kanji".chars() {
-        ed.japanese_key(K::Char(c), M::NONE);
+        ed.japanese_key(KeyCode::Char(c), KeyModifiers::NONE);
     }
     let theme = Session::<Editor>::default().appearance.theme(true);
     let mut cache = PaneCache::default();
     let mut paint = |ed: &mut Editor| {
         let (_, hits, _) =
-            draw(ed, &mut std::io::sink(), &mut cache, theme, true, (0, 0, 64, 13), None).unwrap();
+            draw(ed, &mut sink(), &mut cache, theme, true, (0, 0, 64, 13), None).unwrap();
         hits.unwrap()[11][0]
     };
     let before = paint(&mut ed);
-    ed.japanese_key(K::Char(' '), M::NONE);
+    ed.japanese_key(KeyCode::Char(' '), KeyModifiers::NONE);
     assert!(ed.japanese_active_clause().is_some());
     assert_eq!(paint(&mut ed), before);
     assert!(String::from_utf8_lossy(&cache.previous[12 + 10]).contains('╰'));

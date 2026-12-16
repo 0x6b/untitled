@@ -12,6 +12,8 @@ use tree_sitter_md::INLINE_LANGUAGE;
 
 mod cache;
 pub use cache::HighlightCache;
+use std::mem::take;
+
 
 fn parse_markdown(text: &str, previous: Option<&Tree>) -> Tree {
     thread_local! {
@@ -38,7 +40,7 @@ pub struct MarkdownTree(ParseState);
 impl MarkdownTree {
     /// Defer computing line and column offsets until a tree exists.
     pub fn edit(&mut self, edit: impl FnOnce() -> InputEdit) {
-        match std::mem::take(&mut self.0) {
+        match take(&mut self.0) {
             ParseState::Empty => (),
             ParseState::Parsed(mut tree) | ParseState::Edited(mut tree) => {
                 tree.edit(&edit());
