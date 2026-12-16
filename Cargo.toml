@@ -26,7 +26,7 @@ proc-macro-error2 = { git = "https://github.com/GnomedDev/proc-macro-error-2", r
 simdutf = { path = "vendor/simdutf" }
 
 [workspace.package]
-version = "0.9.0"
+version = "0.10.0"
 license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
