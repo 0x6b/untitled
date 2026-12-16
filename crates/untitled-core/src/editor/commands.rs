@@ -992,20 +992,25 @@ impl Editor {
             return;
         }
         if nav.pending == Pending::Replace {
-            if let K::Char(c) = k {
-                let doc = self.buffer.document();
-                let t = doc.slice(..);
-                let sel = self.buffer.selection(&doc);
-                let tx = Transaction::change_by_selection(&doc, &sel, |r| {
-                    (
-                        r.from(),
-                        r.to(),
-                        Some(c.to_string().repeat(r.fragment(t).graphemes(true).count()).into()),
-                    )
-                });
-                self.set_mode(Mode::Normal);
-                self.apply_sourced(doc, sel, &tx, Placement::Transaction, Some(InputOrigin::Typed));
-            }
+            let doc = self.buffer.document();
+            let mut buf = [0; 4];
+            let replacement: &str = match k {
+                K::Char(c) => c.encode_utf8(&mut buf),
+                K::Enter => auto_detect_line_ending(&doc).map_or("\n", |e| e.as_str()),
+                K::Tab | K::BackTab => "\t",
+                _ => return,
+            };
+            let t = doc.slice(..);
+            let sel = self.buffer.selection(&doc);
+            let tx = Transaction::change_by_selection(&doc, &sel, |r| {
+                if r.is_empty() {
+                    return (r.from(), r.to(), None);
+                }
+                let count = r.fragment(t).graphemes(true).count();
+                (r.from(), r.to(), Some(replacement.repeat(count).into()))
+            });
+            self.set_mode(Mode::Normal);
+            self.apply_sourced(doc, sel, &tx, Placement::Transaction, Some(InputOrigin::Typed));
             return;
         }
         let plain = nav.pending == Pending::None;
@@ -1619,6 +1624,49 @@ mod line_command_tests {
         assert_eq!(*tracked.borrow(), [Some(8..10), None, Some(3..5), None, Some(8..8)]);
         keys(&mut e, "u");
         assert_eq!(*tracked.borrow(), [Some(4..6), None, Some(1..3), None, Some(4..4)]);
+    }
+
+    #[test]
+    fn replace_enter_splits_at_the_cursor_and_undo_restores_the_character() {
+        let mut e = editor("a猫b", &[(1, 4)], 0);
+        keys(&mut e, "r");
+        e.key(K::Enter);
+        assert_eq!(e.buffer.text.as_str(), "a\nb");
+        assert!(e.mode() == Mode::Normal);
+        keys(&mut e, "u");
+        assert_eq!(e.buffer.text.as_str(), "a猫b");
+    }
+
+    #[test]
+    fn replace_enter_uses_one_crlf_per_selected_grapheme() {
+        let mut e = editor("ae\u{301}x b\r\n", &[(1, 5), (6, 7)], 0);
+        keys(&mut e, "r");
+        e.key(K::Enter);
+        assert_eq!(e.buffer.text.as_str(), "a\r\n\r\n \r\n\r\n");
+    }
+
+    #[test]
+    fn replace_tab_is_literal_and_leaves_select_mode() {
+        for key in [K::Tab, K::BackTab] {
+            let mut e = editor("a猫b", &[(4, 0)], 0);
+            keys(&mut e, "vr");
+            e.key(key);
+            assert_eq!(e.buffer.text.as_str(), "\t\tb");
+            assert!(e.mode() == Mode::Normal);
+        }
+    }
+
+    #[test]
+    fn replace_ignores_empty_ranges_and_cancels_on_other_special_keys() {
+        let mut e = editor("abc", &[(0, 1), (3, 3)], 0);
+        for key in [K::Esc, K::Right] {
+            keys(&mut e, "r");
+            e.key(key);
+            assert!(e.pending() == Pending::None);
+            assert_eq!(e.buffer.spans.ranges, [(0, 1), (3, 3)]);
+        }
+        keys(&mut e, "r猫");
+        assert_eq!(e.buffer.text.as_str(), "猫bc");
     }
 
     #[test]
