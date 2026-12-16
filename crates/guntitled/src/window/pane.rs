@@ -353,6 +353,7 @@ impl Workspace {
                 .w(px(cell_width * margin as f32))
                 .pr(px(cell_width))
                 .text_right()
+                .whitespace_nowrap()
                 .text_color(rgb(theme
                     [if selected { "ui.linenr.selected" } else { "ui.linenr" }]
                 .fg
