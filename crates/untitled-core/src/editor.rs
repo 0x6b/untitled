@@ -407,17 +407,7 @@ impl Editor {
         }
         let limit = rows.min(8);
         if let InputState::Picker(picker) = &mut self.input {
-            let mut lines: Vec<_> = picker
-                .preview_lines()
-                .take(rows - limit)
-                .map(|line| MenuRow::plain(line.to_owned(), false))
-                .collect();
-            lines.extend(
-                picker
-                    .lines(limit)
-                    .map(|(name, sel)| MenuRow::plain(name.to_owned(), sel)),
-            );
-            return lines;
+            return picker.menu_rows(rows, limit);
         }
         let hints: &[&str] = match self.pending() {
             prefix @ (Pending::Space | Pending::Window | Pending::Goto | Pending::View) => {

@@ -56,7 +56,7 @@ struct Files {
 enum Source {
     Files(Files),
     Buffers,
-    Headings { offsets: Vec<usize>, version: TextVersion },
+    Headings { offsets: Vec<usize>, version: TextVersion, top: usize },
     Search(Search),
 }
 
@@ -151,7 +151,7 @@ impl Picker {
         }
         let selected = offsets.partition_point(|&at| at <= buffer.head).saturating_sub(1);
         Self::new(
-            Source::Headings { offsets, version: buffer.text_version.clone() },
+            Source::Headings { offsets, version: buffer.text_version.clone(), top: 0 },
             names,
             previous,
             selected,
@@ -222,7 +222,7 @@ impl Picker {
             }
         }
     }
-    pub fn preview_lines(&mut self) -> impl Iterator<Item = &str> {
+    fn preview_lines(&mut self) -> impl Iterator<Item = &str> {
         if matches!(&self.source, Source::Files(files) if files.preview) {
             self.fill(self.selected + 1);
         }
@@ -278,8 +278,40 @@ impl Picker {
         };
         true
     }
-    pub fn lines(&mut self, max: usize) -> impl Iterator<Item = (&str, bool)> {
-        let start = (self.selected / max.max(1)) * max;
+    pub(super) fn menu_rows(&mut self, rows: usize, limit: usize) -> Vec<MenuRow> {
+        let mut lines: Vec<_> = self
+            .preview_lines()
+            .take(rows - limit)
+            .map(|line| MenuRow::plain(line.to_owned(), false))
+            .collect();
+        lines.extend(self.lines(limit).map(|(name, sel)| MenuRow::plain(name.to_owned(), sel)));
+        if let Source::Headings { top, .. } = self.source
+            && self.hits.len() > limit
+        {
+            for (i, line) in lines.iter_mut().enumerate() {
+                let above = i == 0 && top > 0;
+                let below = i + 1 == limit && top + limit < self.hits.len();
+                let marker = match (above, below) {
+                    (true, true) => "↕ ",
+                    (true, false) => "↑ ",
+                    (false, true) => "↓ ",
+                    (false, false) => "  ",
+                };
+                line.label.to_mut().insert_str(0, marker);
+            }
+        }
+        lines
+    }
+    fn lines(&mut self, max: usize) -> impl Iterator<Item = (&str, bool)> {
+        let start = if let Source::Headings { top, .. } = &mut self.source {
+            *top = (*top)
+                .min(self.selected)
+                .max((self.selected + 1).saturating_sub(max))
+                .min(self.hits.len().saturating_sub(max));
+            *top
+        } else {
+            (self.selected / max.max(1)) * max
+        };
         self.fill(start + max);
         let empty = (self.len() == 0).then(|| {
             let status = match &self.source {
@@ -343,6 +375,48 @@ fn picker_label(name: &str, text: &str) -> String {
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     format!("{name}  ·  {preview}")
+}
+
+#[test]
+fn toc_scrolls_one_heading_at_a_time_and_marks_hidden_rows() {
+    for gui in [false, true] {
+        let text = (1..=20).map(|i| format!("# Chapter {i}\n")).collect::<String>();
+        let mut e = Editor::default();
+        e.buffer.text = text.clone().into();
+        e.start_toc();
+        let check = |e: &mut Editor, first, last, selected| {
+            let rows = e.menu_rows(12, gui);
+            assert_eq!(rows.len(), 8);
+            assert_eq!(rows[0].label, first);
+            assert_eq!(rows[7].label, last);
+            assert_eq!(rows.iter().position(|row| row.selected), Some(selected));
+        };
+        check(&mut e, "  Chapter 1", "↓ Chapter 8", 0);
+        for _ in 0..7 {
+            e.key(K::Down);
+        }
+        check(&mut e, "  Chapter 1", "↓ Chapter 8", 7);
+        e.key(K::Down);
+        check(&mut e, "↑ Chapter 2", "↓ Chapter 9", 7);
+        e.key(K::Down);
+        check(&mut e, "↑ Chapter 3", "↓ Chapter 10", 7);
+        for _ in 0..7 {
+            e.key(K::Up);
+        }
+        check(&mut e, "↑ Chapter 3", "↓ Chapter 10", 0);
+        e.key(K::Up);
+        check(&mut e, "↑ Chapter 2", "↓ Chapter 9", 0);
+        assert_eq!(e.menu_rows(1, gui), [MenuRow::plain("↕ Chapter 2", true)]);
+        e.key(K::End);
+        check(&mut e, "↑ Chapter 13", "  Chapter 20", 7);
+        e.key(K::Down);
+        check(&mut e, "  Chapter 1", "↓ Chapter 8", 0);
+        e.key(K::Up);
+        e.clipboard_paste("20".into());
+        assert_eq!(e.menu_rows(8, gui), [MenuRow::plain("Chapter 20", true)]);
+        e.key(K::Enter);
+        assert_eq!(e.buffer.head, text.find("# Chapter 20").unwrap());
+    }
 }
 
 #[test]
@@ -653,7 +727,7 @@ impl Editor {
     }
     pub(super) fn jump_to_heading(&mut self) {
         let InputState::Picker(f) = &self.input else { return };
-        let Source::Headings { offsets, version } = &f.source else { return };
+        let Source::Headings { offsets, version, .. } = &f.source else { return };
         if version != &self.buffer.text_version {
             self.close_picker();
             self.start_toc();
