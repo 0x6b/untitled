@@ -7,6 +7,7 @@ members = [
     "crates/untitled-ime",
     "crates/untitled-ghosttext",
     "crates/untitled-openai",
+    "crates/untitled-tools",
     "crates/untitled-layout",
     "crates/untitled-markdown",
     "crates/untitled-search",
@@ -39,6 +40,7 @@ untitled-openai = { path = "crates/untitled-openai" }
 untitled-search = { path = "crates/untitled-search" }
 untitled-store = { path = "crates/untitled-store" }
 untitled-syntax = { path = "crates/untitled-syntax" }
+untitled-tools = { path = "crates/untitled-tools" }
 
 ammonia = "4.2.6"
 arboard = { version = "3.7", default-features = false }

@@ -1,4 +1,4 @@
-use super::super::chat_store::{ConversationHit, ConversationPage};
+use super::conversations::{ConversationHit, ConversationPage};
 use super::{Action, Document, Receipt, ToolResult, history::*, lines::*};
 use schemars::{JsonSchema, Schema, SchemaGenerator, generate::SchemaSettings};
 use serde::{Deserialize, Serialize};
@@ -203,26 +203,6 @@ fn schema<T: JsonSchema>(settings: SchemaSettings) -> Value {
         .to_value()
 }
 
-// Strict function calls require even nullable properties, including nested edits.
-fn strict(schema: &mut Value) {
-    if let Some(items) = schema.get_mut("items") {
-        strict(items);
-    }
-    let Some(object) = schema.as_object_mut() else {
-        return;
-    };
-    object.remove("format");
-    object.remove("title");
-    if let Some(properties) = object.get_mut("properties").and_then(Value::as_object_mut) {
-        for child in properties.values_mut() {
-            strict(child);
-        }
-        let required = json!(properties.keys().collect::<Vec<_>>());
-        object.insert("required".into(), required);
-        object.insert("additionalProperties".into(), Value::Bool(false));
-    }
-}
-
 // Responses API has no output_schema for functions. Show the field names in prose.
 fn shape(schema: &Value) -> String {
     if let Some(items) = schema.get("items") {
@@ -245,7 +225,13 @@ fn shape(schema: &Value) -> String {
     format!("{{{}}}", fields.join(","))
 }
 
-fn definition<I: JsonSchema>(name: &str, selected: bool, output: &str) -> Value {
+pub struct Tool {
+    pub name: &'static str,
+    pub description: String,
+    pub input_schema: Value,
+}
+
+fn definition<I: JsonSchema>(name: &'static str, selected: bool, output: &str) -> Tool {
     let scope = if selected {
         "primary selection"
     } else {
@@ -261,25 +247,27 @@ fn definition<I: JsonSchema>(name: &str, selected: bool, output: &str) -> Value 
         .trim()
         .replace("{scope}", scope)
         .replace("{output}", output);
-    let mut parameters = schema::<I>(SchemaSettings::default());
-    strict(&mut parameters);
-    json!({"type":"function", "name":name, "description":description, "strict":true, "parameters":parameters})
+    Tool {
+        name,
+        description,
+        input_schema: schema::<I>(SchemaSettings::default()),
+    }
 }
 
 macro_rules! tools {
     (reads { $( $read:ident($input:ty) -> $output:ty, )* }
      actions { $( $action:ident($args:ty), )* }) => {
-        pub(super) fn tools(selected: bool) -> Value {
+        pub(super) fn tools(selected: bool) -> Vec<Tool> {
             let mut tools = vec![
                 $(definition::<$input>(stringify!($read), selected, &shape(&schema::<$output>(SchemaSettings::default().for_serialize()))),)*
                 $(definition::<$args>(stringify!($action), selected, ""),)*
             ];
-            if !selected { tools.retain(|tool| tool["name"] != "read_selection"); }
-            Value::Array(tools)
+            if !selected { tools.retain(|tool| tool.name != "read_selection"); }
+            tools
         }
 
         impl Document {
-            pub(super) fn dispatch(&mut self, name: &str, args: &Value, apply: impl FnOnce(Action) -> ToolResult<Receipt>) -> ToolResult<Value> {
+            pub fn dispatch(&mut self, name: &str, args: &Value, apply: impl FnOnce(Action) -> ToolResult<Receipt>) -> ToolResult<Value> {
                 if !args.is_object() { return Err("Expected a JSON object"); }
                 let invalid = |_| "Invalid arguments. Check the tool's field names, types and allowed values.";
                 match name {
@@ -327,34 +315,18 @@ tools! {
 mod tests {
     use super::*;
 
-    fn check_strict(schema: &Value) {
-        assert!(schema.get("$ref").is_none() && schema.get("format").is_none());
-        if let Some(items) = schema.get("items") {
-            check_strict(items);
-        }
-        if let Some(fields) = schema["properties"].as_object() {
-            assert_eq!(schema["additionalProperties"], false);
-            assert_eq!(schema["required"], json!(fields.keys().collect::<Vec<_>>()));
-            for field in fields.values() {
-                check_strict(field);
-            }
-        }
-    }
-
     #[test]
     fn descriptions_match_the_registered_tools() {
         let all = tools(true);
         let mut names = Vec::new();
-        for tool in all.as_array().unwrap() {
-            let description = tool["description"].as_str().unwrap();
+        for tool in &all {
+            let description = &tool.description;
             assert!(
                 !description.is_empty()
                     && !description.contains("{scope}")
                     && !description.contains("{output}")
             );
-            assert_eq!(tool["strict"], true);
-            check_strict(&tool["parameters"]);
-            names.push(tool["name"].as_str().unwrap());
+            names.push(tool.name);
         }
         let mut headings: Vec<_> = DESCRIPTIONS
             .lines()
@@ -363,29 +335,24 @@ mod tests {
         names.sort_unstable();
         headings.sort_unstable();
         assert_eq!(names, headings);
-        assert!(all.to_string().contains("in the primary selection"));
-        let unselected = tools(false);
-        assert!(unselected.to_string().contains("in the current tab"));
         assert!(
-            !unselected
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|t| t["name"] == "read_selection")
+            all.iter()
+                .any(|t| t.description.contains("in the primary selection"))
         );
+        let unselected = tools(false);
+        assert!(
+            unselected
+                .iter()
+                .any(|t| t.description.contains("in the current tab"))
+        );
+        assert!(!unselected.iter().any(|t| t.name == "read_selection"));
     }
 
     #[test]
     fn schemas_keep_nullable_bounds_enums_and_page_shapes() {
         let all = tools(true);
-        let tool = |name: &str| {
-            all.as_array()
-                .unwrap()
-                .iter()
-                .find(|t| t["name"] == name)
-                .unwrap()
-        };
-        let edits = &tool("propose_edits")["parameters"]["properties"]["edits"];
+        let tool = |name: &str| all.iter().find(|t| t.name == name).unwrap();
+        let edits = &tool("propose_edits").input_schema["properties"]["edits"];
         assert_eq!(edits["minItems"], 1);
         assert_eq!(edits["maxItems"], 50);
         let edit = &edits["items"]["properties"];
@@ -396,7 +363,7 @@ mod tests {
         assert_eq!(edit["start_line"]["type"], json!(["integer", "null"]));
         assert_eq!(edit["start_line"]["minimum"], 1);
         for name in ["search_conversations", "search_history"] {
-            let kinds = &tool(name)["parameters"]["properties"]["kinds"];
+            let kinds = &tool(name).input_schema["properties"]["kinds"];
             assert_eq!(kinds["type"], json!(["array", "null"]));
             assert_eq!(
                 kinds["items"]["enum"],
@@ -405,7 +372,7 @@ mod tests {
             assert_eq!(kinds["minItems"], 1, "{kinds}");
             assert_eq!(kinds["maxItems"], 3);
         }
-        let description = tool("find")["description"].as_str().unwrap();
+        let description = &tool("find").description;
         assert!(
             description.contains("matches:[{line,text,truncated}]")
                 && description.contains("next_line"),

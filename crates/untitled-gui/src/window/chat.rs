@@ -242,7 +242,7 @@ impl Chat {
         let (target, document) = ed::Document::capture_tabs(session, db.to_owned(), id);
         let (tx, rx) = unbounded();
         let (confirm, confirmations) = std::sync::mpsc::channel();
-        let worker = cx.background_executor().spawn(async move { document.run(&messages, tx, confirmations) });
+        let worker = cx.background_executor().spawn(async move { ed::run(document, &messages, tx, confirmations) });
         self.active.request = Some(cx.spawn(async move |view, cx| {
             let mut receipt = false;
             while let Ok(first) = rx.recv().await {
@@ -265,7 +265,7 @@ impl Chat {
                                     chunk.push_str(&text);
                                 }
                                 ed::Update::Apply(action) => {
-                                    let result = action.apply(&target, &mut v.session, &mut v.reviews, message);
+                                    let result = ed::apply(action, &target, &mut v.session, &mut v.reviews, message);
                                     let _ = confirm.send(result.map(|(value, notice)| {
                                         applied = true;
                                         // Keep a reply for feedback even if streaming stops after the action.

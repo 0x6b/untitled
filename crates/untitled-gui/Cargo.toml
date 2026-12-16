@@ -30,8 +30,6 @@ pulldown-cmark.workspace = true
 reqwest.workspace = true
 rio-vt.workspace = true
 rusqlite.workspace = true
-schemars.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 textlint-v8 = { workspace = true, optional = true }
@@ -44,6 +42,7 @@ untitled-host.workspace = true
 untitled-layout.workspace = true
 untitled-markdown.workspace = true
 untitled-openai.workspace = true
+untitled-tools.workspace = true
 uuid.workspace = true
 
 [build-dependencies]

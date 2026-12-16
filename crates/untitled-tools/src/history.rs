@@ -1,4 +1,4 @@
-use super::super::chat_store::{ConversationHit, ConversationPage, Store};
+use super::conversations::{self, ConversationHit, ConversationPage};
 use super::{
     Action, Document, Lines, ToolResult,
     lines::{TextPage, excerpt},
@@ -183,7 +183,7 @@ impl Document {
             return Err("Invalid cursor");
         }
         let ids = self.search_ids(&kinds(args.kinds)?, args.scope)?;
-        let rows = Store::search(
+        let rows = conversations::search(
             &self.history.with_file_name("chat.sqlite"),
             self.thread,
             &ids,
@@ -209,7 +209,7 @@ impl Document {
         if cursor < 0 {
             return Err("Invalid cursor");
         }
-        Store::context(
+        conversations::context(
             &self.history.with_file_name("chat.sqlite"),
             id,
             args.position,

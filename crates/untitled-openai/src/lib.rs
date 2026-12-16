@@ -130,6 +130,37 @@ pub struct Message {
     pub content: String,
 }
 
+pub fn function(name: &str, description: &str, mut parameters: Value) -> Value {
+    strict(&mut parameters);
+    json!({
+        "type": "function",
+        "name": name,
+        "description": description,
+        "strict": true,
+        "parameters": parameters,
+    })
+}
+
+// Strict function calls require even nullable properties, including nested edits.
+fn strict(schema: &mut Value) {
+    if let Some(items) = schema.get_mut("items") {
+        strict(items);
+    }
+    let Some(object) = schema.as_object_mut() else {
+        return;
+    };
+    object.remove("format");
+    object.remove("title");
+    if let Some(properties) = object.get_mut("properties").and_then(Value::as_object_mut) {
+        for child in properties.values_mut() {
+            strict(child);
+        }
+        let required = json!(properties.keys().collect::<Vec<_>>());
+        object.insert("required".into(), required);
+        object.insert("additionalProperties".into(), Value::Bool(false));
+    }
+}
+
 /// Keep tool results and encrypted reasoning local to this turn.
 pub fn chat(
     messages: &[Message],
