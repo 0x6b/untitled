@@ -20,6 +20,8 @@ resolver = "3"
 exclude = ["vendor/simdutf"]
 
 [patch.crates-io]
+# GPUI pulls in 2.0.1 via stacksafe. Use upstream PR #14 until the E0365 fix ships.
+proc-macro-error2 = { git = "https://github.com/GnomedDev/proc-macro-error-2", rev = "53ff94b61c678593158db1a3d50269c6f0de0db7" }
 # rio-vt and V8 both bundle simdutf. Give rio-vt's copy its own C++ namespace.
 simdutf = { path = "vendor/simdutf" }
 
