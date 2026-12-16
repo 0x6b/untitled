@@ -343,8 +343,7 @@ fn revision_parents(path: &Path, document: &str) -> Result<Vec<(i64, i64)>> {
 }
 
 /// Read the text of an archived revision without changing ordinary Redo.
-#[cfg(test)]
-fn recover_revision(path: &Path, id: &str, target: i64) -> Result<String> {
+pub fn read(path: &Path, id: &str, target: i64) -> Result<String> {
     let (doc, graph) = store::document(path, id)?;
     let editor: Editor = serde_json::from_slice(&doc.state)?;
     let mut undo = path_to(&graph, doc.current, 0)?;

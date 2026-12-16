@@ -4,7 +4,7 @@ use helix_core::{Range, Selection, Transaction};
 
 use super::*;
 use crate::editor::{
-    K,
+    K, archive, archive::read as recover_revision,
     buffer::{Placement, SelectionForm, UndoStep},
     named::Outcome,
 };
@@ -450,6 +450,75 @@ fn closing_scratch_discards_only_unedited_empty_tabs() -> Result<()> {
 }
 
 #[test]
+fn archive_visits_branches_and_opens_by_identity() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("session.sqlite");
+    let file = dir.path().join("猫.txt");
+    fs::write(&file, "原本👩‍💻")?;
+    let mut s = Session::restore(&db)?;
+    s.add(None)?;
+    let scratch = document_id(s.active()).unwrap().to_owned();
+    keys(s.active(), "i猫犬鳥星月\x1b");
+    select(s.active());
+    keys(s.active(), "i旧案\x1bui別案\x1bu");
+    close(&mut s, &db)?;
+    s.add(Some(file.clone()))?;
+    let named = document_id(s.active()).unwrap().to_owned();
+    keys(s.active(), "i未保存\x1b");
+    close(&mut s, &db)?;
+
+    let entries = archive::documents(&db)?;
+    assert!(entries.windows(2).all(|w| w[0].updated_at >= w[1].updated_at));
+    let draft = entries.iter().find(|e| e.id == scratch).unwrap();
+    assert!(draft.closed);
+    assert_eq!(draft.title, "[scratch]");
+    assert_eq!(draft.current, 1);
+    assert_eq!(entries.iter().find(|e| e.id == named).unwrap().title, "猫.txt");
+    let rows = archive::revisions(&db, &scratch)?;
+    assert_eq!(rows.iter().map(|&(r, p, _)| (r, p)).collect::<Vec<_>>(), [(3, 1), (2, 1), (1, 0)]);
+    assert_eq!(archive::read(&db, &scratch, 2)?, "猫旧案犬鳥星旧案月");
+    let mut versions = Vec::new();
+    archive::visit(&db, &scratch, |r, updated, text| {
+        versions.push((r, updated, text.to_owned()));
+        true
+    })?;
+    versions.sort_unstable_by_key(|v| std::cmp::Reverse(v.0));
+    assert_eq!(versions.len(), rows.len());
+    for ((r, updated, text), (id, _, timestamp)) in versions.into_iter().zip(rows) {
+        assert_eq!((r, updated), (id, timestamp));
+        assert_eq!(text, archive::read(&db, &scratch, r)?);
+    }
+    let mut visits = 0;
+    archive::visit(&db, &named, |_, _, text| {
+        visits += 1;
+        assert_eq!(text, "原本👩‍💻");
+        false
+    })?;
+    assert_eq!(visits, 1);
+    let mut s = Session::restore(&db)?;
+    s.open_archived(&scratch)?;
+    assert_eq!(s.active().buffer.text.as_str(), "猫犬鳥星月");
+    s.open_archived(&named)?;
+    assert_eq!(s.active().buffer.text.as_str(), "原本👩‍💻");
+    keys(s.active(), "i下書き\x1b");
+    close(&mut s, &db)?;
+    fs::remove_file(&file)?;
+    let count = s.tabs.len();
+    s.open_archived(&named)?;
+    let copy = s.active();
+    assert!(copy.path.as_os_str().is_empty());
+    assert_ne!(document_id(copy), Some(named.as_str()));
+    assert_eq!(copy.buffer.text.as_str(), "下書き原本👩‍💻");
+    assert!(copy.buffer.dirty);
+    s.persist(&db)?;
+    assert!(!file.exists());
+    s.open_archived(&scratch)?;
+    assert_eq!(document_id(s.active()), Some(scratch.as_str()));
+    assert_eq!(s.tabs.len(), count + 1);
+    Ok(())
+}
+
+#[test]
 fn closed_ghosttext_replays_the_saved_head_as_a_detached_scratch() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let db = dir.path().join("session.sqlite");
@@ -460,6 +529,9 @@ fn closed_ghosttext_replays_the_saved_head_as_a_detached_scratch() -> Result<()>
     let page_url = "https://browser.example:8443/notes/%E7%8C%AB?draft=1&intent=edit#section";
     let field_id = uuid::Uuid::new_v4();
     e.ghosttext_connected = true;
+    s.persist(&db)?;
+    assert!(archive::documents(&db)?.iter().any(|e| e.id == id && e.kind == archive::Kind::GhostText));
+    let e = s.active();
     e.ghosttext_source = Some(super::super::GhostTextSource {
         host: Some("browser.example".into()),
         page_url: Some(page_url.into()),
@@ -470,7 +542,20 @@ fn closed_ghosttext_replays_the_saved_head_as_a_detached_scratch() -> Result<()>
     keys(e, "i旧案\x1b");
     assert_eq!(e.buffer.text.as_str(), "ブラウザー👩‍💻旧案");
     keys(e, "ui新案\x1bu");
+    assert!(s.open_archived(&id).is_err());
     close(&mut s, &db)?;
+    let entry = archive::documents(&db)?.into_iter().find(|e| e.id == id).unwrap();
+    assert_eq!(entry.title, "GhostText");
+    assert!(entry.kind == archive::Kind::GhostText && entry.closed);
+    assert_eq!(archive::revisions(&db, &id)?.len(), 3);
+    assert_eq!(archive::read(&db, &id, 2)?, "ブラウザー👩‍💻旧案");
+    let mut found = false;
+    archive::visit(&db, &id, |_, _, text| {
+        found |= text == "ブラウザー👩‍💻新案";
+        true
+    })?;
+    assert!(found);
+    assert!(s.open_archived(&id).is_err());
     let file = dir.path().join("named.txt");
     fs::write(&file, "on disk")?;
     s.add(Some(file.clone()))?;
@@ -494,7 +579,9 @@ fn closed_ghosttext_replays_the_saved_head_as_a_detached_scratch() -> Result<()>
     assert!(e.path.as_os_str().is_empty());
     keys(e, "U");
     assert_eq!(e.buffer.text.as_str(), "ブラウザー👩‍💻新案");
-    assert_eq!(recover_revision(&db, &id, 2)?, "ブラウザー👩‍💻旧案");
+    let mut branch = path_to(&store::revisions(&db, &id)?, 2, 0)?;
+    let old = Revision::replay(branch.make_contiguous(), String::new(), HistoryDirection::Redo);
+    assert_eq!(old.as_deref(), Some("ブラウザー👩‍💻旧案"));
     s.persist(&db)?;
     let mut s = Session::restore(&db)?;
     assert!(!s.reopen_closed_tab()?);

@@ -186,6 +186,39 @@ pub fn revisions(database: &Path, id: &str) -> Result<Graph> {
     })
 }
 
+/// Project checkpoint metadata in batches so listing the archive doesn't keep
+/// every document's text and disk baseline in memory at once.
+pub fn documents<T>(path: &Path, mut project: impl FnMut(Document) -> Result<T>) -> Result<Vec<T>> {
+    run(async {
+        let mut db = connect(path).await?;
+        let mut tx = db.transaction().await.map_err(Error::other)?;
+        let mut entries = Vec::new();
+        let mut after = String::new();
+        loop {
+            let rows = Document::filter(Document::fields().id().gt(&after))
+                .order_by(Document::fields().id().asc())
+                .limit(32)
+                .exec(&mut tx)
+                .await
+                .map_err(Error::other)?;
+            let Some(last) = rows.last() else { break };
+            after.clone_from(&last.id);
+            for row in rows {
+                entries.push(project(row)?);
+            }
+        }
+        tx.commit().await.map_err(Error::other)?;
+        Ok(entries)
+    })
+}
+
+pub fn checkpoint(path: &Path, id: &str) -> Result<Document> {
+    run(async {
+        let mut db = connect(path).await?;
+        Document::get_by_id(&mut db, id).await.map_err(Error::other)
+    })
+}
+
 pub fn document(path: &Path, id: &str) -> Result<(Document, Graph)> {
     run(async {
         let mut db = connect(path).await?;

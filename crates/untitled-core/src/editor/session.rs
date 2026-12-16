@@ -373,7 +373,16 @@ impl CheckpointKind {
                 tab.undo = e.buffer.undo.clone();
                 tab.redo = e.buffer.redo.clone();
             }
-            Self::Sqlite => tab.ghosttext_source = e.ghosttext_source.clone(),
+            Self::Sqlite => {
+                // Keep browser drafts identifiable even when no source metadata was supplied.
+                tab.ghosttext_source = e.ghosttext_source.clone().or_else(|| {
+                    e.ghosttext_connected.then_some(GhostTextSource {
+                        host: None,
+                        page_url: None,
+                        field_id: None,
+                    })
+                });
+            }
         }
         tab
     }
@@ -709,18 +718,65 @@ impl Session {
         self.add(Some(path))
     }
     pub fn add(&mut self, path: Option<PathBuf>) -> Result<()> {
+        self.add_checked(path, None)
+    }
+
+    /// Reuse a live tab, reopen a bound file, or recover a draft. A missing
+    /// file gets a separate scratch so saving cannot recreate the old path.
+    pub fn open_archived(&mut self, id: &str) -> Result<()> {
+        if let Some(index) = self.tabs.iter().position(|e| e.persistent_document_id() == Some(id)) {
+            super::archive::check_editor(&self.tabs[index])?;
+            self.panes.select(index);
+            return Ok(());
+        }
+        let db = self.sqlite_history.as_deref().ok_or_else(|| Error::other("No SQLite history"))?;
+        let doc = untitled_store::checkpoint(db, id)?;
+        let editor: Editor = serde_json::from_slice(&doc.state)?;
+        super::archive::check_editor(&editor)?;
+        if editor.path.as_os_str().is_empty() {
+            let recovered = super::revision_sqlite::recover_document(db, id)?;
+            super::archive::check_editor(&recovered)?;
+            self.add_recovered_tab(recovered);
+            return Ok(());
+        }
+        match editor.path.metadata() {
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                self.add(None)?;
+                self.active().replace_with_origin(0, 0, editor.buffer.text.as_str(), None);
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+            Ok(meta) if !meta.is_file() => return Err(Error::other("Archived path is not a file")),
+            Ok(_) => {}
+        }
+        if editor.path.canonicalize()? != editor.path {
+            return Err(Error::other("Archived file binding changed"));
+        }
+        self.add_checked(Some(editor.path), Some(id))
+    }
+
+    fn add_checked(&mut self, path: Option<PathBuf>, expected_id: Option<&str>) -> Result<()> {
         let sqlite = self.sqlite_history.is_some();
         let idx = if let Some(path) = path {
             let path = absolute(&path)?;
             if let Some(i) = self.tabs.iter().position(|e| e.path == path) {
+                if expected_id.is_some() {
+                    return Err(Error::other("File is already open under a different identity"));
+                }
                 i
             } else {
                 let editor = open_document(&path, !sqlite)?;
+                if expected_id.is_some() && editor.buffer.baseline.is_none() {
+                    return Err(Error::new(ErrorKind::NotFound, "Archived file is missing"));
+                }
                 let editor = if let Some(db) = &self.sqlite_history {
                     super::revision_sqlite::reopen_file(db, editor)?
                 } else {
                     editor
                 };
+                if expected_id.is_some() && editor.persistent_document_id() != expected_id {
+                    return Err(Error::other("Archived file binding changed"));
+                }
                 self.tabs.push(editor);
                 self.tabs.len() - 1
             }

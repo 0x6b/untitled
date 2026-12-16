@@ -1,4 +1,5 @@
 pub mod action;
+pub mod archive;
 mod buffer;
 mod commands;
 mod completion;
