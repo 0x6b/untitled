@@ -1,9 +1,9 @@
+use std::mem::take;
+
 use helix_core::regex::escape;
 use regex_cursor::{Input, engines::meta::Regex, regex_automata::util::syntax::Config};
 
 use super::*;
-use std::mem::take;
-
 
 impl Editor {
     pub(super) fn search_selection(&mut self, doc: &Rope, sel: &Selection, boundaries: bool) {
@@ -61,12 +61,7 @@ impl Editor {
         }
     }
 
-    pub(super) fn search_matches(
-        &mut self,
-        reverse: bool,
-        extend: bool,
-        count: usize,
-    ) {
+    pub(super) fn search_matches(&mut self, reverse: bool, extend: bool, count: usize) {
         let query = if self.mode() == Mode::Search { &self.cmd } else { &self.last_search };
         if query.is_empty() {
             return;
@@ -74,7 +69,8 @@ impl Editor {
         let re = match &self.search_regex {
             Some((pattern, re)) if pattern == query => re,
             _ => {
-                let config = Config::new().multi_line(true)
+                let config = Config::new()
+                    .multi_line(true)
                     .case_insensitive(!query.chars().any(char::is_uppercase));
                 match Regex::builder().syntax(config).build(query) {
                     Ok(re) => &self.search_regex.insert((query.clone(), re)).1,

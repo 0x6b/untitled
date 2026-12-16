@@ -1,5 +1,6 @@
-use super::*;
 use crossterm::event::ModifierKeyCode;
+
+use super::*;
 
 pub(super) enum Composition {
     Idle,
@@ -164,7 +165,9 @@ impl EntityInputHandler for Workspace {
         w: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
-        let s = self.sidebar_input(w).map_or_else(|| self.input().0, |(p, _)| p.cmd.as_str());
+        let s = self
+            .sidebar_input(w)
+            .map_or_else(|| self.input().0, |(p, _)| p.cmd.as_str());
         let resolved = Utf16Range(r).resolve(s, Surrogate::After);
         *actual = Some(resolved.actual.0);
         Some(s[resolved.bytes].into())
@@ -230,7 +233,9 @@ impl EntityInputHandler for Workspace {
             && r.is_none()
             && let Some(c) = text.chars().next().filter(|c| c.len_utf8() == text.len())
         {
-            self.session.active().key_with_register(KeyCode::Char(c), &mut self.register);
+            self.session
+                .active()
+                .key_with_register(KeyCode::Char(c), &mut self.register);
         } else if !matches!(self.session.active().mode(), Mode::Normal | Mode::Select) {
             self.replacement(r, text, true);
         }

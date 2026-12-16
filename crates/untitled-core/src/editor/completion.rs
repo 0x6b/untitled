@@ -4,13 +4,15 @@ use std::{
     fs::read_dir,
     path::{MAIN_SEPARATOR, is_separator},
 };
-use super::*;
+
 use named::names;
 use nucleo_matcher::{
     Config, Matcher, Utf32Str,
     pattern::{Atom, AtomKind, CaseMatching, Normalization},
 };
 use picker::Step;
+
+use super::*;
 
 pub(super) struct Completion {
     pub(super) start: usize,
@@ -133,7 +135,11 @@ impl Editor {
     pub(super) fn candidates(&self, limit: usize) -> impl Iterator<Item = (&str, bool)> {
         self.completion.iter().flat_map(move |menu| {
             let start = menu.selected.unwrap_or(0) / limit.max(1) * limit;
-            menu.names.iter().enumerate().skip(start).take(limit)
+            menu.names
+                .iter()
+                .enumerate()
+                .skip(start)
+                .take(limit)
                 .map(|(i, name)| (name.as_ref(), Some(i) == menu.selected))
         })
     }

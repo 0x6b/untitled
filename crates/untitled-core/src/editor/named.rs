@@ -1,13 +1,11 @@
-use std::{io::Result, mem::take, num::NonZeroUsize};
+use std::{ffi::OsString, io::Result, mem::take, num::NonZeroUsize};
 
 use helix_core::line_ending::auto_detect_line_ending;
-use session::{LastTab, absolute};
 #[cfg(feature = "ime")]
 use session::user_dictionary_path;
+use session::{LastTab, absolute};
 
 use super::{action::Action, session::Session, *};
-use std::ffi::OsString;
-
 
 macro_rules! commands {
     ($ty:ident { $($(#[$attr:meta])* $variant:ident: $name:literal $(| $alias:literal)*),+ $(,)? }) => {
@@ -93,11 +91,8 @@ pub enum PrefixCommand {
 }
 
 impl PrefixCommand {
-    const PRIMARY: KeyModifiers = if cfg!(target_os = "macos") {
-        KeyModifiers::SUPER
-    } else {
-        KeyModifiers::CONTROL
-    };
+    const PRIMARY: KeyModifiers =
+        if cfg!(target_os = "macos") { KeyModifiers::SUPER } else { KeyModifiers::CONTROL };
     const SHORTCUTS: &'static [(K, KeyModifiers, Self)] = {
         use KeyModifiers as M;
         &[
@@ -121,10 +116,15 @@ impl PrefixCommand {
         if key == K::BackTab {
             return Self::shortcut(K::Tab, mods | KeyModifiers::SHIFT);
         }
-        if mods == Self::PRIMARY && let K::Char(digit @ '1'..='9') = key {
+        if mods == Self::PRIMARY
+            && let K::Char(digit @ '1'..='9') = key
+        {
             return Some(Self::TabNumber(digit as u8 - b'0'));
         }
-        Self::SHORTCUTS.iter().find(|b| b.0 == key && b.1 == mods).map(|b| b.2)
+        Self::SHORTCUTS
+            .iter()
+            .find(|b| b.0 == key && b.1 == mods)
+            .map(|b| b.2)
     }
 
     fn bindings(prefix: Pending) -> &'static [(char, Self, &'static str)] {
@@ -229,8 +229,10 @@ pub(super) fn completion_label(name: &str, width: usize, gui: bool) -> String {
         }
         let mut label = String::new();
         for (modifier, text) in [
-            (KeyModifiers::SUPER, "Cmd-"), (KeyModifiers::CONTROL, "Ctrl-"),
-            (KeyModifiers::ALT, "Alt-"), (KeyModifiers::SHIFT, "Shift-"),
+            (KeyModifiers::SUPER, "Cmd-"),
+            (KeyModifiers::CONTROL, "Ctrl-"),
+            (KeyModifiers::ALT, "Alt-"),
+            (KeyModifiers::SHIFT, "Shift-"),
         ] {
             if mods.contains(modifier) {
                 label.push_str(text);
@@ -336,12 +338,10 @@ impl Session {
                     self.active().msg = err.to_string();
                 }
             }
-            OpenLink => {
-                match self.open_link() {
-                    Ok(outcome) => return outcome,
-                    Err(err) => self.active().msg = err.to_string(),
-                }
-            }
+            OpenLink => match self.open_link() {
+                Ok(outcome) => return outcome,
+                Err(err) => self.active().msg = err.to_string(),
+            },
         }
         Outcome::Done
     }

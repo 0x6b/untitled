@@ -1,22 +1,17 @@
+use std::collections::HashSet;
+
+use imara_diff::{Algorithm, BasicLineDiffPrinter, Diff, InternedInput};
+use jiff::Timestamp;
+use schemars::JsonSchema;
+use serde::Serialize;
+use untitled_core::editor::archive::{Kind, documents, read, revisions, visit};
+use untitled_store::chat::{Role, context, search};
+
 use super::{
     Action, Document, Lines, ToolResult,
     lines::{TextPage, excerpt},
     tools::*,
 };
-use imara_diff::{Algorithm, BasicLineDiffPrinter, Diff, InternedInput};
-use schemars::JsonSchema;
-use serde::Serialize;
-use std::collections::HashSet;
-use untitled_core::editor::archive::Kind;
-use untitled_store::chat::Role;
-use jiff::Timestamp;
-use untitled_core::editor::archive::documents;
-use untitled_core::editor::archive::read;
-use untitled_core::editor::archive::revisions;
-use untitled_core::editor::archive::visit;
-use untitled_store::chat::context;
-use untitled_store::chat::search;
-
 
 const UNAVAILABLE: &str = "Document or revision unavailable";
 const PAGE: usize = 20;
@@ -87,10 +82,7 @@ impl<T> Page<T> {
     fn new(mut results: Vec<T>, cursor: usize, limit: usize) -> Self {
         let next_cursor = (results.len() > limit).then(|| cursor + limit);
         results.truncate(limit);
-        Self {
-            results,
-            next_cursor,
-        }
+        Self { results, next_cursor }
     }
 
     fn from_rows(rows: impl Iterator<Item = T>, cursor: Option<usize>) -> Self {
@@ -181,11 +173,7 @@ impl Document {
         if let Scope::CurrentDocument = scope {
             let id = self.current.as_ref().ok_or("No document ID")?;
             let tab = self.tabs.get(id).ok_or(UNAVAILABLE)?;
-            return Ok(kinds
-                .contains(&tab.kind)
-                .then(|| id.clone())
-                .into_iter()
-                .collect());
+            return Ok(kinds.contains(&tab.kind).then(|| id.clone()).into_iter().collect());
         }
         let mut ids: Vec<_> = self
             .tabs
@@ -217,28 +205,24 @@ impl Document {
         }
         let ids = self.search_ids(kinds(args.kinds.as_deref())?, args.scope)?;
         const LIMIT: usize = 10;
-        let rows = search(
-            &self.history,
-            self.thread,
-            &ids,
-            query,
-            cursor,
-            LIMIT as i64 + 1,
-        )
-        .map_err(|_| "Cannot search past chats")?
-        .into_iter()
-        .map(|row| ConversationHit {
-            conversation_id: row.conversation_id,
-            position: row.position,
-            role: row.role,
-            excerpt: row.text,
-            truncated: row.truncated,
-        })
-        .collect();
+        let rows = search(&self.history, self.thread, &ids, query, cursor, LIMIT as i64 + 1)
+            .map_err(|_| "Cannot search past chats")?
+            .into_iter()
+            .map(|row| ConversationHit {
+                conversation_id: row.conversation_id,
+                position: row.position,
+                role: row.role,
+                excerpt: row.text,
+                truncated: row.truncated,
+            })
+            .collect();
         Ok(Page::new(rows, cursor as usize, LIMIT))
     }
 
-    pub(super) fn read_conversation(&self, args: &ReadConversation) -> ToolResult<ConversationPage> {
+    pub(super) fn read_conversation(
+        &self,
+        args: &ReadConversation,
+    ) -> ToolResult<ConversationPage> {
         let id = args.conversation_id;
         if id <= 0 || id == self.thread {
             return Err("Expected a past conversation ID");
@@ -256,8 +240,8 @@ impl Document {
         const SIZE: i64 = 8192;
         const MISSING: &str = "Past message unavailable; search_conversations again";
         let radius = if cursor == 0 { args.context } else { 0 };
-        let rows = context(&self.history, id, args.position, radius, cursor, SIZE)
-            .map_err(|_| MISSING)?;
+        let rows =
+            context(&self.history, id, args.position, radius, cursor, SIZE).map_err(|_| MISSING)?;
         if !rows.iter().any(|row| row.position == args.position) {
             return Err(MISSING);
         }
@@ -270,10 +254,7 @@ impl Document {
                 next_cursor: row.truncated.then(|| cursor + SIZE),
             })
             .collect();
-        Ok(ConversationPage {
-            conversation_id: id,
-            messages,
-        })
+        Ok(ConversationPage { conversation_id: id, messages })
     }
 
     pub(super) fn list_documents(&self, args: &Cursor) -> ToolResult<Page<DocumentInfo>> {
@@ -313,12 +294,11 @@ impl Document {
             .ok_or(UNAVAILABLE)?;
         let rows = revisions(&self.history, id).map_err(|_| UNAVAILABLE)?;
         Ok(Page::from_rows(
-            rows.into_iter()
-                .map(|(revision, parent, updated_at)| RevisionInfo {
-                    revision,
-                    parent,
-                    updated_at,
-                }),
+            rows.into_iter().map(|(revision, parent, updated_at)| RevisionInfo {
+                revision,
+                parent,
+                updated_at,
+            }),
             args.cursor,
         ))
     }
@@ -341,11 +321,7 @@ impl Document {
         let mut diff = Diff::compute(Algorithm::Histogram, &input);
         diff.postprocess_lines(&input);
         let mut diff = diff
-            .unified_diff(
-                &BasicLineDiffPrinter(&input.interner),
-                Default::default(),
-                &input,
-            )
+            .unified_diff(&BasicLineDiffPrinter(&input.interner), Default::default(), &input)
             .to_string();
         let end = diff.floor_char_boundary(32 * 1024);
         let truncated = end < diff.len();
@@ -353,7 +329,10 @@ impl Document {
         Ok(RevisionDiff { diff, truncated })
     }
 
-    pub(super) fn restore_revision(&self, RestoreRevision { document_id, revision }: RestoreRevision) -> ToolResult<Action> {
+    pub(super) fn restore_revision(
+        &self,
+        RestoreRevision { document_id, revision }: RestoreRevision,
+    ) -> ToolResult<Action> {
         Ok(Action::Scratch(self.revision(document_id.as_deref(), revision)?))
     }
 

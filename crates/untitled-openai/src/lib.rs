@@ -1,8 +1,11 @@
 //! Structured prose review and streaming chat via the OpenAI Responses API.
 
 use std::{
+    borrow::Cow,
     env::var,
+    io,
     io::{BufRead, BufReader},
+    mem::take,
     time::Duration,
 };
 
@@ -12,10 +15,6 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, from_str, json};
-use std::borrow::Cow;
-use std::io;
-use std::mem::take;
-
 
 const RESPONSES: &str = "https://api.openai.com/v1/responses";
 
@@ -106,12 +105,8 @@ pub fn review(blocks: &[&str]) -> Result<Vec<Finding>, String> {
 
 fn send(url: &str, key: &str, body: &Value) -> Result<Vec<Finding>, String> {
     let response = post(url, key, body)?;
-    decode(
-        &response
-            .json()
-            .map_err(|_| "OpenAI returned an invalid response.")?,
-    )
-    .map_err(Into::into)
+    decode(&response.json().map_err(|_| "OpenAI returned an invalid response.")?)
+        .map_err(Into::into)
 }
 
 fn chat_model() -> String {
@@ -195,11 +190,9 @@ fn continue_chat(
 ) -> Result<bool, String> {
     let mut results = Vec::new();
     for item in output.iter().filter(|item| item["type"] == "function_call") {
-        let (Some(id), Some(name), Some(args)) = (
-            item["call_id"].as_str(),
-            item["name"].as_str(),
-            item["arguments"].as_str(),
-        ) else {
+        let (Some(id), Some(name), Some(args)) =
+            (item["call_id"].as_str(), item["name"].as_str(), item["arguments"].as_str())
+        else {
             return Err("Invalid tool call.".into());
         };
         let args = from_str(args).map_err(|_| "Invalid tool arguments.")?;
@@ -244,11 +237,7 @@ enum ChatEvent<'a> {
     Unknown,
 }
 
-fn read_event(
-    reader: &mut impl BufRead,
-    line: &mut String,
-    data: &mut String,
-) -> io::Result<bool> {
+fn read_event(reader: &mut impl BufRead, line: &mut String, data: &mut String) -> io::Result<bool> {
     data.clear();
     loop {
         line.clear();
@@ -292,9 +281,7 @@ fn read_chat(
                 }
             }
             ChatEvent::Completed { mut response } => {
-                let output = response["output"]
-                    .as_array_mut()
-                    .map_or_default(take);
+                let output = response["output"].as_array_mut().map_or_default(take);
                 if !received_text && !output.iter().any(|item| item["type"] == "function_call") {
                     return Err("OpenAI returned no text.".into());
                 }
@@ -334,10 +321,7 @@ fn post(url: &str, key: &str, body: &Value) -> Result<Response, String> {
             }
         })?;
     if !response.status().is_success() {
-        return Err(format!(
-            "OpenAI returned HTTP {}.",
-            response.status().as_u16()
-        ));
+        return Err(format!("OpenAI returned HTTP {}.", response.status().as_u16()));
     }
     Ok(response)
 }
@@ -357,18 +341,9 @@ mod tests {
     #[test]
     fn chat_streams_only_the_supplied_conversation_without_storage() {
         let messages = [
-            Message {
-                role: Role::User,
-                content: "Hello".into(),
-            },
-            Message {
-                role: Role::Assistant,
-                content: "Hi!".into(),
-            },
-            Message {
-                role: Role::User,
-                content: "日本語で".into(),
-            },
+            Message { role: Role::User, content: "Hello".into() },
+            Message { role: Role::Assistant, content: "Hi!".into() },
+            Message { role: Role::User, content: "日本語で".into() },
         ];
         let body = chat_request("test-model", &messages);
         assert_eq!(body["store"], false);
@@ -532,12 +507,8 @@ mod tests {
             )
             .unwrap();
         });
-        let findings = send(
-            &url,
-            "test-key",
-            &request("test-model", &["導入", "事前にあらかじめ"]),
-        )
-        .unwrap();
+        let findings =
+            send(&url, "test-key", &request("test-model", &["導入", "事前にあらかじめ"])).unwrap();
         server.join().unwrap();
         assert_eq!(findings[0].block, 1);
         assert_eq!(findings[0].quote, "事前にあらかじめ");

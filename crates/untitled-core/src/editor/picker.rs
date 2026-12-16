@@ -151,7 +151,11 @@ impl Picker {
         }
         let selected = offsets.partition_point(|&at| at <= buffer.head).saturating_sub(1);
         Self::new(
-            Source::Headings { offsets, version: buffer.text_version.clone(), top: 0 },
+            Source::Headings {
+                offsets,
+                version: buffer.text_version.clone(),
+                top: 0,
+            },
             names,
             previous,
             selected,
@@ -227,7 +231,11 @@ impl Picker {
             self.fill(self.selected + 1);
         }
         let Source::Files(files) = &mut self.source else { return "".lines().take(4) };
-        let id = self.hits.get(self.selected).map(|&(_, i)| i).filter(|_| files.preview);
+        let id = self
+            .hits
+            .get(self.selected)
+            .map(|&(_, i)| i)
+            .filter(|_| files.preview);
         if files.cached.as_ref().map(|c| c.0) != id {
             files.cached = id.map(|i| {
                 let path = files.root.join(&self.names[i]);
@@ -284,7 +292,10 @@ impl Picker {
             .take(rows - limit)
             .map(|line| MenuRow::plain(line.to_owned(), false))
             .collect();
-        lines.extend(self.lines(limit).map(|(name, sel)| MenuRow::plain(name.to_owned(), sel)));
+        lines.extend(
+            self.lines(limit)
+                .map(|(name, sel)| MenuRow::plain(name.to_owned(), sel)),
+        );
         if let Source::Headings { top, .. } = self.source
             && self.hits.len() > limit
         {
@@ -328,7 +339,11 @@ impl Picker {
                 search.results[i].label.as_str()
             } else {
                 let (_, j) = picker.hits[i];
-                picker.labels.get(&j).and_then(Option::as_deref).unwrap_or(&picker.names[j])
+                picker
+                    .labels
+                    .get(&j)
+                    .and_then(Option::as_deref)
+                    .unwrap_or(&picker.names[j])
             };
             (label, i == picker.selected)
         });
@@ -661,7 +676,9 @@ impl Session {
             let (tab, after) = rest.split_first_mut().unwrap();
             let InputState::Picker(picker) = &mut tab.input else { continue };
             let Source::Search(search) = &mut picker.source else { continue };
-            let buffers = before.iter().map(buffer)
+            let buffers = before
+                .iter()
+                .map(buffer)
                 .chain([(tab.path.as_path(), &tab.buffer.text)])
                 .chain(after.iter().map(buffer));
             changed |= search.poll(buffers);

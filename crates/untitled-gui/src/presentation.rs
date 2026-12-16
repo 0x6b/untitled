@@ -1,4 +1,3 @@
-use crate::inline_images::ImageLinks;
 use std::{
     ops::Range,
     path::{Path, PathBuf},
@@ -6,10 +5,10 @@ use std::{
 
 use crossterm::event::KeyCode;
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
-use untitled_core::editor::{Editor, Mode, TextVersion};
+use untitled_core::editor::{Editor, Mode, TextVersion, is_markdown};
 use untitled_layout::{Layout, RowIndex};
-use untitled_core::editor::is_markdown;
 
+use crate::inline_images::ImageLinks;
 
 #[derive(Default)]
 pub struct MarkdownPresentation {
@@ -50,7 +49,8 @@ impl MarkdownPresentation {
             *self = Self::default();
             return;
         }
-        if self.path == path && self.version.as_ref() == Some(version) && self.insert_lines == lines {
+        if self.path == path && self.version.as_ref() == Some(version) && self.insert_lines == lines
+        {
             return;
         }
         self.insert_lines.clear();
@@ -71,9 +71,18 @@ impl MarkdownPresentation {
                 .into_offset_iter()
         {
             // Tight list items have no Paragraph event. Include indentation and quote markers.
-            if !lines.is_empty() && matches!(event, Event::Start(
-                Tag::Paragraph | Tag::Heading { .. } | Tag::Item | Tag::TableHead | Tag::TableRow
-            )) {
+            if !lines.is_empty()
+                && matches!(
+                    event,
+                    Event::Start(
+                        Tag::Paragraph
+                            | Tag::Heading { .. }
+                            | Tag::Item
+                            | Tag::TableHead
+                            | Tag::TableRow
+                    )
+                )
+            {
                 let start = text[..source.start].rfind('\n').map_or(0, |at| at + 1);
                 let next = lines.partition_point(|&at| at < start);
                 expanded = lines.get(next).is_some_and(|&at| at < source.end);
@@ -116,7 +125,13 @@ impl MarkdownPresentation {
             let end = last + 1;
             self.text.push_str(&text[first..end]);
             copied = source.end;
-            self.labels.push(Label { source, first, last, end, display: display..self.text.len() });
+            self.labels.push(Label {
+                source,
+                first,
+                last,
+                end,
+                display: display..self.text.len(),
+            });
         }
         if copied != 0 {
             self.text.push_str(&text[copied..]);
@@ -184,9 +199,14 @@ impl MarkdownPresentation {
         }
         let cells = self.index.layout(&self.text, editor.wrap_cols);
         let selecting = editor.mode() == Mode::Select;
-        editor.move_on_display(key, &cells, |at| self.display_at(at), |at| {
-            if selecting { self.source_boundary(at) } else { self.source_at(at) }
-        })
+        editor.move_on_display(
+            key,
+            &cells,
+            |at| self.display_at(at),
+            |at| {
+                if selecting { self.source_boundary(at) } else { self.source_at(at) }
+            },
+        )
     }
 }
 

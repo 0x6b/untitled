@@ -1,5 +1,6 @@
 use std::{
     collections::HashMap,
+    mem::take,
     path::{Path, PathBuf},
 };
 
@@ -8,8 +9,6 @@ use notify::{
 };
 
 use crate::runtime_log::debug;
-use std::mem::take;
-
 
 /// Watch directories rather than files so atomic replacements stay observable.
 pub struct DiskWatch {

@@ -1,7 +1,10 @@
+#[cfg(all(test, unix))]
+use std::os::unix::fs::symlink;
 use std::{
     collections::HashMap,
     convert::Infallible,
     io::Result,
+    mem::take,
     net::{Ipv4Addr, TcpListener},
     path::{Component, PathBuf},
     sync::{Arc, Mutex},
@@ -16,8 +19,16 @@ use axum::{
     routing::get,
     serve,
 };
-use image::ImageFormat;
+#[cfg(test)]
+use image::DynamicImage;
+use image::{ImageFormat, guess_format};
+#[cfg(test)]
+use reqwest::Client;
+#[cfg(test)]
+use reqwest::Url;
 use serde_json::to_string;
+#[cfg(test)]
+use tempfile::tempdir;
 use tokio::{
     net,
     runtime::{Builder, Runtime},
@@ -29,20 +40,8 @@ use tokio_stream::{StreamExt, wrappers::WatchStream};
 use untitled_core::editor::{DocumentId, Editor, TextVersion};
 use untitled_markdown::HtmlTarget;
 use uuid::Uuid;
-use crate::inline_images::read_local;
-#[cfg(test)]
-use image::DynamicImage;
-use image::guess_format;
-#[cfg(test)]
-use reqwest::Client;
-#[cfg(test)]
-use reqwest::Url;
-use std::mem::take;
-#[cfg(all(test, unix))]
-use std::os::unix::fs::symlink;
-#[cfg(test)]
-use tempfile::tempdir;
 
+use crate::inline_images::read_local;
 
 struct Page {
     document: PathBuf,
@@ -57,14 +56,18 @@ async fn page(State(pages): State<Pages>, Path(id): Path<String>) -> Response {
     }
     (
         [
-            ("content-security-policy", "default-src 'none'; img-src 'self'; script-src 'unsafe-inline'; \
+            (
+                "content-security-policy",
+                "default-src 'none'; img-src 'self'; script-src 'unsafe-inline'; \
                 style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; \
-                frame-ancestors 'none'; form-action 'none'"),
+                frame-ancestors 'none'; form-action 'none'",
+            ),
             ("referrer-policy", "no-referrer"),
             ("cache-control", "no-store"),
         ],
         Html(include_str!("preview.html")),
-    ).into_response()
+    )
+        .into_response()
 }
 
 fn local_image(document: &std::path::Path, name: &str) -> Option<(&'static str, Vec<u8>)> {
@@ -76,7 +79,10 @@ fn local_image(document: &std::path::Path, name: &str) -> Option<(&'static str, 
         return None;
     }
     let format = ImageFormat::from_path(path).ok()?;
-    if !matches!(format, ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Gif) {
+    if !matches!(
+        format,
+        ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Gif
+    ) {
         return None;
     }
     let root = document.parent()?.canonicalize().ok()?;
@@ -92,13 +98,19 @@ async fn image(State(pages): State<Pages>, Path((id, name)): Path<(String, Strin
     let Some(document) = pages.lock().unwrap().get(&id).map(|page| page.document.clone()) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let Ok(Some((mime, bytes))) = spawn_blocking(move || local_image(&document, &name)).await else {
+    let Ok(Some((mime, bytes))) = spawn_blocking(move || local_image(&document, &name)).await
+    else {
         return StatusCode::NOT_FOUND.into_response();
     };
     (
-        [("content-type", mime), ("x-content-type-options", "nosniff"), ("cache-control", "no-store")],
+        [
+            ("content-type", mime),
+            ("x-content-type-options", "nosniff"),
+            ("cache-control", "no-store"),
+        ],
         bytes,
-    ).into_response()
+    )
+        .into_response()
 }
 
 async fn events(State(pages): State<Pages>, Path(id): Path<String>) -> Response {
@@ -176,7 +188,9 @@ pub struct Previews {
 
 impl Previews {
     pub fn url(&self, editor: &Editor) -> Option<String> {
-        self.tabs.get(editor.buffer.document_id()).map(|preview| preview.url.clone())
+        self.tabs
+            .get(editor.buffer.document_id())
+            .map(|preview| preview.url.clone())
     }
     pub fn open(&mut self, editor: &Editor) -> Result<String> {
         if let Some(url) = self.url(editor) {
@@ -190,11 +204,16 @@ impl Previews {
         let url = format!("http://127.0.0.1:{}/{id}/", server.port);
         let (source, mut text) = channel(editor.buffer.snapshot());
         let (output, rx) = channel(Arc::default());
-        server.pages.lock().unwrap().insert(id.clone(), Page { document: editor.path.clone(), html: rx });
+        server
+            .pages
+            .lock()
+            .unwrap()
+            .insert(id.clone(), Page { document: editor.path.clone(), html: rx });
         server.runtime.spawn(async move {
             loop {
                 let snapshot = text.borrow_and_update().clone();
-                let Ok(html) = spawn_blocking(move || HtmlTarget::Preview.render(&snapshot)).await else {
+                let Ok(html) = spawn_blocking(move || HtmlTarget::Preview.render(&snapshot)).await
+                else {
                     break;
                 };
                 if output.send(Arc::new(html)).is_err() || text.changed().await.is_err() {
@@ -266,7 +285,12 @@ fn preview_serves_only_local_images_for_live_documents() -> Result<()> {
     let get = |path: &str| runtime.block_on(client.get(url.join(path).unwrap()).send()).unwrap();
     let src = "./images/猫%201.png";
     let page = get("");
-    assert!(page.headers()["content-security-policy"].to_str().unwrap().contains("img-src 'self';"));
+    assert!(
+        page.headers()["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .contains("img-src 'self';")
+    );
     assert_eq!(get(src).status(), StatusCode::NOT_FOUND);
 
     editors[0].path = dir.join("note.md");
@@ -293,7 +317,8 @@ fn previews_follow_documents_across_edits_reordering_and_close() -> Result<()> {
     editors[1].replace(0, 0, "# 猫");
     previews.sync(&editors);
     assert_eq!(previews.open(&editors[1])?, first);
-    let source = |editor: &Editor| previews.tabs[editor.buffer.document_id()].source.borrow().clone();
+    let source =
+        |editor: &Editor| previews.tabs[editor.buffer.document_id()].source.borrow().clone();
     assert_eq!(source(&editors[1]).as_str(), "# 猫");
     assert!(source(&editors[0]).is_empty());
     previews.sync(&editors[..1]);

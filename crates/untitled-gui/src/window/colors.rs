@@ -35,8 +35,10 @@ impl PaneColors {
         if self.requested.as_ref() != Some(&next) {
             let text = &editor.buffer.text()[visible.clone()];
             if let Some(old) = &self.requested
-                && old.document == next.document && old.json == next.json
-                && old.visible.start < visible.end && visible.start < old.visible.end
+                && old.document == next.document
+                && old.json == next.json
+                && old.visible.start < visible.end
+                && visible.start < old.visible.end
             {
                 if old.version != next.version {
                     self.retain_lines(text, old.visible.start, visible.start);

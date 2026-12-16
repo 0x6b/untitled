@@ -1,19 +1,18 @@
 //! Read-only access to checkpointed local history, including abandoned branches.
 
 use std::{
+    cmp::Reverse,
     collections::HashMap,
     io::{Error, ErrorKind, Result},
     path::Path,
+    slice::from_mut,
 };
 
+use serde_json::from_slice;
 use untitled_store::{self as store, invalid_graph};
 
 pub use super::revision_sqlite::read;
 use super::{Editor, HistoryDirection, Revision};
-use serde_json::from_slice;
-use std::cmp::Reverse;
-use std::slice::from_mut;
-
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -96,8 +95,7 @@ pub fn visit(path: &Path, id: &str, mut f: impl FnMut(i64, i64, &str) -> bool) -
     let mut text = String::new();
     while let Some((id, direction)) = stack.pop() {
         let revision = graph.get_mut(&id).ok_or_else(invalid_graph)?;
-        text = Revision::replay(from_mut(revision), text, direction)
-            .ok_or_else(invalid_graph)?;
+        text = Revision::replay(from_mut(revision), text, direction).ok_or_else(invalid_graph)?;
         if direction == Redo {
             if !f(id, revision.timestamps.1, &text) {
                 break;

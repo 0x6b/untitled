@@ -1,13 +1,13 @@
-use super::{DocumentId, Editor, Review, Session};
+use std::{collections::HashMap, sync::mpsc::Receiver};
+
+use async_channel::Sender;
 use serde_json::Value;
-use std::collections::HashMap;
+use untitled_openai::function;
 use untitled_store::chat;
 use untitled_tools::{Action, Target, ToolResult};
 pub(super) use untitled_tools::{Document, Receipt};
-use async_channel::Sender;
-use std::sync::mpsc::Receiver;
-use untitled_openai::function;
 
+use super::{DocumentId, Editor, Review, Session};
 
 pub(super) enum Update {
     Text(String),
@@ -17,11 +17,7 @@ pub(super) enum Update {
 
 pub(super) fn label(editor: &Editor) -> String {
     let title = editor.title();
-    if editor.external_selection().is_empty() {
-        title
-    } else {
-        format!("Selection · {title}")
-    }
+    if editor.external_selection().is_empty() { title } else { format!("Selection · {title}") }
 }
 
 fn functions(document: &Document) -> Value {
@@ -113,13 +109,14 @@ pub(super) fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::path::PathBuf;
+
     use crossterm::event::KeyCode;
     use serde_json::json;
-    use std::path::PathBuf;
     #[cfg(test)]
     use tempfile::tempdir;
 
+    use super::*;
 
     fn call(doc: &mut Document, name: &str, args: &Value) -> Value {
         doc.invoke(name, args, |_| panic!("unexpected action for {name}"))
@@ -171,11 +168,9 @@ mod tests {
             call(&mut doc, "propose_edits", &json!({"edits":[before,before]}))["error"].is_string()
         );
         let mut reviews = HashMap::new();
-        let result = doc.invoke(
-            "propose_edits",
-            &json!({"edits":[before,after]}),
-            |action| apply(action, &target, &mut session, &mut reviews, (1, 1)).map(|r| r.0),
-        );
+        let result = doc.invoke("propose_edits", &json!({"edits":[before,after]}), |action| {
+            apply(action, &target, &mut session, &mut reviews, (1, 1)).map(|r| r.0)
+        });
         assert_eq!(result, json!({"proposed":2}));
         let editor = session.active();
         let review = reviews.get_mut(editor.buffer.document_id()).unwrap();
@@ -201,10 +196,7 @@ mod tests {
         editor.replace(0, 0, "春の");
         assert_eq!(existing.borrow()[0], Some(6..9));
         assert_eq!(call(&mut doc, "read_selection", &json!({}))["text"], "雨");
-        assert_eq!(
-            call(&mut doc, "read_document", &json!({}))["text"],
-            "雨と雨"
-        );
+        assert_eq!(call(&mut doc, "read_document", &json!({}))["text"], "雨と雨");
         session.add(None).unwrap();
         let mut reviews = HashMap::new();
         let other = session.active();
@@ -281,18 +273,10 @@ mod tests {
         let db = dir.path().join("session.sqlite");
         let mut session = Session::restore(&db).unwrap();
         session.add(None).unwrap();
-        let other_id = session
-            .active()
-            .persistent_document_id()
-            .unwrap()
-            .to_owned();
+        let other_id = session.active().persistent_document_id().unwrap().to_owned();
         session.add(None).unwrap();
         session.active().ghosttext_connected = true;
-        let ghost_id = session
-            .active()
-            .persistent_document_id()
-            .unwrap()
-            .to_owned();
+        let ghost_id = session.active().persistent_document_id().unwrap().to_owned();
         session.persist(&db).unwrap();
         session.add(None).unwrap();
         let mut past = Thread {
@@ -307,13 +291,7 @@ mod tests {
         store.save(&mut past).unwrap();
         let mut other = Thread {
             document: Some(other_id),
-            messages: vec![
-                Message {
-                    role: Role::User,
-                    content: "雨の日".into()
-                };
-                10
-            ],
+            messages: vec![Message { role: Role::User, content: "雨の日".into() }; 10],
             ..Default::default()
         };
         store.save(&mut other).unwrap();
@@ -344,11 +322,8 @@ mod tests {
         assert_eq!(first["next_cursor"], 10);
         assert_eq!(first["results"][0]["conversation_id"], other.id);
         assert_eq!(first["results"][0]["position"], 9);
-        let ghost_hits = call(
-            &mut doc,
-            name,
-            &json!({"query":"雨","scope":"all","kinds":["ghosttext"]}),
-        );
+        let ghost_hits =
+            call(&mut doc, name, &json!({"query":"雨","scope":"all","kinds":["ghosttext"]}));
         assert_eq!(ghost_hits["results"][0]["conversation_id"], ghost.id);
         assert_eq!(ghost_hits["next_cursor"], Value::Null);
         assert_eq!(

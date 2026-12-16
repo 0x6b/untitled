@@ -1,6 +1,6 @@
 use tree_sitter::{InputEdit, Node, Point, Tree};
-use untitled_syntax::MarkdownTree;
 use untitled_layout::ByteEdit;
+use untitled_syntax::MarkdownTree;
 
 use super::*;
 
@@ -11,12 +11,7 @@ pub(in crate::editor) struct Markdown {
 }
 
 impl Markdown {
-    pub(in crate::editor) fn edit(
-        &mut self,
-        old: &Rope,
-        new: &Rope,
-        edits: &[ByteEdit],
-    ) {
+    pub(in crate::editor) fn edit(&mut self, old: &Rope, new: &Rope, edits: &[ByteEdit]) {
         self.expansions.clear();
         self.syntax.edit(|| {
             let start = edits[0].old.start;

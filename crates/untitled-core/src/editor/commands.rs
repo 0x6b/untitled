@@ -12,13 +12,7 @@ pub use matching::MatchKey;
 mod search;
 mod shell;
 use std::{
-    borrow::Cow,
-    collections::BTreeSet,
-    io::Result,
-    iter::repeat,
-    mem,
-    mem::take,
-    ops,
+    borrow::Cow, collections::BTreeSet, io::Result, iter::repeat, mem, mem::take, ops,
     sync::LazyLock,
 };
 
@@ -42,27 +36,28 @@ use helix_core::{
     text_annotations::TextAnnotations,
     textobject::{TextObject, textobject_word},
 };
+use link::paste_destination;
+use named::ClipboardRequest;
 use regex_cursor::{engines::meta::Regex, regex_automata::util::syntax::Config};
 #[cfg(feature = "ime")]
 use session::user_dictionary_path;
-
-use super::is_json;
-use link::paste_destination;
-use named::ClipboardRequest;
 use untitled_format::markdown;
 
+use super::is_json;
 
 // Helix's Markdown language config uses two-column tabs and a two-space indent.
 const MARKDOWN_TAB_WIDTH: usize = 2;
 
-fn visual_target(cells: &Layout<'_>, at: usize, range: Range, down: bool, n: usize) -> (usize, u32) {
+fn visual_target(
+    cells: &Layout<'_>,
+    at: usize,
+    range: Range,
+    down: bool,
+    n: usize,
+) -> (usize, u32) {
     let here = cells.at(at);
     let col = range.old_visual_position.map_or(here.col as u32, |(_, col)| col);
-    let row = if down {
-        (here.row + n).min(cells.last_row())
-    } else {
-        here.row.saturating_sub(n)
-    };
+    let row = if down { (here.row + n).min(cells.last_row()) } else { here.row.saturating_sub(n) };
     (cells.at_col(row, col as usize).at, col)
 }
 
@@ -114,7 +109,8 @@ impl SelectionEdits {
             self.offset += len as isize - (end - range.from()) as isize;
             self.changes.push((range.from(), end, Some(value.into())));
         }
-        self.ranges.push(Range::new(start, start + len).with_direction(range.direction()));
+        self.ranges
+            .push(Range::new(start, start + len).with_direction(range.direction()));
     }
 
     fn transaction(self, doc: &Rope, sel: &Selection) -> Transaction {
@@ -169,7 +165,9 @@ impl Editor {
                 return true;
             }
             InputState::Normal(_) | InputState::Select(_) => return false,
-            InputState::Picker(_) if mods == M::CONTROL && matches!(k, K::Char('u' | 'd' | 't')) => {
+            InputState::Picker(_)
+                if mods == M::CONTROL && matches!(k, K::Char('u' | 'd' | 't')) =>
+            {
                 if k == K::Char('t') {
                     self.toggle_preview();
                     return true;
@@ -222,14 +220,18 @@ impl Editor {
         let text = doc.slice(..);
         let source = |at| doc.byte_to_char(source_at(at));
         let next = |at: usize, count| {
-            cells.text[at..].grapheme_indices(true).nth(count)
+            cells.text[at..]
+                .grapheme_indices(true)
+                .nth(count)
                 .map_or(cells.text.len(), |(i, _)| at + i)
         };
         let sel = self.buffer.selection(&doc).transform(|r| {
             let at = display_at(doc.char_to_byte(r.cursor(text)));
             let mut visual = None;
             let to = match action {
-                MoveCharLeft => cells.text[..at].grapheme_indices(true).nth_back(n - 1)
+                MoveCharLeft => cells.text[..at]
+                    .grapheme_indices(true)
+                    .nth_back(n - 1)
                     .map_or(0, |(i, _)| i),
                 MoveCharRight => next(at, n),
                 _ => {
@@ -606,7 +608,9 @@ impl Editor {
             return;
         }
         // Keep image labels in the paste undo group, including IME commits.
-        if self.pasted_image.is_none() && matches!(self.input, InputState::Insert(InsertState::Grouped)) {
+        if self.pasted_image.is_none()
+            && matches!(self.input, InputState::Insert(InsertState::Grouped))
+        {
             self.input = InputState::Insert(InsertState::Fresh);
         }
         let doc = self.buffer.document();
@@ -1621,7 +1625,8 @@ impl Editor {
                 });
             }
             Undo | Redo => {
-                let direction = if action == Undo { HistoryDirection::Undo } else { HistoryDirection::Redo };
+                let direction =
+                    if action == Undo { HistoryDirection::Undo } else { HistoryDirection::Redo };
                 for _ in 0..n {
                     if !self.buffer.history(direction) {
                         break;
@@ -1655,12 +1660,13 @@ impl Editor {
 
 #[cfg(test)]
 mod line_command_tests {
-    use super::*;
     #[cfg(all(test, windows))]
     use std::fs::write;
+
     #[cfg(all(test, windows))]
     use tempfile::Builder;
 
+    use super::*;
 
     fn editor(text: &str, ranges: &[(usize, usize)], primary: usize) -> Editor {
         Editor {
@@ -1686,9 +1692,9 @@ mod line_command_tests {
     #[test]
     fn tracked_quotes_and_points_follow_a_multi_selection_edit_and_undo() {
         let mut e = editor("a  b  c", &[(0, 1), (3, 4), (6, 7)], 1);
-        let tracked = e.buffer.track_ranges(vec![
-            Some(4..6), Some(2..5), Some(1..3), Some(3..3), Some(4..4),
-        ]);
+        let tracked =
+            e.buffer
+                .track_ranges(vec![Some(4..6), Some(2..5), Some(1..3), Some(3..3), Some(4..4)]);
         e.run_action(ReplaceWithYanked, &mut vec!["猫".into()]);
         assert_eq!(e.buffer.text.as_str(), "猫  猫  猫");
         assert_eq!(*tracked.borrow(), [Some(8..10), None, Some(3..5), None, Some(8..8)]);
@@ -1744,7 +1750,10 @@ mod line_command_tests {
         let mut e = editor("a b c\r\n", &[(0, 1), (2, 3), (4, 5)], 1);
         keys(&mut e, "2");
         e.run_action(ReplaceWithYanked, &mut vec!["猫\r".into(), "x\r\ny\n".into()]);
-        assert_eq!(e.buffer.text.as_str(), "猫\r\n猫\r\n x\r\ny\r\nx\r\ny\r\n x\r\ny\r\nx\r\ny\r\n\r\n");
+        assert_eq!(
+            e.buffer.text.as_str(),
+            "猫\r\n猫\r\n x\r\ny\r\nx\r\ny\r\n x\r\ny\r\nx\r\ny\r\n\r\n"
+        );
     }
 
     #[test]

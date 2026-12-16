@@ -1,5 +1,6 @@
-use super::*;
 use untitled_core::editor::session::CheckpointSchedule;
+
+use super::*;
 
 pub(super) struct Autosave {
     _task: Task<()>,
@@ -38,7 +39,10 @@ impl Workspace {
                     }
                 }
             });
-            Autosave { _task: task, schedule: CheckpointSchedule::default() }
+            Autosave {
+                _task: task,
+                schedule: CheckpointSchedule::default(),
+            }
         });
         save.schedule.schedule(Instant::now());
         cx.notify();

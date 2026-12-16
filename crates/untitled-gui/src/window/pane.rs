@@ -1,13 +1,12 @@
-use super::*;
-use untitled_core::theme::Theme;
+use std::iter::{from_fn, once};
+
 use startup::clock;
-use std::iter::from_fn;
-use std::iter::once;
-use untitled_layout::Cell as LayoutCell;
-use untitled_layout::Layout;
+use untitled_core::theme::Theme;
 #[cfg(test)]
 use untitled_layout::RowIndex;
+use untitled_layout::{Cell as LayoutCell, Layout};
 
+use super::*;
 
 #[derive(Default, PartialEq)]
 struct CellStyle {
@@ -26,15 +25,15 @@ fn paint_cells<'a>(
     cells: impl Iterator<Item = (LayoutCell<'a>, CellStyle)>,
 ) -> impl Iterator<Item = (LayoutCell<'a>, CellStyle)> {
     let mut cells = cells.peekable();
-    let punctuation = |c: &LayoutCell<'_>| {
-        c.glyph.len() == 1 && c.glyph.as_bytes()[0].is_ascii_punctuation()
-    };
+    let punctuation =
+        |c: &LayoutCell<'_>| c.glyph.len() == 1 && c.glyph.as_bytes()[0].is_ascii_punctuation();
     from_fn(move || {
         let (mut c, style) = cells.next()?;
         if punctuation(&c) && !style.composing && style.cursor.is_none() && style.origin.is_none() {
-            while cells.next_if(|(next, other)| {
-                next.row == c.row && *other == style && punctuation(next)
-            }).is_some() {
+            while cells
+                .next_if(|(next, other)| next.row == c.row && *other == style && punctuation(next))
+                .is_some()
+            {
                 c.width += 1;
             }
             c.glyph = &text[c.at..c.at + c.width];
@@ -57,12 +56,26 @@ fn ligatures_preserve_columns_and_stop_at_wraps_and_cell_styles() {
         (c, style)
     });
     let painted = paint_cells(text, cells)
-        .map(|(c, _)| (c.glyph, c.col, c.width)).collect::<Vec<_>>();
-    assert_eq!(painted, [
-        ("猫", 0, 2), ("!=", 2, 2), ("a", 4, 1), ("-", 5, 1),
-        (">", 0, 1), ("b", 1, 1), ("=", 2, 1), (">", 3, 1),
-        ("c", 4, 1), ("d", 5, 1), ("=", 0, 1), ("=", 1, 1), (" ", 2, 1),
-    ]);
+        .map(|(c, _)| (c.glyph, c.col, c.width))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        painted,
+        [
+            ("猫", 0, 2),
+            ("!=", 2, 2),
+            ("a", 4, 1),
+            ("-", 5, 1),
+            (">", 0, 1),
+            ("b", 1, 1),
+            ("=", 2, 1),
+            (">", 3, 1),
+            ("c", 4, 1),
+            ("d", 5, 1),
+            ("=", 0, 1),
+            ("=", 1, 1),
+            (" ", 2, 1),
+        ]
+    );
 }
 
 fn operators(text: &str, cell_width: f32, line_height: f32) -> impl IntoElement + use<> {
@@ -103,7 +116,8 @@ fn operators(text: &str, cell_width: f32, line_height: f32) -> impl IntoElement 
             });
             let _ = line.paint(bounds.origin, px(line_height), window, cx);
         },
-    ).size_full()
+    )
+    .size_full()
 }
 
 #[derive(Default)]
@@ -172,11 +186,16 @@ impl Workspace {
         } else {
             e.japanese_display(&original)
         };
-        let cursors: HashMap<_, _> = e.buffer.spans().cursors(&original)
-            .map(|(c, p)| (display_at(c.at), p)).collect();
-        let primary = display
-            .as_ref()
-            .map_or_else(|| display_at(e.buffer.head())..display_at(e.buffer.head()), |d| d.primary.clone());
+        let cursors: HashMap<_, _> = e
+            .buffer
+            .spans()
+            .cursors(&original)
+            .map(|(c, p)| (display_at(c.at), p))
+            .collect();
+        let primary = display.as_ref().map_or_else(
+            || display_at(e.buffer.head())..display_at(e.buffer.head()),
+            |d| d.primary.clone(),
+        );
         let clause = display.as_ref().and_then(|d| d.clause.as_ref());
         let active_clause = clause.map(|r| primary.start + r.start..primary.start + r.end);
         let layout = display.as_ref().map(|d| d.layout());
@@ -192,14 +211,17 @@ impl Workspace {
         });
         let padding = if panel_line == cells.last_row() { EOF_PADDING } else { 0 };
         let reserved = padding.min(rows - 1);
-        let first_row = if compact { cells.at(display_at(original.row_start(e.top))).row } else { e.top };
+        let first_row =
+            if compact { cells.at(display_at(original.row_start(e.top))).row } else { e.top };
         let mut top = first_row.max((panel_line + 1).saturating_sub(rows - reserved));
         let base = |at| display.as_ref().map_or((at, None), |d| d.source(at));
         let boundary = |at| labels.source_boundary(base(at).0);
         let links = &labels.images;
         let motion = &mut pane.motion;
         let remaining = motion.as_ref().map_or(0., |m| m.from.remaining(m.start.elapsed()));
-        if remaining == 0. || display.is_some() || self.composition.is_active()
+        if remaining == 0.
+            || display.is_some()
+            || self.composition.is_active()
             || motion.as_ref().is_some_and(|m| &m.version != e.buffer.text_version())
         {
             *motion = None;
@@ -207,7 +229,8 @@ impl Workspace {
         let scroll = match motion.as_ref().map(|m| &m.from) {
             Some(MotionOrigin::Scroll { row, clipped }) => {
                 // Limit image lookups when many wheel events arrive between frames.
-                let from = (*row).clamp(top.saturating_sub(rows), (top + rows).min(cells.last_row()));
+                let from =
+                    (*row).clamp(top.saturating_sub(rows), (top + rows).min(cells.last_row()));
                 Some((from, if from == *row { *clipped } else { 0. }))
             }
             _ => None,
@@ -245,7 +268,8 @@ impl Workspace {
                 if available < cell_width {
                     continue;
                 }
-                let state = frame.image_assets
+                let state = frame
+                    .image_assets
                     .entry(target.clone())
                     .or_insert_with(|| match w.use_asset::<Thumbnail>(target, cx) {
                         None => ThumbnailState::Loading,
@@ -262,7 +286,9 @@ impl Workspace {
                     ThumbnailState::Failed(_) => 11. * cell_width,
                     ThumbnailState::Loading => 21. * cell_width,
                 };
-                image_rows.0.push(InlineImage { row, left, width: width.min(available), state });
+                image_rows
+                    .0
+                    .push(InlineImage { row, left, width: width.min(available), state });
             }
         }
         let heading_at = |row| {
@@ -304,14 +330,18 @@ impl Workspace {
             (0, menu_rows)
         };
         let rows = image_rows.row_at(top_y + rows + clipped.ceil() as usize - 1) + 1 - top;
-        let painted_top = if compact { original.at(boundary(cells.row_start(top))).row } else { top };
+        let painted_top =
+            if compact { original.at(boundary(cells.row_start(top))).row } else { top };
         let image_rows = Rc::new(image_rows);
         let visible = cells.visible_bytes(top, rows);
         let visible = boundary(visible.start)..boundary(visible.end);
         let mut hits = (display.is_some() || compact).then(|| vec![Vec::new(); rows]);
         let spans = pane.colors.visible_spans(p, e, visible, cx);
-        let mut mark_at = self.reviews.get(e.buffer.document_id())
-            .filter(|r| r.visible && !self.terminal.visible()).map(Review::mark_at);
+        let mut mark_at = self
+            .reviews
+            .get(e.buffer.document_id())
+            .filter(|r| r.visible && !self.terminal.visible())
+            .map(Review::mark_at);
         let divider = !stacked && p == 1;
         let inset = if divider { px(12.) } else { px(13.) };
         let new_row = || div().flex().flex_none().pl(inset).h(px(line_height));
@@ -321,7 +351,10 @@ impl Workspace {
                 let width = px(image.width);
                 let preview = match &image.state {
                     ThumbnailState::Ready(image) => img(image.clone())
-                        .grayscale(true).w(width).h(height).into_any_element(),
+                        .grayscale(true)
+                        .w(width)
+                        .h(height)
+                        .into_any_element(),
                     state => div()
                         .w(width)
                         .h(height)
@@ -361,10 +394,9 @@ impl Workspace {
                 .pr(px(cell_width))
                 .text_right()
                 .whitespace_nowrap()
-                .text_color(rgb(theme
-                    [if selected { "ui.linenr.selected" } else { "ui.linenr" }]
-                .fg
-                .unwrap()))
+                .text_color(rgb(theme[if selected { "ui.linenr.selected" } else { "ui.linenr" }]
+                    .fg
+                    .unwrap()))
                 .child(label)
         };
         let mut line = new_row();
@@ -374,7 +406,8 @@ impl Workspace {
         // The normal-mode block also owns a one-character selection. Don't flash
         // a second block at the destination while the cursor is moving.
         let moving_block = matches!(motion, Some(Motion { from: MotionOrigin::Caret { .. }, .. }))
-            && e.mode() == Mode::Normal && e.external_selection().is_empty();
+            && e.mode() == Mode::Normal
+            && e.external_selection().is_empty();
         let mut run: Option<(&str, Div)> = None;
         let origin_colors = self.show_input_origins.then(|| {
             [
@@ -390,31 +423,41 @@ impl Workspace {
             if let Some(hits) = &mut hits {
                 hits[c.row - top].push((c.col, byte));
             }
+            let run_style = if let Some(local) = local {
+                let active = clause.is_none_or(|r| r.contains(&local));
+                Some(if active { "ui.menu.selected" } else { "ui.menu" })
+            } else if p == s.panes.focus() && !(moving_block && c.at == primary.start) {
+                e.buffer
+                    .highlight_with_carets(byte, e.mode() != Mode::Insert)
+                    .map(|primary| if primary { "ui.selection.primary" } else { "ui.selection" })
+            } else {
+                None
+            };
             let run_style =
-                if let Some(local) = local {
-                    let active = clause.is_none_or(|r| r.contains(&local));
-                    Some(if active { "ui.menu.selected" } else { "ui.menu" })
-                } else if p == s.panes.focus() && !(moving_block && c.at == primary.start) {
-                    e.buffer.highlight_with_carets(byte, e.mode() != Mode::Insert).map(
-                        |primary| if primary { "ui.selection.primary" } else { "ui.selection" },
-                    )
-                } else {
-                    None
-                };
-            let run_style = run_style.or_else(|| (compact && labels.contains(at)).then_some("ui.menu"));
+                run_style.or_else(|| (compact && labels.contains(at)).then_some("ui.menu"));
             let cursor = if p != s.panes.focus() {
                 None
             } else if display.is_some() && c.at == caret.at {
                 Some(true)
             } else if !composing {
-                cursors.get(&at).copied()
+                cursors
+                    .get(&at)
+                    .copied()
                     .filter(|primary| !primary || display.is_none())
             } else {
                 None
             };
-            let syntax = spans.get(spans.partition_point(|(r, _)| r.end <= byte))
-                .filter(|(range, _)| range.contains(&byte)).map(|(_, style)| *style);
-            let mut style = CellStyle { background: run_style, syntax, cursor, composing, ..Default::default() };
+            let syntax = spans
+                .get(spans.partition_point(|(r, _)| r.end <= byte))
+                .filter(|(range, _)| range.contains(&byte))
+                .map(|(_, style)| *style);
+            let mut style = CellStyle {
+                background: run_style,
+                syntax,
+                cursor,
+                composing,
+                ..Default::default()
+            };
             if run_style.is_none() && !composing {
                 style.review = mark_at.as_mut().and_then(|mark| mark(byte));
                 if origin_colors.is_some() {
@@ -461,7 +504,9 @@ impl Workspace {
             glyph = if c.glyph.len() > 1 && c.glyph.is_ascii() && mark.is_none() {
                 glyph.child(operators(c.glyph, cell_width, line_height))
             } else {
-                glyph.child(mark.map_or_else(|| SharedString::from(c.glyph.to_owned()), SharedString::from))
+                glyph.child(
+                    mark.map_or_else(|| SharedString::from(c.glyph.to_owned()), SharedString::from),
+                )
             };
             if !composing && mark.is_some() {
                 glyph = glyph.text_color(rgb(theme["ui.virtual.indent-guide"].fg.unwrap()));
@@ -490,8 +535,8 @@ impl Workspace {
                     })
                 {
                     // Anchor the gradient to visual columns, not to the length of an edit.
-                    let t = (c.col as f32 / (cols - margin).saturating_sub(1).max(1) as f32)
-                        .min(1.);
+                    let t =
+                        (c.col as f32 / (cols - margin).saturating_sub(1).max(1) as f32).min(1.);
                     glyph = glyph.text_color(Rgba {
                         r: start.r + (end.r - start.r) * t,
                         g: start.g + (end.g - start.g) * t,
@@ -528,13 +573,7 @@ impl Workspace {
                     // Paint one line across the run, not one text decoration per glyph.
                     let background = background.when(composing, |run| {
                         run.relative().child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .right_0()
-                                .bottom(px(2.))
-                                .h(px(1.))
-                                .bg(ink),
+                            div().absolute().left_0().right_0().bottom(px(2.)).h(px(1.)).bg(ink),
                         )
                     });
                     (key, background)
@@ -548,7 +587,10 @@ impl Workspace {
                 } else {
                     rgb(style.bg.unwrap())
                 };
-                if primary && scroll.is_none() && display.is_none() && !self.composition.is_active()
+                if primary
+                    && scroll.is_none()
+                    && display.is_none()
+                    && !self.composition.is_active()
                     && e.mode().status_label().is_some()
                 {
                     let target = point(
@@ -556,7 +598,9 @@ impl Workspace {
                         px((image_rows.text_top(row) - top_y) as f32 * line_height),
                     );
                     cursor_position = Some(target);
-                    if let Some(pos) = motion.as_ref().and_then(|m| m.from.caret_frame(target, row, remaining))
+                    if let Some(pos) = motion
+                        .as_ref()
+                        .and_then(|m| m.from.caret_frame(target, row, remaining))
                     {
                         cursor_position = Some(pos);
                         let width = cell_width * c.width as f32;
@@ -565,17 +609,24 @@ impl Workspace {
                             Mode::Select => (width, 3.),
                             _ => (width, line_height),
                         };
-                        moving_cursor = Some(div().absolute().left(pos.x)
-                            .top(pos.y + px(line_height - height))
-                            .w(px(width)).h(px(height)).bg(ink).opacity(0.8));
+                        moving_cursor = Some(
+                            div()
+                                .absolute()
+                                .left(pos.x)
+                                .top(pos.y + px(line_height - height))
+                                .w(px(width))
+                                .h(px(height))
+                                .bg(ink)
+                                .opacity(0.8),
+                        );
                         w.request_animation_frame();
                     }
                 }
                 glyph = match e.mode() {
                     _ if primary && moving_cursor.is_some() => glyph,
-                    Mode::Insert => glyph.relative().child(
-                        div().absolute().top_0().bottom_0().left_0().w(px(2.)).bg(ink),
-                    ),
+                    Mode::Insert => glyph
+                        .relative()
+                        .child(div().absolute().top_0().bottom_0().left_0().w(px(2.)).bg(ink)),
                     Mode::Select => glyph.relative().child(
                         div()
                             .absolute()
@@ -601,7 +652,14 @@ impl Workspace {
         body = body.child(finish_row(line, row));
         body = body.children(moving_cursor);
         if let Some(pos) = cursor_position {
-            frame.keyboard_caret = Some((p, pos, e.buffer.text_version().clone(), e.buffer.head(), e.mode(), caret.row));
+            frame.keyboard_caret = Some((
+                p,
+                pos,
+                e.buffer.text_version().clone(),
+                e.buffer.head(),
+                e.mode(),
+                caret.row,
+            ));
         }
         if margin > 1 && cells.last_row() + 1 < top + rows {
             body = body.child(new_row().child(gutter("~".into(), false)));
@@ -669,7 +727,11 @@ impl Workspace {
             px((margin + caret.col) as f32 * cell_width),
             px((image_rows.text_top(caret.row) as isize - top_y as isize) as f32 * line_height),
         );
-        let body = div().relative().flex_1().overflow_hidden().child(body)
+        let body = div()
+            .relative()
+            .flex_1()
+            .overflow_hidden()
+            .child(body)
             .on_children_prepainted(move |lines, _, _| {
                 if let Some(first) = lines.first() {
                     painted.set(point(first.origin.x + inset, first.origin.y));
@@ -702,7 +764,8 @@ impl Workspace {
                     let editor = v.session.active();
                     let (row, col) = press_text_at(editor, row, col);
                     editor.press_text(row, col, ev.click_count);
-                    v.panes[p].motion = cursor_position.filter(|_| ev.click_count == 1)
+                    v.panes[p].motion = cursor_position
+                        .filter(|_| ev.click_count == 1)
                         .map(|pos| Motion::caret(pos, editor.buffer.text_version().clone(), None));
                     v.changed(cx);
                     cx.stop_propagation();
@@ -736,30 +799,45 @@ impl Workspace {
                     }
                 }),
             );
-        let body = div().flex().flex_col().flex_1().min_h_0()
+        let body = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
             .when_some(sticky, |pane, (at, title)| {
-                pane.child(div().flex_none().h(px(line_height)).truncate()
-                    .pl(inset + px(margin as f32 * cell_width)).pr_3()
-                    .bg(rgb(theme["ui.statusline"].bg.unwrap()))
-                    .text_color(rgb(theme["ui.statusline.details"].fg.unwrap()))
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(rgb(theme["ui.cursorline"].bg.unwrap())))
-                    .child(title.to_owned())
-                    .on_mouse_down(MouseButton::Left, cx.listener(move |v, _, w, cx| {
-                        cx.stop_propagation();
-                        if v.composition.is_active() || v.session.tabs[tab].mode().status_label().is_none() {
-                            return;
-                        }
-                        v.session.active().cancel_japanese();
-                        v.session.panes.focus_on(p);
-                        v.terminal.blur();
-                        v.handle.focus(w);
-                        let editor = v.session.active();
-                        editor.set_external_selection(at..at);
-                        editor.top = editor.buffer.layout(editor.wrap_cols).at(at).row;
-                        v.panes[p].motion = None;
-                        v.changed(cx);
-                    })))
+                pane.child(
+                    div()
+                        .flex_none()
+                        .h(px(line_height))
+                        .truncate()
+                        .pl(inset + px(margin as f32 * cell_width))
+                        .pr_3()
+                        .bg(rgb(theme["ui.statusline"].bg.unwrap()))
+                        .text_color(rgb(theme["ui.statusline.details"].fg.unwrap()))
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(rgb(theme["ui.cursorline"].bg.unwrap())))
+                        .child(title.to_owned())
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |v, _, w, cx| {
+                                cx.stop_propagation();
+                                if v.composition.is_active()
+                                    || v.session.tabs[tab].mode().status_label().is_none()
+                                {
+                                    return;
+                                }
+                                v.session.active().cancel_japanese();
+                                v.session.panes.focus_on(p);
+                                v.terminal.blur();
+                                v.handle.focus(w);
+                                let editor = v.session.active();
+                                editor.set_external_selection(at..at);
+                                editor.top = editor.buffer.layout(editor.wrap_cols).at(at).row;
+                                v.panes[p].motion = None;
+                                v.changed(cx);
+                            }),
+                        ),
+                )
             })
             .child(body)
             .on_scroll_wheel(cx.listener(move |v, ev: &ScrollWheelEvent, _, cx| {
@@ -835,8 +913,7 @@ impl Workspace {
                     menu = menu.left_0().right_0().bottom(px(line_height));
                 }
                 for MenuRow { label, selected, binding } in menu_rows {
-                    let style =
-                        theme[if selected { "ui.menu.selected" } else { "ui.menu" }];
+                    let style = theme[if selected { "ui.menu.selected" } else { "ui.menu" }];
                     menu = menu.child(
                         div()
                             .px_3()
@@ -844,28 +921,31 @@ impl Workspace {
                             .when(candidate_panel, |row| row.h(px(line_height)))
                             .when(selected, |row| row.bg(rgb(style.bg.unwrap())))
                             .text_color(rgb(style.fg.unwrap()))
-                            .child(StyledText::new(label).with_highlights(
-                                binding.map(|keys| (
+                            .child(StyledText::new(label).with_highlights(binding.map(|keys| {
+                                (
                                     keys,
                                     HighlightStyle {
                                         font_weight: Some(FontWeight::BOLD),
                                         ..Default::default()
                                     },
-                                )),
-                            )),
+                                )
+                            }))),
                     );
                 }
                 pane.child(menu)
             })
-            .child(StatusLine {
-                focused: p == s.panes.focus(),
-                tab,
-                ime,
-                composition: &self.composition,
-                show_input_origins: self.show_input_origins,
-                previews: &self.previews,
-                ghosttext: &self.ghosttext,
-            }.render(e, head, &original, frame, cx))
+            .child(
+                StatusLine {
+                    focused: p == s.panes.focus(),
+                    tab,
+                    ime,
+                    composition: &self.composition,
+                    show_input_origins: self.show_input_origins,
+                    previews: &self.previews,
+                    ghosttext: &self.ghosttext,
+                }
+                .render(e, head, &original, frame, cx),
+            )
     }
 }
 
@@ -920,12 +1000,11 @@ impl StatusLine<'_> {
                 },
             )
         });
-        let bar_style = if self.focused { theme["ui.statusline"] } else { theme["ui.statusline.inactive"] };
+        let bar_style =
+            if self.focused { theme["ui.statusline"] } else { theme["ui.statusline.inactive"] };
         div()
             .flex()
-            .when(cfg!(windows), |bar| {
-                bar.on_mouse_down(MouseButton::Left, drag_window)
-            })
+            .when(cfg!(windows), |bar| bar.on_mouse_down(MouseButton::Left, drag_window))
             .bg(rgb(bar_style.bg.unwrap()))
             .text_color(rgb(bar_style.fg.unwrap()))
             .when_some(e.mode().status_label(), |bar, (label, style)| {
@@ -948,9 +1027,7 @@ impl StatusLine<'_> {
                     .min_w_0()
                     .truncate()
                     .map(|line| match placeholder_style {
-                        Some(style) => line.child(
-                            StyledText::new(status).with_highlights([style]),
-                        ),
+                        Some(style) => line.child(StyledText::new(status).with_highlights([style])),
                         None => line.child(status),
                     }),
             )
@@ -963,9 +1040,7 @@ impl StatusLine<'_> {
                         div()
                             .flex_none()
                             .pr_2()
-                            .text_color(rgb(theme["ui.statusline.details"]
-                                .fg
-                                .unwrap()))
+                            .text_color(rgb(theme["ui.statusline.details"].fg.unwrap()))
                             .child(format!("T{percent}%")),
                     )
                 },
@@ -981,9 +1056,7 @@ impl StatusLine<'_> {
                         div()
                             .flex_none()
                             .pr_2()
-                            .text_color(rgb(theme["ui.statusline.details"]
-                                .fg
-                                .unwrap()))
+                            .text_color(rgb(theme["ui.statusline.details"].fg.unwrap()))
                             .child(e.status_details(head, original, cols >= 52)),
                     )
                 },
@@ -1001,28 +1074,24 @@ impl StatusLine<'_> {
                         }),
                 )
             })
-            .when(
-                self.ghosttext.can_focus(e),
-                |bar| {
-                    bar.child(
-                        div()
-                            .flex_none()
-                            .pr_2()
-                            .cursor_pointer()
-                            .child("Browser ↗")
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |v, _, _, cx| {
-                                    v.return_to_browser(tab, cx);
-                                    cx.stop_propagation();
-                                }),
-                            ),
-                    )
-                },
-            )
-            .when(
-                self.ghosttext.reconnecting(e),
-                |bar| bar.child(div().flex_none().pr_2().child("Reconnecting…")),
-            )
+            .when(self.ghosttext.can_focus(e), |bar| {
+                bar.child(
+                    div()
+                        .flex_none()
+                        .pr_2()
+                        .cursor_pointer()
+                        .child("Browser ↗")
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |v, _, _, cx| {
+                                v.return_to_browser(tab, cx);
+                                cx.stop_propagation();
+                            }),
+                        ),
+                )
+            })
+            .when(self.ghosttext.reconnecting(e), |bar| {
+                bar.child(div().flex_none().pr_2().child("Reconnecting…"))
+            })
     }
 }

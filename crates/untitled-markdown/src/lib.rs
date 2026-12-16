@@ -2,9 +2,7 @@ use std::{borrow::Cow, sync::LazyLock};
 
 use ammonia::Builder;
 use pulldown_cmark::{BlockQuoteKind, Event, Options, Parser, Tag, TagEnd, html::push_html};
-use regex::Regex;
-use regex::Captures;
-
+use regex::{Captures, Regex};
 
 // GFM displays filtered tags literally. Drop authored inputs before the Markdown
 // renderer adds task checkboxes. The sanitizer still checks the complete HTML.
@@ -61,12 +59,23 @@ static PREVIEW: LazyLock<Builder> = LazyLock::new(|| {
         .set_tag_attribute_value("input", "disabled", "")
         .url_schemes(["http", "https", "mailto"].into())
         .attribute_filter(|_, attr, value| match attr {
-            "style" if !matches!(value, "text-align: left" | "text-align: center" | "text-align: right") => None,
+            "style"
+                if !matches!(
+                    value,
+                    "text-align: left" | "text-align: center" | "text-align: right"
+                ) =>
+            {
+                None
+            }
             "id" | "name" => Some(format!("user-content-{value}").into()),
             "href" if value.starts_with('#') && value.len() > 1 => {
                 Some(format!("#user-content-{}", &value[1..]).into())
             }
-            "href" if !["https://", "http://", "mailto:"].iter().any(|prefix| value.starts_with(prefix)) => {
+            "href"
+                if !["https://", "http://", "mailto:"]
+                    .iter()
+                    .any(|prefix| value.starts_with(prefix)) =>
+            {
                 Some("#".into())
             }
             _ => Some(value.into()),
@@ -82,7 +91,8 @@ pub enum HtmlTarget {
 
 impl HtmlTarget {
     pub fn render(self, markdown: &str) -> String {
-        let mut options = Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH;
+        let mut options =
+            Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH;
         if self == Self::Clipboard {
             options |= Options::ENABLE_FOOTNOTES;
         } else {
@@ -203,7 +213,9 @@ fn preview_keeps_disclosures_ruby_and_fragment_links() {
     );
     assert!(html.contains("<details open=\"\"><summary>詳細</summary>"));
     assert!(html.contains("href=\"#user-content-note\""));
-    assert!(html.contains("<ruby id=\"user-content-note\">猫<rt>ねこ</rt></ruby><br><strong>本文</strong>"));
+    assert!(html.contains(
+        "<ruby id=\"user-content-note\">猫<rt>ねこ</rt></ruby><br><strong>本文</strong>"
+    ));
 }
 
 #[test]
@@ -219,7 +231,8 @@ fn preview_filters_active_content_and_untrusted_attributes() {
 
 #[test]
 fn preview_preserves_markdown_tasks_and_table_alignment() {
-    let html = HtmlTarget::Preview.render("<input type='text'>\n\n- [x] done\n\n| right |\n| ---: |\n| 3 |");
+    let html = HtmlTarget::Preview
+        .render("<input type='text'>\n\n- [x] done\n\n| right |\n| ---: |\n| 3 |");
     assert_eq!(html.matches("<input").count(), 1);
     for attr in ["checked=\"\"", "disabled=\"\"", "type=\"checkbox\""] {
         assert!(html.contains(attr));
@@ -234,7 +247,11 @@ fn preview_renders_keycaps_without_custom_classes() {
     assert!(preview.contains("<kbd>Ctrl</kbd>+<kbd>&lt;</kbd>"));
     assert!(preview.contains("<code>&lt;kbd&gt;</code>"));
     assert!(preview.contains("<kbd>X</kbd>"));
-    assert!(HtmlTarget::Clipboard.render(md).contains("&lt;kbd&gt;Ctrl&lt;/kbd&gt;"));
+    assert!(
+        HtmlTarget::Clipboard
+            .render(md)
+            .contains("&lt;kbd&gt;Ctrl&lt;/kbd&gt;")
+    );
 }
 
 #[test]

@@ -25,7 +25,9 @@ pub(crate) fn shell_command(dir: &str, script: &str) -> Command {
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW; all streams are redirected.
     }
     command.env("WSL_UTF8", "1"); // WSL's own diagnostics otherwise default to UTF-16.
-    command.args(directory_args(dir)).args(["--exec", "/bin/sh", "-c", script]);
+    command
+        .args(directory_args(dir))
+        .args(["--exec", "/bin/sh", "-c", script]);
     command
 }
 

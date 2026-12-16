@@ -49,7 +49,11 @@ impl LookupCache {
 
     /// `substring` (カタカナ化済み・最大 20 文字) の先頭から始まる辞書語すべて (短い順)
     /// を、ノードごとの塊で。
-    fn lookup(&mut self, dict: &Dictionary, substring: &[char]) -> impl Iterator<Item = Rc<[Found]>> {
+    fn lookup(
+        &mut self,
+        dict: &Dictionary,
+        substring: &[char],
+    ) -> impl Iterator<Item = Rc<[Found]>> {
         let nodes = dict.prefix_nodes(substring).inspect_err(log_lookup_failure);
         nodes.into_iter().flatten().map(move |(first, node)| {
             if let Some(v) = self.map.get(&(first, node)) {
@@ -242,7 +246,12 @@ impl Lattice {
     }
 
     /// `kana2lattice_all` の本体。
-    pub fn run(mut self, dict: &Dictionary, n_best: usize, open_from: Option<usize>) -> ScoredLattice {
+    pub fn run(
+        mut self,
+        dict: &Dictionary,
+        n_best: usize,
+        open_from: Option<usize>,
+    ) -> ScoredLattice {
         for start in 0..self.surface_count {
             let is_head = start == 0;
             for idx in self.ranges[start].clone() {

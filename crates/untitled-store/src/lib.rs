@@ -4,8 +4,9 @@ pub mod chat;
 
 use std::{
     collections::BTreeMap,
+    fs::OpenOptions,
     future::Future,
-    io::{Error, Result},
+    io::{Error, ErrorKind, Result},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -13,19 +14,14 @@ use std::{
     },
 };
 
+use jiff::Timestamp;
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::{from_slice, to_string, to_vec};
+use tempfile::NamedTempFile;
 use toasty::{Db, Executor, Model, models};
 use toasty_driver_sqlite::Sqlite;
-
-use serde::{Serialize, de::DeserializeOwned};
-use untitled_history::Revision;
-use jiff::Timestamp;
-use serde_json::from_slice;
-use serde_json::to_string;
-use serde_json::to_vec;
-use std::fs::OpenOptions;
-use std::io::ErrorKind;
-use tempfile::NamedTempFile;
 use tokio::runtime::Builder;
+use untitled_history::Revision;
 
 #[derive(Model)]
 struct Workspace {
@@ -245,7 +241,9 @@ pub fn bound_document(database: &Path, path: &Path) -> Result<Option<(Document, 
         let mut db = connect(database).await?;
         let mut tx = db.transaction().await.map_err(Error::other)?;
         let Some(binding) = file_binding(&mut tx, path).await? else { return Ok(None) };
-        let doc = Document::get_by_id(&mut tx, &binding.document).await.map_err(Error::other)?;
+        let doc = Document::get_by_id(&mut tx, &binding.document)
+            .await
+            .map_err(Error::other)?;
         let graph = active_graph(&mut tx, &doc.id, doc.disk, doc.disk, doc.disk_undo_len).await?;
         tx.commit().await.map_err(Error::other)?;
         Ok(Some((doc, graph)))
@@ -290,7 +288,10 @@ pub fn save<T: Serialize>(
             }
             if let Some((updated_at, delta)) = update {
                 Node::filter(
-                    Node::fields().document().eq(document).and(Node::fields().id().eq(saved)),
+                    Node::fields()
+                        .document()
+                        .eq(document)
+                        .and(Node::fields().id().eq(saved)),
                 )
                 .update()
                 .delta(delta)
@@ -349,7 +350,11 @@ pub fn save<T: Serialize>(
             }
         }
         if let Some(id) = discard {
-            Document::filter_by_id(id).delete().exec(&mut tx).await.map_err(Error::other)?;
+            Document::filter_by_id(id)
+                .delete()
+                .exec(&mut tx)
+                .await
+                .map_err(Error::other)?;
         }
         Workspace::upsert_by_id(0)
             .state(to_vec(workspace)?)
@@ -384,7 +389,11 @@ pub fn load<W: DeserializeOwned, T>(
     run(async {
         let mut db = connect(path).await?;
         let mut tx = db.transaction().await.map_err(Error::other)?;
-        let row = Workspace::filter_by_id(0).first().exec(&mut tx).await.map_err(Error::other)?;
+        let row = Workspace::filter_by_id(0)
+            .first()
+            .exec(&mut tx)
+            .await
+            .map_err(Error::other)?;
         let Some(row) = row else {
             return Ok(None);
         };
@@ -393,7 +402,8 @@ pub fn load<W: DeserializeOwned, T>(
         let mut editors = Vec::with_capacity(tabs.len());
         for id in tabs {
             let doc = Document::get_by_id(&mut tx, &id).await.map_err(Error::other)?;
-            let graph = active_graph(&mut tx, &id, doc.active_tip, doc.current, doc.undo_len).await?;
+            let graph =
+                active_graph(&mut tx, &id, doc.active_tip, doc.current, doc.undo_len).await?;
             editors.push(restore(doc, &graph, path)?);
         }
         tx.commit().await.map_err(Error::other)?;

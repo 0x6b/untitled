@@ -20,17 +20,15 @@ use axum::{
     serve,
 };
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeMap};
-use serde_json::json;
-use untitled_layout::{Surrogate, Utf16Range};
+use serde_json::{Value, json};
 use tokio::{
     net,
     runtime::{Builder, Runtime},
     select,
     time::timeout,
 };
-use serde_json::Value;
+use untitled_layout::{Surrogate, Utf16Range};
 use url::Url;
-
 
 const PORT: u16 = 4001;
 const MAX_MESSAGE: usize = 1024 * 1024;
@@ -50,7 +48,8 @@ impl Selection {
 
     pub fn to_bytes(self, text: &str) -> Range<usize> {
         Utf16Range(self.start.min(self.end)..self.start.max(self.end))
-            .resolve(text, Surrogate::Before).bytes
+            .resolve(text, Surrogate::Before)
+            .bytes
     }
 }
 
@@ -234,8 +233,16 @@ async fn sync(mut socket: WebSocket, accepted: Sender<Connection>) {
         return;
     };
     let Ok(Handshake {
-        text, selections, url: host, page_url, field_id, resume, resume_attempt,
-        tab_appearance, can_focus, can_submit,
+        text,
+        selections,
+        url: host,
+        page_url,
+        field_id,
+        resume,
+        resume_attempt,
+        tab_appearance,
+        can_focus,
+        can_submit,
     }) = serde_json::from_str(&message)
     else {
         return;

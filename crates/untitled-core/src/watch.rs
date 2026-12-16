@@ -1,8 +1,6 @@
-use std::{collections::HashSet, path::PathBuf};
+use std::{collections::HashSet, io::Error, path::PathBuf};
 
 use crate::editor::Editor;
-use std::io::Error;
-
 
 #[derive(Default)]
 pub struct SyncResult {

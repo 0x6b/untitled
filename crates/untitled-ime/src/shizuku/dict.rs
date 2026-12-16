@@ -379,13 +379,17 @@ impl Dictionary {
     }
 
     /// `prefix_entries` が読む (先頭文字, トライのノード) を短い prefix から順に返す。
-    pub fn prefix_nodes(&self, chars: &[char]) -> Result<impl Iterator<Item = (char, usize)>, DictError> {
+    pub fn prefix_nodes(
+        &self,
+        chars: &[char],
+    ) -> Result<impl Iterator<Item = (char, usize)>, DictError> {
         let root = match chars.first() {
             Some(&first) => self.trie(first)?.map(|trie| (first, trie)),
             None => None,
         };
         Ok(root.into_iter().flat_map(move |(first, trie)| {
-            trie.walk(chars.iter().map(|&c| self.char_id(c))).map(move |node| (first, node))
+            trie.walk(chars.iter().map(|&c| self.char_id(c)))
+                .map(move |node| (first, node))
         }))
     }
 

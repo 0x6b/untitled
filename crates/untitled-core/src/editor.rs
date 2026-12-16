@@ -37,33 +37,27 @@ pub fn is_markdown(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown"))
 }
 
-use std::rc::Weak;
+use std::{cell::RefCell, env::current_dir, io, rc::Weak};
 
 use action::{Action, Binding};
 pub use buffer::TrackedRanges;
-pub use picker::text_file_prefix;
-pub use untitled_history::InputOrigin;
-use untitled_history::{HistoryDirection, Origins, Revision, Spans};
-use commands::{MatchKey, newline::Markdown};
+use commands::{MatchKey, image::PastedImage, newline::Markdown};
+use completion::Completion;
 use crossterm::event::{KeyCode as K, KeyModifiers};
 use helix_core::Rope;
 use named::{Builtin, PrefixCommand, completion_label};
 use picker::Picker;
-use serde::{Deserialize, Serialize, Serializer};
-use unicode_segmentation::UnicodeSegmentation;
-#[cfg(feature = "ime")]
-use untitled_ime::JapaneseInput;
-
-use untitled_layout::{Cell, Layout, RowIndex};
-use commands::image::PastedImage;
-use completion::Completion;
+pub use picker::text_file_prefix;
 use regex_cursor::engines::meta::Regex;
 use revision_sqlite::Journal;
-use std::cell::RefCell;
-use std::env::current_dir;
-use std::io;
+use serde::{Deserialize, Serialize, Serializer};
+use unicode_segmentation::UnicodeSegmentation;
+pub use untitled_history::InputOrigin;
+use untitled_history::{HistoryDirection, Origins, Revision, Spans};
+#[cfg(feature = "ime")]
+use untitled_ime::JapaneseInput;
+use untitled_layout::{Cell, Layout, RowIndex};
 use uuid::Uuid;
-
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct MenuRow {
@@ -499,9 +493,10 @@ impl Editor {
                     .map(|(name, selected)| {
                         let label = completion_label(name, width, gui);
                         let start = width + 2;
-                        let binding = label.get(start..).filter(|s| !s.is_empty()).map(|suffix| {
-                            start..start + suffix.find(" (").unwrap_or(suffix.len())
-                        });
+                        let binding = label
+                            .get(start..)
+                            .filter(|s| !s.is_empty())
+                            .map(|suffix| start..start + suffix.find(" (").unwrap_or(suffix.len()));
                         MenuRow { label: label.into(), selected, binding }
                     })
                     .collect();
@@ -622,10 +617,7 @@ impl Editor {
                 }
                 let input = take(&mut self.cmd);
                 if let Some((command, arg)) = Builtin::parse(&input) {
-                    return !matches!(
-                        self.buffer_builtin(command, arg),
-                        named::Outcome::Close(_)
-                    );
+                    return !matches!(self.buffer_builtin(command, arg), named::Outcome::Close(_));
                 }
                 self.msg = "Unknown command".into();
             }

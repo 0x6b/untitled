@@ -1,8 +1,8 @@
-use super::*;
+use revision_sqlite::Journal;
 #[cfg(feature = "ime")]
 use untitled_ime::validate_user_dictionary;
-use revision_sqlite::Journal;
 
+use super::*;
 
 struct CheckedSave<'a> {
     editor: &'a mut Editor,
@@ -32,7 +32,9 @@ impl Editor {
         if previous.as_ref() != expected {
             return Err(Error::other("File changed or already exists; use :w NEW_PATH"));
         }
-        CheckedSave { editor: self, path, existed: previous.is_some() }.write()?.commit()
+        CheckedSave { editor: self, path, existed: previous.is_some() }
+            .write()?
+            .commit()
     }
 
     pub(super) fn sync_draft(&mut self, current: Option<&String>, save: bool) -> Result<bool> {
@@ -41,9 +43,13 @@ impl Editor {
         if !save || conflict {
             return Ok(changed);
         }
-        CheckedSave { path: self.path.clone(), editor: self, existed: current.is_some() }
-            .write()?
-            .commit()?;
+        CheckedSave {
+            path: self.path.clone(),
+            editor: self,
+            existed: current.is_some(),
+        }
+        .write()?
+        .commit()?;
         Ok(true)
     }
 }

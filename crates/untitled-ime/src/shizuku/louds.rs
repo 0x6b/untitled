@@ -111,7 +111,8 @@ impl Louds {
         ids.map_while(move |id| {
             node = self.find_child(node, id)?;
             Some(node)
-        }).fuse()
+        })
+        .fuse()
     }
 }
 

@@ -1,11 +1,10 @@
-use std::{collections::HashMap, ops::Range};
+use std::{collections::HashMap, mem::take, ops::Range};
 
 use tree_sitter::{InputEdit, Node, Point, Tree};
 
-use super::{CHUNK, MarkdownTree, highlight_file_scopes, highlight_window, restart, scopes};
-use std::mem::take;
-use super::parse_markdown;
-
+use super::{
+    CHUNK, MarkdownTree, highlight_file_scopes, highlight_window, parse_markdown, restart, scopes,
+};
 
 type Spans = Vec<(Range<usize>, usize)>;
 
@@ -139,7 +138,10 @@ fn incremental_windows_match_fresh_trees_across_utf8_and_line_edits() {
 fn cached_colors_match_fresh_highlighting_after_edits_and_scrolls() {
     let mut cache = HighlightCache::default();
     let styles = |spans: Spans| {
-        spans.into_iter().flat_map(|(r, style)| r.map(move |i| (i, style))).collect::<Vec<_>>()
+        spans
+            .into_iter()
+            .flat_map(|(r, style)| r.map(move |i| (i, style)))
+            .collect::<Vec<_>>()
     };
     let tail = "**日本語**\n\n- [ ] task\n\n  nested\n\n> quote\n\n## End\n\n**日本語**\n\n";
     for prefix in [

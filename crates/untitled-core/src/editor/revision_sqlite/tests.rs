@@ -1,15 +1,3 @@
-use std::{fs, path::PathBuf, process::Command, time::Instant};
-
-use helix_core::{Range, Selection, Transaction};
-
-use super::*;
-use crate::editor::{
-    K, archive, archive::read as recover_revision,
-    buffer::{Placement, SelectionForm, UndoStep},
-    named::Outcome,
-};
-#[cfg(test)]
-use jiff::Timestamp;
 #[cfg(test)]
 use std::cmp::Reverse;
 #[cfg(test)]
@@ -18,15 +6,27 @@ use std::env::var_os;
 use std::os::unix::fs::symlink;
 #[cfg(test)]
 use std::thread::spawn;
+use std::{fs, path::PathBuf, process::Command, time::Instant};
+
+use helix_core::{Range, Selection, Transaction};
+#[cfg(test)]
+use jiff::Timestamp;
 #[cfg(test)]
 use store::inspection::timestamps;
-#[cfg(test)]
-use super::super::GhostTextSource;
 #[cfg(test)]
 use tempfile::tempdir;
 #[cfg(test)]
 use uuid::Uuid;
 
+#[cfg(test)]
+use super::super::GhostTextSource;
+use super::*;
+use crate::editor::{
+    K, archive,
+    archive::read as recover_revision,
+    buffer::{Placement, SelectionForm, UndoStep},
+    named::Outcome,
+};
 
 fn keys(e: &mut Editor, keys: &str) {
     for c in keys.chars() {
@@ -36,8 +36,7 @@ fn keys(e: &mut Editor, keys: &str) {
 
 fn close(session: &mut Session, db: &Path) -> Result<()> {
     keys(session.active(), ":q!");
-    let Outcome::Close(last) = session.submit_command(&mut Vec::new(), |_| unreachable!())
-    else {
+    let Outcome::Close(last) = session.submit_command(&mut Vec::new(), |_| unreachable!()) else {
         panic!("force quit must close the tab");
     };
     session.close_tab(db, last)
@@ -62,7 +61,9 @@ fn missing_database_is_initialized_but_invalid_database_is_preserved() -> Result
     assert!(Session::restore(&db)?.tabs.is_empty());
 
     fs::write(&db, b"interrupted or corrupt session")?;
-    let err = Session::open_locked(&db, Vec::new(), |_| unreachable!()).err().expect("invalid database opened");
+    let err = Session::open_locked(&db, Vec::new(), |_| unreachable!())
+        .err()
+        .expect("invalid database opened");
     assert!(err.to_string().contains(&db.display().to_string()));
     assert_eq!(fs::read(&db)?, b"interrupted or corrupt session");
     Ok(())
@@ -549,7 +550,11 @@ fn closed_ghosttext_replays_the_saved_head_as_a_detached_scratch() -> Result<()>
     let field_id = Uuid::new_v4();
     e.ghosttext_connected = true;
     s.persist(&db)?;
-    assert!(archive::documents(&db)?.iter().any(|e| e.id == id && e.kind == archive::Kind::GhostText));
+    assert!(
+        archive::documents(&db)?
+            .iter()
+            .any(|e| e.id == id && e.kind == archive::Kind::GhostText)
+    );
     let e = s.active();
     e.ghosttext_source = Some(GhostTextSource {
         host: Some("browser.example".into()),
@@ -625,8 +630,9 @@ fn compare_checkpoint_backends() -> Result<()> {
         let line = "猫犬鳥星月雲風雨雪花\n";
         let mut initial = line.repeat(bytes / line.len());
         initial.push_str(&"x".repeat(bytes % line.len()));
-        let places =
-            (0..groups).map(|i| (i * 137 % (bytes / line.len())) * 11 + i % 10).collect::<Vec<_>>();
+        let places = (0..groups)
+            .map(|i| (i * 137 % (bytes / line.len())) * 11 + i % 10)
+            .collect::<Vec<_>>();
         for sqlite in [false, true] {
             let mut edits = Vec::new();
             let mut undo = Vec::new();

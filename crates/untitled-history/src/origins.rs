@@ -106,13 +106,15 @@ impl Origins {
 fn batch_offsets_and_whitespace_counts_belong_to_each_snapshot() {
     use InputOrigin::{Paste, Typed};
 
-    let initial = Arc::new(Origins::default())
-        .edited(&[ByteEdit { old: 0..0, new_end: 4 }], 0, Some(Paste));
+    let initial =
+        Arc::new(Origins::default()).edited(&[ByteEdit { old: 0..0, new_end: 4 }], 0, Some(Paste));
     let edits = [ByteEdit { old: 0..1, new_end: 3 }, ByteEdit { old: 2..3, new_end: 8 }];
     let mixed = initial.edited(&edits, 4, Some(Typed));
     let text = "猫b 犬d";
     assert_eq!(
-        text.char_indices().map(|(i, _)| mixed.at(i).unwrap()).collect::<Vec<_>>(),
+        text.char_indices()
+            .map(|(i, _)| mixed.at(i).unwrap())
+            .collect::<Vec<_>>(),
         [Typed, Paste, Typed, Typed, Paste]
     );
     assert_eq!(mixed.typed_percent(text), Some(50));

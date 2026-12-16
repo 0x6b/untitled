@@ -1,8 +1,11 @@
+#[cfg(test)]
+use std::fs::write;
 use std::{
     cell::LazyCell,
     collections::HashMap,
     io::{Error, Result},
     path::{Path, PathBuf},
+    result,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering::Relaxed},
@@ -15,13 +18,9 @@ use grep_matcher::Matcher;
 use grep_regex::RegexMatcherBuilder;
 use grep_searcher::{BinaryDetection, SearcherBuilder, sinks::UTF8};
 use ignore::WalkBuilder;
-use unicode_segmentation::UnicodeSegmentation;
-#[cfg(test)]
-use std::fs::write;
-use std::result;
 #[cfg(test)]
 use tempfile::tempdir;
-
+use unicode_segmentation::UnicodeSegmentation;
 
 const MAX_HITS: usize = 1000;
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;

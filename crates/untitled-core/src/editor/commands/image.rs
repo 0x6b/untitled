@@ -1,18 +1,16 @@
-use std::io::ErrorKind;
-
-use tempfile::TempPath;
-
-use super::*;
 #[cfg(test)]
 use std::fs::create_dir;
 #[cfg(test)]
 use std::fs::write;
-use std::iter::once;
+use std::{io::ErrorKind, iter::once};
+
 #[cfg(test)]
 use tempfile::NamedTempFile;
+use tempfile::TempPath;
 #[cfg(test)]
 use tempfile::tempdir;
 
+use super::*;
 
 pub(in crate::editor) struct PastedImage {
     start: usize,
@@ -128,7 +126,10 @@ fn image_label_renames_once_and_undo_never_restores_the_old_path() -> Result<()>
     let dir = root.path().join("images");
     create_dir(&dir)?;
     write(dir.join("stamp-港-灯台.png"), "original")?;
-    let mut e = Editor { path: root.path().join("散歩.md"), ..Default::default() };
+    let mut e = Editor {
+        path: root.path().join("散歩.md"),
+        ..Default::default()
+    };
     e.paste_image(NamedTempFile::new_in(&dir)?.into_temp_path(), "stamp")?;
     assert_eq!(e.buffer.head, 2);
     assert!(e.mode() == Mode::Insert);

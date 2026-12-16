@@ -1,17 +1,16 @@
-use super::*;
+use std::io::Cursor;
+
 use async_channel::{Sender, TryRecvError, TrySendError};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use image::{Frame, ImageFormat, ImageReader, Limits};
 use untitled_ghosttext::{
-    Bridge, Connection, EditorUpdate, MAX_RECONNECT_ATTEMPTS, Selection, SubmitResult,
+    Bridge, Connection, EditorUpdate,
+    EditorUpdate::{State, Submit},
+    MAX_RECONNECT_ATTEMPTS, Selection, SubmitResult,
 };
-use image::Frame;
-use image::ImageFormat;
-use image::ImageReader;
-use image::Limits;
-use std::io::Cursor;
-use untitled_ghosttext::EditorUpdate::State;
-use untitled_ghosttext::EditorUpdate::Submit;
 use uuid::Uuid;
+
+use super::*;
 
 struct GhostField {
     outgoing: Sender<EditorUpdate>,
@@ -25,8 +24,7 @@ fn ghosttext_favicon(encoded: &str) -> Option<Arc<RenderImage>> {
         return None;
     }
     let png = STANDARD.decode(encoded).ok()?;
-    let mut reader =
-        ImageReader::with_format(Cursor::new(png), ImageFormat::Png);
+    let mut reader = ImageReader::with_format(Cursor::new(png), ImageFormat::Png);
     let mut limits = Limits::default();
     limits.max_image_width = Some(32);
     limits.max_image_height = Some(32);
@@ -79,12 +77,13 @@ impl Workspace {
             None => return,
         };
         let existing = field_id.and_then(|id| {
-            self.session.tabs.iter().position(|e| {
-                e.ghosttext_source.as_ref().is_some_and(|s| s.field_id == Some(id))
-            })
+            self.session
+                .tabs
+                .iter()
+                .position(|e| e.ghosttext_source.as_ref().is_some_and(|s| s.field_id == Some(id)))
         });
-        let attempt = resume_attempt
-            .map_or_else(String::new, |n| format!(" ({n}/{MAX_RECONNECT_ATTEMPTS})"));
+        let attempt =
+            resume_attempt.map_or_else(String::new, |n| format!(" ({n}/{MAX_RECONNECT_ATTEMPTS})"));
         let index = if resume {
             let Some(index) = existing else { return };
             let editor = &mut self.session.tabs[index];
@@ -127,11 +126,17 @@ impl Workspace {
         };
         let document = editor.buffer.document_id().clone();
         self.ghosttext.reconnect.remove(&document);
-        let favicon =
-            tab_appearance.as_ref().and_then(|a| ghosttext_favicon(a.get("favicon")?.as_str()?));
+        let favicon = tab_appearance
+            .as_ref()
+            .and_then(|a| ghosttext_favicon(a.get("favicon")?.as_str()?));
         self.ghosttext.fields.insert(
             document.clone(),
-            GhostField { outgoing: outgoing.clone(), can_focus, can_submit, favicon },
+            GhostField {
+                outgoing: outgoing.clone(),
+                can_focus,
+                can_submit,
+                favicon,
+            },
         );
         let mut last = editor.buffer.snapshot();
         let mut last_selection = editor.external_selection();
@@ -148,9 +153,11 @@ impl Workspace {
             loop {
                 cx.background_executor().timer(Duration::from_millis(40)).await;
                 let running = view.update_in(cx, |v, w, cx| {
-                    let Some(index) = v.session.tabs.iter().position(|e| {
-                        e.ghosttext_connected && &document == e.buffer.document_id()
-                    }) else {
+                    let Some(index) =
+                        v.session.tabs.iter().position(|e| {
+                            e.ghosttext_connected && &document == e.buffer.document_id()
+                        })
+                    else {
                         return false;
                     };
                     let editor = &mut v.session.tabs[index];
@@ -276,7 +283,11 @@ pub(super) struct GhostText {
 }
 
 impl GhostText {
-    pub(super) fn listen(session: &mut Session, w: &mut Window, cx: &mut Context<Workspace>) -> Self {
+    pub(super) fn listen(
+        session: &mut Session,
+        w: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) -> Self {
         let listener = match Bridge::start() {
             Ok(bridge) => Some(cx.spawn_in(w, async move |view, cx| {
                 while let Some(connection) = bridge.accept().await {
@@ -296,7 +307,11 @@ impl GhostText {
                 None
             }
         };
-        Self { _listener: listener, fields: HashMap::new(), reconnect: HashMap::new() }
+        Self {
+            _listener: listener,
+            fields: HashMap::new(),
+            reconnect: HashMap::new(),
+        }
     }
 
     pub(super) fn favicon(&self, editor: &Editor) -> Option<Arc<RenderImage>> {
@@ -304,7 +319,9 @@ impl GhostText {
     }
 
     pub(super) fn can_focus(&self, editor: &Editor) -> bool {
-        self.fields.get(editor.buffer.document_id()).is_some_and(|field| field.can_focus)
+        self.fields
+            .get(editor.buffer.document_id())
+            .is_some_and(|field| field.can_focus)
     }
 
     pub(super) fn reconnecting(&self, editor: &Editor) -> bool {
@@ -328,7 +345,8 @@ impl GhostText {
                 Err(TrySendError::Full(_)) => "GhostText: connection busy; try again",
                 Err(TrySendError::Closed(_)) => "GhostText disconnected",
             }
-        }.into();
+        }
+        .into();
         true
     }
 }

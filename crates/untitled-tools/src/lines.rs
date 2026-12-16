@@ -1,13 +1,13 @@
+use std::{iter::once, ops::Range};
+
+use pulldown_cmark::{Event, Parser, Tag};
+use schemars::JsonSchema;
+use serde::Serialize;
+
 use super::{
     ToolResult,
     tools::{Edit, Find, Operation},
 };
-use pulldown_cmark::{Event, Parser, Tag};
-use schemars::JsonSchema;
-use serde::Serialize;
-use std::ops::Range;
-use std::iter::once;
-
 
 #[derive(Serialize, JsonSchema)]
 pub(super) struct SelectionPage {
@@ -64,9 +64,7 @@ const MAX_BYTES: usize = 32 * 1024;
 
 impl<'a> Lines<'a> {
     pub fn new(text: &'a str) -> Self {
-        let starts = once(0)
-            .chain(text.match_indices('\n').map(|(i, _)| i + 1))
-            .collect();
+        let starts = once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
         Self { text, starts }
     }
 
@@ -94,11 +92,9 @@ impl<'a> Lines<'a> {
         }
         let start = range.start + cursor;
         let line = self.number(start);
-        let end = self.text.floor_char_boundary(
-            (start + MAX_BYTES)
-                .min(range.end)
-                .min(self.offset(line + 199)),
-        );
+        let end = self
+            .text
+            .floor_char_boundary((start + MAX_BYTES).min(range.end).min(self.offset(line + 199)));
         Ok(SelectionPage {
             start_line: line,
             end_line: self.number(end - 1),
@@ -242,13 +238,9 @@ mod tests {
         assert_eq!(first.start_line, 2);
         assert_eq!(first.end_line, 201);
         assert_eq!(first.text, "雨\n".repeat(200));
-        let second = lines
-            .selection(range.clone(), first.next_cursor.unwrap())
-            .unwrap();
+        let second = lines.selection(range.clone(), first.next_cursor.unwrap()).unwrap();
         assert_eq!(second.text, "橋".repeat(10922));
-        let last = lines
-            .selection(range.clone(), second.next_cursor.unwrap())
-            .unwrap();
+        let last = lines.selection(range.clone(), second.next_cursor.unwrap()).unwrap();
         assert_eq!(last.text, format!("{}末", "橋".repeat(78)));
         assert_eq!(last.next_cursor, None);
         assert!(lines.selection(range, 1).is_err());

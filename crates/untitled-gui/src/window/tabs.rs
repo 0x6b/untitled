@@ -1,5 +1,6 @@
-use super::*;
 use untitled_core::theme::Theme;
+
+use super::*;
 
 #[derive(Default)]
 pub(super) struct TabStrip {
@@ -35,13 +36,16 @@ impl TabStrip {
         self.caption_press.take().is_some_and(|press| press.click_count == 2)
     }
 
-    pub(super) fn wheel(line_height: f32) -> impl Fn(&mut Workspace, &ScrollWheelEvent, &mut Window, &mut Context<Workspace>) + Copy {
-        move |v: &mut Workspace, ev: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Workspace>| {
+    pub(super) fn wheel(
+        line_height: f32,
+    ) -> impl Fn(&mut Workspace, &ScrollWheelEvent, &mut Window, &mut Context<Workspace>) + Copy
+    {
+        move |v: &mut Workspace,
+              ev: &ScrollWheelEvent,
+              _: &mut Window,
+              cx: &mut Context<Workspace>| {
             let n = v.session.tabs.len();
-            if ev.modifiers.control
-                || n < 2
-                || v.composition.is_active()
-                || v.terminal.composing()
+            if ev.modifiers.control || n < 2 || v.composition.is_active() || v.terminal.composing()
             {
                 return;
             }
@@ -50,7 +54,9 @@ impl TabStrip {
             if steps != 0 {
                 v.tabs.wheel -= steps as f32;
                 let index = v.session.panes.active() as isize;
-                v.session.panes.select((index - steps).rem_euclid(n as isize) as usize);
+                v.session
+                    .panes
+                    .select((index - steps).rem_euclid(n as isize) as usize);
                 v.terminal.blur();
                 v.changed(cx);
             }
@@ -114,7 +120,11 @@ impl TabStrip {
                         tab.flex().child(
                             div()
                                 .relative()
-                                .child(div().when(!e.ghosttext_connected, |d| d.opacity(0.5)).child("👻"))
+                                .child(
+                                    div()
+                                        .when(!e.ghosttext_connected, |d| d.opacity(0.5))
+                                        .child("👻"),
+                                )
                                 .when(!e.ghosttext_connected, |icon| {
                                     icon.child(
                                         canvas(

@@ -80,10 +80,7 @@ fn push_trimmed(output: &mut String, text: &str) {
 #[test]
 fn trims_pasted_lines_without_collapsing_breaks_or_changing_code() {
     let html = "<p>確認<br><br>次へ</p><pre>  a  \n  \n  b</pre><p>後<br>続き</p>";
-    assert_eq!(
-        to_markdown(html).unwrap(),
-        "確認\n\n次へ\n\n```\n  a  \n  \n  b\n```\n\n後\n続き"
-    );
+    assert_eq!(to_markdown(html).unwrap(), "確認\n\n次へ\n\n```\n  a  \n  \n  b\n```\n\n後\n続き");
 }
 
 #[test]

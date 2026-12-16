@@ -1,13 +1,14 @@
+use std::{mem::swap, sync::Arc};
+
 use helix_core::{Assoc, ChangeSet, Range, Rope, Selection};
 use serde::{Deserialize, Serialize};
-use std::{mem::swap, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
 use untitled_layout::{Cell, Layout};
 
 mod origins;
-pub use origins::{InputOrigin, Origins};
 use std::iter::from_fn;
 
+pub use origins::{InputOrigin, Origins};
 
 // The UI, IME and persisted drafts use UTF-8 byte offsets. Convert only at the core boundary.
 #[derive(Default, Clone, Serialize, Deserialize)]
@@ -23,14 +24,18 @@ impl Spans {
     }
     pub fn cursors<'a>(&self, layout: &Layout<'a>) -> impl Iterator<Item = (Cell<'a>, bool)> {
         let fallback = self.ranges.is_empty().then_some(&(0, 0));
-        self.ranges.iter().chain(fallback).enumerate().map(move |(index, &(anchor, head))| {
-            let at = if anchor < head {
-                layout.text[..head].grapheme_indices(true).next_back().unwrap().0
-            } else {
-                head
-            };
-            (layout.at(at), index == self.primary)
-        })
+        self.ranges
+            .iter()
+            .chain(fallback)
+            .enumerate()
+            .map(move |(index, &(anchor, head))| {
+                let at = if anchor < head {
+                    layout.text[..head].grapheme_indices(true).next_back().unwrap().0
+                } else {
+                    head
+                };
+                (layout.at(at), index == self.primary)
+            })
     }
     pub fn capture(doc: &Rope, sel: &Selection) -> Self {
         Self {
@@ -105,12 +110,7 @@ pub struct Revision {
     pub next_origins: Arc<Origins>,
 }
 impl Revision {
-    pub fn new(
-        ids: (i64, i64),
-        now: i64,
-        spans: Spans,
-        origins: Arc<Origins>,
-    ) -> Self {
+    pub fn new(ids: (i64, i64), now: i64, spans: Spans, origins: Arc<Origins>) -> Self {
         Self {
             ids,
             timestamps: (now, now),
@@ -134,7 +134,11 @@ impl Revision {
             last.inserted.push_str(inserted);
         } else {
             self.edit_bytes += size_of::<Edit>();
-            edits.push(Edit { at, removed: removed.into(), inserted: inserted.into() });
+            edits.push(Edit {
+                at,
+                removed: removed.into(),
+                inserted: inserted.into(),
+            });
         }
     }
 
@@ -178,9 +182,9 @@ impl Revision {
     ) -> impl Iterator<Item = (usize, &str, &str)> {
         let mut edits = self.edits.iter();
         from_fn(move || match direction {
-            HistoryDirection::Undo => {
-                edits.next_back().map(|e| (e.at, e.inserted.as_str(), e.removed.as_str()))
-            }
+            HistoryDirection::Undo => edits
+                .next_back()
+                .map(|e| (e.at, e.inserted.as_str(), e.removed.as_str())),
             HistoryDirection::Redo => {
                 edits.next().map(|e| (e.at, e.removed.as_str(), e.inserted.as_str()))
             }
@@ -191,7 +195,11 @@ impl Revision {
     }
 
     /// Validate and upgrade each revision, returning the text at the other end of the stack.
-    pub fn replay(stack: &mut [Self], mut text: String, direction: HistoryDirection) -> Option<String> {
+    pub fn replay(
+        stack: &mut [Self],
+        mut text: String,
+        direction: HistoryDirection,
+    ) -> Option<String> {
         for revision in stack.iter_mut().rev() {
             if let Some(target) = revision.text.take() {
                 let edit = if direction == HistoryDirection::Undo {

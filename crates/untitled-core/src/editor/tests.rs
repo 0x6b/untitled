@@ -1,10 +1,9 @@
 use serde_json::from_str;
 use session::Session;
-
-use super::*;
 #[cfg(test)]
 use untitled_layout::ByteEdit;
 
+use super::*;
 
 #[test]
 fn candidate_panel_fits_around_the_whole_clause_and_keeps_selection_visible() {
@@ -20,20 +19,12 @@ fn candidate_panel_fits_around_the_whole_clause_and_keeps_selection_visible() {
 
 #[test]
 fn command_completion_aligns_shortcuts_with_the_longest_visible_name() {
-    let mut e = Editor {
-        input: Mode::Command.into(),
-        ..Default::default()
-    };
+    let mut e = Editor { input: Mode::Command.into(), ..Default::default() };
     e.apply_candidates(
         0,
-        [
-            "open-preview",
-            "toggle-task",
-            "toggle-input-origins",
-            "copy-selection-on-next-line",
-        ]
-        .map(Into::into)
-        .into(),
+        ["open-preview", "toggle-task", "toggle-input-origins", "copy-selection-on-next-line"]
+            .map(Into::into)
+            .into(),
         false,
     );
     let rows = e.menu_rows(3, true);
@@ -170,7 +161,10 @@ fn page_motion_uses_display_rows_not_logical_lines() {
 #[test]
 fn wheel_scroll_leaves_room_below_the_last_display_row() {
     let mut e = Editor {
-        buffer: Buffer { text: "abcdefg".to_owned().into(), ..Default::default() },
+        buffer: Buffer {
+            text: "abcdefg".to_owned().into(),
+            ..Default::default()
+        },
         wrap_cols: 2,
         rows: 3,
         ..Default::default()
@@ -351,10 +345,12 @@ fn hanging_indent_survives_row_restarts_edits_and_margin_clicks() {
     assert_eq!(index.layout(text, 10).at_col(1, 0).col, 0);
     index.set_wrap_indent(2);
     let layout = index.layout(text, 10);
-    let starts: Vec<_> = (0..=layout.last_row()).map(|row| {
-        let cell = layout.at_col(row, 0);
-        (cell.glyph, cell.col)
-    }).collect();
+    let starts: Vec<_> = (0..=layout.last_row())
+        .map(|row| {
+            let cell = layout.at_col(row, 0);
+            (cell.glyph, cell.col)
+        })
+        .collect();
     assert_eq!(starts, [(" ", 0), ("i", 4), ("猫", 4), ("1", 0), ("X", 2)]);
     assert_eq!(layout.at_col(2, 5).glyph, "猫");
     assert_eq!(layout.at_col(2, 6).glyph, "Z");
@@ -437,7 +433,11 @@ fn input_origins_follow_review_and_manual_edits_through_history() {
 
 #[test]
 fn url_paste_wraps_a_mouse_selection_without_retyping_the_label() {
-    let mut e = Editor { path: "note.MD".into(), wrap_cols: 60, ..Default::default() };
+    let mut e = Editor {
+        path: "note.MD".into(),
+        wrap_cols: 60,
+        ..Default::default()
+    };
     e.replace(0, 0, "参考資料です");
     e.press_text(0, 6, 1);
     e.drag_text(0, 0);
@@ -638,20 +638,12 @@ fn picker_filters_committed_japanese_and_preserves_results_with_ime_on() {
     assert!(e.mode() == Mode::Files);
     let mods = KeyModifiers::NONE;
     assert!(e.japanese_key(K::F(14), mods));
-    assert!(
-        e.menu_rows(10, true)
-            .iter()
-            .any(|row| row.label.contains("English"))
-    );
+    assert!(e.menu_rows(10, true).iter().any(|row| row.label.contains("English")));
     for c in "nihongo".chars() {
         assert!(e.japanese_key(K::Char(c), mods));
     }
     assert!(e.japanese_key(K::Char(' '), mods));
-    assert!(
-        !e.menu_rows(10, true)
-            .iter()
-            .any(|row| row.label.contains("English"))
-    );
+    assert!(!e.menu_rows(10, true).iter().any(|row| row.label.contains("English")));
     assert!(e.japanese_key(K::Enter, mods));
     assert_eq!(e.cmd, "日本語");
     let rows = e.menu_rows(10, true);
@@ -1085,11 +1077,7 @@ fn japanese_punctuation_opens_candidates_and_fullwidth_input_stays_halfwidth() {
             assert!(e.japanese_key(K::Char(c), M::NONE));
         }
         assert_eq!(e.japanese_preedit().unwrap(), format!("変換{suffix}"));
-        assert!(
-            e.menu_rows(12, false)
-                .iter()
-                .all(|row| row.label.ends_with(suffix))
-        );
+        assert!(e.menu_rows(12, false).iter().all(|row| row.label.ends_with(suffix)));
         assert!(!e.menu_rows(12, false).is_empty());
         assert!(e.japanese_key(K::Esc, M::NONE));
         assert!(e.japanese_key(K::Esc, M::NONE));
@@ -1155,7 +1143,11 @@ fn japanese_clause_focus_resize_and_cancel_leave_the_buffer_untouched() {
     assert_eq!(focused(&e), "天気ですね");
     assert!(e.japanese_preedit().unwrap().starts_with(&edited));
     let snapshot = |e: &mut Editor| {
-        (e.japanese_preedit().map(|s| s.into_owned()), e.japanese_active_clause(), e.menu_rows(12, false))
+        (
+            e.japanese_preedit().map(|s| s.into_owned()),
+            e.japanese_active_clause(),
+            e.menu_rows(12, false),
+        )
     };
     let before = snapshot(&mut e);
     for (key, modifiers) in [

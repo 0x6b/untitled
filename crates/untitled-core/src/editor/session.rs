@@ -33,26 +33,23 @@ use untitled_ime::set_user_dictionary;
 #[cfg(feature = "ime")]
 use untitled_ime::with_registered_word;
 
-use super::*;
+use super::{named::Outcome, *};
 use crate::theme::Appearance;
-use super::named::Outcome;
 
 mod checkpoint;
 mod save;
+use std::{cell::Cell, sync::Mutex};
+
 pub use checkpoint::CheckpointSchedule;
 use serde_json::from_slice;
-use std::cell::Cell;
-use std::sync::Mutex;
-use super::archive::check_editor;
-use super::revision_sqlite::Journal;
-use super::revision_sqlite::document_id;
-use super::revision_sqlite::is_database;
-use super::revision_sqlite::load_session;
-use super::revision_sqlite::prepare_session;
-use super::revision_sqlite::recover_document;
-use super::revision_sqlite::reopen_file;
-use super::revision_sqlite::save_session;
 
+use super::{
+    archive::check_editor,
+    revision_sqlite::{
+        Journal, document_id, is_database, load_session, prepare_session, recover_document,
+        reopen_file, save_session,
+    },
+};
 
 fn disk(path: &Path) -> Result<Option<Arc<String>>> {
     match fs::read_to_string(path) {
@@ -198,7 +195,10 @@ impl Editor {
     }
     pub fn title(&self) -> String {
         if let Some(source) = &self.ghosttext_source {
-            return source.host.as_ref().map_or_else(|| "👻".into(), |host| format!("👻{host}"));
+            return source
+                .host
+                .as_ref()
+                .map_or_else(|| "👻".into(), |host| format!("👻{host}"));
         }
         self.path.file_name().map_or_else(
             || match self.scratch_number {
@@ -228,8 +228,16 @@ impl Editor {
         let boundary = |s: &str, i| i == s.len() || s.grapheme_indices(true).any(|(at, _)| at == i);
         let valid = boundary(&self.buffer.text, self.buffer.head)
             && self.buffer.spans.valid(&self.buffer.text)
-            && Revision::valid_stack(self.buffer.undo.make_contiguous(), &self.buffer.text, HistoryDirection::Undo)
-            && Revision::valid_stack(self.buffer.redo.make_contiguous(), &self.buffer.text, HistoryDirection::Redo);
+            && Revision::valid_stack(
+                self.buffer.undo.make_contiguous(),
+                &self.buffer.text,
+                HistoryDirection::Undo,
+            )
+            && Revision::valid_stack(
+                self.buffer.redo.make_contiguous(),
+                &self.buffer.text,
+                HistoryDirection::Redo,
+            );
         if valid {
             // Deserialization does not preserve Arc sharing between clean snapshots.
             if !self.buffer.dirty && self.buffer.baseline.as_ref() == Some(&self.buffer.text) {
@@ -292,7 +300,7 @@ fn open_document(path: &Path, use_cache: bool) -> Result<Editor> {
     let baseline = disk(&path)?;
     if use_cache
         && let Some(mut e) =
-        cache_path(&path, "files-v2").and_then(|p| load::<Editor>(&p).ok().flatten())
+            cache_path(&path, "files-v2").and_then(|p| load::<Editor>(&p).ok().flatten())
         && e.path == path
         && !e.buffer.dirty
         && Some(&e.buffer.text) == baseline.as_ref()
@@ -531,7 +539,9 @@ impl Session {
             e.msg.clear();
             if matches!(mods, KeyModifiers::NONE | KeyModifiers::CONTROL) {
                 match PrefixCommand::bound(Pending::Window, key) {
-                    Some(PrefixCommand::Workspace(command)) => return Some(self.run_workspace(command)),
+                    Some(PrefixCommand::Workspace(command)) => {
+                        return Some(self.run_workspace(command));
+                    }
                     Some(PrefixCommand::Builtin(command)) => {
                         return Some(self.builtin(command, ""));
                     }
@@ -567,7 +577,8 @@ impl Session {
         let count = self.active().navigation().map_or(1, |nav| take(nav).count.max(1));
         let n = self.tabs.len();
         let step = count % n;
-        self.panes.select((self.panes.active() + if forward { step } else { n - step }) % n);
+        self.panes
+            .select((self.panes.active() + if forward { step } else { n - step }) % n);
     }
     fn picker_open(&mut self, key: K, mods: KeyModifiers) -> bool {
         if self.active().mode() != Mode::Files {
@@ -590,7 +601,10 @@ impl Session {
         self.panes.select(old);
         if split {
             self.active().close_picker();
-            self.panes.split_to(target, if key == K::Char('s') { Axis::Horizontal } else { Axis::Vertical });
+            self.panes.split_to(
+                target,
+                if key == K::Char('s') { Axis::Horizontal } else { Axis::Vertical },
+            );
         }
         true
     }
@@ -676,7 +690,9 @@ impl Session {
     pub(super) fn save_as(&mut self, arg: &str) -> Result<()> {
         let path = absolute(arg.as_ref())?;
         let from = &self.tabs[self.panes.active()].path;
-        if *from != path && let Some(history) = &self.sqlite_history {
+        if *from != path
+            && let Some(history) = &self.sqlite_history
+        {
             if self.tabs.iter().any(|tab| tab.path == path) {
                 return Err(Error::other("Destination already has an open tab"));
             }
@@ -742,7 +758,10 @@ impl Session {
             self.panes.select(index);
             return Ok(());
         }
-        let db = self.sqlite_history.as_deref().ok_or_else(|| Error::other("No SQLite history"))?;
+        let db = self
+            .sqlite_history
+            .as_deref()
+            .ok_or_else(|| Error::other("No SQLite history"))?;
         let doc = untitled_store::checkpoint(db, id)?;
         let editor: Editor = from_slice(&doc.state)?;
         check_editor(&editor)?;
@@ -755,7 +774,8 @@ impl Session {
         match editor.path.metadata() {
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 self.add(None)?;
-                self.active().replace_with_origin(0, 0, editor.buffer.text.as_str(), None);
+                self.active()
+                    .replace_with_origin(0, 0, editor.buffer.text.as_str(), None);
                 return Ok(());
             }
             Err(error) => return Err(error),
@@ -866,7 +886,8 @@ impl Session {
             archived: self.closed_ids.len(),
             closed: Some(closed),
             session: self,
-        }.persist(file, last)
+        }
+        .persist(file, last)
     }
     fn close(&mut self, index: usize) -> Editor {
         let closed = self.tabs.remove(index);
@@ -904,7 +925,9 @@ impl PendingClose<'_> {
         }
         if !cfg!(test) || is_database(file) {
             let tab = ClosedTab::new(self.closed.as_ref().unwrap());
-            if let ClosedTab::Archive(editor) = &tab && let Some(id) = document_id(editor) {
+            if let ClosedTab::Archive(editor) = &tab
+                && let Some(id) = document_id(editor)
+            {
                 session.closed_ids.push(id.to_owned());
             }
             save_session(session, file, Some(tab))?;
@@ -1173,7 +1196,10 @@ fn project_search_updates_for_literal_queries_and_visits_live_text() -> Result<(
     assert!(!s.project_search_running());
     assert_eq!(s.active().menu_rows(1, false), [MenuRow::plain("first.md:1:1  ·  [猫]", true)]);
     assert!(s.active().picker_nav(K::End));
-    assert_eq!(s.active().menu_rows(1, false), [MenuRow::plain("notes.md:2:3  ·  e\u{301}犬[猫]", true)]);
+    assert_eq!(
+        s.active().menu_rows(1, false),
+        [MenuRow::plain("notes.md:2:3  ·  e\u{301}犬[猫]", true)]
+    );
     assert_eq!(s.workspace_picker_key(K::Enter), Some(Outcome::Done));
     assert_eq!(s.tabs.len(), 2);
     let active = s.active();
@@ -1199,7 +1225,9 @@ fn open_link_reuses_tabs_and_jumps_to_decoded_headings() -> Result<()> {
     assert_eq!(s.active().path, notes.canonicalize()?);
     assert_eq!(s.active().buffer.head, title.find("##").unwrap());
     let mut external = Session::default();
-    external.tabs.push(Editor::from_text("[site](https://example.org/a)".into()));
+    external
+        .tabs
+        .push(Editor::from_text("[site](https://example.org/a)".into()));
     assert!(external.active().space_key(K::Char(' '), |_| unreachable!()));
     assert_eq!(
         external.workspace_key(K::Char('o'), KeyModifiers::NONE),

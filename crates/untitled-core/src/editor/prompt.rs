@@ -60,7 +60,10 @@ impl Editor {
             if cursor.is_boundary(&self.cmd, 0).unwrap() {
                 Some(end)
             } else {
-                cursor.next_boundary(&self.cmd, 0).unwrap().filter(|&i| i < self.cmd.len())
+                cursor
+                    .next_boundary(&self.cmd, 0)
+                    .unwrap()
+                    .filter(|&i| i < self.cmd.len())
             }
         };
         if let InputState::Picker(files) = &mut self.input {

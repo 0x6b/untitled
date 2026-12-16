@@ -58,10 +58,16 @@ impl KkcCore {
     fn convert_all(&self, reading: &str) -> Vec<Cand> {
         let katakana = to_katakana(reading);
         let chars: Vec<_> = katakana.chars().collect();
-        let lattice = USER_DICTIONARY.with_borrow_mut(|dictionary| {
-            Lattice::build(&self.dict, &mut self.cache.borrow_mut(), &chars, dictionary.entries())
-        })
-        .run(&self.dict, 9, None);
+        let lattice = USER_DICTIONARY
+            .with_borrow_mut(|dictionary| {
+                Lattice::build(
+                    &self.dict,
+                    &mut self.cache.borrow_mut(),
+                    &chars,
+                    dictionary.entries(),
+                )
+            })
+            .run(&self.dict, 9, None);
         process(&self.dict, &lattice, &katakana)
     }
 }

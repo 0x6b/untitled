@@ -8,7 +8,6 @@ use super::*;
 #[cfg(windows)]
 use crate::wsl::shell_command;
 
-
 fn run(mut shell: Command, input: Option<&str>) -> Result<String> {
     let child = shell
         .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })

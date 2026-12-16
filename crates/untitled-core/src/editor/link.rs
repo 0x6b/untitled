@@ -6,14 +6,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use helix_core::Selection;
+use helix_core::{Rope, Selection};
 use percent_encoding::percent_decode_str;
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
-
-use super::{Editor, named::Outcome, session::Session};
-use helix_core::Rope;
 use url::Url;
 
+use super::{Editor, named::Outcome, session::Session};
 
 pub(super) fn paste_destination(
     text: &str,
@@ -31,8 +29,10 @@ pub(super) fn paste_destination(
     {
         return None;
     }
-    let ranges: Vec<_> =
-        sel.iter().map(|r| doc.char_to_byte(r.from())..doc.char_to_byte(r.to())).collect();
+    let ranges: Vec<_> = sel
+        .iter()
+        .map(|r| doc.char_to_byte(r.from())..doc.char_to_byte(r.to()))
+        .collect();
     for range in &ranges {
         let label = &text[range.clone()];
         if label.trim().is_empty()
@@ -212,7 +212,9 @@ impl Session {
                 Ok(Outcome::Done)
             }
             Target::External(url) => Ok(Outcome::OpenExternal(url.into())),
-            Target::Attachment(path) => Ok(Outcome::OpenExternal(path.canonicalize()?.into_os_string())),
+            Target::Attachment(path) => {
+                Ok(Outcome::OpenExternal(path.canonicalize()?.into_os_string()))
+            }
         }
     }
 }

@@ -1,11 +1,10 @@
-use super::*;
-use sql::query;
-use sql::statement;
+use sql::{query, statement};
 #[cfg(test)]
 use tempfile::Builder;
 #[cfg(test)]
 use tempfile::tempdir;
 
+use super::*;
 
 impl Store {
     fn execute(&self, sql: &str) -> Result<()> {
@@ -33,7 +32,9 @@ fn searching_never_creates_a_database_and_treats_wildcards_literally() -> Result
 
     let store = Store::open(&path(&session))?;
     store.execute("INSERT INTO threads VALUES (1, 'doc', '', 1)")?;
-    store.execute("INSERT INTO messages VALUES (1, 0, 'user', '雨%_A'), (1, 1, 'assistant', '雨の日A')")?;
+    store.execute(
+        "INSERT INTO messages VALUES (1, 0, 'user', '雨%_A'), (1, 1, 'assistant', '雨の日A')",
+    )?;
     let hits = find("雨%_A")?;
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].text, "雨%_A");
@@ -50,13 +51,9 @@ fn resumes_stream_and_draft_in_save_order() -> Result<()> {
         document: Some("日本語.md".into()),
         messages: vec![
             Message {
-                role: Role::User,
-                content: "こんにちは🌍".into(),
+                role: Role::User, content: "こんにちは🌍".into()
             },
-            Message {
-                role: Role::Assistant,
-                content: "返".into(),
-            },
+            Message { role: Role::Assistant, content: "返".into() },
         ],
         ..Thread::default()
     };
@@ -64,8 +61,7 @@ fn resumes_stream_and_draft_in_save_order() -> Result<()> {
     let id = chat.id;
     assert_ne!(id, 0);
     let mut other = Thread {
-        draft: "未送信\n📝".into(),
-        ..Thread::default()
+        draft: "未送信\n📝".into(), ..Thread::default()
     };
     store.save(&mut other)?;
     drop(store);
@@ -81,10 +77,8 @@ fn resumes_stream_and_draft_in_save_order() -> Result<()> {
     assert_eq!(store.latest(Some("日本語.md"))?.as_ref(), Some(&chat));
     assert!(store.latest(Some("unknown"))?.is_none());
     chat.messages[1].content.push('事');
-    chat.messages.push(Message {
-        role: Role::User,
-        content: "続けて".into(),
-    });
+    chat.messages
+        .push(Message { role: Role::User, content: "続けて".into() });
     let before = store.changes()?;
     store.save(&mut chat)?;
     assert_eq!(store.changes()? - before, 3);
@@ -104,10 +98,7 @@ fn failed_message_write_rolls_back_new_thread() -> Result<()> {
             BEGIN SELECT RAISE(ABORT, 'write failed'); END;",
     )?;
     let mut chat = Thread {
-        messages: vec![Message {
-            role: Role::User,
-            content: "hello".into(),
-        }],
+        messages: vec![Message { role: Role::User, content: "hello".into() }],
         ..Thread::default()
     };
     assert!(store.save(&mut chat).is_err());

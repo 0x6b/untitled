@@ -5,7 +5,9 @@ mod history;
 mod shizuku;
 
 use std::{
+    array::from_fn,
     borrow::Cow,
+    cmp::Reverse,
     io::{Error, Result},
     iter::once,
     mem::take,
@@ -22,9 +24,6 @@ use shizuku::{
     to_katakana, user_dictionary,
 };
 use unicode_segmentation::UnicodeSegmentation;
-use std::array::from_fn;
-use std::cmp::Reverse;
-
 
 /// Load the local learning store on the thread that handles composition.
 pub fn load_history(path: PathBuf) {
@@ -248,8 +247,8 @@ impl JapaneseInput {
         if !mods.contains(KeyModifiers::SHIFT) {
             self.shift_released();
         }
-        let shifted_letter = mods == KeyModifiers::SHIFT
-            && matches!(key, K::Char(c) if c.is_ascii_alphabetic());
+        let shifted_letter =
+            mods == KeyModifiers::SHIFT && matches!(key, K::Char(c) if c.is_ascii_alphabetic());
         let starts_literal = shifted_letter
             || (mods.is_empty() && matches!(key, K::Char(c) if c.is_ascii_uppercase()));
 
@@ -370,7 +369,7 @@ impl JapaneseInput {
                 || self.raw.chars().count()
                     + self.prefix.iter().map(|run| run.raw.chars().count()).sum::<usize>()
                     == 128)
-            .then(|| self.commit());
+                .then(|| self.commit());
             self.literal = literal;
             self.shift_literal |= shifted_letter;
             self.push(halfwidth(c));
@@ -484,8 +483,12 @@ impl JapaneseInput {
         } else {
             let mut clauses = Vec::new();
             let mut suffix = String::new();
-            let mut runs = self.prefix.iter().chain(once(&*self))
-                .filter(|run| !run.raw.is_empty()).peekable();
+            let mut runs = self
+                .prefix
+                .iter()
+                .chain(once(&*self))
+                .filter(|run| !run.raw.is_empty())
+                .peekable();
             while let Some(run) = runs.next() {
                 if run.literal {
                     clauses.push(Clause::Fixed(run.raw.clone()));
@@ -499,15 +502,21 @@ impl JapaneseInput {
                     }
                 }
             }
-            self.conversion = Some(if let Some(active) = clauses.iter().position(Clause::is_convertible) {
-                Conversion { clauses, active, suffix, initial_boundaries: Vec::new() }
-            } else {
-                // Shift-Space explicitly requests conversion of an English-only reading.
-                let mut run = Self { literal: true, ..Self::default() };
-                run.raw = clauses.iter().map(Clause::text).collect();
-                run.update_reading();
-                run.convert_run()
-            });
+            self.conversion =
+                Some(if let Some(active) = clauses.iter().position(Clause::is_convertible) {
+                    Conversion {
+                        clauses,
+                        active,
+                        suffix,
+                        initial_boundaries: Vec::new(),
+                    }
+                } else {
+                    // Shift-Space explicitly requests conversion of an English-only reading.
+                    let mut run = Self { literal: true, ..Self::default() };
+                    run.raw = clauses.iter().map(Clause::text).collect();
+                    run.update_reading();
+                    run.convert_run()
+                });
         }
         self.form = None;
     }
@@ -627,7 +636,8 @@ impl JapaneseInput {
                 .iter()
                 .map(Clause::text)
                 .chain([conversion.suffix.as_str()])
-                .collect::<String>().into();
+                .collect::<String>()
+                .into();
         }
         let current = match self.form {
             Some(Form::Hiragana) => Cow::Owned(kana(&self.raw.to_ascii_lowercase())),
@@ -720,11 +730,7 @@ impl Clause {
 }
 
 impl Candidates {
-    fn new(
-        reading: String,
-        mut candidates: Vec<String>,
-        preferred: Option<String>,
-    ) -> Self {
+    fn new(reading: String, mut candidates: Vec<String>, preferred: Option<String>) -> Self {
         if let Some(preferred) = preferred {
             candidates.retain(|candidate| candidate != &preferred);
             candidates.insert(0, preferred);
@@ -775,12 +781,10 @@ impl Conversion {
     }
 
     fn boundaries(&self) -> impl Iterator<Item = usize> {
-        self.readings()
-            .take(self.clauses.len() - 1)
-            .scan(0, |at, reading| {
-                *at += reading.len();
-                Some(*at)
-            })
+        self.readings().take(self.clauses.len() - 1).scan(0, |at, reading| {
+            *at += reading.len();
+            Some(*at)
+        })
     }
 
     fn learn(&self, history: &mut History) -> bool {
@@ -1305,11 +1309,9 @@ mod tests {
 
     #[test]
     fn kana_shortcuts_keep_other_clauses_after_resizing_and_moving_focus() {
-        for (shortcut, first, last) in [
-            ('j', "しょ", "きうんよう"),
-            ('i', "ショ", "キウンヨウ"),
-            ('k', "ショ", "キウンヨウ"),
-        ] {
+        for (shortcut, first, last) in
+            [('j', "しょ", "きうんよう"), ('i', "ショ", "キウンヨウ"), ('k', "ショ", "キウンヨウ")]
+        {
             let mut input = JapaneseInput::default();
             let key = |input: &mut JapaneseInput, key| input.key(key, KeyModifiers::NONE, 12);
             for c in "syokiunnyou.".chars() {

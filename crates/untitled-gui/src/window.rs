@@ -10,15 +10,6 @@ mod pane;
 mod sidebar;
 mod tabs;
 
-use autosave::Autosave;
-use colors::PaneColors;
-use ghosttext::GhostText;
-use input::{Composition, ShiftTap};
-use motion::{Motion, MotionOrigin, wheel_steps};
-use pane::{Pane, PaneFrame};
-use sidebar::{SIDEBAR_SPLITTER, Sidebar, SidebarResize};
-use tabs::TabStrip;
-
 #[cfg(target_os = "linux")]
 use std::env::args_os;
 #[cfg(target_os = "linux")]
@@ -27,6 +18,8 @@ use std::env::current_exe;
 use std::env::var_os;
 #[cfg(target_os = "linux")]
 use std::fs::{create_dir_all, metadata};
+#[cfg(target_os = "macos")]
+use std::future::ready;
 #[cfg(target_os = "linux")]
 use std::process;
 use std::{
@@ -35,8 +28,9 @@ use std::{
     cmp::Reverse,
     collections::{HashMap, HashSet},
     fs,
+    fs::read,
     io::{Error, ErrorKind, Read, Result},
-    mem::take,
+    mem::{replace, take},
     ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
@@ -45,26 +39,36 @@ use std::{
 };
 
 use async_channel::unbounded;
+use autosave::Autosave;
+use colors::PaneColors;
 use crossterm::event::{KeyCode, KeyModifiers};
 #[cfg(target_os = "linux")]
 use dirs::cache_dir;
+use ghosttext::GhostText;
 use gpui::{Styled, prelude::*, *};
+use input::{Composition, ShiftTap};
+use motion::{Motion, MotionOrigin, wheel_steps};
+use pane::{Pane, PaneFrame};
+use serde_json::{Value, from_slice, json, to_writer};
+use sidebar::{SIDEBAR_SPLITTER, Sidebar, SidebarResize};
+use tabs::TabStrip;
 use tempfile::NamedTempFile;
 use untitled_core::{
-    watch::refresh,
-    theme::{HighlightCache, highlight_scopes},
     editor::{
         DocumentId, Editor, GhostTextSource, InputOrigin, MenuRow, Mode, Pending, TextVersion,
-        is_json, is_markdown, text_file_prefix,
+        is_json, is_markdown,
         named::{Builtin, ClipboardRequest, GuiCommand, Outcome, PrefixCommand},
         session::{LastTab, Session, session_path},
+        text_file_prefix,
     },
+    theme::{HighlightCache, highlight_scopes},
+    watch::{refresh, sync},
 };
 use untitled_host::{
     clipboard::RichClipboard,
-    runtime_log,
-    runtime_log::failure,
-    startup::{self, Weather},
+    open_external, runtime_log,
+    runtime_log::{debug, failure},
+    startup::{self, Weather, fetch_weather},
     watch::DiskWatch,
 };
 use untitled_layout::{Surrogate, Utf16Range, whitespace_mark};
@@ -77,8 +81,8 @@ use crate::textlint::lint;
 use crate::windows_ime::install;
 use crate::{
     inline_images::{
-        HEIGHT as IMAGE_HEIGHT, ImageRows, ImageSource as ThumbnailSource, InlineImage,
-        Thumbnail, ThumbnailState,
+        HEIGHT as IMAGE_HEIGHT, ImageRows, ImageSource as ThumbnailSource, InlineImage, Thumbnail,
+        ThumbnailState, paste,
     },
     ipc::{Endpoint, forward},
     presentation::MarkdownPresentation,
@@ -86,20 +90,6 @@ use crate::{
     review::{Review, Source, resolve_openai},
     terminal::Terminal,
 };
-use crate::inline_images::paste;
-use serde_json::Value;
-use serde_json::from_slice;
-use serde_json::json;
-use serde_json::to_writer;
-use std::fs::read;
-#[cfg(target_os = "macos")]
-use std::future::ready;
-use std::mem::replace;
-use untitled_core::watch::sync;
-use untitled_host::open_external;
-use untitled_host::runtime_log::debug;
-use untitled_host::startup::fetch_weather;
-
 
 const FONTS: &[(&str, &[u8])] = &[
     ("WarpnineMono-Regular.ttf", include_bytes!("../../../assets/fonts/WarpnineMono-Regular.ttf")),
@@ -153,7 +143,9 @@ fn shortcut(key: &Keystroke) -> Option<PrefixCommand> {
         && !matches!(
             command,
             PrefixCommand::Workspace(_)
-                | PrefixCommand::Gui(GuiCommand::ZoomIn | GuiCommand::ZoomOut | GuiCommand::ClipboardPaste)
+                | PrefixCommand::Gui(
+                    GuiCommand::ZoomIn | GuiCommand::ZoomOut | GuiCommand::ClipboardPaste
+                )
         )
     {
         return None;
@@ -177,8 +169,11 @@ fn japanese_keystroke(key: &Keystroke) -> (KeyCode, KeyModifiers) {
         "up" => KeyCode::Up,
         "down" => KeyCode::Down,
         name => {
-            let text = if key.modifiers.control { name } else { key.key_char.as_deref().unwrap_or(name) };
-            text.chars().next().filter(|c| c.len_utf8() == text.len())
+            let text =
+                if key.modifiers.control { name } else { key.key_char.as_deref().unwrap_or(name) };
+            text.chars()
+                .next()
+                .filter(|c| c.len_utf8() == text.len())
                 .map_or(KeyCode::Null, KeyCode::Char)
         }
     };
@@ -224,10 +219,15 @@ fn caption_command(w: &Window, area: WindowControlArea) {
     if let Ok(handle) = HasWindowHandle::window_handle(w)
         && let RawWindowHandle::Win32(handle) = handle.as_raw()
     {
-        if unsafe { PostMessageW(handle.hwnd.get() as _, WM_SYSCOMMAND, command as usize, 0) } == 0 {
+        if unsafe { PostMessageW(handle.hwnd.get() as _, WM_SYSCOMMAND, command as usize, 0) } == 0
+        {
             failure("gui.caption.post", &Error::last_os_error());
         } else if matches!(area, WindowControlArea::Max) {
-            debug(if command == SC_RESTORE { "gui.caption.restore" } else { "gui.caption.maximize" });
+            debug(if command == SC_RESTORE {
+                "gui.caption.restore"
+            } else {
+                "gui.caption.maximize"
+            });
         }
     }
 }
@@ -374,9 +374,15 @@ impl PanelHeights {
         };
         let value: Value = from_slice(&bytes)?;
         let height = |key: &str| {
-            value[key].as_f64().map(|h| h as f32).filter(|h| h.is_finite() && *h > 0.)
+            value[key]
+                .as_f64()
+                .map(|h| h as f32)
+                .filter(|h| h.is_finite() && *h > 0.)
         };
-        Ok(Self { review: height("review"), terminal: height("terminal") })
+        Ok(Self {
+            review: height("review"),
+            terminal: height("terminal"),
+        })
     }
 
     fn save(&self, path: &Path) -> Result<()> {
@@ -410,11 +416,17 @@ impl TerminalPanel {
     }
 
     fn focused(&self) -> Option<&Terminal> {
-        self.0.as_ref().filter(|p| p.visibility == Visibility::Focused).map(|p| &p.term)
+        self.0
+            .as_ref()
+            .filter(|p| p.visibility == Visibility::Focused)
+            .map(|p| &p.term)
     }
 
     fn focused_mut(&mut self) -> Option<&mut Terminal> {
-        self.0.as_mut().filter(|p| p.visibility == Visibility::Focused).map(|p| &mut p.term)
+        self.0
+            .as_mut()
+            .filter(|p| p.visibility == Visibility::Focused)
+            .map(|p| &mut p.term)
     }
 
     fn composing(&self) -> bool {
@@ -422,7 +434,9 @@ impl TerminalPanel {
     }
 
     fn blur(&mut self) {
-        if let Some(p) = &mut self.0 && p.visibility == Visibility::Focused {
+        if let Some(p) = &mut self.0
+            && p.visibility == Visibility::Focused
+        {
             p.visibility = Visibility::Visible;
         }
     }
@@ -541,9 +555,14 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                         cx.observe_window_appearance(w, |_, _, cx| cx.notify()).detach();
                         cx.observe_window_activation(w, |v: &mut Workspace, w, cx| {
                             v.shift_tap = ShiftTap::Idle;
-                            let marked = v.composition.is_active().then(|| v.session.panes.active());
+                            let marked =
+                                v.composition.is_active().then(|| v.session.panes.active());
                             let lost = !w.is_window_active();
-                            let tabs = v.session.tabs.iter_mut().enumerate()
+                            let tabs = v
+                                .session
+                                .tabs
+                                .iter_mut()
+                                .enumerate()
                                 .filter(|(i, _)| Some(*i) != marked)
                                 .map(|(_, e)| {
                                     if lost {
@@ -726,7 +745,9 @@ impl Workspace {
     }
 
     fn toggle_terminal(&mut self, cx: &mut Context<Self>) -> Result<()> {
-        if let Some(panel) = &mut self.terminal.0 && !panel.term.has_exited()? {
+        if let Some(panel) = &mut self.terminal.0
+            && !panel.term.has_exited()?
+        {
             panel.visibility = match panel.visibility {
                 Visibility::Hidden => Visibility::Focused,
                 _ => Visibility::Hidden,
@@ -804,7 +825,7 @@ impl Workspace {
                 cx.notify();
             }
             GuiCommand::Browser => {
-                self.return_to_browser(self.session.panes.active(), cx)
+                self.return_to_browser(self.session.panes.active(), cx);
             }
             GuiCommand::ToggleFiles => self.toggle_file_browser(w, cx),
             GuiCommand::Chat => self.toggle_chat(w, cx),
@@ -902,7 +923,9 @@ impl Workspace {
         }
     }
     fn close_tab(&mut self, index: usize, last: LastTab, w: &mut Window, cx: &mut Context<Self>) {
-        if self.session.tabs.len() == 1 && self.sidebar.chat.as_mut().is_some_and(|chat| !chat.flush()) {
+        if self.session.tabs.len() == 1
+            && self.sidebar.chat.as_mut().is_some_and(|chat| !chat.flush())
+        {
             self.session.active().msg = "Chat not saved".into();
             cx.notify();
             return;
@@ -1009,7 +1032,10 @@ impl Workspace {
             && matches!(self.session.active().mode(), Mode::Normal | Mode::Select | Mode::Insert)
         {
             let editor = self.session.active();
-            if self.ghosttext.submit(editor, self.composition.is_active(), ev.is_held) {
+            if self
+                .ghosttext
+                .submit(editor, self.composition.is_active(), ev.is_held)
+            {
                 if !ev.is_held {
                     cx.notify();
                 }
@@ -1046,7 +1072,8 @@ impl Workspace {
             return;
         }
         if matches!(mode, Mode::Normal | Mode::Select) {
-            if let Some(Gui(command @ (GuiCommand::NextReview | GuiCommand::PreviousReview))) = binding
+            if let Some(Gui(command @ (GuiCommand::NextReview | GuiCommand::PreviousReview))) =
+                binding
             {
                 self.run_gui(command, w, cx);
                 w.prevent_default();
@@ -1056,7 +1083,8 @@ impl Workspace {
             if key.modifiers == (Modifiers { alt: true, ..Default::default() })
                 && matches!(key.key.as_str(), "a" | "d")
             {
-                if !ev.is_held && !self.terminal.visible()
+                if !ev.is_held
+                    && !self.terminal.visible()
                     && let Some(review) = self.reviews.get_mut(s.active().buffer.document_id())
                 {
                     review.decide(s.active(), key.key == "a");
@@ -1254,7 +1282,8 @@ impl Render for Workspace {
                 }
             }));
         }
-        self.watch.track(self.session.tabs.iter().filter_map(|ed| ed.path.parent()));
+        self.watch
+            .track(self.session.tabs.iter().filter_map(|ed| ed.path.parent()));
         if !self.composition.is_active()
             && let Some(path) = self.deferred_disk.take()
             && refresh(&mut self.session.tabs, &HashSet::from([path]), failure)
@@ -1273,11 +1302,18 @@ impl Render for Workspace {
         let chat_visible = self.sidebar.chat.as_ref().is_some_and(|c| c.visible);
         let has_sidebar = self.sidebar.browser.is_some() || chat_visible;
         let sidebar_width = if has_sidebar {
-            self.sidebar.resize.as_ref().map(|resize| resize.width)
+            self.sidebar
+                .resize
+                .as_ref()
+                .map(|resize| resize.width)
                 .or(self.sidebar.width)
-                .unwrap_or_else(|| if chat_visible { 420. } else { (viewport_width * 0.28).min(240.) })
+                .unwrap_or_else(
+                    || if chat_visible { 420. } else { (viewport_width * 0.28).min(240.) },
+                )
                 .clamp(sidebar_min, sidebar_max)
-        } else { 0. };
+        } else {
+            0.
+        };
         let sidebar_space = if has_sidebar { sidebar_width + SIDEBAR_SPLITTER } else { 0. };
         let tab_space = tab_height(line_height);
         if let Some(title) = s.tabs[index].changed_window_title(&mut self.title_path) {
@@ -1293,10 +1329,21 @@ impl Render for Workspace {
         let bar = self.tabs.render(s, &self.ghosttext, theme, line_height, w, cx);
         let browser_border = rgb(theme["ui.window"].fg.unwrap());
         let (sidebar, overlay) = self.sidebar.panel(
-            (&s.tabs[index], self.reviews.get(s.tabs[index].buffer.document_id())), sidebar_width, (cell_width, line_height), theme, w, cx,
+            (&s.tabs[index], self.reviews.get(s.tabs[index].buffer.document_id())),
+            sidebar_width,
+            (cell_width, line_height),
+            theme,
+            w,
+            cx,
         );
         let stacked = s.panes.horizontal();
-        let mut panes = div().relative().flex().flex_1().min_h_0().min_w_0().when(stacked, Styled::flex_col);
+        let mut panes = div()
+            .relative()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .when(stacked, Styled::flex_col);
         let count = s.panes.tabs().len();
         let review = self
             .reviews
@@ -1334,19 +1381,27 @@ impl Render for Workspace {
             / if stacked { 2. } else { 1. }
             / line_height
             - 1.)
-        .max(1.) as usize;
+            .max(1.) as usize;
         let pane_width = (viewport_width - sidebar_space) / if stacked { 1. } else { count as f32 };
         let cols = ((pane_width - 13.) / cell_width).max(1.) as usize;
         let mut frame = PaneFrame {
-            theme, cell_width, line_height, cols, rows,
-            image_assets: HashMap::new(), clock_refresh: None, keyboard_caret: None,
+            theme,
+            cell_width,
+            line_height,
+            cols,
+            rows,
+            image_assets: HashMap::new(),
+            clock_refresh: None,
+            keyboard_caret: None,
         };
         for p in 0..count {
             panes = panes.child(self.render_pane(p, &mut frame, w, cx));
         }
         let PaneFrame { image_assets, keyboard_caret, clock_refresh, .. } = frame;
         let s = &mut self.session;
-        let review = self.reviews.get(s.tabs[index].buffer.document_id())
+        let review = self
+            .reviews
+            .get(s.tabs[index].buffer.document_id())
             .filter(|r| !self.terminal.visible() && r.visible);
         if let Some(next) = clock_refresh {
             if matches!(self.startup_weather, Weather::Idle) {
@@ -1383,8 +1438,8 @@ impl Render for Workspace {
                 }
             }
         }
-        let input =
-            self.terminal.focused().is_some() || !matches!(s.active().mode(), Mode::Normal | Mode::Select);
+        let input = self.terminal.focused().is_some()
+            || !matches!(s.active().mode(), Mode::Normal | Mode::Select);
         let handle = self.handle.clone();
         let view = cx.entity();
         div()
@@ -1431,7 +1486,9 @@ impl Render for Workspace {
                 }))
             })
             .on_modifiers_changed(cx.listener(|v, ev: &ModifiersChangedEvent, w, cx| {
-                if !v.chat_focused(w) { v.modifiers_changed(ev, cx); }
+                if !v.chat_focused(w) {
+                    v.modifiers_changed(ev, cx);
+                }
             }))
             .on_key_down(cx.listener(move |v, ev, w, cx| {
                 v.panes[v.session.panes.focus()].motion = None;
@@ -1440,11 +1497,14 @@ impl Render for Workspace {
                 if let Some((pane, pos, version, head, mode, row)) = &keyboard_caret
                     && *pane == v.session.panes.focus()
                     && let Some(editor) = v.session.tabs.get(v.session.panes.active())
-                    && editor.mode() == *mode && editor.buffer.head() != *head
+                    && editor.mode() == *mode
+                    && editor.buffer.head() != *head
                     && version == editor.buffer.text_version()
                 {
-                    let horizontal = matches!(ev.keystroke.key.as_str(), "left" | "right" | "h" | "l");
-                    v.panes[*pane].motion = Some(Motion::caret(*pos, version.clone(), horizontal.then_some(*row)));
+                    let horizontal =
+                        matches!(ev.keystroke.key.as_str(), "left" | "right" | "h" | "l");
+                    v.panes[*pane].motion =
+                        Some(Motion::caret(*pos, version.clone(), horizontal.then_some(*row)));
                 }
             }))
             .on_scroll_wheel(cx.listener(move |v, ev: &ScrollWheelEvent, _, cx| {
@@ -1459,30 +1519,36 @@ impl Render for Workspace {
                 }
             }))
             .child({
-                let caption_space = div()
-                    .flex_1()
-                    .min_w(px(32.))
-                    .h(px(tab_height(line_height)));
+                let caption_space = div().flex_1().min_w(px(32.)).h(px(tab_height(line_height)));
                 let caption_space = if cfg!(windows) {
                     caption_space
-                        .on_mouse_down(MouseButton::Left, cx.listener(|v, event: &MouseDownEvent, w, _| {
-                            if !w.is_fullscreen() {
-                                debug(match event.click_count {
-                                    1 => "gui.caption.down",
-                                    2 => "gui.caption.double",
-                                    _ => "gui.caption.multi",
-                                });
-                                v.tabs.press_caption(event);
-                            }
-                        }))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|v, event: &MouseDownEvent, w, _| {
+                                if !w.is_fullscreen() {
+                                    debug(match event.click_count {
+                                        1 => "gui.caption.down",
+                                        2 => "gui.caption.double",
+                                        _ => "gui.caption.multi",
+                                    });
+                                    v.tabs.press_caption(event);
+                                }
+                            }),
+                        )
                         // GPUI releases Win32 mouse capture before dispatching mouse-up.
-                        .on_mouse_up(MouseButton::Left, cx.listener(|v, _, w, _| {
-                            if v.tabs.release_caption() && !w.is_fullscreen() {
-                                #[cfg(windows)]
-                                caption_command(w, WindowControlArea::Max);
-                            }
-                        }))
-                        .on_mouse_up_out(MouseButton::Left, cx.listener(|v, _, _, _| v.tabs.cancel_caption()))
+                        .on_mouse_up(
+                            MouseButton::Left,
+                            cx.listener(|v, _, w, _| {
+                                if v.tabs.release_caption() && !w.is_fullscreen() {
+                                    #[cfg(windows)]
+                                    caption_command(w, WindowControlArea::Max);
+                                }
+                            }),
+                        )
+                        .on_mouse_up_out(
+                            MouseButton::Left,
+                            cx.listener(|v, _, _, _| v.tabs.cancel_caption()),
+                        )
                 } else {
                     caption_space.on_mouse_down(MouseButton::Left, caption_mouse_down)
                 };
@@ -1579,22 +1645,40 @@ impl Render for Workspace {
                     bar.child(caption_space).into_any_element()
                 }
             })
-            .child(div().flex().flex_1().min_h_0().child(panes.children(overlay)).when_some(sidebar, |body, sidebar| {
-                body.child(div().id("file-browser-splitter").flex_none().flex().justify_center()
-                    .w(px(SIDEBAR_SPLITTER)).cursor(CursorStyle::ResizeLeftRight)
-                    .bg(rgb(inactive.bg.unwrap())).hover(move |style| style.bg(browser_border))
-                    .child(div().w(px(1.)).h_full().bg(browser_border))
-                    .on_mouse_down(MouseButton::Left, cx.listener(move |v, event: &MouseDownEvent, _, cx| {
-                        v.sidebar.resize = Some(SidebarResize {
-                            start_x: event.position.x,
-                            start_width: sidebar_width,
-                            width: sidebar_width,
-                        });
-                        cx.stop_propagation();
-                        cx.notify();
-                    })))
-                    .child(sidebar)
-            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(panes.children(overlay))
+                    .when_some(sidebar, |body, sidebar| {
+                        body.child(
+                            div()
+                                .id("file-browser-splitter")
+                                .flex_none()
+                                .flex()
+                                .justify_center()
+                                .w(px(SIDEBAR_SPLITTER))
+                                .cursor(CursorStyle::ResizeLeftRight)
+                                .bg(rgb(inactive.bg.unwrap()))
+                                .hover(move |style| style.bg(browser_border))
+                                .child(div().w(px(1.)).h_full().bg(browser_border))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |v, event: &MouseDownEvent, _, cx| {
+                                        v.sidebar.resize = Some(SidebarResize {
+                                            start_x: event.position.x,
+                                            start_width: sidebar_width,
+                                            width: sidebar_width,
+                                        });
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                    }),
+                                ),
+                        )
+                        .child(sidebar)
+                    }),
+            )
             .when(show_panel, |d| {
                 let terminal = self.terminal.visible();
                 let chrome = theme["ui.statusline.inactive"];
@@ -1626,30 +1710,39 @@ impl Render for Workspace {
                 )
             })
             .when_some(review, |d, r| d.child(r.panel(panel_height, theme)))
-            .when_some(self.terminal.0.as_mut().filter(|p| p.visibility != Visibility::Hidden), |d, panel| {
-                d.child(
-                    panel.term
-                        .panel(
-                            f32::from(sz.width),
-                            panel_height,
-                            cell_width,
-                            line_height,
-                            panel.visibility == Visibility::Focused,
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|v, _, w, cx| {
-                                if !v.composition.is_active() && let Some(p) = &mut v.terminal.0
-                                    && p.visibility != Visibility::Hidden {
-                                    v.session.active().cancel_japanese();
-                                    p.visibility = Visibility::Focused;
-                                    v.handle.focus(w);
-                                    cx.notify();
-                                }
-                            }),
-                        ),
-                )
-            })
+            .when_some(
+                self.terminal
+                    .0
+                    .as_mut()
+                    .filter(|p| p.visibility != Visibility::Hidden),
+                |d, panel| {
+                    d.child(
+                        panel
+                            .term
+                            .panel(
+                                f32::from(sz.width),
+                                panel_height,
+                                cell_width,
+                                line_height,
+                                panel.visibility == Visibility::Focused,
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|v, _, w, cx| {
+                                    if !v.composition.is_active()
+                                        && let Some(p) = &mut v.terminal.0
+                                        && p.visibility != Visibility::Hidden
+                                    {
+                                        v.session.active().cancel_japanese();
+                                        p.visibility = Visibility::Focused;
+                                        v.handle.focus(w);
+                                        cx.notify();
+                                    }
+                                }),
+                            ),
+                    )
+                },
+            )
             .when(self.panel_resize.is_some(), |d| {
                 // Capture motion and release even when the pointer leaves the splitter.
                 let move_panel = cx.listener(move |v, event: &MouseMoveEvent, _, cx| {
@@ -1680,7 +1773,9 @@ impl Render for Workspace {
                                 }
                             });
                             w.on_mouse_event(move |event: &MouseUpEvent, phase, w, cx| {
-                                if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                                if phase == DispatchPhase::Capture
+                                    && event.button == MouseButton::Left
+                                {
                                     release_panel(event, w, cx);
                                 }
                             });
@@ -1708,19 +1803,28 @@ impl Render for Workspace {
                     v.finish_sidebar_resize(cx);
                     cx.stop_propagation();
                 });
-                d.child(canvas(|_, _, _| (), move |_, (), w, _| {
-                    w.set_window_cursor_style(CursorStyle::ResizeLeftRight);
-                    w.on_mouse_event(move |event: &MouseMoveEvent, phase, w, cx| {
-                        if phase == DispatchPhase::Capture {
-                            on_move(event, w, cx);
-                        }
-                    });
-                    w.on_mouse_event(move |event: &MouseUpEvent, phase, w, cx| {
-                        if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                            on_release(event, w, cx);
-                        }
-                    });
-                }).absolute().size_0())
+                d.child(
+                    canvas(
+                        |_, _, _| (),
+                        move |_, (), w, _| {
+                            w.set_window_cursor_style(CursorStyle::ResizeLeftRight);
+                            w.on_mouse_event(move |event: &MouseMoveEvent, phase, w, cx| {
+                                if phase == DispatchPhase::Capture {
+                                    on_move(event, w, cx);
+                                }
+                            });
+                            w.on_mouse_event(move |event: &MouseUpEvent, phase, w, cx| {
+                                if phase == DispatchPhase::Capture
+                                    && event.button == MouseButton::Left
+                                {
+                                    on_release(event, w, cx);
+                                }
+                            });
+                        },
+                    )
+                    .absolute()
+                    .size_0(),
+                )
             })
             .when(input, |d| {
                 d.child(

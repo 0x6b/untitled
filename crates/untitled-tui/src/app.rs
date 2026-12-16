@@ -12,15 +12,15 @@ use crossterm::{
     terminal::SetTitle,
 };
 use untitled_core::{
-    watch::refresh,
     editor::{
         named::Outcome,
         session::{LastTab, Session},
     },
+    watch::refresh,
 };
 use untitled_host::{
-    runtime_log,
-    runtime_log::failure,
+    open_external, runtime_log,
+    runtime_log::{debug, failure},
     startup::{Weather, fetch_weather},
     watch::DiskWatch,
 };
@@ -31,9 +31,6 @@ use crate::{
     render::Renderer,
     screen::Screen,
 };
-use untitled_host::open_external;
-use untitled_host::runtime_log::debug;
-
 
 pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
     let (mut session, file, _lock) =
@@ -112,15 +109,13 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
                     session.active().msg = err.to_string();
                 }
             }
-            Action::Command(Outcome::QuitAll) => {
-                match session.persist(&file) {
-                    Ok(()) => break,
-                    Err(err) => {
-                        failure("session.checkpoint_failed", &err);
-                        session.active().msg = format!("Session not saved: {err}");
-                    }
+            Action::Command(Outcome::QuitAll) => match session.persist(&file) {
+                Ok(()) => break,
+                Err(err) => {
+                    failure("session.checkpoint_failed", &err);
+                    session.active().msg = format!("Session not saved: {err}");
                 }
-            }
+            },
             Action::Command(Outcome::Close(last)) => {
                 if let Err(err) = session.close_tab(&file, last) {
                     session.active().msg = format!("Close failed: {err}");

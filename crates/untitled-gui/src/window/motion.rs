@@ -11,13 +11,26 @@ pub(super) struct Motion {
 }
 
 impl Motion {
-    pub(super) fn caret(pos: Point<Pixels>, version: TextVersion, horizontal_row: Option<usize>) -> Self {
-        Self { version, start: Instant::now(), from: MotionOrigin::Caret { pos, horizontal_row } }
+    pub(super) fn caret(
+        pos: Point<Pixels>,
+        version: TextVersion,
+        horizontal_row: Option<usize>,
+    ) -> Self {
+        Self {
+            version,
+            start: Instant::now(),
+            from: MotionOrigin::Caret { pos, horizontal_row },
+        }
     }
 }
 
 impl MotionOrigin {
-    pub(super) fn caret_frame(&self, target: Point<Pixels>, row: usize, remaining: f32) -> Option<Point<Pixels>> {
+    pub(super) fn caret_frame(
+        &self,
+        target: Point<Pixels>,
+        row: usize,
+        remaining: f32,
+    ) -> Option<Point<Pixels>> {
         let Self::Caret { pos, horizontal_row } = self else { return None };
         // Even a vertical slide would briefly put the caret at the start of the old row.
         if *pos == target || horizontal_row.is_some_and(|old| old != row) {

@@ -2,9 +2,9 @@
 
 mod inline_images;
 mod ipc;
-mod presentation;
 #[cfg(all(target_os = "macos", feature = "ime"))]
 mod macos_ime;
+mod presentation;
 mod preview;
 mod review;
 mod terminal;

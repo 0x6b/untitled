@@ -2,14 +2,12 @@ use std::{fmt::Write as _, ops::Range, rc::Rc};
 
 use gpui::{prelude::*, *};
 use imara_diff::{Algorithm, Diff, InternedInput};
+use serde_json::{Value, json};
 use unicode_segmentation::UnicodeSegmentation;
 use untitled_core::{
     editor::{Buffer, DocumentId, Editor, TrackedRanges},
     theme::{Theme, highlight_scopes},
 };
-use serde_json::Value;
-use serde_json::json;
-
 
 #[derive(Clone, Copy)]
 pub enum Source {
@@ -24,7 +22,12 @@ pub struct Graphemes(Vec<usize>);
 
 impl Graphemes {
     pub fn new(text: &str) -> Self {
-        Self(text.grapheme_indices(true).map(|(at, _)| at).chain([text.len()]).collect())
+        Self(
+            text.grapheme_indices(true)
+                .map(|(at, _)| at)
+                .chain([text.len()])
+                .collect(),
+        )
     }
 
     pub fn exact(&self, range: Range<usize>) -> Option<GraphemeRange> {
@@ -38,10 +41,14 @@ impl Graphemes {
     #[cfg(feature = "textlint")]
     pub fn covering(&self, range: Range<usize>) -> GraphemeRange {
         let boundaries = &self.0;
-        let start = boundaries.partition_point(|&at| at <= range.start)
-            .saturating_sub(1).min(boundaries.len().saturating_sub(2));
-        let end = boundaries.partition_point(|&at| at < range.end)
-            .max(start + 1).min(boundaries.len() - 1);
+        let start = boundaries
+            .partition_point(|&at| at <= range.start)
+            .saturating_sub(1)
+            .min(boundaries.len().saturating_sub(2));
+        let end = boundaries
+            .partition_point(|&at| at < range.end)
+            .max(start + 1)
+            .min(boundaries.len() - 1);
         GraphemeRange(boundaries[start]..boundaries[end])
     }
 }
@@ -155,13 +162,20 @@ impl Review {
         self.ranges.borrow().len() == 1 || self.pending_marks().next().is_some()
     }
 
-    pub fn proposal(buffer: &mut Buffer, edits: Vec<(Range<usize>, String, String)>, message: (i64, usize)) -> Self {
+    pub fn proposal(
+        buffer: &mut Buffer,
+        edits: Vec<(Range<usize>, String, String)>,
+        message: (i64, usize),
+    ) -> Self {
         let mut ranges = Vec::with_capacity(2 * edits.len());
-        let items = edits.into_iter().map(|(range, after, reason)| {
-            let before = buffer.text()[range.clone()].to_owned();
-            ranges.extend([Some(range.clone()), Some(range)]);
-            Item { reason, fix: Some((before, after)), accepted: None }
-        }).collect();
+        let items = edits
+            .into_iter()
+            .map(|(range, after, reason)| {
+                let before = buffer.text()[range.clone()].to_owned();
+                ranges.extend([Some(range.clone()), Some(range)]);
+                Item { reason, fix: Some((before, after)), accepted: None }
+            })
+            .collect();
         Self {
             request: None,
             source: Source::OpenAi,
@@ -188,14 +202,18 @@ impl Review {
 
     pub fn feedback_context(&self, thread: i64) -> Option<(usize, String)> {
         let (position, summary) = self.feedback(thread)?;
-        let changes = self.items.iter().map(|item| {
-            let (original, replacement) = item.fix.as_ref()?;
-            Some(json!({
-                "original": original,
-                "replacement": replacement,
-                "decision": if item.accepted? { "accepted" } else { "declined" },
-            }))
-        }).collect::<Option<Vec<_>>>()?;
+        let changes = self
+            .items
+            .iter()
+            .map(|item| {
+                let (original, replacement) = item.fix.as_ref()?;
+                Some(json!({
+                    "original": original,
+                    "replacement": replacement,
+                    "decision": if item.accepted? { "accepted" } else { "declined" },
+                }))
+            })
+            .collect::<Option<Vec<_>>>()?;
         Some((position, format!("{summary}\n{}", Value::Array(changes))))
     }
 
@@ -206,9 +224,10 @@ impl Review {
     pub fn follow_cursor(&mut self, byte: usize) -> Option<usize> {
         let ranges = self.ranges.borrow();
         let contains = |i| {
-            self.pending(&ranges, i) && ranges[2 * i].as_ref().is_some_and(|r| {
-                r.contains(&byte) || (r.is_empty() && r.start == byte)
-            })
+            self.pending(&ranges, i)
+                && ranges[2 * i]
+                    .as_ref()
+                    .is_some_and(|r| r.contains(&byte) || (r.is_empty() && r.start == byte))
         };
         // Keep the current finding when multiple markers cover this byte.
         let i = self
@@ -355,7 +374,8 @@ impl Review {
 
 pub fn resolve_openai(selected: &str, findings: Vec<untitled_openai::Finding>) -> Vec<Finding> {
     let mut offset = 0;
-    let mut blocks: Vec<_> = selected.split("\n\n")
+    let mut blocks: Vec<_> = selected
+        .split("\n\n")
         .map(|block| {
             let at = offset;
             offset += block.len() + 2;
@@ -461,8 +481,8 @@ mod tests {
     #[test]
     fn review_requires_unique_whole_graphemes_in_the_requested_block() {
         let text = "猫\n\naaa e\u{301}👩‍💻猫";
-        let findings = ["aa", "e", "💻", "", "e\u{301}", "猫"]
-            .map(|quote| fixture(1, quote, Some("変更")));
+        let findings =
+            ["aa", "e", "💻", "", "e\u{301}", "猫"].map(|quote| fixture(1, quote, Some("変更")));
         let matches = resolve_openai(text, findings.into());
         let quotes: Vec<_> = matches.iter().map(|f| &text[f.range.0.clone()]).collect();
         assert_eq!(quotes, ["e\u{301}", "猫"]);
@@ -486,9 +506,12 @@ mod tests {
         let mut editor = Editor::default();
         editor.replace(0, 0, text);
         let mut review = Review::start(&mut editor, 0..text.len(), Source::OpenAi);
-        finish(&mut review, &mut editor, text, vec![
-            fixture(0, "def", None), fixture(0, "bcdefgh", None), fixture(0, "fghi", None),
-        ]);
+        finish(
+            &mut review,
+            &mut editor,
+            text,
+            vec![fixture(0, "def", None), fixture(0, "bcdefgh", None), fixture(0, "fghi", None)],
+        );
         review.follow_cursor(8);
         review.step(&mut editor, false);
         let mut mark = review.mark_at();

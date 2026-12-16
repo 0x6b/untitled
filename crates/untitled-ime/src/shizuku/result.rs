@@ -340,7 +340,10 @@ pub fn process(dict: &Dictionary, lattice: &ScoredLattice, reading_katakana: &st
 #[cfg(test)]
 mod tests {
     use super::{
-        super::{KkcCore, lattice::{Lattice, LookupCache}},
+        super::{
+            KkcCore,
+            lattice::{Lattice, LookupCache},
+        },
         *,
     };
 
@@ -375,7 +378,8 @@ mod tests {
     #[test]
     fn unique_skips_empty_text_and_seen() {
         let seen = HashSet::from(["が".to_owned()]);
-        let list = vec![cand("", "ア", -1.0), cand("か\u{3099}", "ガ", -1.0), cand("c", "ア", -1.0)];
+        let list =
+            vec![cand("", "ア", -1.0), cand("か\u{3099}", "ガ", -1.0), cand("c", "ア", -1.0)];
         let u = get_unique(list, &seen);
         assert_eq!(u.len(), 1);
         assert_eq!(u[0].text, "c");

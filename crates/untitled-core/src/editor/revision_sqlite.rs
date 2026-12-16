@@ -4,6 +4,7 @@ use std::{
     cell::RefCell,
     collections::VecDeque,
     io::{Error, Result},
+    mem::{replace, take},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -11,26 +12,19 @@ use std::{
     },
 };
 
+use serde_json::from_slice;
 #[cfg(test)]
 use untitled_store::inspection::closed_documents;
-use untitled_store::{self as store, Checkpoint, Document, Graph, invalid_graph};
-
-use super::{
-    Editor, HistoryDirection, Mode, Revision,
-    session::{CheckpointKind, Session},
+use untitled_store::{
+    self as store, Checkpoint, Document, Graph, bound_document, has_binding, invalid_graph, load,
+    save,
 };
-use serde_json::from_slice;
-use std::mem::replace;
-use std::mem::take;
-use super::Buffer;
-use super::InputState;
-use super::InsertState;
-use untitled_store::bound_document;
-use untitled_store::has_binding;
-use untitled_store::load;
-use untitled_store::save;
 use uuid::Uuid;
 
+use super::{
+    Buffer, Editor, HistoryDirection, InputState, InsertState, Mode, Revision,
+    session::{CheckpointKind, Session},
+};
 
 pub(super) struct Journal {
     database: PathBuf,
@@ -100,8 +94,7 @@ impl Editor {
             && let Some(journal) = &mut self.buffer.journal
         {
             // A write to the source file seals its revision; a SQLite checkpoint does not.
-            if let InputState::Insert(state @ InsertState::Grouped) = &mut self.input
-            {
+            if let InputState::Insert(state @ InsertState::Grouped) = &mut self.input {
                 *state = InsertState::Fresh;
             }
             journal.disk = journal.current;
@@ -189,7 +182,10 @@ pub(super) fn prepare_session(
                 .ok_or_else(|| Error::other("Tab has no SQLite revision history"))
         })
         .collect::<Result<Vec<_>>>()?;
-    let tabs = documents[..session.tabs.len()].iter().map(|(_, j)| j.document.clone()).collect();
+    let tabs = documents[..session.tabs.len()]
+        .iter()
+        .map(|(_, j)| j.document.clone())
+        .collect();
     let workspace = session.with_tabs(tabs);
     let documents = documents
         .into_iter()
@@ -229,8 +225,9 @@ pub(super) fn prepare_session(
     sequence.set(ticket);
     let writer = writer.clone();
     Ok(move || {
-        let mut latest =
-            writer.lock().map_err(|_| Error::other("SQLite checkpoint worker stopped"))?;
+        let mut latest = writer
+            .lock()
+            .map_err(|_| Error::other("SQLite checkpoint worker stopped"))?;
         if ticket <= *latest {
             return Ok(());
         }
@@ -310,8 +307,7 @@ pub(super) fn reopen_file(path: &Path, mut editor: Editor) -> Result<Editor> {
 }
 
 pub(super) fn load_session(path: &Path) -> Result<Session> {
-    let loaded =
-        load(path, |s: &mut Session<String>| take(&mut s.tabs), restore_editor)?;
+    let loaded = load(path, |s: &mut Session<String>| take(&mut s.tabs), restore_editor)?;
     let mut session = loaded.map_or_else(Session::default, |(s, editors)| s.with_tabs(editors));
     session.sqlite_history = Some(path.to_owned());
     Ok(session)
@@ -337,9 +333,10 @@ pub(super) fn recover_document(path: &Path, id: &str) -> Result<Editor> {
         // Scratch and detached GhostText start from the empty root. Use the
         // saved head: a newer revision number may belong to another branch.
         let mut redo = path_to(&graph, current, 0)?;
-        editor.buffer.text = Revision::replay(redo.make_contiguous(), String::new(), HistoryDirection::Redo)
-            .ok_or_else(invalid_graph)?
-            .into();
+        editor.buffer.text =
+            Revision::replay(redo.make_contiguous(), String::new(), HistoryDirection::Redo)
+                .ok_or_else(invalid_graph)?
+                .into();
     }
     if !editor.validate_history() {
         return Err(invalid_graph());
@@ -352,7 +349,10 @@ pub(super) fn recover_document(path: &Path, id: &str) -> Result<Editor> {
 /// List revision IDs and parent IDs for manual inspection (root is 0).
 #[cfg(test)]
 fn revision_parents(path: &Path, document: &str) -> Result<Vec<(i64, i64)>> {
-    Ok(store::revisions(path, document)?.into_values().map(|r| r.ids).collect())
+    Ok(store::revisions(path, document)?
+        .into_values()
+        .map(|r| r.ids)
+        .collect())
 }
 
 /// Read the text of an archived revision without changing ordinary Redo.
@@ -368,12 +368,11 @@ pub fn read(path: &Path, id: &str, target: i64) -> Result<String> {
     }
     let undo = undo.make_contiguous();
     undo.reverse();
-    let ancestor = Revision::replay(
-        undo,
-        editor.buffer.text.as_str().to_owned(),
-        HistoryDirection::Undo,
-    ).ok_or_else(invalid_graph)?;
-    Revision::replay(redo.make_contiguous(), ancestor, HistoryDirection::Redo).ok_or_else(invalid_graph)
+    let ancestor =
+        Revision::replay(undo, editor.buffer.text.as_str().to_owned(), HistoryDirection::Undo)
+            .ok_or_else(invalid_graph)?;
+    Revision::replay(redo.make_contiguous(), ancestor, HistoryDirection::Redo)
+        .ok_or_else(invalid_graph)
 }
 
 #[cfg(test)]

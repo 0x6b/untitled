@@ -1,19 +1,18 @@
-use super::*;
-use untitled_core::theme::Theme;
+use std::{env::current_dir, fs::read_dir};
+
 use chat::Chat;
-use fs::File;
-use fs::metadata;
 #[cfg(test)]
 use fs::write;
+use fs::{File, metadata};
 use markdown::highlights;
 use serde_json::to_writer;
-use std::env::current_dir;
-use std::fs::read_dir;
 #[cfg(test)]
 use tempfile::tempdir;
 #[cfg(test)]
 use untitled_core::theme::Appearance;
+use untitled_core::theme::Theme;
 
+use super::*;
 
 pub(super) struct Sidebar {
     pub(super) chat: Option<Chat>,
@@ -49,15 +48,23 @@ impl BrowserEntry {
     fn matches(&self, query: &str) -> bool {
         if !query.is_empty() {
             let name = self.folded_name.get_or_init(|| {
-                self.path.file_name().unwrap().to_string_lossy().to_lowercase().into_boxed_str()
+                self.path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .to_lowercase()
+                    .into_boxed_str()
             });
             if !name.contains(query) {
                 return false;
             }
         }
-        self.directory || *self.text.get_or_init(|| {
-            File::open(&self.path).ok().is_some_and(|mut file| text_file_prefix(&mut file).is_some())
-        })
+        self.directory
+            || *self.text.get_or_init(|| {
+                File::open(&self.path)
+                    .ok()
+                    .is_some_and(|mut file| text_file_prefix(&mut file).is_some())
+            })
     }
 }
 
@@ -94,7 +101,8 @@ impl FilePreview {
             None => "Preview unavailable".into(),
             Some([]) => "Empty file".into(),
             Some(bytes) => {
-                let text = String::from_utf8_lossy(bytes).replace("\r\n", "\n")
+                let text = String::from_utf8_lossy(bytes)
+                    .replace("\r\n", "\n")
                     .replace(|c: char| c != '\n' && c.is_control(), " ");
                 if is_markdown(&path) {
                     spans = highlight_scopes(&text, 0..text.len());
@@ -135,13 +143,14 @@ impl FileBrowser {
                     let path = entry.path();
                     let kind = entry.file_type().ok()?;
                     let directory = kind.is_dir() || kind.is_symlink() && path.is_dir();
-                    (directory || kind.is_file() || kind.is_symlink() && path.is_file())
-                        .then_some(BrowserEntry {
+                    (directory || kind.is_file() || kind.is_symlink() && path.is_file()).then_some(
+                        BrowserEntry {
                             path,
                             directory,
                             text: OnceCell::new(),
                             folded_name: OnceCell::new(),
-                        })
+                        },
+                    )
                 })
                 .collect()
         });
@@ -182,13 +191,22 @@ impl FileBrowser {
     }
 
     fn query(&self) -> &str {
-        self.editing_filter.as_ref().map_or(&self.filter, |prompt| &prompt.cmd)
+        self.editing_filter
+            .as_ref()
+            .map_or(&self.filter, |prompt| &prompt.cmd)
     }
 
     fn visible(&self) -> impl Iterator<Item = (bool, &Path)> {
         let query = self.query().to_lowercase();
-        let parent = self.dir.parent().filter(|_| query.is_empty()).map(|path| (true, path));
-        let entries = self.entries.iter().flatten()
+        let parent = self
+            .dir
+            .parent()
+            .filter(|_| query.is_empty())
+            .map(|path| (true, path));
+        let entries = self
+            .entries
+            .iter()
+            .flatten()
             .filter(move |entry| entry.matches(&query))
             .map(|entry| (entry.directory, entry.path.as_path()));
         parent.into_iter().chain(entries)
@@ -233,18 +251,21 @@ impl Workspace {
 
     pub(super) fn toggle_file_browser(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(chat) = &mut self.sidebar.chat {
-            if chat.marked.is_some() { return; }
+            if chat.marked.is_some() {
+                return;
+            }
             chat.hide();
         }
         if self.sidebar.browser.take().is_some() {
             self.finish_sidebar_resize(cx);
             self.handle.focus(w);
-        } else if !self.composition.is_active()
-            && !self.terminal.composing()
-        {
-            let dir = self.session.active().path.parent().map_or_else(current_dir, |dir| {
-                Ok(dir.to_owned())
-            });
+        } else if !self.composition.is_active() && !self.terminal.composing() {
+            let dir = self
+                .session
+                .active()
+                .path
+                .parent()
+                .map_or_else(current_dir, |dir| Ok(dir.to_owned()));
             match dir {
                 Ok(dir) => self.open_browser_entry(&dir, true, w, cx),
                 Err(err) => self.session.active().msg = format!("Files: {err}"),
@@ -253,15 +274,23 @@ impl Workspace {
         cx.notify();
     }
 
-    fn open_browser_entry(&mut self, path: &Path, directory: bool, w: &mut Window, cx: &mut Context<Self>) {
+    fn open_browser_entry(
+        &mut self,
+        path: &Path,
+        directory: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if directory {
-            let order = self.sidebar.browser.as_ref().map_or(FileOrder::Name, |browser| browser.order);
+            let order = self
+                .sidebar
+                .browser
+                .as_ref()
+                .map_or(FileOrder::Name, |browser| browser.order);
             self.sidebar.browser = Some(FileBrowser::read(path.to_owned(), order));
             self.sidebar.focus.focus(w);
             cx.notify();
-        } else if !self.composition.is_active()
-            && !self.terminal.composing()
-        {
+        } else if !self.composition.is_active() && !self.terminal.composing() {
             match self.session.add(Some(path.to_owned())) {
                 Ok(()) => {
                     self.terminal.blur();
@@ -276,7 +305,12 @@ impl Workspace {
         }
     }
 
-    pub(super) fn file_browser_key(&mut self, ev: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(super) fn file_browser_key(
+        &mut self,
+        ev: &KeyDownEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let key = &ev.keystroke;
         let browser = self.sidebar.browser.as_mut().unwrap();
         if let Some(prompt) = &mut browser.editing_filter {
@@ -357,7 +391,9 @@ impl Workspace {
     }
 
     pub(super) fn sidebar_input(&self, w: &Window) -> Option<(&Editor, Option<&Range<usize>>)> {
-        if !self.sidebar.focus.is_focused(w) { return None; }
+        if !self.sidebar.focus.is_focused(w) {
+            return None;
+        }
         if let Some(chat) = self.sidebar.chat.as_ref().filter(|c| c.visible) {
             return Some((&chat.prompt, chat.marked.as_ref()));
         }
@@ -365,11 +401,20 @@ impl Workspace {
         Some((browser.editing_filter.as_deref()?, browser.marked.as_ref()))
     }
 
-    pub(super) fn replace_sidebar(&mut self, range: Option<Range<usize>>, text: &str, mark: bool, w: &Window, cx: &mut Context<Self>) -> bool {
+    pub(super) fn replace_sidebar(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        mark: bool,
+        w: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some((prompt, marked)) = self.sidebar_input(w) else { return false };
         let query = &prompt.cmd;
-        let range = range.map(|r| Utf16Range(r).resolve(query, Surrogate::After).bytes)
-            .or_else(|| marked.cloned()).unwrap_or_else(|| {
+        let range = range
+            .map(|r| Utf16Range(r).resolve(query, Surrogate::After).bytes)
+            .or_else(|| marked.cloned())
+            .unwrap_or_else(|| {
                 let head = prompt.prompt_pos();
                 head..head
             });
@@ -392,7 +437,6 @@ impl Workspace {
         cx.notify();
         true
     }
-
 }
 
 impl Sidebar {
@@ -412,118 +456,234 @@ impl Sidebar {
         let chat = self.chat.as_mut().filter(|c| c.visible);
         let browser_border = rgb(theme["ui.window"].fg.unwrap());
         let mut overlay = None;
-        let sidebar = self.browser.as_mut().map(|browser| {
-            let focused = self.focus.is_focused(w);
-            browser.expanded &= focused;
-            let focus = self.focus.clone();
-            let view = cx.entity();
-            let candidates = browser.editing_filter.as_mut().filter(|_| focused)
-                .map(|prompt| prompt.menu_rows(6, true)).unwrap_or_default();
-            let row = |directory, path: &Path, selected| {
-                let label = if path == browser.dir.parent().unwrap_or(&browser.dir) {
-                    "../".into()
-                } else {
-                    let name = path.file_name().unwrap().to_string_lossy().replace(char::is_control, "�");
-                    let suffix = if directory { "/" } else { "" };
-                    format!("{name}{suffix}")
-                };
-                let path = path.to_owned();
-                div()
-                    .id(Arc::<Path>::from(path.as_path()))
-                    .flex_none()
-                    .px_3()
-                    .truncate()
-                    .cursor_pointer()
-                    .when(directory, |row| {
-                        row.text_color(rgb(theme["ui.statusline.normal"].fg.unwrap()))
-                    })
-                    .when(selected, |row| row.bg(rgb(active.bg.unwrap())).text_color(rgb(active.fg.unwrap())))
-                    .when(!selected, |row| {
-                        row.hover(move |style| style.bg(rgb(theme["ui.cursorline"].bg.unwrap())))
-                    })
-                    .child(label)
-                    .on_click(cx.listener(move |v, _, w, cx| v.open_browser_entry(&path, directory, w, cx)))
-            };
-            let mut entries = div().id("file-list").flex().flex_col().min_h_0()
-                .overflow_y_scroll().track_scroll(&browser.scroll);
-            let first = (-f32::from(browser.scroll.offset().y) / line_height) as usize;
-            let rows = (f32::from(sz.height) / line_height).ceil() as usize;
-            // Keep the current viewport and one screen ahead available to wheel scrolling.
-            let limit = first.max(browser.selected) + 2 * rows;
-            let mut preview_path = None;
-            for (i, (directory, path)) in browser.visible().take(limit).enumerate() {
-                let selected = if focused { i == browser.selected } else { !directory && path == current };
-                if browser.expanded && selected && !directory {
-                    preview_path = Some(path.to_owned());
-                }
-                entries = entries.child(row(directory, path, selected));
-            }
-            if let Err(err) = &browser.entries {
-                entries = entries.child(div().px_3().child(format!("Cannot read folder: {err}")));
-            }
-            if browser.preview.as_ref().map(|p| &p.path) != preview_path.as_ref() {
-                browser.preview = preview_path.map(FilePreview::read);
-            }
-            if browser.expanded {
-                let file = browser.preview.as_ref();
-                let title = file.map_or_else(|| "Preview".into(), |p| {
-                    p.path.file_name().unwrap().to_string_lossy().replace(char::is_control, "�")
-                });
-                let text = file.map_or_else(|| StyledText::new("Select a file with j/k"), |p| {
-                    StyledText::new(p.text.clone()).with_highlights(highlights(&p.spans, theme))
-                });
-                overlay = Some(div().absolute().top_0().right_0().h_full().w(relative(0.7))
-                    .flex().flex_col().occlude().overflow_hidden()
-                    .border_l_1().border_color(browser_border)
-                    .bg(rgb(inactive.bg.unwrap())).text_color(rgb(inactive.fg.unwrap()))
-                    .child(div().flex_none().px_3().truncate().bg(rgb(active.bg.unwrap()))
-                        .text_color(rgb(active.fg.unwrap())).child(title))
-                    .child(div().id(file.map_or_else(|| ElementId::from("file-preview"), |p| {
-                            ElementId::from(Arc::<Path>::from(p.path.as_path()))
-                        })).flex_1().min_h_0().p_3().overflow_y_scroll()
-                        .child(text))
-                    .child(div().flex_none().px_3().truncate().border_t_1().border_color(browser_border)
-                        .child("Preview  ·  j/k  ·  Esc to close")));
-            }
-            div()
-                .id("file-browser")
-                .track_focus(&self.focus)
-                .flex().flex_col().flex_none().w(px(sidebar_width)).min_h_0().overflow_hidden()
-                .bg(rgb(inactive.bg.unwrap())).text_color(rgb(inactive.fg.unwrap()))
-                .on_mouse_down(MouseButton::Left, cx.listener(|v, _, w, cx| {
-                    if !v.composition.is_active() && !v.terminal.composing() {
-                        v.sidebar.focus.focus(w);
-                        cx.notify();
-                    }
-                }))
-                .when(browser.editing_filter.is_some() || !browser.query().is_empty(), |d| {
-                    let label = browser.editing_filter.as_ref().filter(|_| focused).map_or_else(
-                        || format!("/{}", browser.query()),
-                        |prompt| prompt.command_line().replacen("Files: ", "/", 1),
-                    );
-                    d.child(div().relative().flex_none().px_3().truncate()
+        let sidebar = self
+            .browser
+            .as_mut()
+            .map(|browser| {
+                let focused = self.focus.is_focused(w);
+                browser.expanded &= focused;
+                let focus = self.focus.clone();
+                let view = cx.entity();
+                let candidates = browser
+                    .editing_filter
+                    .as_mut()
+                    .filter(|_| focused)
+                    .map_or_default(|prompt| prompt.menu_rows(6, true));
+                let row = |directory, path: &Path, selected| {
+                    let label = if path == browser.dir.parent().unwrap_or(&browser.dir) {
+                        "../".into()
+                    } else {
+                        let name = path
+                            .file_name()
+                            .unwrap()
+                            .to_string_lossy()
+                            .replace(char::is_control, "�");
+                        let suffix = if directory { "/" } else { "" };
+                        format!("{name}{suffix}")
+                    };
+                    let path = path.to_owned();
+                    div()
+                        .id(Arc::<Path>::from(path.as_path()))
+                        .flex_none()
+                        .px_3()
+                        .truncate()
+                        .cursor_pointer()
+                        .when(directory, |row| {
+                            row.text_color(rgb(theme["ui.statusline.normal"].fg.unwrap()))
+                        })
+                        .when(selected, |row| {
+                            row.bg(rgb(active.bg.unwrap())).text_color(rgb(active.fg.unwrap()))
+                        })
+                        .when(!selected, |row| {
+                            row.hover(move |style| {
+                                style.bg(rgb(theme["ui.cursorline"].bg.unwrap()))
+                            })
+                        })
                         .child(label)
-                        .when(focused && browser.editing_filter.is_some(), |prompt| {
-                            prompt.child(canvas(|_, _, _| (), move |bounds, (), w, cx| {
-                                w.handle_input(&focus, ElementInputHandler::new(bounds, view), cx);
-                            }).absolute().top_0().left_0().size_full())
+                        .on_click(cx.listener(move |v, _, w, cx| {
+                            v.open_browser_entry(&path, directory, w, cx);
                         }))
-                })
-                .children(candidates.into_iter().map(|candidate| {
-                    let style = theme[if candidate.selected { "ui.menu.selected" } else { "ui.menu" }];
-                    div().flex_none().px_3().truncate().bg(rgb(style.bg.unwrap()))
-                        .text_color(rgb(style.fg.unwrap())).child(candidate.label.into_owned())
-                }))
-                .child(entries)
-                .child(div().mt_auto().flex_none().px_3().truncate()
-                    .border_t_1().border_color(browser_border).child(match browser.order {
-                        FileOrder::Name => "Sort: Name",
-                        FileOrder::Modified => "Sort: Modified",
-                        FileOrder::Created => "Sort: Created",
+                };
+                let mut entries = div()
+                    .id("file-list")
+                    .flex()
+                    .flex_col()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&browser.scroll);
+                let first = (-f32::from(browser.scroll.offset().y) / line_height) as usize;
+                let rows = (f32::from(sz.height) / line_height).ceil() as usize;
+                // Keep the current viewport and one screen ahead available to wheel scrolling.
+                let limit = first.max(browser.selected) + 2 * rows;
+                let mut preview_path = None;
+                for (i, (directory, path)) in browser.visible().take(limit).enumerate() {
+                    let selected =
+                        if focused { i == browser.selected } else { !directory && path == current };
+                    if browser.expanded && selected && !directory {
+                        preview_path = Some(path.to_owned());
+                    }
+                    entries = entries.child(row(directory, path, selected));
+                }
+                if let Err(err) = &browser.entries {
+                    entries =
+                        entries.child(div().px_3().child(format!("Cannot read folder: {err}")));
+                }
+                if browser.preview.as_ref().map(|p| &p.path) != preview_path.as_ref() {
+                    browser.preview = preview_path.map(FilePreview::read);
+                }
+                if browser.expanded {
+                    let file = browser.preview.as_ref();
+                    let title = file.map_or_else(
+                        || "Preview".into(),
+                        |p| {
+                            p.path
+                                .file_name()
+                                .unwrap()
+                                .to_string_lossy()
+                                .replace(char::is_control, "�")
+                        },
+                    );
+                    let text = file.map_or_else(
+                        || StyledText::new("Select a file with j/k"),
+                        |p| {
+                            StyledText::new(p.text.clone())
+                                .with_highlights(highlights(&p.spans, theme))
+                        },
+                    );
+                    overlay = Some(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .right_0()
+                            .h_full()
+                            .w(relative(0.7))
+                            .flex()
+                            .flex_col()
+                            .occlude()
+                            .overflow_hidden()
+                            .border_l_1()
+                            .border_color(browser_border)
+                            .bg(rgb(inactive.bg.unwrap()))
+                            .text_color(rgb(inactive.fg.unwrap()))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .px_3()
+                                    .truncate()
+                                    .bg(rgb(active.bg.unwrap()))
+                                    .text_color(rgb(active.fg.unwrap()))
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .id(file.map_or_else(
+                                        || ElementId::from("file-preview"),
+                                        |p| ElementId::from(Arc::<Path>::from(p.path.as_path())),
+                                    ))
+                                    .flex_1()
+                                    .min_h_0()
+                                    .p_3()
+                                    .overflow_y_scroll()
+                                    .child(text),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .px_3()
+                                    .truncate()
+                                    .border_t_1()
+                                    .border_color(browser_border)
+                                    .child("Preview  ·  j/k  ·  Esc to close"),
+                            ),
+                    );
+                }
+                div()
+                    .id("file-browser")
+                    .track_focus(&self.focus)
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .w(px(sidebar_width))
+                    .min_h_0()
+                    .overflow_hidden()
+                    .bg(rgb(inactive.bg.unwrap()))
+                    .text_color(rgb(inactive.fg.unwrap()))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|v, _, w, cx| {
+                            if !v.composition.is_active() && !v.terminal.composing() {
+                                v.sidebar.focus.focus(w);
+                                cx.notify();
+                            }
+                        }),
+                    )
+                    .when(browser.editing_filter.is_some() || !browser.query().is_empty(), |d| {
+                        let label =
+                            browser.editing_filter.as_ref().filter(|_| focused).map_or_else(
+                                || format!("/{}", browser.query()),
+                                |prompt| prompt.command_line().replacen("Files: ", "/", 1),
+                            );
+                        d.child(div().relative().flex_none().px_3().truncate().child(label).when(
+                            focused && browser.editing_filter.is_some(),
+                            |prompt| {
+                                prompt.child(
+                                    canvas(
+                                        |_, _, _| (),
+                                        move |bounds, (), w, cx| {
+                                            w.handle_input(
+                                                &focus,
+                                                ElementInputHandler::new(bounds, view),
+                                                cx,
+                                            );
+                                        },
+                                    )
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .size_full(),
+                                )
+                            },
+                        ))
+                    })
+                    .children(candidates.into_iter().map(|candidate| {
+                        let style =
+                            theme[if candidate.selected { "ui.menu.selected" } else { "ui.menu" }];
+                        div()
+                            .flex_none()
+                            .px_3()
+                            .truncate()
+                            .bg(rgb(style.bg.unwrap()))
+                            .text_color(rgb(style.fg.unwrap()))
+                            .child(candidate.label.into_owned())
                     }))
-        }).or_else(|| chat.map(|chat| chat.panel(
-            &self.focus, (editor, review), (sidebar_width, cell_width), theme, w, cx,
-        )));
+                    .child(entries)
+                    .child(
+                        div()
+                            .mt_auto()
+                            .flex_none()
+                            .px_3()
+                            .truncate()
+                            .border_t_1()
+                            .border_color(browser_border)
+                            .child(match browser.order {
+                                FileOrder::Name => "Sort: Name",
+                                FileOrder::Modified => "Sort: Modified",
+                                FileOrder::Created => "Sort: Created",
+                            }),
+                    )
+            })
+            .or_else(|| {
+                chat.map(|chat| {
+                    chat.panel(
+                        &self.focus,
+                        (editor, review),
+                        (sidebar_width, cell_width),
+                        theme,
+                        w,
+                        cx,
+                    )
+                })
+            });
         (sidebar, overlay)
     }
 }

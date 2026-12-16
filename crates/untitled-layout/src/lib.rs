@@ -4,9 +4,9 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 mod utf16;
-pub use utf16::{Surrogate, Utf16Range};
 use std::iter::from_fn;
 
+pub use utf16::{Surrogate, Utf16Range};
 
 /// Ranges refer to the original text; ends include all earlier edits in the batch.
 pub struct ByteEdit {
@@ -50,10 +50,16 @@ pub fn whitespace_mark(c: &Cell<'_>, text: &str) -> Option<&'static str> {
 #[test]
 fn whitespace_tracks_tab_stops_wraps_and_line_endings() {
     let marks = |text: &str, cols| {
-        RowIndex::default().layout(text, cols).cells_from_row(0)
-            .map(|c| whitespace_mark(&c, text)).collect::<Vec<_>>()
+        RowIndex::default()
+            .layout(text, cols)
+            .cells_from_row(0)
+            .map(|c| whitespace_mark(&c, text))
+            .collect::<Vec<_>>()
     };
-    assert_eq!(marks("\t\r\n    \n", 8), [Some("→   "), Some("↵"), None, None, Some("┆"), None, Some("↵"), None]);
+    assert_eq!(
+        marks("\t\r\n    \n", 8),
+        [Some("→   "), Some("↵"), None, None, Some("┆"), None, Some("↵"), None]
+    );
     assert_eq!(marks("a\t", 3), [None, Some("→  "), None]);
     assert_eq!(marks("猫\t", 4), [None, Some("→ "), None]);
     assert_eq!(marks("\t", 1), [Some("→"), None]);
@@ -173,7 +179,8 @@ fn scan<'a>(
                 _ => (g, natural),
             };
             // A continuation must still fit a full-width character.
-            if wrap_indent != 0 && !matches!(g, " " | "\t")
+            if wrap_indent != 0
+                && !matches!(g, " " | "\t")
                 && let Some(leading) = indent
                 && leading + wrap_indent <= cols.saturating_sub(2)
             {
@@ -290,7 +297,11 @@ impl RowIndex {
             replacement.extend(
                 row_starts(segment, self.cols, self.wide, self.wrap_indent)
                     .take_while(|r| last == rows.len() || r.at < segment.len())
-                    .map(|r| RowStart { at: start.at + r.at, line: start.line + r.line, ..r }),
+                    .map(|r| RowStart {
+                        at: start.at + r.at,
+                        line: start.line + r.line,
+                        ..r
+                    }),
             );
             if let Some(next) = rows.get(last) {
                 delta.lines = (replacement.last().unwrap().line + 1) as isize - next.line as isize;
@@ -327,7 +338,13 @@ fn row_starts(
     wide: &'static [(char, char)],
     wrap_indent: usize,
 ) -> impl Iterator<Item = RowStart> {
-    let first = RowStart { at: 0, col: 0, line: 0, line_start: true, indent: Some(0) };
+    let first = RowStart {
+        at: 0,
+        col: 0,
+        line: 0,
+        line_start: true,
+        indent: Some(0),
+    };
     scan(text, cols, wide, wrap_indent, 0, first)
         .filter(|c| c.row_start)
         .map(|c| RowStart {

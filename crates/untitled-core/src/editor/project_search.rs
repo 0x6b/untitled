@@ -1,8 +1,7 @@
 use std::{
     mem::take,
     path::{Path, PathBuf},
-    sync::Arc,
-    sync::mpsc::TryRecvError,
+    sync::{Arc, mpsc::TryRecvError},
     time::{Duration, Instant},
 };
 
@@ -59,10 +58,7 @@ impl Search {
         }
     }
 
-    pub fn poll<'a>(
-        &mut self,
-        buffers: impl Iterator<Item = (&'a Path, &'a Arc<String>)>,
-    ) -> bool {
+    pub fn poll<'a>(&mut self, buffers: impl Iterator<Item = (&'a Path, &'a Arc<String>)>) -> bool {
         if let State::Pending { due, query } = &mut self.state {
             if Instant::now() < *due {
                 return false;
@@ -79,12 +75,7 @@ impl Search {
         let before = self.results.len();
         for _ in 0..128 {
             match job.try_recv() {
-                Ok(Hit {
-                    path,
-                    line,
-                    column,
-                    snippet,
-                }) => {
+                Ok(Hit { path, line, column, snippet }) => {
                     if self.results.last().is_none_or(|last| !Arc::ptr_eq(&last.path, &path)) {
                         *relative = path
                             .strip_prefix(&self.root)

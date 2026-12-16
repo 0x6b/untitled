@@ -1,10 +1,17 @@
+#[cfg(all(all(test, feature = "ime"), test))]
+use std::io::sink;
 use std::{
     collections::HashSet,
     io::{Result, Write},
+    mem::swap,
     ops::Range,
     time::Instant,
 };
 
+#[cfg(all(all(test, feature = "ime"), test))]
+use crossterm::event::KeyCode;
+#[cfg(all(all(test, feature = "ime"), test))]
+use crossterm::event::KeyModifiers;
 use crossterm::{
     cursor, execute, queue,
     style::{
@@ -15,23 +22,14 @@ use crossterm::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
-use untitled_host::startup;
 use untitled_core::{
     editor::{
-        Editor, MenuRow, Mode, Pending, TextVersion, is_json, panes::Panes,
-        session::Session,
+        Editor, MenuRow, Mode, Pending, TextVersion, is_json, panes::Panes, session::Session,
     },
     theme::{HighlightCache, Theme},
 };
+use untitled_host::startup;
 use untitled_layout::whitespace_mark;
-#[cfg(all(all (test , feature = "ime"), test))]
-use crossterm::event::KeyCode;
-#[cfg(all(all (test , feature = "ime"), test))]
-use crossterm::event::KeyModifiers;
-#[cfg(all(all (test , feature = "ime"), test))]
-use std::io::sink;
-use std::mem::swap;
-
 
 #[derive(Default)]
 struct Colors {
@@ -146,7 +144,8 @@ fn draw(
     ed.wrap_cols = w - margin;
     let original = ed.buffer.layout(ed.wrap_cols);
     let head = &original.at(ed.buffer.head());
-    let cursorlines: HashSet<_> = ed.buffer.spans().cursors(&original).map(|(c, _)| c.line).collect();
+    let cursorlines: HashSet<_> =
+        ed.buffer.spans().cursors(&original).map(|(c, _)| c.line).collect();
     let display = ime.then(|| ed.japanese_display(&original)).flatten();
     let primary = display
         .as_ref()
@@ -328,8 +327,8 @@ fn draw(
             && let Some((first, lines)) = MenuRow::candidate_panel(lines, clause, rows, 2)
         {
             let panel_height = lines.len() + 2;
-            let width = (lines.iter().map(|row| row.label.width()).max().unwrap() + 4)
-                .min(w - margin);
+            let width =
+                (lines.iter().map(|row| row.label.width()).max().unwrap() + 4).min(w - margin);
             let col = (margin + start.col).min(w - width) as u16;
             let border = theme["ui.menu"];
             for i in 0..panel_height {
@@ -414,7 +413,11 @@ fn draw(
             ed.command_line()
         } else {
             let marker = if ed.disk_conflict { " [disk!]" } else { "" };
-            if ime { format!("{marker} [あ]  {}", ed.msg) } else { format!("{marker}  {}", ed.msg) }
+            if ime {
+                format!("{marker} [あ]  {}", ed.msg)
+            } else {
+                format!("{marker}  {}", ed.msg)
+            }
         };
         queue!(
             out,
@@ -495,7 +498,6 @@ fn draw(
 #[cfg(all(test, feature = "ime"))]
 #[test]
 fn opening_candidates_keeps_the_bottom_line_in_place() {
-
     let mut ed = Editor::from_text("line\n".repeat(20));
     ed.rows = 12;
     ed.wrap_cols = 60;
@@ -541,7 +543,8 @@ impl Renderer {
         if h == 0 {
             execute!(out, cursor::Hide)?;
         }
-        let split = session.panes.tabs().len() == 2 && if session.panes.horizontal() { h >= 4 } else { w >= 8 };
+        let split = session.panes.tabs().len() == 2
+            && if session.panes.horizontal() { h >= 4 } else { w >= 8 };
         let shape = (w, h, split, session.panes);
         if self.layout != Some(shape) {
             for pane in &mut self.panes {

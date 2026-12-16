@@ -1,8 +1,8 @@
 use std::{
     fs::File,
     io::{self, Cursor, Read},
-    path::{Path, PathBuf},
     ops::Range,
+    path::{Path, PathBuf},
     sync::{Arc, LazyLock},
     time::Duration,
 };
@@ -47,9 +47,8 @@ fn clipboard_image(item: Option<ClipboardItem>) -> io::Result<DynamicImage> {
     // GPUI handles encoded images but not Windows bitmap-only (DIB) clipboards.
     #[cfg(windows)]
     if let Ok(data) = Clipboard::new().and_then(|mut c| c.get_image())
-        && let Some(rgba) = RgbaImage::from_raw(
-            data.width as u32, data.height as u32, data.bytes.into_owned(),
-        )
+        && let Some(rgba) =
+            RgbaImage::from_raw(data.width as u32, data.height as u32, data.bytes.into_owned())
     {
         return Ok(rgba.into());
     }
@@ -60,7 +59,9 @@ fn save_image(editor: &mut Editor, image: &DynamicImage, stamp: &str) -> io::Res
     let dir = editor.path.with_file_name("images");
     create_dir_all(&dir)?;
     let mut file = NamedTempFile::new_in(&dir)?;
-    image.write_to(file.as_file_mut(), image::ImageFormat::Png).map_err(io::Error::other)?;
+    image
+        .write_to(file.as_file_mut(), image::ImageFormat::Png)
+        .map_err(io::Error::other)?;
     editor.paste_image(file.into_temp_path(), stamp)
 }
 
@@ -94,7 +95,9 @@ fn failed_image_paste_does_not_insert_a_broken_link() -> io::Result<()> {
     let root = tempdir()?;
     let mut editor = Editor::default();
     let mut bytes = Cursor::new(Vec::new());
-    DynamicImage::new_rgba8(3, 2).write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    DynamicImage::new_rgba8(3, 2)
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
     let image = Image::from_bytes(gpui::ImageFormat::Png, bytes.into_inner());
     paste(&mut editor, Some(ClipboardItem::new_image(&image)));
     assert!(editor.msg.contains("Save as Markdown"));
@@ -201,35 +204,33 @@ impl Display for ThumbnailError {
     }
 }
 
+#[cfg(test)]
+use std::env::current_dir;
+#[cfg(test)]
+use std::fs::write;
+use std::{
+    fmt::{Display, Formatter},
+    fs::create_dir_all,
+    io::ErrorKind,
+};
+
 use ThumbnailError::{Code, Http};
 #[cfg(windows)]
 use arboard::Clipboard;
 #[cfg(test)]
-use crate::presentation::MarkdownPresentation;
-#[cfg(test)]
 use gpui::Image;
-use image::DynamicImage;
-use image::Frame;
-use image::ImageReader;
-use image::Limits;
 #[cfg(windows)]
 use image::RgbaImage;
-use image::guess_format;
+use image::{DynamicImage, Frame, ImageReader, Limits, guess_format};
 use reqwest::StatusCode;
-#[cfg(test)]
-use std::env::current_dir;
-use std::fmt::Display;
-use std::fmt::Formatter;
-use std::fs::create_dir_all;
-#[cfg(test)]
-use std::fs::write;
-use std::io::ErrorKind;
 #[cfg(test)]
 use tempfile::tempdir;
 use tokio::runtime::Builder;
 #[cfg(test)]
 use untitled_core::editor::TextVersion;
 
+#[cfg(test)]
+use crate::presentation::MarkdownPresentation;
 
 impl Asset for Thumbnail {
     type Source = ImageSource;
@@ -246,28 +247,26 @@ impl Asset for Thumbnail {
 
 impl Thumbnail {
     async fn load_source(source: ImageSource) -> Result<Arc<RenderImage>, ThumbnailError> {
-            let (bytes, format) = match source {
-                ImageSource::Local(path) => (read_local(path)?, image::ImageFormat::Png),
-                ImageSource::Remote(url) => {
-                    let bytes = IMAGE_RUNTIME
-                        .as_ref()
-                        .ok_or(Code("EIO"))?
-                        .spawn(fetch_remote(url))
-                        .await
-                        .map_err(|_| Code("EIO"))??;
-                    let format = guess_format(&bytes).map_err(|_| Code("EINVAL"))?;
-                    if !matches!(
-                        format,
-                        image::ImageFormat::Png
-                            | image::ImageFormat::Jpeg
-                            | image::ImageFormat::WebP
-                    ) {
-                        return Err(Code("EINVAL"));
-                    }
-                    (bytes, format)
+        let (bytes, format) = match source {
+            ImageSource::Local(path) => (read_local(path)?, image::ImageFormat::Png),
+            ImageSource::Remote(url) => {
+                let bytes = IMAGE_RUNTIME
+                    .as_ref()
+                    .ok_or(Code("EIO"))?
+                    .spawn(fetch_remote(url))
+                    .await
+                    .map_err(|_| Code("EIO"))??;
+                let format = guess_format(&bytes).map_err(|_| Code("EINVAL"))?;
+                if !matches!(
+                    format,
+                    image::ImageFormat::Png | image::ImageFormat::Jpeg | image::ImageFormat::WebP
+                ) {
+                    return Err(Code("EINVAL"));
                 }
-            };
-            Self::decode(bytes, format)
+                (bytes, format)
+            }
+        };
+        Self::decode(bytes, format)
     }
 }
 
@@ -276,7 +275,11 @@ fn remote_allowed(url: &Url) -> bool {
 }
 
 static IMAGE_RUNTIME: LazyLock<Option<Runtime>> = LazyLock::new(|| {
-    Builder::new_multi_thread().worker_threads(1).enable_all().build().ok()
+    Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .ok()
 });
 
 async fn fetch_remote(url: Url) -> Result<Vec<u8>, ThumbnailError> {
@@ -298,8 +301,13 @@ async fn fetch_remote(url: Url) -> Result<Vec<u8>, ThumbnailError> {
     let request_error =
         |err: reqwest::Error| Code(if err.is_timeout() { "ETIMEDOUT" } else { "NETERR" });
     let _permit = CONCURRENT.acquire().await.map_err(|_| Code("EIO"))?;
-    let mut response =
-        CLIENT.as_ref().ok_or(Code("EIO"))?.get(url).send().await.map_err(request_error)?;
+    let mut response = CLIENT
+        .as_ref()
+        .ok_or(Code("EIO"))?
+        .get(url)
+        .send()
+        .await
+        .map_err(request_error)?;
     if !response.status().is_success() {
         return Err(Http(response.status()));
     }
@@ -358,8 +366,11 @@ impl Thumbnail {
         limits.max_image_height = Some(4096);
         limits.max_alloc = Some(128 * 1024 * 1024);
         reader.limits(limits);
-        let mut rgba =
-            reader.decode().map_err(|_| Code("EINVAL"))?.thumbnail(512, 256).into_rgba8();
+        let mut rgba = reader
+            .decode()
+            .map_err(|_| Code("EINVAL"))?
+            .thumbnail(512, 256)
+            .into_rgba8();
         for pixel in rgba.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2); // GPUI expects BGRA.
         }
@@ -400,7 +411,13 @@ impl ImageRows {
 
     // Interpolate only the distance so even a large row index retains pixel precision.
     // The clipped part of a row can include both the preview and its text.
-    pub fn scroll_frame(&self, from: usize, clipped: f32, to: usize, remaining: f32) -> (usize, f32) {
+    pub fn scroll_frame(
+        &self,
+        from: usize,
+        clipped: f32,
+        to: usize,
+        remaining: f32,
+    ) -> (usize, f32) {
         let target = self.row_top(to);
         let distance = self.row_top(from) as isize - target as isize;
         let offset = (distance as f32 + clipped) * remaining;
@@ -427,7 +444,10 @@ impl ImageRows {
 fn reversing_scroll_keeps_the_visible_part_of_an_image() {
     let row = 20_000_000;
     let rows = ImageRows(vec![InlineImage {
-        row, left: 0., width: 80., state: ThumbnailState::Loading,
+        row,
+        left: 0.,
+        width: 80.,
+        state: ThumbnailState::Loading,
     }]);
     let (top, clipped) = rows.scroll_frame(row, 0., row + 1, 0.5);
     assert_eq!((top, clipped), (row, 1.5));

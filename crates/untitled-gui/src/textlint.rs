@@ -107,7 +107,10 @@ mod tests {
             fix: Some(LintFix { range, text: "!".into() }),
         });
         let findings = resolve(text, messages.into());
-        assert_eq!(findings.iter().map(|f| f.fix.is_some()).collect::<Vec<_>>(), [false, false, true]);
+        assert_eq!(
+            findings.iter().map(|f| f.fix.is_some()).collect::<Vec<_>>(),
+            [false, false, true]
+        );
         let mut editor = Editor::default();
         editor.replace(0, 0, text);
         let mut review = Review::start(&mut editor, 0..text.len(), Source::Textlint);

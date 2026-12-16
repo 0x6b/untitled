@@ -11,9 +11,9 @@ use tree_sitter_highlight::{HighlightConfiguration, HighlightEvent, Highlighter}
 use tree_sitter_md::INLINE_LANGUAGE;
 
 mod cache;
-pub use cache::HighlightCache;
 use std::mem::take;
 
+pub use cache::HighlightCache;
 
 fn parse_markdown(text: &str, previous: Option<&Tree>) -> Tree {
     thread_local! {
@@ -250,7 +250,9 @@ fn restart_before_end(parent: Node, text: &str) -> Option<usize> {
         if restart(node, text) {
             return Some(node.start_byte());
         }
-        if node.kind() == "section" && let Some(cut) = restart_before_end(node, text) {
+        if node.kind() == "section"
+            && let Some(cut) = restart_before_end(node, text)
+        {
             return Some(cut);
         }
         if !cursor.goto_previous_sibling() {

@@ -1,8 +1,9 @@
-use super::{Action, Document, Receipt, ToolResult, history::*, lines::*};
 use schemars::{JsonSchema, Schema, SchemaGenerator, generate::SchemaSettings};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use untitled_core::editor::archive::Kind;
+
+use super::{Action, Document, Receipt, ToolResult, history::*, lines::*};
 
 const DOCUMENT: &str = "Document UUID from list_documents, or null for the current tab.";
 const LINE: &str = "1-based document line; null leaves this bound open.";
@@ -214,11 +215,7 @@ fn shape(schema: &Value) -> String {
         .iter()
         .map(|(name, child)| {
             let nested = shape(child);
-            if nested.is_empty() {
-                name.clone()
-            } else {
-                format!("{name}:{nested}")
-            }
+            if nested.is_empty() { name.clone() } else { format!("{name}:{nested}") }
         })
         .collect::<Vec<_>>();
     format!("{{{}}}", fields.join(","))
@@ -231,11 +228,7 @@ pub struct Tool {
 }
 
 fn definition<I: JsonSchema>(name: &'static str, selected: bool, output: &str) -> Tool {
-    let scope = if selected {
-        "primary selection"
-    } else {
-        "current tab"
-    };
+    let scope = if selected { "primary selection" } else { "current tab" };
     let description = DESCRIPTIONS
         .split("\n## ")
         .skip(1)
@@ -327,17 +320,12 @@ mod tests {
             );
             names.push(tool.name);
         }
-        let mut headings: Vec<_> = DESCRIPTIONS
-            .lines()
-            .filter_map(|l| l.strip_prefix("## "))
-            .collect();
+        let mut headings: Vec<_> =
+            DESCRIPTIONS.lines().filter_map(|l| l.strip_prefix("## ")).collect();
         names.sort_unstable();
         headings.sort_unstable();
         assert_eq!(names, headings);
-        assert!(
-            all.iter()
-                .any(|t| t.description.contains("in the primary selection"))
-        );
+        assert!(all.iter().any(|t| t.description.contains("in the primary selection")));
         let unselected = tools(false);
         assert!(
             unselected
@@ -355,19 +343,13 @@ mod tests {
         assert_eq!(edits["minItems"], 1);
         assert_eq!(edits["maxItems"], 50);
         let edit = &edits["items"]["properties"];
-        assert_eq!(
-            edit["operation"]["enum"],
-            json!(["replace", "insert_before", "insert_after"])
-        );
+        assert_eq!(edit["operation"]["enum"], json!(["replace", "insert_before", "insert_after"]));
         assert_eq!(edit["start_line"]["type"], json!(["integer", "null"]));
         assert_eq!(edit["start_line"]["minimum"], 1);
         for name in ["search_conversations", "search_history"] {
             let kinds = &tool(name).input_schema["properties"]["kinds"];
             assert_eq!(kinds["type"], json!(["array", "null"]));
-            assert_eq!(
-                kinds["items"]["enum"],
-                json!(["saved", "scratch", "ghosttext"])
-            );
+            assert_eq!(kinds["items"]["enum"], json!(["saved", "scratch", "ghosttext"]));
             assert_eq!(kinds["minItems"], 1, "{kinds}");
             assert_eq!(kinds["maxItems"], 3);
         }

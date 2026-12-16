@@ -4,19 +4,18 @@ mod history;
 mod lines;
 mod tools;
 
+use std::{collections::BTreeMap, ops::Range, path::PathBuf, rc::Rc, sync::Arc};
+
 use lines::{Lines, Matches, Outline, SelectionPage, TextPage};
 use serde_json::{Value, json};
-use std::{ops::Range, path::PathBuf, rc::Rc, sync::Arc};
 pub use tools::Tool;
 use tools::{CreateScratch, Cursor, Find, GetOutline, ProposeEdits, ReadDocument};
 use unicode_segmentation::GraphemeCursor;
 use untitled_core::editor::{
-    DocumentId, Editor, InputOrigin, TrackedRanges, session::Session,
+    DocumentId, Editor, InputOrigin, TrackedRanges,
+    archive::{Kind, describe},
+    session::Session,
 };
-use std::collections::BTreeMap;
-use untitled_core::editor::archive::Kind;
-use untitled_core::editor::archive::describe;
-
 
 pub type ToolResult<T> = Result<T, &'static str>;
 
@@ -76,11 +75,7 @@ impl Document {
                 let (kind, title) = describe(e);
                 Some((
                     e.persistent_document_id()?.to_owned(),
-                    Tab {
-                        kind,
-                        title,
-                        text: e.buffer.snapshot(),
-                    },
+                    Tab { kind, title, text: e.buffer.snapshot() },
                 ))
             })
             .collect();
@@ -90,11 +85,7 @@ impl Document {
     pub fn capture(editor: &mut Editor, history: PathBuf, thread: i64) -> (Target, Self) {
         let text = editor.buffer.snapshot();
         let selection = editor.external_selection();
-        let scope = if selection.is_empty() {
-            0..text.len()
-        } else {
-            selection.clone()
-        };
+        let scope = if selection.is_empty() { 0..text.len() } else { selection.clone() };
         let target = Target {
             document: editor.buffer.document_id().clone(),
             original: scope.clone(),
@@ -116,11 +107,7 @@ impl Document {
     }
 
     fn scope(&self) -> Range<usize> {
-        if self.selection.is_empty() {
-            0..self.text.len()
-        } else {
-            self.selection.clone()
-        }
+        if self.selection.is_empty() { 0..self.text.len() } else { self.selection.clone() }
     }
 
     pub fn invoke(
@@ -220,9 +207,7 @@ impl Action {
             }
             Action::Scratch(text) => {
                 let panes = session.panes;
-                session
-                    .add(None)
-                    .map_err(|_| "Could not create a scratch tab.")?;
+                session.add(None).map_err(|_| "Could not create a scratch tab.")?;
                 let editor = session.active();
                 editor.replace_with_origin(0, 0, &text, Some(InputOrigin::Review));
                 let title = editor.title();
@@ -265,12 +250,13 @@ impl Action {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     #[cfg(test)]
     use std::fs::write;
+
     #[cfg(test)]
     use tempfile::tempdir;
 
+    use super::*;
 
     impl Document {
         fn call(&mut self, name: &str, args: &Value) -> Value {
@@ -305,11 +291,9 @@ mod tests {
         let (_, mut doc) = Document::capture_tabs(&mut session, PathBuf::new(), 1);
         let edit = json!({"operation":"replace", "original":"雨", "replacement":"雪",
             "start_line":null, "end_line":null, "reason":"天候"});
-        for (key, value) in [
-            ("operation", json!("overwrite")),
-            ("extra", json!(true)),
-            ("start_line", json!("1")),
-        ] {
+        for (key, value) in
+            [("operation", json!("overwrite")), ("extra", json!(true)), ("start_line", json!("1"))]
+        {
             let mut invalid = edit.clone();
             invalid[key] = value;
             assert!(doc.call("propose_edits", &json!({"edits":[invalid]}))["error"].is_string());
@@ -364,10 +348,7 @@ mod tests {
             )["text"],
             "未保存\n"
         );
-        assert_eq!(
-            doc.call("read_document", &json!({"document_id":null}))["text"],
-            "現稿"
-        );
+        assert_eq!(doc.call("read_document", &json!({"document_id":null}))["text"], "現稿");
         assert!(doc.call("read_document", &json!({"document_id":"missing"}))["error"].is_string());
         assert!(
             doc.call(
@@ -423,9 +404,7 @@ mod tests {
         let snow = json!({"operation":"replace","original":"雪","replacement":"霜","reason":"朝"});
         assert!(doc.call("propose_edits", &json!({"edits":[rain,rain]}))["error"].is_string());
         let result = doc.invoke("propose_edits", &json!({"edits":[snow,rain]}), |action| {
-            let Action::Edits(edits) = action else {
-                panic!()
-            };
+            let Action::Edits(edits) = action else { panic!() };
             assert_eq!(edits[0].0, 4..7);
             assert_eq!(edits[1].0, 8..11);
             Ok(Receipt::Proposed(edits.len()))
@@ -471,17 +450,11 @@ mod tests {
         let hit = &hits["results"][0];
         assert_eq!(hit["kind"], "ghosttext");
         assert_eq!(
-            doc.call(
-                "search_history",
-                &json!({"query":"雨","document_id":hit["document_id"]})
-            )["results"],
+            doc.call("search_history", &json!({"query":"雨","document_id":hit["document_id"]}))["results"],
             json!([])
         );
         query["cursor"] = hits["next_cursor"].clone();
-        assert_eq!(
-            doc.call("search_history", &query)["results"][0]["excerpt"],
-            "雨21"
-        );
+        assert_eq!(doc.call("search_history", &query)["results"][0]["excerpt"], "雨21");
         let revision = json!({"document_id":hit["document_id"],"revision":hit["revision"]});
         assert_eq!(doc.call("read_revision", &revision)["text"], text);
         assert_eq!(
@@ -493,11 +466,10 @@ mod tests {
         );
         assert_eq!(hit["title"], "GhostText");
         session.active().replace(0, 3, "風");
-        let result = doc.invoke(
-            "open_document",
-            &json!({"document_id":hit["document_id"]}),
-            |action| action.apply(&target, &mut session, |_, _| panic!()),
-        );
+        let result =
+            doc.invoke("open_document", &json!({"document_id":hit["document_id"]}), |action| {
+                action.apply(&target, &mut session, |_, _| panic!())
+            });
         assert_eq!(result["created"], session.tabs.last().unwrap().title());
         assert!(session.active().buffer.text().starts_with('風'));
         assert_eq!(session.tabs.last().unwrap().buffer.text(), text);

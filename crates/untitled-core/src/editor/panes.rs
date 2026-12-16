@@ -1,6 +1,6 @@
-use serde::{Deserialize, Serialize};
 use std::slice::from_ref;
 
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -64,7 +64,11 @@ impl Panes {
     }
 
     pub(super) fn split_to(&mut self, target: usize, axis: Axis) {
-        *self = Self::Split { tabs: [self.active(), target], focus: Side::Second, axis };
+        *self = Self::Split {
+            tabs: [self.active(), target],
+            focus: Side::Second,
+            axis,
+        };
     }
 
     pub(super) fn closed(&mut self, index: usize, remaining: usize) {

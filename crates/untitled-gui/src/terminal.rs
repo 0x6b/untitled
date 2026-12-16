@@ -23,11 +23,10 @@ use rio_vt::{
     event::{EventListener, RioEvent, WindowId},
     performer::handler::Processor,
 };
-
-use crate::ipc::Endpoint;
 #[cfg(windows)]
 use untitled_core::wsl::directory_args;
 
+use crate::ipc::Endpoint;
 
 #[derive(Clone)]
 struct Input(Sender<Vec<u8>>);

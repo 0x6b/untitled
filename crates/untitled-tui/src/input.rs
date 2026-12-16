@@ -1,3 +1,5 @@
+#[cfg(all(all(test, feature = "ime"), test))]
+use std::io::sink;
 use std::{
     env::var_os,
     io::{Error, Result, Write},
@@ -11,18 +13,17 @@ use crossterm::{
     },
     execute,
 };
-use untitled_host::{clipboard::RichClipboard, runtime_log::failure};
-use untitled_core::editor::{
+use untitled_core::{
+    editor::{
         Mode,
         named::{Builtin, ClipboardRequest, Outcome},
         session::Session,
-    };
+    },
+    watch::sync,
+};
+use untitled_host::{clipboard::RichClipboard, runtime_log::failure};
 
 use crate::{checkpoint::Checkpoint, render::Frame};
-#[cfg(all(all (test , feature = "ime"), test))]
-use std::io::sink;
-use untitled_core::watch::sync;
-
 
 pub(crate) enum Action {
     None,
@@ -50,7 +51,13 @@ impl Input {
         out: &mut impl Write,
         checkpoint: &mut Checkpoint,
     ) -> Action {
-        let Self { last_click, shift_tap, shifts_held, register, rich_clipboard } = self;
+        let Self {
+            last_click,
+            shift_tap,
+            shifts_held,
+            register,
+            rich_clipboard,
+        } = self;
         if let Event::Key(key) = &event
             && let KeyCode::Modifier(
                 code @ (ModifierKeyCode::LeftShift | ModifierKeyCode::RightShift),
@@ -60,7 +67,8 @@ impl Input {
             let side = usize::from(code == ModifierKeyCode::RightShift);
             match key.kind {
                 KeyEventKind::Press => {
-                    *shift_tap = (key.modifiers == KeyModifiers::SHIFT && *shifts_held == [false; 2])
+                    *shift_tap = (key.modifiers == KeyModifiers::SHIFT
+                        && *shifts_held == [false; 2])
                         .then_some(code);
                     shifts_held[side] = true;
                 }
@@ -208,7 +216,9 @@ impl Input {
             if let Some(outcome) = session.workspace_key(key.code, key.modifiers) {
                 return Action::Command(outcome);
             }
-            if session.tabs.len() > 1 && let Some(outcome) = session.goto_tab(key.code) {
+            if session.tabs.len() > 1
+                && let Some(outcome) = session.goto_tab(key.code)
+            {
                 return Action::Command(outcome);
             }
         }
@@ -250,7 +260,8 @@ impl Input {
                 let outcome = if let Some(command) = shortcut {
                     session.builtin(command, "")
                 } else {
-                    session.submit_command(register, |request| clipboard(out, rich_clipboard, request))
+                    session
+                        .submit_command(register, |request| clipboard(out, rich_clipboard, request))
                 };
                 return Action::Command(outcome);
             }
@@ -319,7 +330,11 @@ fn tab_shortcuts_keep_candidates_and_live_input_separate() {
         input.handle(
             Event::Key(KeyEvent::new(code, mods)),
             session,
-            Frame { tab_hits: Vec::new(), text_rects: [None, None], clock_deadline: None },
+            Frame {
+                tab_hits: Vec::new(),
+                text_rects: [None, None],
+                clock_deadline: None,
+            },
             &mut sink(),
             &mut checkpoint,
         );
@@ -339,7 +354,8 @@ fn tab_shortcuts_keep_candidates_and_live_input_separate() {
     press(&mut session, KeyCode::Tab, KeyModifiers::CONTROL);
     assert_eq!(session.panes.active(), 1);
     assert_eq!(session.active().japanese_preedit().as_deref(), Some("あ"));
-    let primary = if cfg!(target_os = "macos") { KeyModifiers::SUPER } else { KeyModifiers::CONTROL };
+    let primary =
+        if cfg!(target_os = "macos") { KeyModifiers::SUPER } else { KeyModifiers::CONTROL };
     press(&mut session, KeyCode::Char('1'), primary);
     assert!(session.tabs.iter().all(|e| e.buffer.text().is_empty()));
     press(&mut session, KeyCode::Enter, KeyModifiers::NONE);
@@ -376,7 +392,11 @@ fn kitty_alternate_letters_use_the_held_shift_keys() {
         input.handle(
             Event::Key(KeyEvent::new_with_kind(code, mods, kind)),
             &mut session,
-            Frame { tab_hits: Vec::new(), text_rects: [None, None], clock_deadline: None },
+            Frame {
+                tab_hits: Vec::new(),
+                text_rects: [None, None],
+                clock_deadline: None,
+            },
             &mut sink(),
             &mut checkpoint,
         );

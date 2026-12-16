@@ -1,32 +1,23 @@
-use super::*;
+use std::{
+    io::Result,
+    iter::{from_fn, once},
+    sync::mpsc::channel,
+};
+
+use ed::{Document, Update, apply, run};
+use markdown::highlights;
 use untitled_core::theme::{Theme, highlight_scopes};
 use untitled_layout::RowIndex;
 use untitled_store::chat::{Message, Role, Store, Thread, ThreadSummary};
-use ed::Document;
-use ed::Update;
-use ed::apply;
-use ed::run;
-use markdown::highlights;
-use std::io::Result;
-use std::iter::from_fn;
-use std::iter::once;
-use std::sync::mpsc::channel;
 
+use super::*;
 
 type Spans = Vec<(Range<usize>, usize)>;
 
 enum Screen {
     Compose,
-    History {
-        threads: Vec<ThreadSummary>,
-        selected: usize,
-        related: usize,
-    },
-    Read {
-        position: usize,
-        editor: Box<Editor>,
-        spans: Spans,
-    },
+    History { threads: Vec<ThreadSummary>, selected: usize, related: usize },
+    Read { position: usize, editor: Box<Editor>, spans: Spans },
 }
 
 pub(super) struct Chat {
@@ -67,10 +58,9 @@ impl Conversation {
 impl Chat {
     fn open(path: &Path, document: Option<String>) -> Result<Self> {
         let store = Store::open(path)?;
-        let thread = store.latest(document.as_deref())?.unwrap_or_else(|| Thread {
-            document: document.clone(),
-            ..Default::default()
-        });
+        let thread = store
+            .latest(document.as_deref())?
+            .unwrap_or_else(|| Thread { document: document.clone(), ..Default::default() });
         let mut chat = Self {
             visible: true,
             marked: None,
@@ -93,10 +83,10 @@ impl Chat {
         if self.active.request.is_some() {
             self.background.insert(self.active.thread.id, take(&mut self.active));
         }
-        self.active = self.background.remove(&thread.id).unwrap_or_else(|| Conversation {
-            thread,
-            ..Default::default()
-        });
+        self.active = self
+            .background
+            .remove(&thread.id)
+            .unwrap_or_else(|| Conversation { thread, ..Default::default() });
         self.marked = None;
         self.prompt = Editor::default();
         self.prompt.set_mode(Mode::Files);
@@ -115,7 +105,9 @@ impl Chat {
             return false;
         }
         // An explicitly opened conversation from another document is temporary.
-        if let Some(id) = &self.document && self.active.thread.document.as_ref() == Some(id) {
+        if let Some(id) = &self.document
+            && self.active.thread.document.as_ref() == Some(id)
+        {
             self.selected.insert(id.clone(), self.active.thread.id);
         }
         let thread = match document.and_then(|id| self.selected.get(id)) {
@@ -169,11 +161,7 @@ impl Chat {
         let related = |t: &ThreadSummary| document.is_some() && t.document.as_deref() == document;
         threads.sort_by_key(|t| !related(t));
         let related = threads.iter().take_while(|t| related(t)).count();
-        self.screen = Screen::History {
-            threads,
-            selected: 0,
-            related,
-        };
+        self.screen = Screen::History { threads, selected: 0, related };
     }
 
     fn insert(&mut self, text: &str) {
@@ -208,22 +196,28 @@ impl Chat {
         };
         let editor = Box::new(Editor::from_text(text.clone()));
         let spans = highlight_scopes(text, 0..text.len());
-        self.screen = Screen::Read {
-            position,
-            editor,
-            spans,
-        };
+        self.screen = Screen::Read { position, editor, spans };
     }
 
     fn context(&self, review: Option<&Review>) -> Vec<Message> {
         let mut messages = self.active.thread.messages.clone();
-        if let Some((position, feedback)) = review.and_then(|r| r.feedback_context(self.active.thread.id)) {
-            messages[position].content.push_str(&format!("\n\nWriter's decisions in Review: {feedback}"));
+        if let Some((position, feedback)) =
+            review.and_then(|r| r.feedback_context(self.active.thread.id))
+        {
+            let content = &mut messages[position].content;
+            content.push_str("\n\nWriter's decisions in Review: ");
+            content.push_str(&feedback);
         }
         messages
     }
 
-    fn send(&mut self, session: &mut Session, review: Option<&Review>, db: &Path, cx: &mut Context<Workspace>) {
+    fn send(
+        &mut self,
+        session: &mut Session,
+        review: Option<&Review>,
+        db: &Path,
+        cx: &mut Context<Workspace>,
+    ) {
         if self.active.request.is_some() {
             return;
         }
@@ -249,13 +243,13 @@ impl Chat {
         let (target, document) = Document::capture_tabs(session, db.to_owned(), id);
         let (tx, rx) = unbounded();
         let (confirm, confirmations) = channel();
-        let worker = cx.background_executor().spawn(async move { run(document, messages, &tx, &confirmations) });
+        let worker = cx
+            .background_executor()
+            .spawn(async move { run(document, messages, &tx, &confirmations) });
         self.active.request = Some(cx.spawn(async move |view, cx| {
             let mut receipt = false;
             while let Ok(first) = rx.recv().await {
-                cx.background_executor()
-                    .timer(Duration::from_millis(40))
-                    .await;
+                cx.background_executor().timer(Duration::from_millis(40)).await;
                 if view
                     .update(cx, |v, cx| {
                         let panel = v.sidebar.chat.as_mut().unwrap();
@@ -272,10 +266,17 @@ impl Chat {
                                     chunk.push_str(&text);
                                 }
                                 Update::Apply(action) => {
-                                    let result = apply(action, &target, &mut v.session, &mut v.reviews, message);
+                                    let result = apply(
+                                        action,
+                                        &target,
+                                        &mut v.session,
+                                        &mut v.reviews,
+                                        message,
+                                    );
                                     let _ = confirm.send(result.map(|(value, notice)| {
                                         applied = true;
-                                        // Keep a reply for feedback even if streaming stops after the action.
+                                        // Keep a reply for feedback even if streaming stops after
+                                        // the action.
                                         if chat.awaiting_reply() && chunk.is_empty() {
                                             chunk = if matches!(value, ed::Receipt::Proposed(_)) {
                                                 "Sent suggestions to Review.".into()
@@ -297,14 +298,17 @@ impl Chat {
                             }
                         }
                         if chunk.is_empty() {
-                            if applied { v.changed(cx); } else { cx.notify(); }
+                            if applied {
+                                v.changed(cx);
+                            } else {
+                                cx.notify();
+                            }
                             return;
                         }
                         if chat.awaiting_reply() {
-                            chat.thread.messages.push(Message {
-                                role: Role::Assistant,
-                                content: String::new(),
-                            });
+                            chat.thread
+                                .messages
+                                .push(Message { role: Role::Assistant, content: String::new() });
                         }
                         chat.thread.messages.last_mut().unwrap().content.push_str(&chunk);
                         chat.persist(&mut panel.store);
@@ -346,10 +350,7 @@ impl Workspace {
 
     pub(super) fn toggle_chat(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.composition.is_active()
-            || self
-                .sidebar.browser
-                .as_ref()
-                .is_some_and(|b| b.marked.is_some())
+            || self.sidebar.browser.as_ref().is_some_and(|b| b.marked.is_some())
             || self.terminal.composing()
         {
             return;
@@ -363,18 +364,13 @@ impl Workspace {
             self.handle.focus(w);
         } else {
             if self.sidebar.chat.is_none() {
-                let document = self
-                    .session
-                    .active()
-                    .persistent_document_id()
-                    .map(str::to_owned);
-                match Chat::open(&untitled_store::chat::path(&self.file), document) {
-                    Ok(chat) => self.sidebar.chat = Some(chat),
-                    Err(_) => {
-                        self.session.active().msg = "Cannot open chat.sqlite".into();
-                        cx.notify();
-                        return;
-                    }
+                let document = self.session.active().persistent_document_id().map(str::to_owned);
+                if let Ok(chat) = Chat::open(&untitled_store::chat::path(&self.file), document) {
+                    self.sidebar.chat = Some(chat);
+                } else {
+                    self.session.active().msg = "Cannot open chat.sqlite".into();
+                    cx.notify();
+                    return;
                 }
             }
             self.sidebar.browser = None;
@@ -435,9 +431,7 @@ impl Workspace {
             return true;
         }
         match &mut chat.screen {
-            Screen::History {
-                threads, selected, ..
-            } => match key.key.as_str() {
+            Screen::History { threads, selected, .. } => match key.key.as_str() {
                 "j" | "down" if *selected + 1 < threads.len() => *selected += 1,
                 "k" | "up" => *selected = selected.saturating_sub(1),
                 "enter" if !threads.is_empty() => match chat.store.load(threads[*selected].id) {
@@ -450,9 +444,7 @@ impl Workspace {
                 }
                 _ => (),
             },
-            Screen::Read {
-                position, editor, ..
-            } => match key.key.as_str() {
+            Screen::Read { position, editor, .. } => match key.key.as_str() {
                 "escape" | "tab" => {
                     chat.screen = Screen::Compose;
                     chat.scroll.scroll_to_bottom();
@@ -491,7 +483,8 @@ impl Workspace {
                     ("tab", _) => chat.read(chat.active.thread.messages.len().saturating_sub(1)),
                     ("enter", M::CONTROL) => {
                         if !ev.is_held {
-                            let review = self.reviews.get(self.session.active().buffer.document_id());
+                            let review =
+                                self.reviews.get(self.session.active().buffer.document_id());
                             chat.send(&mut self.session, review, &self.file, cx);
                         }
                     }
@@ -555,10 +548,7 @@ fn row_highlights<'a>(
         highlights(&spans[first..], theme)
             .take_while(move |(r, _)| part.start < part.end && r.start < part.end)
             .map(move |(r, style)| {
-                (
-                    r.start.max(part.start) - offset..r.end.min(part.end) - offset,
-                    style,
-                )
+                (r.start.max(part.start) - offset..r.end.min(part.end) - offset, style)
             })
     };
     // GPUI expects sorted, non-overlapping runs. Selection takes precedence over syntax.
@@ -574,9 +564,7 @@ fn row_highlights<'a>(
             ..Default::default()
         },
     ));
-    syntax(offset..start)
-        .chain(selected)
-        .chain(syntax(stop..row.end))
+    syntax(offset..start).chain(selected).chain(syntax(stop..row.end))
 }
 
 impl Chat {
@@ -590,7 +578,11 @@ impl Chat {
         cx: &mut Context<Workspace>,
     ) -> Stateful<Div> {
         if !self.follow(editor.persistent_document_id()) {
-            return div().id("chat").w(px(width)).p_3().child("Cannot switch conversations. Check chat.sqlite.");
+            return div()
+                .id("chat")
+                .w(px(width))
+                .p_3()
+                .child("Cannot switch conversations. Check chat.sqlite.");
         }
         let chat = &self.active;
         let focused = focus.is_focused(w);
@@ -610,11 +602,7 @@ impl Chat {
         let mut bottom = div().flex_none();
         let mut counter = None;
         match &mut self.screen {
-            Screen::History {
-                threads,
-                selected: current,
-                related,
-            } => {
+            Screen::History { threads, selected: current, related } => {
                 if threads.is_empty() {
                     body = body.child(row().mt_3().child("No conversations yet"));
                 }
@@ -647,18 +635,13 @@ impl Chat {
                     rows += 1;
                 }
             }
-            Screen::Read {
-                position,
-                editor,
-                spans,
-            } => {
+            Screen::Read { position, editor, spans } => {
                 counter = Some(format!("{}/{}", *position + 1, chat.thread.messages.len()));
                 editor.wrap_cols = cols;
                 let text = editor.buffer.text();
                 let layout = editor.buffer.layout(cols);
                 let range = editor.buffer.primary_range();
-                self.scroll
-                    .scroll_to_item(layout.at(editor.buffer.head()).row);
+                self.scroll.scroll_to_item(layout.at(editor.buffer.head()).row);
                 for i in 0..=layout.last_row() {
                     body = body.child(row().child(styled_row(
                         text,
@@ -681,8 +664,7 @@ impl Chat {
                 for (i, message) in chat.thread.messages.iter().enumerate() {
                     let text = &message.content;
                     if i == self.message_spans.len() {
-                        self.message_spans
-                            .push(highlight_scopes(text, 0..text.len()));
+                        self.message_spans.push(highlight_scopes(text, 0..text.len()));
                     }
                     let spans = &self.message_spans[i];
                     body = body.child(label().child(match message.role {
@@ -699,12 +681,23 @@ impl Chat {
                             None,
                         )));
                     }
-                    if let Some((_, summary)) = feedback.as_ref().filter(|(position, _)| *position == i) {
-                        body = body.child(row().mt_2().font_weight(FontWeight::BOLD).child(summary.clone()));
+                    if let Some((_, summary)) =
+                        feedback.as_ref().filter(|(position, _)| *position == i)
+                    {
+                        body = body.child(
+                            row().mt_2().font_weight(FontWeight::BOLD).child(summary.clone()),
+                        );
                     }
-                    if i + (if chat.awaiting_reply() { 1 } else { 2 }) == chat.thread.messages.len() && !chat.sources.is_empty() {
-                        body = body.child(div().px(px(14.)).mt_1().italic()
-                            .child(format!("Read: {}", chat.sources.join(", "))));
+                    if i + (if chat.awaiting_reply() { 1 } else { 2 }) == chat.thread.messages.len()
+                        && !chat.sources.is_empty()
+                    {
+                        body = body.child(
+                            div()
+                                .px(px(14.))
+                                .mt_1()
+                                .italic()
+                                .child(format!("Read: {}", chat.sources.join(", "))),
+                        );
                     }
                 }
                 if chat.request.is_some() {
@@ -717,9 +710,7 @@ impl Chat {
                 };
                 let layout = RowIndex::default().layout(&value, cols);
                 let caret = self.prompt.prompt_pos()
-                    + value
-                        .len()
-                        .saturating_sub(self.prompt.cmd.len() + '▏'.len_utf8());
+                    + value.len().saturating_sub(self.prompt.cmd.len() + '▏'.len_utf8());
                 let cursor = layout.at(caret).row;
                 let first = cursor.saturating_sub(5);
                 let spans = highlight_scopes(&value, 0..value.len());
@@ -760,11 +751,7 @@ impl Chat {
                 }
             }
         }
-        let notice = if chat.unsaved {
-            "Chat not saved"
-        } else {
-            &chat.notice
-        };
+        let notice = if chat.unsaved { "Chat not saved" } else { &chat.notice };
         div()
             .id("chat")
             .track_focus(focus)
@@ -812,13 +799,13 @@ impl Chat {
 
 #[cfg(test)]
 mod tests {
-    use super::{Chat, Editor, Screen, Thread, highlight_scopes, row_highlights};
-    use crate::review::Review;
-    use untitled_core::theme::Appearance;
-    use untitled_store::chat::{Message, Role};
     #[cfg(test)]
     use tempfile::tempdir;
+    use untitled_core::theme::Appearance;
+    use untitled_store::chat::{Message, Role};
 
+    use super::{Chat, Editor, Screen, Thread, highlight_scopes, row_highlights};
+    use crate::review::Review;
 
     #[test]
     fn only_the_latest_fully_decided_proposal_in_this_thread_reports_feedback() {
@@ -826,15 +813,19 @@ mod tests {
         let mut chat = Chat::open(&dir.path().join("chat.sqlite"), None).unwrap();
         chat.active.thread.messages = vec![
             Message { role: Role::User, content: "Revise".into() },
-            Message { role: Role::Assistant, content: "Two suggestions".into() },
+            Message {
+                role: Role::Assistant,
+                content: "Two suggestions".into(),
+            },
         ];
         chat.persist();
         let id = chat.active.thread.id;
         let mut editor = Editor::from_text("猫と犬".into());
-        let mut review = Review::proposal(&mut editor.buffer, vec![
-            (0..3, "子猫".into(), "first".into()),
-            (6..9, "子犬".into(), "second".into()),
-        ], (id, 1));
+        let mut review = Review::proposal(
+            &mut editor.buffer,
+            vec![(0..3, "子猫".into(), "first".into()), (6..9, "子犬".into(), "second".into())],
+            (id, 1),
+        );
         review.decide(&mut editor, true);
         assert_eq!(chat.context(Some(&review)), chat.active.thread.messages);
         review.step(&mut editor, true);
@@ -843,14 +834,21 @@ mod tests {
         let context = chat.context(Some(&review));
         let (summary, changes) = context[1].content.rsplit_once('\n').unwrap();
         assert!(summary.ends_with("Accepted: 1 · Declined: 1"));
-        assert_eq!(serde_json::from_str::<serde_json::Value>(changes).unwrap(), serde_json::json!([
-            {"original":"猫", "replacement":"子猫", "decision":"accepted"},
-            {"original":"犬", "replacement":"子犬", "decision":"declined"}
-        ]));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(changes).unwrap(),
+            serde_json::json!([
+                {"original":"猫", "replacement":"子猫", "decision":"accepted"},
+                {"original":"犬", "replacement":"子犬", "decision":"declined"}
+            ])
+        );
         assert!(review.feedback(id + 1).is_none());
         assert_eq!(chat.active.thread.messages[1].content, "Two suggestions");
 
-        let next = Review::proposal(&mut editor.buffer, vec![(0..6, "ねこ".into(), "third".into())], (id, 1));
+        let next = Review::proposal(
+            &mut editor.buffer,
+            vec![(0..6, "ねこ".into(), "third".into())],
+            (id, 1),
+        );
         assert_eq!(chat.context(Some(&next)), chat.active.thread.messages);
         editor.set_external_selection(0..0);
         editor.replace(0, 6, "猫");
@@ -862,10 +860,7 @@ mod tests {
     fn selection_splits_wrapped_inline_code_at_utf8_boundaries() {
         let text = "`春夏秋冬雪`";
         let spans = highlight_scopes(text, 0..text.len());
-        for theme in [
-            Appearance::Light.theme(false),
-            Appearance::Dark.theme(false),
-        ] {
+        for theme in [Appearance::Light.theme(false), Appearance::Dark.theme(false)] {
             let runs: Vec<_> = row_highlights(4..13, &spans, theme, Some(7..10)).collect();
             let parts: Vec<_> = runs.iter().map(|(r, _)| &text[4..13][r.clone()]).collect();
             assert_eq!(parts, ["夏", "秋", "冬"]);
@@ -873,14 +868,8 @@ mod tests {
             assert_eq!(runs[0].1.color, Some(gpui::rgb(code).into()));
             assert_eq!(runs[2].1, runs[0].1);
             let selected = theme["ui.selection.primary"];
-            assert_eq!(
-                runs[1].1.background_color,
-                Some(gpui::rgb(selected.bg.unwrap()).into())
-            );
-            assert_eq!(
-                runs[1].1.color,
-                Some(gpui::rgb(selected.fg.unwrap()).into())
-            );
+            assert_eq!(runs[1].1.background_color, Some(gpui::rgb(selected.bg.unwrap()).into()));
+            assert_eq!(runs[1].1.color, Some(gpui::rgb(selected.fg.unwrap()).into()));
         }
     }
 
@@ -932,12 +921,7 @@ mod tests {
         assert!(chat.follow(Some("scratch")));
         assert_eq!(chat.prompt.cmd, "> 雨\n> 駅\n短く");
         chat.history(Some("scratch"));
-        let Screen::History {
-            threads, related, ..
-        } = chat.screen
-        else {
-            panic!()
-        };
+        let Screen::History { threads, related, .. } = chat.screen else { panic!() };
         assert_eq!(related, 1);
         assert_eq!(threads[0].document.as_deref(), Some("scratch"));
         assert_eq!(threads[0].title, "短く");

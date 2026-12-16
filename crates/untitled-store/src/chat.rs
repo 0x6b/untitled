@@ -1,25 +1,24 @@
 //! Conversation history, kept separate from session checkpoints.
-use serde::Serialize;
 use std::{
     collections::HashMap,
     io::{Error, Result},
-    path::{Path, PathBuf},
+    path::{Path, PathBuf, absolute},
 };
+
+use serde::Serialize;
+use serde_json::to_string;
 use toasty::{
     Db, Model, models,
     schema::{Load, db::Type},
     sql,
+    sql::{Query, statement},
     stmt::Value,
 };
 use toasty_driver_sqlite::{JournalMode, Sqlite};
 use tokio::runtime::{Builder, Runtime};
 use url::Url;
-use serde_json::to_string;
-use std::path::absolute;
-use super::run;
-use toasty::sql::Query;
-use toasty::sql::statement;
 
+use super::run;
 
 #[cfg(test)]
 mod tests;
@@ -84,10 +83,7 @@ impl ThreadRow {
             .exec(db)
             .await?
             .into_iter()
-            .map(|m| Message {
-                role: m.role,
-                content: m.body,
-            })
+            .map(|m| Message { role: m.role, content: m.body })
             .collect();
         Ok(Thread {
             id: self.id,
@@ -163,10 +159,7 @@ impl Store {
         let mut db = self.db.clone();
         self.runtime
             .block_on(async {
-                ThreadRow::get_by_id(&mut db, id)
-                    .await?
-                    .with_messages(&mut db)
-                    .await
+                ThreadRow::get_by_id(&mut db, id).await?.with_messages(&mut db).await
             })
             .map_err(Error::other)
     }
@@ -243,10 +236,7 @@ impl Store {
                         && (last.role != m.role || last.body != m.content)
                     {
                         MessageRow::filter(
-                            fields
-                                .thread_id()
-                                .eq(id)
-                                .and(fields.position().eq(last.position)),
+                            fields.thread_id().eq(id).and(fields.position().eq(last.position)),
                         )
                         .update()
                         .role(m.role)
