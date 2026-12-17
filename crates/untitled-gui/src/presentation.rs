@@ -45,7 +45,7 @@ impl MarkdownPresentation {
     }
 
     pub fn update(&mut self, path: &Path, version: &TextVersion, text: &str, lines: &[usize]) {
-        if !is_markdown(path) {
+        if !path.as_os_str().is_empty() && !is_markdown(path) {
             *self = Self::default();
             return;
         }
@@ -208,6 +208,24 @@ impl MarkdownPresentation {
             },
         )
     }
+}
+
+#[test]
+fn unnamed_drafts_show_labels_until_saved_as_plain_text() {
+    let mut editor = Editor::from_text("[link](url)\n\n![map](map.png)".into());
+    let mut view = MarkdownPresentation::default();
+    for (mode, expected) in [
+        (Mode::Normal, "[link]\n\n[map]"),
+        (Mode::Select, "[link]\n\n[map]"),
+        (Mode::Insert, "[link](url)\n\n[map]"),
+    ] {
+        editor.set_mode(mode);
+        view.prepare(&editor, &editor.buffer.layout(40), true);
+        assert_eq!(view.text, expected);
+    }
+    editor.path = "note.txt".into();
+    view.prepare(&editor, &editor.buffer.layout(40), true);
+    assert!(view.is_empty());
 }
 
 #[test]
