@@ -86,6 +86,7 @@ pub struct JapaneseInput {
     literal: bool,
     shift_literal: bool,
     live: String,
+    live_clauses: Vec<(String, String)>,
     reverted: bool,
     form: Option<Form>,
     conversion: Option<Conversion>,
@@ -123,11 +124,18 @@ enum Form {
     Katakana,
 }
 
+pub struct Commit {
+    pub text: String,
+    pub reading: Option<String>,
+    /// Reading and final spelling, without the conversion's trailing punctuation.
+    pub clauses: Vec<(String, String)>,
+}
+
 pub enum KeyOutcome {
     /// Fall through to the editor keymap, after inserting any committed text.
-    Pass(Option<String>),
+    Pass(Option<Commit>),
     /// Consume the key and clear the editor's transient message.
-    Handled(Option<String>),
+    Handled(Option<Commit>),
     /// Consume the key without changing composition or the transient message.
     Ignored,
 }
@@ -175,7 +183,7 @@ impl JapaneseInput {
             return Some(false);
         }
         if field.input.has_preedit() {
-            field.text.push_str(&field.input.commit());
+            field.text.push_str(&field.input.commit().text);
         }
         field.text.push_str(text);
         Some(true)
@@ -234,7 +242,7 @@ impl JapaneseInput {
         }
         if matches!(key, K::Modifier(ModifierKeyCode::LeftShift | ModifierKeyCode::RightShift)) {
             return if self.literal && self.conversion.is_none() {
-                Handled(Some(self.commit()).filter(|text| !text.is_empty()))
+                Handled(Some(self.commit()).filter(|commit| !commit.text.is_empty()))
             } else {
                 Ignored
             };
@@ -250,9 +258,9 @@ impl JapaneseInput {
 
         // A literal ideographic space is text, unlike the Space key used for conversion.
         if key == K::Char('　') && mods.difference(KeyModifiers::SHIFT).is_empty() {
-            let mut text = self.commit();
-            text.push(' ');
-            return Handled(Some(text));
+            let mut commit = self.commit();
+            commit.text.push(' ');
+            return Handled(Some(commit));
         }
         if self.has_preedit() && mods == KeyModifiers::CONTROL {
             let form = match key {
@@ -405,9 +413,10 @@ impl JapaneseInput {
                         && self.prefix.iter().all(|run| run.literal)
                     {
                         let literal = self.literal;
-                        let text = format!("{} ", self.commit());
+                        let mut commit = self.commit();
+                        commit.text.push(' ');
                         self.literal = literal;
-                        return Handled(Some(text));
+                        return Handled(Some(commit));
                     } else {
                         self.start_conversion();
                     }
@@ -443,14 +452,30 @@ impl JapaneseInput {
         }
     }
 
-    pub fn commit(&mut self) -> String {
+    pub fn commit(&mut self) -> Commit {
         let input = take(self);
         if ((!input.raw.is_empty() && !input.english) || input.prefix.iter().any(|r| !r.english))
             && let Some(conversion) = &input.conversion
         {
             history::learn(|history| conversion.learn(history));
         }
-        input.preview().into_owned()
+        let text = input.preview().into_owned();
+        let reading = input.phrase_reading().is_some().then_some(input.reading);
+        let clauses = if let Some(conversion) = input.conversion {
+            conversion
+                .clauses
+                .into_iter()
+                .filter_map(|clause| {
+                    let Clause::Convertible(mut c) = clause else { return None };
+                    Some((c.reading, c.candidates.swap_remove(c.selected)))
+                })
+                .collect()
+        } else if input.form.is_none() && !input.reverted {
+            input.live_clauses
+        } else {
+            Vec::new()
+        };
+        Commit { text, reading, clauses }
     }
 
     pub fn preedit(&self) -> Option<Cow<'_, str>> {
@@ -596,6 +621,7 @@ impl JapaneseInput {
     }
 
     fn update_reading(&mut self) {
+        self.live_clauses.clear();
         if self.literal {
             self.reading.clone_from(&self.raw);
             self.live.clone_from(&self.raw);
@@ -621,21 +647,19 @@ impl JapaneseInput {
             let reading = if mixed { reading } else { stem };
             self.live = if reading.chars().any(|c| matches!(c, 'ぁ'..='ゖ' | 'ー')) {
                 let preferences = read(|history| history.boundaries(reading));
-                let (mut candidates, parts) = convert_with_clauses(reading, &preferences);
+                let (mut candidates, mut parts) = convert_with_clauses(reading, &preferences);
                 if parts.len() > 1 {
-                    parts
-                        .into_iter()
-                        .map(|(reading, text)| {
-                            // Only look up alternatives if there is a learned spelling to check.
-                            if read(|history| {
-                                history.candidate(&reading).is_some_and(|pick| pick != text)
-                            }) {
-                                Clause::new(reading, Some(text)).text().to_owned()
-                            } else {
-                                text
-                            }
-                        })
-                        .collect()
+                    for (reading, text) in &mut parts {
+                        // Only look up alternatives if there is a learned spelling to check.
+                        if read(|history| {
+                            history.candidate(reading).is_some_and(|pick| pick != text)
+                        }) {
+                            *text =
+                                Clause::new(reading.clone(), Some(take(text))).text().to_owned();
+                        }
+                    }
+                    self.live_clauses = parts;
+                    self.live_clauses.iter().map(|(_, text)| text.as_str()).collect()
                 } else if !promote_learned_candidate(reading, &mut candidates)
                     && reading == "きょう"
                     && !USER_DICTIONARY
@@ -724,8 +748,8 @@ impl Registration {
         }
         match self.input.key(key, mods, rows.saturating_sub(1)) {
             KeyOutcome::Pass(text) | KeyOutcome::Handled(text) => {
-                if let Some(text) = text {
-                    self.text.push_str(&text);
+                if let Some(commit) = text {
+                    self.text.push_str(&commit.text);
                 }
             }
             KeyOutcome::Ignored => return KeyOutcome::Ignored,
@@ -1062,9 +1086,9 @@ mod tests {
             .into_iter()
             .find_map(|(row, _)| row.ends_with(". 遷移").then(|| row.chars().next().unwrap()))
             .expect("遷移 is a candidate for せんい");
-        assert!(
-            matches!(key(&mut input, K::Char(row)), KeyOutcome::Handled(Some(s)) if s == "状態遷移")
-        );
+        let KeyOutcome::Handled(Some(selected)) = key(&mut input, K::Char(row)) else { panic!() };
+        assert_eq!(selected.text, "状態遷移");
+        assert_eq!(selected.clauses[1], ("せんい".into(), "遷移".into()));
 
         for c in "joutaisenn".chars() {
             key(&mut input, K::Char(c));
@@ -1076,9 +1100,9 @@ mod tests {
         assert_eq!(input.preedit().unwrap(), before_vowel);
         key(&mut input, K::Char('i'));
         assert_eq!(input.preedit().as_deref(), Some("状態遷移"));
-        assert!(
-            matches!(key(&mut input, K::Enter), KeyOutcome::Handled(Some(s)) if s == "状態遷移")
-        );
+        let KeyOutcome::Handled(Some(committed)) = key(&mut input, K::Enter) else { panic!() };
+        assert_eq!(committed.text, "状態遷移");
+        assert_eq!(committed.clauses, selected.clauses);
     }
 
     #[test]
@@ -1097,13 +1121,13 @@ mod tests {
                 key(&mut input, symbol);
                 assert!(input.preedit().unwrap().ends_with(narrow), "{symbol}");
                 assert!(
-                    matches!(input.key(K::Enter, KeyModifiers::NONE, 12), KeyOutcome::Handled(Some(s)) if s.ends_with(narrow)),
+                    matches!(input.key(K::Enter, KeyModifiers::NONE, 12), KeyOutcome::Handled(Some(s)) if s.text.ends_with(narrow)),
                     "{symbol}"
                 );
             }
         }
         let mut input = JapaneseInput::default();
-        assert!(matches!(key(&mut input, '　'), KeyOutcome::Handled(Some(s)) if s == " "));
+        assert!(matches!(key(&mut input, '　'), KeyOutcome::Handled(Some(s)) if s.text == " "));
         assert_eq!(convert(&format!("{wide}　")).last().unwrap(), &format!("{ascii} "));
         for c in "henkan(+1/)".chars().chain([' ']) {
             key(&mut input, c);
@@ -1115,7 +1139,7 @@ mod tests {
                 .all(|(row, _)| !row.contains(|c| c == '　' || wide.contains(c)))
         );
         assert!(
-            matches!(input.key(K::Enter, KeyModifiers::NONE, 12), KeyOutcome::Handled(Some(s)) if s.ends_with("(+1/)"))
+            matches!(input.key(K::Enter, KeyModifiers::NONE, 12), KeyOutcome::Handled(Some(s)) if s.text.ends_with("(+1/)"))
         );
     }
 
@@ -1128,7 +1152,7 @@ mod tests {
             }
             assert_eq!(input.preedit().as_deref(), Some(expected), "{raw}");
             assert!(
-                matches!(input.key(K::Enter, KeyModifiers::NONE, 12), KeyOutcome::Handled(Some(s)) if s == expected),
+                matches!(input.key(K::Enter, KeyModifiers::NONE, 12), KeyOutcome::Handled(Some(s)) if s.text == expected),
                 "{raw}"
             );
         }
@@ -1202,7 +1226,7 @@ mod tests {
         let expected = format!("{}独自語。", &before[..start]);
         assert_eq!(input.preedit().as_deref(), Some(expected.as_str()));
         assert!(
-            matches!(input.key(K::Enter, KeyModifiers::NONE, 12), KeyOutcome::Handled(Some(s)) if s == expected)
+            matches!(input.key(K::Enter, KeyModifiers::NONE, 12), KeyOutcome::Handled(Some(s)) if s.text == expected)
         );
     }
 
@@ -1239,7 +1263,7 @@ mod tests {
                 input.key(K::Char(' '), KeyModifiers::NONE, 12);
             }
             assert!(
-                matches!(input.key(K::Enter, KeyModifiers::NONE, 12), KeyOutcome::Handled(Some(s)) if s == text),
+                matches!(input.key(K::Enter, KeyModifiers::NONE, 12), KeyOutcome::Handled(Some(s)) if s.text == text),
                 "{raw}"
             );
         }
@@ -1277,7 +1301,7 @@ mod tests {
             let rows = input.menu_rows(12);
             assert!(!rows.is_empty() && rows.iter().all(|(row, _)| row.ends_with("」+")));
             assert!(
-                matches!(input.key(K::Enter, KeyModifiers::NONE, 12), KeyOutcome::Handled(Some(s)) if s == "初期運用」+")
+                matches!(input.key(K::Enter, KeyModifiers::NONE, 12), KeyOutcome::Handled(Some(s)) if s.text == "初期運用」+")
             );
         }
         for (raw, expected) in [("kyou]", "今日」"), ("nihongok]", "日本語k」"), ("test]", "test]")]
@@ -1288,7 +1312,7 @@ mod tests {
             }
             assert_eq!(input.preedit().as_deref(), Some(expected), "{raw}");
             assert!(
-                matches!(input.key(K::Enter, KeyModifiers::NONE, 12), KeyOutcome::Handled(Some(s)) if s == expected),
+                matches!(input.key(K::Enter, KeyModifiers::NONE, 12), KeyOutcome::Handled(Some(s)) if s.text == expected),
                 "{raw}"
             );
         }
@@ -1364,7 +1388,7 @@ mod tests {
             assert_eq!(input.focused_reading(), Some("きうんよう"));
             assert_eq!(&actual[input.active_clause().unwrap()], format!("{last}。"));
             assert!(
-                matches!(key(&mut input, K::Enter), KeyOutcome::Handled(Some(s)) if s == expected)
+                matches!(key(&mut input, K::Enter), KeyOutcome::Handled(Some(s)) if s.text == expected)
             );
         }
     }
@@ -1389,11 +1413,11 @@ mod tests {
         key(&mut input, K::Esc);
         assert!(read(|h| h.candidate("へんかん").is_none()));
         start(&mut input, "変換");
-        assert!(matches!(key(&mut input, K::Enter), KeyOutcome::Handled(Some(s)) if s == "変換"));
+        assert!(matches!(key(&mut input, K::Enter), KeyOutcome::Handled(Some(s)) if s.text == "変換"));
         assert!(read(|h| h.candidate("へんかん").is_none()));
         start(&mut input, "変換");
         assert!(
-            matches!(key(&mut input, K::Char('2')), KeyOutcome::Handled(Some(s)) if s == "返還")
+            matches!(key(&mut input, K::Char('2')), KeyOutcome::Handled(Some(s)) if s.text == "返還")
         );
         load_history(&path);
         start(&mut input, "返還");
@@ -1405,7 +1429,7 @@ mod tests {
         }
         assert_eq!(input.preedit().as_deref(), Some("返還m"));
         key(&mut input, K::Backspace);
-        assert!(matches!(key(&mut input, K::Enter), KeyOutcome::Handled(Some(s)) if s == "返還"));
+        assert!(matches!(key(&mut input, K::Enter), KeyOutcome::Handled(Some(s)) if s.text == "返還"));
     }
 
     #[test]
@@ -1465,7 +1489,7 @@ mod tests {
             }
             assert_eq!(input.preedit().as_deref(), Some(raw));
             assert!(
-                matches!(input.key(K::Enter, KeyModifiers::NONE, 12), KeyOutcome::Handled(Some(s)) if s == raw)
+                matches!(input.key(K::Enter, KeyModifiers::NONE, 12), KeyOutcome::Handled(Some(s)) if s.text == raw)
             );
         }
     }
@@ -1503,7 +1527,7 @@ mod tests {
             let candidates = &input.conversion.as_ref().unwrap().active().candidates;
             assert_eq!(candidates[1..3], date_candidates(date));
             assert!(
-                matches!(input.key(K::Char('3'), KeyModifiers::NONE, 12), KeyOutcome::Handled(Some(s)) if s == date.to_string())
+                matches!(input.key(K::Char('3'), KeyModifiers::NONE, 12), KeyOutcome::Handled(Some(s)) if s.text == date.to_string())
             );
         }
         let mut input = JapaneseInput::default();
@@ -1516,7 +1540,7 @@ mod tests {
         assert_eq!(candidates[0], "月曜");
         assert_eq!(candidates[3..5], date_candidates(last_monday));
         assert!(
-            matches!(input.key(K::Char('5'), KeyModifiers::NONE, 12), KeyOutcome::Handled(Some(s)) if s == last_monday.to_string())
+            matches!(input.key(K::Char('5'), KeyModifiers::NONE, 12), KeyOutcome::Handled(Some(s)) if s.text == last_monday.to_string())
         );
     }
 }

@@ -223,16 +223,16 @@ impl Editor {
         if mods.is_empty()
             && let KeyCode::F(f @ (2 | 13 | 14)) = key
         {
+            self.msg.clear();
             if f == 13 || (f == 2 && self.japanese.is_some()) {
                 if let Some(mut ime) = self.japanese.take()
                     && !ime.registering()
                 {
-                    self.insert_committed_text(&ime.commit());
+                    self.insert_committed_text(&ime.commit().text);
                 }
             } else {
                 self.japanese.get_or_insert_with(Default::default);
             }
-            self.msg.clear();
             return true;
         }
         let Some(ime) = &mut self.japanese else {
@@ -249,16 +249,16 @@ impl Editor {
             };
             return true;
         }
-        let (handled, text) = match ime.key(key, mods, self.rows) {
-            KeyOutcome::Pass(text) => (false, text),
-            KeyOutcome::Handled(text) => (true, text),
+        let (handled, commit) = match ime.key(key, mods, self.rows) {
+            KeyOutcome::Pass(commit) => (false, commit),
+            KeyOutcome::Handled(commit) => (true, commit),
             KeyOutcome::Ignored => return true,
         };
         if handled {
             self.msg.clear();
         }
-        if let Some(text) = text {
-            self.insert_committed_text(&text);
+        if let Some(commit) = commit {
+            self.insert_committed_text(&commit.text);
         }
         handled
     }
