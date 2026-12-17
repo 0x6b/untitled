@@ -423,7 +423,7 @@ impl Workspace {
             && e.mode() == Mode::Normal
             && e.external_selection().is_empty();
         let mut run: Option<(&str, Div)> = None;
-        let origin_colors = self.show_input_origins.then(|| {
+        let origin_colors = s.show_input_origins.then(|| {
             [
                 ("input.origin.paste", "input.origin.paste.end"),
                 ("input.origin.review", "input.origin.review.end"),
@@ -952,7 +952,7 @@ impl Workspace {
                     ime: chat.map_or(ime, |c| c.composing() && c.prompt.japanese_enabled()),
                     chat_focused: chat.is_some(),
                     composition: &self.composition,
-                    show_input_origins: self.show_input_origins,
+                    show_input_origins: s.show_input_origins,
                     previews: &self.previews,
                     ghosttext: &self.ghosttext,
                 }

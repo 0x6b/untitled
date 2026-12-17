@@ -321,12 +321,24 @@ fn open_document(path: &Path, use_cache: bool) -> Result<Editor> {
     })
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FileOrder {
+    #[default]
+    Name,
+    Modified,
+    Created,
+}
+
 #[derive(Default, Serialize, Deserialize)]
 pub struct Session<T = Editor> {
     #[serde(default)]
     pub last_scratch_number: usize,
     #[serde(default)]
     pub zoom_steps: i8,
+    #[serde(default)]
+    pub show_input_origins: bool,
+    #[serde(default)]
+    pub file_browser_order: FileOrder,
     #[serde(default)]
     pub appearance: Appearance,
     pub tabs: Vec<T>,
@@ -491,6 +503,8 @@ impl<T> Session<T> {
             last_scratch_number: self.last_scratch_number,
             tabs,
             zoom_steps: self.zoom_steps,
+            show_input_origins: self.show_input_origins,
+            file_browser_order: self.file_browser_order,
             appearance: self.appearance,
             panes: self.panes,
             closed_tabs: Vec::new(),

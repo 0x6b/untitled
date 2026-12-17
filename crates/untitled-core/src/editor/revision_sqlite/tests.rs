@@ -70,6 +70,43 @@ fn missing_database_is_initialized_but_invalid_database_is_preserved() -> Result
 }
 
 #[test]
+fn input_origin_visibility_survives_session_restarts() -> Result<()> {
+    let dir = tempdir()?;
+    let db = dir.path().join("session.sqlite");
+    let mut session = Session::restore(&db)?;
+    session.add(None)?;
+    assert!(!session.show_input_origins);
+
+    session.show_input_origins = true;
+    session.prepare_sqlite_checkpoint(&db)?()?;
+    let mut restored = Session::restore(&db)?;
+    assert!(restored.show_input_origins);
+
+    restored.show_input_origins = false;
+    restored.persist(&db)?;
+    assert!(!Session::restore(&db)?.show_input_origins);
+    Ok(())
+}
+
+#[test]
+fn file_browser_order_survives_session_restarts() -> Result<()> {
+    use crate::editor::session::FileOrder;
+
+    let dir = tempdir()?;
+    let db = dir.path().join("session.sqlite");
+    let mut session = Session::restore(&db)?;
+    session.add(None)?;
+    assert_eq!(session.file_browser_order, FileOrder::Name);
+    for order in [FileOrder::Modified, FileOrder::Created, FileOrder::Name] {
+        session.file_browser_order = order;
+        session.prepare_sqlite_checkpoint(&db)?()?;
+        session = Session::restore(&db)?;
+        assert_eq!(session.file_browser_order, order);
+    }
+    Ok(())
+}
+
+#[test]
 fn failed_close_keeps_the_tab_and_preserves_the_last_checkpoint() -> Result<()> {
     let dir = tempdir()?;
     let db = dir.path().join("session.sqlite");

@@ -8,6 +8,7 @@ use markdown::highlights;
 use serde_json::to_writer;
 #[cfg(test)]
 use tempfile::tempdir;
+use untitled_core::editor::session::FileOrder;
 #[cfg(test)]
 use untitled_core::theme::Appearance;
 use untitled_core::theme::Theme;
@@ -28,13 +29,6 @@ pub(super) struct SidebarResize {
     pub(super) start_x: Pixels,
     pub(super) start_width: f32,
     pub(super) width: f32,
-}
-
-#[derive(Clone, Copy)]
-enum FileOrder {
-    Name,
-    Modified,
-    Created,
 }
 
 struct BrowserEntry {
@@ -282,12 +276,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if directory {
-            let order = self
-                .sidebar
-                .browser
-                .as_ref()
-                .map_or(FileOrder::Name, |browser| browser.order);
-            self.sidebar.browser = Some(FileBrowser::read(path.to_owned(), order));
+            self.sidebar.browser =
+                Some(FileBrowser::read(path.to_owned(), self.session.file_browser_order));
             self.sidebar.focus.focus(w);
             cx.notify();
         } else if !self.composition.is_active() && !self.terminal.composing() {
@@ -363,8 +353,11 @@ impl Workspace {
                         FileOrder::Modified => FileOrder::Created,
                         FileOrder::Created => FileOrder::Name,
                     });
+                    self.session.file_browser_order = browser.order;
                     browser.selected = 0;
                     browser.scroll.set_offset(point(px(0.), px(0.)));
+                    self.changed(cx);
+                    return true;
                 }
                 "escape" if browser.expanded => browser.expanded = false,
                 "escape" if browser.filter.is_empty() => {

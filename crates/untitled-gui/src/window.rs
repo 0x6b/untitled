@@ -461,7 +461,6 @@ struct Workspace {
     project_search: Option<Task<()>>,
     panel_heights: PanelHeights,
     panel_resize: Option<PanelResize>,
-    show_input_origins: bool,
     reviews: HashMap<DocumentId, Review>,
     shift_tap: ShiftTap,
     tabs: TabStrip,
@@ -651,7 +650,6 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                             project_search: None,
                             panel_heights,
                             panel_resize: None,
-                            show_input_origins: false,
                             reviews: HashMap::new(),
                             shift_tap: ShiftTap::Idle,
                             tabs: TabStrip::default(),
@@ -903,14 +901,14 @@ impl Workspace {
                 self.changed(cx);
             }
             GuiCommand::ToggleInputOrigins => {
-                self.show_input_origins = !self.show_input_origins;
-                self.session.active().msg = if self.show_input_origins {
+                self.session.show_input_origins = !self.session.show_input_origins;
+                self.session.active().msg = if self.session.show_input_origins {
                     "Input origins: orange–violet = paste, blue–teal = review"
                 } else {
                     "Input origins hidden"
                 }
                 .into();
-                cx.notify();
+                self.changed(cx);
             }
             GuiCommand::ZoomIn | GuiCommand::ZoomOut => {
                 let step = if matches!(command, GuiCommand::ZoomIn) { 1 } else { -1 };
