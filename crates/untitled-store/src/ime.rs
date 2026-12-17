@@ -11,7 +11,7 @@ use toasty::{
     schema::Load,
     sql::{query, statement},
 };
-use toasty_driver_sqlite::{JournalMode, Sqlite};
+use toasty_driver_sqlite::Sqlite;
 use tokio::runtime::{Builder, Runtime};
 
 pub const LIMIT: usize = 512;
@@ -38,6 +38,22 @@ pub struct Store {
     runtime: Runtime,
 }
 
+const CREATE: &[&str] = &[
+    "CREATE TABLE candidates (
+        id INTEGER PRIMARY KEY, reading TEXT NOT NULL UNIQUE, spelling TEXT NOT NULL)",
+    "CREATE TABLE boundaries (
+        id INTEGER PRIMARY KEY, prefix TEXT NOT NULL, suffix TEXT NOT NULL,
+        split INTEGER NOT NULL, UNIQUE(prefix, suffix))",
+    "CREATE TABLE phrases (
+        id INTEGER PRIMARY KEY, reading TEXT NOT NULL, spelling TEXT NOT NULL UNIQUE,
+        confirmations INTEGER NOT NULL, last_confirmed INTEGER NOT NULL)",
+];
+const MIGRATIONS: &[&[&str]] = &[&[
+    "SELECT id, reading, spelling FROM candidates LIMIT 0",
+    "SELECT id, prefix, suffix, split FROM boundaries LIMIT 0",
+    "SELECT id, reading, spelling, confirmations, last_confirmed FROM phrases LIMIT 0",
+]];
+
 impl Store {
     pub fn open(session: &Path) -> Result<(Self, Rows)> {
         let path = session.with_file_name("ime.sqlite");
@@ -50,29 +66,10 @@ impl Store {
             .block_on(async {
                 let mut db = Db::builder()
                     .max_pool_size(1)
-                    .build(Sqlite::open(&path).journal_mode(JournalMode::Wal))
+                    .build(Sqlite::open(&path))
                     .await?;
+                super::schema::migrate_wal(&mut db, "ime", CREATE, MIGRATIONS).await?;
                 let mut tx = db.transaction().await?;
-                statement(
-                    "CREATE TABLE IF NOT EXISTS candidates (
-                id INTEGER PRIMARY KEY, reading TEXT NOT NULL UNIQUE, spelling TEXT NOT NULL)",
-                )
-                .exec(&mut tx)
-                .await?;
-                statement(
-                    "CREATE TABLE IF NOT EXISTS boundaries (
-                id INTEGER PRIMARY KEY, prefix TEXT NOT NULL, suffix TEXT NOT NULL,
-                split INTEGER NOT NULL, UNIQUE(prefix, suffix))",
-                )
-                .exec(&mut tx)
-                .await?;
-                statement(
-                    "CREATE TABLE IF NOT EXISTS phrases (
-                id INTEGER PRIMARY KEY, reading TEXT NOT NULL, spelling TEXT NOT NULL UNIQUE,
-                confirmations INTEGER NOT NULL, last_confirmed INTEGER NOT NULL)",
-                )
-                .exec(&mut tx)
-                .await?;
                 let mut rows = Rows::default();
                 for row in
                     query("SELECT reading, spelling FROM candidates ORDER BY id DESC LIMIT ?1")

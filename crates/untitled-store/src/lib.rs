@@ -2,6 +2,7 @@
 
 pub mod chat;
 pub mod ime;
+mod schema;
 pub mod suggestions;
 
 use std::{
@@ -20,7 +21,10 @@ use jiff::Timestamp;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{from_slice, to_string, to_vec};
 use tempfile::NamedTempFile;
-use toasty::{Db, Executor, Model, models};
+use toasty::{
+    Db, Executor, Model, models,
+    sql::statement,
+};
 use toasty_driver_sqlite::Sqlite;
 use tokio::runtime::Builder;
 use untitled_history::Revision;
@@ -82,11 +86,21 @@ fn run<T>(future: impl Future<Output = Result<T>>) -> Result<T> {
     Builder::new_current_thread().enable_all().build()?.block_on(future)
 }
 
+const SESSION_MIGRATIONS: &[&[&str]] = &[&[
+    "SELECT id, state, created_at, updated_at FROM workspaces LIMIT 0",
+    "SELECT id, current, active_tip, undo_len, disk, disk_undo_len, last, closed, state,
+        created_at, updated_at FROM documents LIMIT 0",
+    "SELECT document, id, parent, delta, created_at, updated_at FROM nodes LIMIT 0",
+    "SELECT path, document, created_at, updated_at FROM file_bindings LIMIT 0",
+]];
+
 async fn connect(path: &Path) -> Result<Db> {
     if !path.try_exists()? {
         return Err(Error::new(ErrorKind::NotFound, "Session database is missing"));
     }
-    open_database(path).await
+    let mut db = open_database(path).await?;
+    schema::migrate(&mut db, "session", &[], SESSION_MIGRATIONS).await.map_err(Error::other)?;
+    Ok(db)
 }
 
 async fn open_database(path: &Path) -> Result<Db> {
@@ -381,8 +395,13 @@ pub fn load<W: DeserializeOwned, T>(
         // Publish only a complete schema. Never replace an existing database.
         let temp = NamedTempFile::new_in(path.parent().unwrap())?.into_temp_path();
         run(async {
-            let db = open_database(&temp).await?;
-            db.push_schema().await.map_err(Error::other)
+            let mut db = open_database(&temp).await?;
+            db.push_schema().await.map_err(Error::other)?;
+            statement(format!("PRAGMA user_version = {}", SESSION_MIGRATIONS.len()))
+                .exec(&mut db)
+                .await
+                .map_err(Error::other)?;
+            Ok(())
         })?;
         OpenOptions::new().write(true).open(&temp)?.sync_all()?;
         temp.persist_noclobber(path).map_err(|err| err.error)?;

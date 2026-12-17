@@ -11,14 +11,16 @@ use toasty::{
     Db, Model, models,
     schema::{Load, db::Type},
     sql,
-    sql::{Query, statement},
-    stmt::Value,
+    sql::Query,
 };
-use toasty_driver_sqlite::{JournalMode, Sqlite};
+use toasty_driver_sqlite::Sqlite;
 use tokio::runtime::{Builder, Runtime};
 use url::Url;
 
-use super::run;
+use super::{
+    run,
+    schema::{migrate_wal, scalar},
+};
 
 #[cfg(test)]
 mod tests;
@@ -99,6 +101,23 @@ pub struct Store {
     runtime: Runtime,
 }
 
+// Preserve the existing constraints for new and pre-Toasty databases.
+const CREATE: &[&str] = &[
+    "CREATE TABLE threads (
+        id INTEGER PRIMARY KEY, document TEXT, draft TEXT NOT NULL,
+        updated INTEGER NOT NULL UNIQUE
+    )",
+    "CREATE TABLE messages (
+        thread_id INTEGER NOT NULL REFERENCES threads(id), position INTEGER NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('user', 'assistant')), body TEXT NOT NULL,
+        PRIMARY KEY (thread_id, position)
+    )",
+];
+const MIGRATIONS: &[&[&str]] = &[&[
+    "SELECT id, document, draft, updated FROM threads LIMIT 0",
+    "SELECT thread_id, position, role, body FROM messages LIMIT 0",
+]];
+
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         let runtime = Builder::new_current_thread().enable_all().build()?;
@@ -107,26 +126,9 @@ impl Store {
                 let mut db = Db::builder()
                     .models(models!(ThreadRow, MessageRow))
                     .max_pool_size(1)
-                    .build(Sqlite::open(path).journal_mode(JournalMode::Wal))
+                    .build(Sqlite::open(path))
                     .await?;
-                // Preserve the existing constraints for new and pre-Toasty databases.
-                statement(
-                    "CREATE TABLE IF NOT EXISTS threads (
-                id INTEGER PRIMARY KEY, document TEXT, draft TEXT NOT NULL,
-                updated INTEGER NOT NULL UNIQUE
-            )",
-                )
-                .exec(&mut db)
-                .await?;
-                statement(
-                    "CREATE TABLE IF NOT EXISTS messages (
-                thread_id INTEGER NOT NULL REFERENCES threads(id), position INTEGER NOT NULL,
-                role TEXT NOT NULL CHECK (role IN ('user', 'assistant')), body TEXT NOT NULL,
-                PRIMARY KEY (thread_id, position)
-            )",
-                )
-                .exec(&mut db)
-                .await?;
+                migrate_wal(&mut db, "chat", CREATE, MIGRATIONS).await?;
                 Ok::<_, toasty::Error>(db)
             })
             .map_err(Error::other)?;
@@ -221,7 +223,7 @@ impl Store {
                 .bind(&thread.draft)
                 .exec(&mut tx)
                 .await?;
-                let id = scalar(rows)?;
+                let id: i64 = scalar(rows)?;
                 // Only the tail can still be streaming. Earlier messages are immutable.
                 let fields = MessageRow::fields();
                 let last = MessageRow::filter(fields.thread_id().eq(id))
@@ -260,14 +262,6 @@ impl Store {
             .map_err(Error::other)?;
         Ok(())
     }
-}
-
-fn scalar(rows: Vec<Value>) -> toasty::Result<i64> {
-    let mut rows = rows.into_iter();
-    let row = rows
-        .next()
-        .ok_or_else(|| toasty::Error::invalid_statement("Missing result"))?;
-    i64::load(row.into_record()[0].take())
 }
 
 pub struct Excerpt {

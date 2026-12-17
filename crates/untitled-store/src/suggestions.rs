@@ -13,7 +13,7 @@ use toasty::{
     schema::{Load, db::Type},
     sql::{query, statement},
 };
-use toasty_driver_sqlite::{JournalMode, Sqlite};
+use toasty_driver_sqlite::Sqlite;
 
 pub enum Event {
     Request(Value),
@@ -21,6 +21,22 @@ pub enum Event {
     Displayed,
     Decided(&'static str),
 }
+
+const CREATE: &[&str] = &["CREATE TABLE suggestions (
+    id INTEGER PRIMARY KEY, requested_at TEXT NOT NULL, request TEXT NOT NULL,
+    response TEXT, latency_ms INTEGER, error TEXT, displayed_at TEXT, decided_at TEXT,
+    outcome TEXT NOT NULL DEFAULT 'pending',
+    model TEXT AS (coalesce(response ->> 'model', request ->> 'model')),
+    reasoning_effort TEXT AS (coalesce(response ->> '$.reasoning.effort', request ->> '$.reasoning.effort')),
+    service_tier TEXT AS (coalesce(response ->> 'service_tier', request ->> 'service_tier')),
+    input_tokens INTEGER AS (response ->> '$.usage.input_tokens'),
+    output_tokens INTEGER AS (response ->> '$.usage.output_tokens'),
+    cached_tokens INTEGER AS (response ->> '$.usage.input_tokens_details.cached_tokens'),
+    cache_write_tokens INTEGER AS (response ->> '$.usage.input_tokens_details.cache_write_tokens')
+)"];
+const MIGRATIONS: &[&[&str]] = &[&["SELECT id, requested_at, request, response, latency_ms, error,
+    displayed_at, decided_at, outcome, model, reasoning_effort, service_tier, input_tokens,
+    output_tokens, cached_tokens, cache_write_tokens FROM suggestions LIMIT 0"]];
 
 pub fn record(session: &Path, events: Receiver<(Timestamp, Event)>) -> Result<()> {
     let path = session.with_file_name("suggestions.sqlite");
@@ -31,21 +47,12 @@ pub fn record(session: &Path, events: Receiver<(Timestamp, Event)>) -> Result<()
     super::run(async {
         let mut db = Db::builder()
             .max_pool_size(1)
-            .build(Sqlite::open(&path).journal_mode(JournalMode::Wal))
+            .build(Sqlite::open(&path))
             .await
             .map_err(Error::other)?;
-        statement("CREATE TABLE IF NOT EXISTS suggestions (
-            id INTEGER PRIMARY KEY, requested_at TEXT NOT NULL, request TEXT NOT NULL,
-            response TEXT, latency_ms INTEGER, error TEXT, displayed_at TEXT, decided_at TEXT,
-            outcome TEXT NOT NULL DEFAULT 'pending',
-            model TEXT AS (coalesce(response ->> 'model', request ->> 'model')),
-            reasoning_effort TEXT AS (coalesce(response ->> '$.reasoning.effort', request ->> '$.reasoning.effort')),
-            service_tier TEXT AS (coalesce(response ->> 'service_tier', request ->> 'service_tier')),
-            input_tokens INTEGER AS (response ->> '$.usage.input_tokens'),
-            output_tokens INTEGER AS (response ->> '$.usage.output_tokens'),
-            cached_tokens INTEGER AS (response ->> '$.usage.input_tokens_details.cached_tokens'),
-            cache_write_tokens INTEGER AS (response ->> '$.usage.input_tokens_details.cache_write_tokens')
-        )").exec(&mut db).await.map_err(Error::other)?;
+        super::schema::migrate_wal(&mut db, "suggestions", CREATE, MIGRATIONS)
+            .await
+            .map_err(Error::other)?;
         let mut id = 0;
         for (at, event) in events {
             let at = at.to_string();
