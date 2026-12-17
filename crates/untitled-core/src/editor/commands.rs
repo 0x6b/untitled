@@ -471,6 +471,15 @@ impl Editor {
             range
         }
     }
+    /// Selecting matches returns to Normal mode, even for multiple one-character matches.
+    pub fn external_selections(&self) -> impl Iterator<Item = ops::Range<usize>> + '_ {
+        let ranges = &self.buffer.spans().ranges;
+        let multiple = ranges.len() > 1;
+        ranges.iter().filter_map(move |&(a, h)| {
+            let range = if multiple { a.min(h)..a.max(h) } else { self.external_selection() };
+            (!range.is_empty()).then_some(range)
+        })
+    }
     /// Apply a selection expressed as UTF-8 character boundaries.
     pub fn set_external_selection(&mut self, range: ops::Range<usize>) {
         if self.external_selection() == range {
@@ -1698,6 +1707,14 @@ mod line_command_tests {
         for c in sequence.chars() {
             e.key(K::Char(c));
         }
+    }
+
+    #[test]
+    fn external_selections_skip_points_and_preserve_reversed_matches() {
+        let e = editor("雨abc", &[(3, 0), (4, 4), (6, 4)], 1);
+        assert_eq!(e.external_selections().collect::<Vec<_>>(), [0..3, 4..6]);
+        let e = editor("雨", &[(0, 3)], 0);
+        assert!(e.external_selections().next().is_none());
     }
 
     #[test]
