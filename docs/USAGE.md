@@ -7,6 +7,7 @@ For a key-by-key comparison with Helix, see [Helix keymap support](KEYMAP.md).
 - [Tabs](#tabs)
 - [Mouse controls](#mouse-controls)
 - [Built-in Japanese input](#built-in-japanese-input)
+- [Next edit suggestions](#next-edit-suggestions)
 - [Desktop chat](#desktop-chat)
 - [Desktop file browser](#desktop-file-browser)
 - [Markdown display](#markdown-display), [paste](#markdown-paste), [preview and editing](#markdown-preview-and-editing)
@@ -142,6 +143,16 @@ The user dictionary is a UTF-8 TSV file. Separate the kana reading, spelling, an
 
 On Linux the file is `$XDG_DATA_HOME/untitled/ime-dictionary.tsv` (`~/.local/share/untitled/` by default). Changes saved with `:w` apply on the next conversion, including live conversion and words within a sentence. Changes saved in another editor are also picked up on the next conversion; an invalid external edit leaves the last successfully loaded dictionary in use.
 
+## Next edit suggestions
+
+Run `:toggle-suggestions` in the desktop editor to turn suggestions on or off. They start off. The session remembers your choice and the status line shows `NES` while enabled. Set `OPENAI_API_KEY` before launch. NES uses `gpt-6-luna` in Fast mode, billed at twice Luna's standard rates. `OPENAI_NES_MODEL` overrides the model independently of Ed and Review. NES requests Fast mode only for `gpt-6-luna` and disables reasoning for both Luna and `gpt-6.1-terra`.
+
+**When enabled, NES automatically sends text from open tabs to OpenAI, including unsaved edits, scratch tabs and GhostText fields.** Each request can incur charges, even if you dismiss the suggestion or receive no suggestion. Close sensitive tabs or turn NES off before typing. Turning it off discards pending results but cannot recall text already sent.
+
+In Insert mode with one caret, pause for 200 ms after editing to request a short continuation. NES waits for IME input to be committed. Press <kbd>Tab</kbd> to insert the faint text and immediately request another suggestion, or <kbd>Esc</kbd> to dismiss it and stay in Insert mode. Without a suggestion both keys work as usual. Moving the caret, starting composition, switching tabs or changing any open text invalidates the suggestion. Each acceptance takes one Undo step.
+
+NES sends up to 8 KiB from other tabs, most recently visited first, then up to 4 KiB before and 1 KiB after the caret. These limits count UTF-8 text before JSON encoding. On Luna and Terra, NES marks the end of the other tabs as the prompt cache boundary. An unchanged prefix of at least 1,024 tokens can be reused while you edit the current tab. NES runs one request at a time, limits output to 256 tokens and sends no chat or document history.
+
 ## Desktop chat
 
 Press <kbd>F8</kbd> or run `:ed` (also `:chat`) to open or focus Ed in the right sidebar. Set `OPENAI_API_KEY` before launching the GUI. Ed and Review default to `gpt-6.1-terra` with `low` reasoning effort. `OPENAI_CHAT_MODEL` overrides the model independently of Review. Choose a model that supports function calling. Other models use their own default reasoning effort.
@@ -268,7 +279,8 @@ Each tab keeps its own review, including pending requests, your place and whethe
 
 | Key or command | Where | Action |
 |---|---|---|
-| `:toggle-input-origins` | GUI | Show or hide input origins in every mode: orange–violet for pastes, blue–teal for additions from accepted review fixes. |
+| `:toggle-suggestions` | GUI | Toggle [next edit suggestions](#next-edit-suggestions), including automatic requests. |
+| `:toggle-input-origins` | GUI | Show or hide input origins in every mode: orange–violet for pastes, blue–teal for accepted review fixes and next edit suggestions. |
 | <kbd>F12</kbd> / `:toggle-terminal` | GUI | Show or hide the terminal panel without ending the shell. If the shell has exited, start a new one. The shortcut also works inside the terminal. |
 | Drag the line above Review, Lint, or Terminal | GUI, lower panel open | Resize the panel. Review and Lint share one saved height; Terminal has its own. The editor restores both heights after restarting. |
 

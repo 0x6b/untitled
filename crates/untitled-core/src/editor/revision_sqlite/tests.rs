@@ -77,20 +77,25 @@ fn gui_toggles_survive_session_restarts() -> Result<()> {
     session.add(None)?;
     assert!(!session.show_input_origins);
     assert!(!session.ime_decisions);
+    assert!(!session.nes_enabled);
 
     session.show_input_origins = true;
     session.ime_decisions = true;
+    session.nes_enabled = true;
     session.prepare_sqlite_checkpoint(&db)?()?;
     let mut restored = Session::restore(&db)?;
     assert!(restored.show_input_origins);
     assert!(restored.ime_decisions);
+    assert!(restored.nes_enabled);
 
     restored.show_input_origins = false;
     restored.ime_decisions = false;
+    restored.nes_enabled = false;
     restored.persist(&db)?;
     let restored = Session::restore(&db)?;
     assert!(!restored.show_input_origins);
     assert!(!restored.ime_decisions);
+    assert!(!restored.nes_enabled);
     Ok(())
 }
 

@@ -221,6 +221,7 @@ impl EntityInputHandler for Workspace {
         {
             return;
         }
+        let before = self.session.active().buffer.text_version().clone();
         if matches!(self.composition, Composition::Overlay(_)) {
             self.composition = Composition::Idle;
             if !text.is_empty() {
@@ -241,6 +242,7 @@ impl EntityInputHandler for Workspace {
         }
         self.composition = Composition::Idle;
         self.changed(cx);
+        self.nes_after_input(&before, w, cx);
     }
     fn replace_and_mark_text_in_range(
         &mut self,
@@ -258,6 +260,7 @@ impl EntityInputHandler for Workspace {
             cx.notify();
             return;
         }
+        self.nes.clear();
         let e = self.session.active();
         e.cancel_japanese();
         if matches!(self.composition, Composition::Overlay(_))

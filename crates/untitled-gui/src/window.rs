@@ -6,6 +6,7 @@ mod ghosttext;
 mod input;
 mod markdown;
 mod motion;
+mod nes;
 mod pane;
 mod prediction;
 mod sidebar;
@@ -464,6 +465,7 @@ struct Workspace {
     panel_heights: PanelHeights,
     panel_resize: Option<PanelResize>,
     reviews: HashMap<DocumentId, Review>,
+    nes: nes::Nes,
     shift_tap: ShiftTap,
     tabs: TabStrip,
     zoom_scroll: f32,
@@ -559,6 +561,10 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                             let marked =
                                 v.composition.is_active().then(|| v.session.panes.active());
                             let lost = !w.is_window_active();
+                            if lost {
+                                v.nes.clear();
+                                cx.notify();
+                            }
                             let tabs = v
                                 .session
                                 .tabs
@@ -654,6 +660,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                             panel_heights,
                             panel_resize: None,
                             reviews: HashMap::new(),
+                            nes: Default::default(),
                             shift_tap: ShiftTap::Idle,
                             tabs: TabStrip::default(),
                             zoom_scroll: 0.,
@@ -901,6 +908,17 @@ impl Workspace {
                 } else {
                     editor.msg = "No review for this document".into();
                 }
+                self.changed(cx);
+            }
+            GuiCommand::ToggleSuggestions => {
+                self.nes.clear();
+                self.session.nes_enabled = !self.session.nes_enabled;
+                self.session.active().msg = if self.session.nes_enabled {
+                    "NES sends open tabs to OpenAI"
+                } else {
+                    "NES off"
+                }
+                .into();
                 self.changed(cx);
             }
             GuiCommand::ToggleInputOrigins => {
@@ -1309,6 +1327,10 @@ impl Render for Workspace {
         {
             self.changed(cx);
         }
+        self.check_nes(w);
+        if self.session.nes_enabled {
+            self.nes.visit(&self.session);
+        }
         let (cell_width, line_height) = self.cell_metrics(w);
         self.ime_caret.set(None);
         self.previews.sync(&self.session.tabs);
@@ -1511,7 +1533,22 @@ impl Render for Workspace {
             }))
             .on_key_down(cx.listener(move |v, ev, w, cx| {
                 v.panes[v.session.panes.focus()].motion = None;
+                if v.nes_key(ev, w, cx) {
+                    w.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
+                let editor = v.session.active();
+                let before = (editor.mode() == Mode::Insert).then(|| {
+                    (editor.buffer.document_id().clone(), editor.buffer.text_version().clone())
+                });
                 v.key(ev, w, cx);
+                if let Some((id, version)) = before
+                    && let Some(e) = v.session.tabs.get(v.session.panes.active())
+                    && e.buffer.document_id() == &id
+                {
+                    v.nes_after_input(&version, w, cx);
+                }
                 // Compare with the painted frame so key repeats continue from mid-flight.
                 if let Some((pane, pos, version, head, mode, row)) = &keyboard_caret
                     && *pane == v.session.panes.focus()

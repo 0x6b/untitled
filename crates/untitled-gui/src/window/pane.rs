@@ -193,7 +193,14 @@ impl Workspace {
         });
         let display_at = |at| labels.display_at(at);
         let ime = focused && e.japanese_enabled();
-        let mut display = if !ime {
+        let suggestion = if focused { self.nes.display() } else { None };
+        let mut display = if let Some(text) = suggestion {
+            Some(if compact {
+                e.inline_display(&original, &labels.text, &labels.index, display_at, text)
+            } else {
+                e.suggestion_display(&original, text)
+            })
+        } else if !ime {
             None
         } else if compact {
             e.japanese_display_on(&original, &labels.text, &labels.index, display_at)
@@ -222,7 +229,11 @@ impl Workspace {
         let active_clause = clause.map(|r| primary.start + r.start..primary.start + r.end);
         let layout = display.as_ref().map(|d| d.layout());
         let cells = layout.as_ref().or(label_layout.as_ref()).unwrap_or(&original);
-        let caret = cells.at(active_clause.as_ref().map_or(primary.end, |r| r.end));
+        let caret = cells.at(if suggestion.is_some() {
+            primary.start
+        } else {
+            active_clause.as_ref().map_or(primary.end, |r| r.end)
+        });
         let anchor = active_clause.as_ref().map(|r| cells.at(r.start));
         let panel_line = active_clause.as_ref().map_or(caret.row, |r| {
             let last = cells.text[r.clone()]
@@ -231,7 +242,13 @@ impl Workspace {
                 .map_or(0, |(at, _)| at);
             cells.at(r.start + last).row.min(caret.row)
         });
-        let padding = if panel_line == cells.last_row() { EOF_PADDING } else { 0 };
+        let padding = if suggestion.is_some() {
+            cells.at(primary.end).row.saturating_sub(caret.row)
+        } else if panel_line == cells.last_row() {
+            EOF_PADDING
+        } else {
+            0
+        };
         let reserved = padding.min(rows - 1);
         let first_row =
             if compact { cells.at(display_at(original.row_start(e.top))).row } else { e.top };
@@ -445,7 +462,7 @@ impl Workspace {
             if let Some(hits) = &mut hits {
                 hits[c.row - top].push((c.col, byte));
             }
-            let run_style = if prediction.contains(&c.at) {
+            let run_style = if prediction.contains(&c.at) || (composing && suggestion.is_some()) {
                 None
             } else if let Some(local) = local {
                 let active = clause.is_none_or(|r| r.contains(&local));
@@ -533,7 +550,9 @@ impl Workspace {
                     mark.map_or_else(|| SharedString::from(c.glyph.to_owned()), SharedString::from),
                 )
             };
-            if composing && run_style.is_none() {
+            if composing && suggestion.is_some() {
+                glyph = glyph.text_color(rgb(theme["ui.text"].fg.unwrap())).opacity(0.5);
+            } else if composing && run_style.is_none() {
                 glyph = glyph.opacity(0.45);
             } else if !composing && mark.is_some() {
                 glyph = glyph.text_color(rgb(theme["ui.virtual.indent-guide"].fg.unwrap()));
@@ -965,6 +984,7 @@ impl Workspace {
                     ime: chat.map_or(ime, |c| c.composing() && c.prompt.japanese_enabled()),
                     chat_focused: chat.is_some(),
                     composition: &self.composition,
+                    nes_enabled: s.nes_enabled,
                     show_input_origins: s.show_input_origins,
                     previews: &self.previews,
                     ghosttext: &self.ghosttext,
@@ -980,6 +1000,7 @@ struct StatusLine<'a> {
     ime: bool,
     chat_focused: bool,
     composition: &'a Composition,
+    nes_enabled: bool,
     show_input_origins: bool,
     previews: &'a Previews,
     ghosttext: &'a GhostText,
@@ -1057,6 +1078,9 @@ impl StatusLine<'_> {
                         None => line.child(status),
                     }),
             )
+            .when(self.nes_enabled && self.focused, |bar| {
+                bar.child(div().flex_none().pr_2().child("NES"))
+            })
             .when_some(
                 (self.show_input_origins && e.mode().status_label().is_some())
                     .then(|| e.buffer.typed_percent())

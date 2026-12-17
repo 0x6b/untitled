@@ -72,6 +72,7 @@ commands!(GuiCommand {
     Review: "review",
     Lint: "lint",
     ToggleReview: "toggle-review",
+    ToggleSuggestions: "toggle-suggestions",
     ToggleInputOrigins: "toggle-input-origins",
     ToggleImeDecisions: "toggle-ime-decisions",
     NextReview: "goto-next-finding",
