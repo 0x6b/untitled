@@ -307,8 +307,26 @@ fn path_to(graph: &Graph, mut from: i64, to: i64) -> Result<VecDeque<Revision>> 
     Ok(path)
 }
 
+pub(super) fn decode_editor(state: &[u8]) -> Result<Editor> {
+    #[derive(Deserialize)]
+    struct StoredEditor {
+        #[serde(default)]
+        baseline_is_text: bool,
+        #[serde(flatten)]
+        editor: Editor,
+    }
+    let StoredEditor { baseline_is_text, mut editor } = from_slice(state)?;
+    if baseline_is_text {
+        if editor.buffer.baseline.is_some() || editor.path.as_os_str().is_empty() {
+            return Err(invalid_graph());
+        }
+        editor.buffer.baseline = Some(editor.buffer.text.clone());
+    }
+    Ok(editor)
+}
+
 fn restore_editor(doc: Document, graph: &Graph, database: &Path) -> Result<Editor> {
-    let mut e: Editor = from_slice(&doc.state)?;
+    let mut e = decode_editor(&doc.state)?;
     e.attach_history(doc, graph, database)?;
     Ok(e)
 }
@@ -354,7 +372,7 @@ pub(super) fn reopen_file(path: &Path, mut editor: Editor) -> Result<Editor> {
     if path.try_exists()?
         && let Some((mut doc, graph)) = bound_document(path, &editor.path)?
     {
-        let mut previous: Editor = from_slice(&doc.state)?;
+        let mut previous = decode_editor(&doc.state)?;
         let same_disk = previous.buffer.baseline == editor.buffer.baseline;
         doc.current = doc.disk;
         doc.active_tip = doc.disk;
@@ -436,7 +454,7 @@ fn revision_parents(path: &Path, document: &str) -> Result<Vec<(i64, i64)>> {
 /// Read the text of an archived revision without changing ordinary Redo.
 pub fn read(path: &Path, id: &str, target: i64) -> Result<String> {
     let (doc, graph) = store::document(path, id)?;
-    let editor: Editor = from_slice(&doc.state)?;
+    let editor = decode_editor(&doc.state)?;
     let mut undo = path_to(&graph, doc.current, 0)?;
     let mut redo = path_to(&graph, target, 0)?;
     // Drop the shared tail; walk only back to the common ancestor.

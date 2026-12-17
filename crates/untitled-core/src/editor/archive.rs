@@ -8,9 +8,9 @@ use std::{
     slice::from_mut,
 };
 
-use serde_json::from_slice;
 use untitled_store::{self as store, invalid_graph};
 
+use super::revision_sqlite::decode_editor;
 pub use super::revision_sqlite::read;
 use super::{Editor, HistoryDirection, Revision};
 
@@ -52,7 +52,7 @@ pub(super) fn check_editor(editor: &Editor) -> Result<()> {
 /// List the most recently checkpointed documents first, without directory names.
 pub fn documents(path: &Path) -> Result<Vec<Entry>> {
     let mut entries = store::documents(path, |doc| {
-        let editor: Editor = from_slice(&doc.state)?;
+        let editor = decode_editor(&doc.state)?;
         let (kind, title) = describe(&editor);
         Ok(Entry {
             id: doc.id,

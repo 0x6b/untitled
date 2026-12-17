@@ -328,7 +328,15 @@ impl Buffer {
             }
         }
         self.trim_history();
+        self.refresh_dirty();
+    }
+    fn refresh_dirty(&mut self) {
         self.dirty = self.text.as_str() != self.baseline.as_deref().map_or("", String::as_str);
+        if !self.dirty
+            && let Some(baseline) = &self.baseline
+        {
+            self.text.clone_from(baseline);
+        }
     }
     pub(super) fn history(&mut self, direction: HistoryDirection) -> bool {
         let (source, destination) = match direction {
@@ -360,7 +368,7 @@ impl Buffer {
         self.origins = origins.clone();
         destination.push_back(entry);
         self.normalize();
-        self.dirty = self.text.as_str() != self.baseline.as_deref().map_or("", String::as_str);
+        self.refresh_dirty();
         true
     }
 }

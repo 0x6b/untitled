@@ -469,6 +469,28 @@ fn recovery_keeps_revisions_evicted_from_live_undo() -> Result<()> {
 }
 
 #[test]
+fn checkpoints_share_saved_text_but_preserve_a_distinct_disk_baseline() -> Result<()> {
+    let dir = tempdir()?;
+    let db = dir.path().join("session.sqlite");
+    let file = dir.path().join("note.txt");
+    fs::write(&file, "原本")?;
+    let mut s = Session::restore(&db)?;
+    s.add(Some(file))?;
+    let id = document_id(s.active()).unwrap().to_owned();
+    for (input, copies) in [("", 1), ("i仮案\x1b", 2), ("u", 1)] {
+        keys(s.active(), input);
+        s.persist(&db)?;
+        let state = String::from_utf8(store::checkpoint(&db, &id)?.state).unwrap();
+        assert_eq!(state.matches("原本").count(), copies);
+        s = Session::restore(&db)?;
+        let b = &s.active().buffer;
+        assert_eq!(b.baseline.as_ref().unwrap().as_str(), "原本");
+        assert_eq!(b.text.as_str(), if copies == 1 { "原本" } else { "仮案原本" });
+    }
+    Ok(())
+}
+
+#[test]
 fn file_reopen_keeps_identity_but_starts_at_disk_revision() -> Result<()> {
     let dir = tempdir()?;
     let db = dir.path().join("session.sqlite");

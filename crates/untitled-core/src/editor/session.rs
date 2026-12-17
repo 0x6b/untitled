@@ -44,13 +44,12 @@ use std::time;
 use std::{cell::Cell, sync::Mutex};
 
 pub use checkpoint::CheckpointSchedule;
-use serde_json::from_slice;
 
 use super::{
     archive::check_editor,
     revision_sqlite::{
-        Journal, document_id, is_database, load_session, prepare_session, recover_document,
-        reopen_file, save_session,
+        Journal, decode_editor, document_id, is_database, load_session, prepare_session,
+        recover_document, reopen_file, save_session,
     },
 };
 
@@ -372,6 +371,8 @@ pub struct Session<T = Editor> {
 #[derive(Default, Serialize)]
 pub(super) struct CheckpointTab {
     baseline: Option<Arc<String>>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    baseline_is_text: bool,
     undo: VecDeque<Revision>,
     redo: VecDeque<Revision>,
     text: Arc<String>,
@@ -444,6 +445,11 @@ impl CheckpointKind {
                 tab.redo.clone_from(&e.buffer.redo);
             }
             Self::Sqlite => {
+                // Keep absent baselines (including new files) distinct from saved text.
+                if tab.baseline.as_ref().is_some_and(|base| Arc::ptr_eq(base, &tab.text)) {
+                    tab.baseline = None;
+                    tab.baseline_is_text = true;
+                }
                 // Keep browser drafts identifiable even when no source metadata was supplied.
                 view.ghosttext_source = e.ghosttext_source.clone().or_else(|| {
                     e.ghosttext_connected.then_some(GhostTextSource {
@@ -819,7 +825,7 @@ impl Session {
             .as_deref()
             .ok_or_else(|| Error::other("No SQLite history"))?;
         let doc = untitled_store::checkpoint(db, id)?;
-        let editor: Editor = from_slice(&doc.state)?;
+        let editor = decode_editor(&doc.state)?;
         check_editor(&editor)?;
         if editor.path.as_os_str().is_empty() {
             let recovered = recover_document(db, id)?;

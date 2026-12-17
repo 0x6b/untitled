@@ -454,7 +454,7 @@ impl Editor {
         };
         self.buffer
             .apply(doc, sel, &tx, Placement::Transaction, form, (UndoStep::New(None), None));
-        self.buffer.baseline = Some(text.into());
+        self.buffer.baseline = Some(self.buffer.text.clone());
         self.mark_disk_revision();
         self.buffer.dirty = false;
         self.disk_conflict = false;
