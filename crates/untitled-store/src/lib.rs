@@ -1,6 +1,7 @@
 //! Session checkpoints and persistent revision history.
 
 pub mod chat;
+pub mod ime;
 pub mod suggestions;
 
 use std::{
