@@ -8,8 +8,9 @@ license.workspace = true
 crossterm = { workspace = true, features = ["events", "windows"] }
 flate2.workspace = true
 jiff.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-tempfile.workspace = true
 unicode-normalization.workspace = true
 unicode-segmentation.workspace = true
+untitled-store.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

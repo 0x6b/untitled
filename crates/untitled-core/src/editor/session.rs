@@ -465,7 +465,7 @@ impl Session {
             session.active().set_mode(Mode::Insert);
         }
         #[cfg(feature = "ime")]
-        load_history(file.with_file_name("ime-history-v1.json"));
+        load_history(file);
         #[cfg(feature = "ime")]
         if let Ok(path) = user_dictionary_path() {
             set_user_dictionary(path);

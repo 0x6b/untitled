@@ -9655,11 +9655,10 @@ dependencies = [
  "crossterm",
  "flate2",
  "jiff",
- "serde",
- "serde_json",
  "tempfile",
  "unicode-normalization",
  "unicode-segmentation",
+ "untitled-store",
 ]
 
 [[package]]

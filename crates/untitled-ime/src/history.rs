@@ -1,80 +1,92 @@
 use std::{
     cell::RefCell,
     collections::{BTreeMap, VecDeque},
-    fs::{File, create_dir_all},
-    io::{BufReader, BufWriter, Read, Result, Write},
-    path::{Path, PathBuf},
+    path::Path,
 };
 
-use serde::{Deserialize, Serialize};
-use serde_json::{from_reader, to_writer};
-use tempfile::NamedTempFile;
+use jiff::Timestamp;
 use unicode_segmentation::UnicodeSegmentation;
-
-const LIMIT: usize = 512;
-const FILE_LIMIT: u64 = 1024 * 1024;
+use untitled_store::ime::{LIMIT, PHRASE_LIMIT, Phrase, Rows, Store};
 
 thread_local! {
-    static STORE: RefCell<Option<Store>> = const { RefCell::new(None) };
+    static HISTORY: RefCell<Option<History>> = const { RefCell::new(None) };
 }
 
-struct Store {
-    path: PathBuf,
-    history: History,
-}
-
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Default)]
 pub(crate) struct History {
-    candidates: VecDeque<(String, String)>,
-    boundaries: VecDeque<(String, String, bool)>,
+    store: Option<Store>,
+    rows: Rows,
+    pending: Rows,
 }
 
-pub(crate) fn open(path: PathBuf) {
-    let mut history: History = File::open(&path)
-        .ok()
-        .and_then(|file| from_reader(BufReader::new(file).take(FILE_LIMIT)).ok())
-        .unwrap_or_default();
-    while history.candidates.len() > LIMIT {
-        history.candidates.pop_front();
-    }
-    while history.boundaries.len() > LIMIT {
-        history.boundaries.pop_front();
-    }
-    STORE.with_borrow_mut(|store| *store = Some(Store { path, history }));
+/// Load the local learning store on the thread that handles composition.
+pub fn load_history(session: &Path) {
+    let history = match Store::open(session) {
+        Ok((store, rows)) => History { store: Some(store), rows, pending: Rows::default() },
+        Err(_) => History::default(),
+    };
+    HISTORY.with_borrow_mut(|slot| *slot = Some(history));
+}
+
+pub fn predictions(prefix: &str) -> Vec<(String, String)> {
+    read(|history| {
+        history
+            .rows
+            .phrases
+            .iter()
+            .rev()
+            .filter(|p| p.reading.starts_with(prefix) && p.reading != prefix)
+            .take(8)
+            .map(|p| (p.reading.clone(), p.text.clone()))
+            .collect()
+    })
+}
+
+pub fn remember_phrases(phrases: impl IntoIterator<Item = (String, String)>) {
+    learn(|history| {
+        let mut changed = false;
+        let last_confirmed = Timestamp::now().as_second();
+        for (reading, text) in phrases {
+            if reading.chars().count() < 3 || text.chars().count() > 80 {
+                continue;
+            }
+            let rows = &mut history.rows.phrases;
+            let confirmations = rows
+                .iter()
+                .position(|p| p.text == text)
+                .and_then(|i| rows.remove(i))
+                .filter(|p| p.reading == reading)
+                .map_or(1, |p| p.confirmations.saturating_add(1));
+            let phrase = Phrase { reading, text, confirmations, last_confirmed };
+            push_bounded(rows, phrase.clone(), PHRASE_LIMIT);
+            push_bounded(&mut history.pending.phrases, phrase, PHRASE_LIMIT);
+            changed = true;
+        }
+        changed
+    });
 }
 
 pub(crate) fn read<T: Default>(f: impl FnOnce(&History) -> T) -> T {
-    STORE.with_borrow(|store| store.as_ref().map_or_default(|s| f(&s.history)))
+    HISTORY.with_borrow(|slot| slot.as_ref().map_or_default(f))
 }
 
 pub(crate) fn learn(f: impl FnOnce(&mut History) -> bool) {
-    STORE.with_borrow_mut(|store| {
-        if let Some(store) = store
-            && f(&mut store.history)
+    HISTORY.with_borrow_mut(|slot| {
+        let Some(history) = slot else { return };
+        // Keep learning in memory on write failure and retry on the next commit.
+        if f(history)
+            && let Some(store) = &mut history.store
+            && store.save(&history.pending).is_ok()
         {
-            // A failed write must not block composition or discard the in-memory learning.
-            let _ = store.save();
+            history.pending = Rows::default();
         }
     });
 }
 
-impl Store {
-    fn save(&self) -> Result<()> {
-        let dir = self.path.parent().unwrap_or_else(|| Path::new("."));
-        create_dir_all(dir)?;
-        let mut file = NamedTempFile::new_in(dir)?;
-        let mut writer = BufWriter::new(file.as_file_mut());
-        to_writer(&mut writer, &self.history)?;
-        writer.flush()?;
-        drop(writer);
-        file.persist(&self.path)?;
-        Ok(())
-    }
-}
-
 impl History {
     pub(crate) fn candidate(&self, reading: &str) -> Option<&str> {
-        self.candidates
+        self.rows
+            .candidates
             .iter()
             .rev()
             .find(|(key, _)| key == reading)
@@ -82,8 +94,10 @@ impl History {
     }
 
     pub(crate) fn remember_candidate(&mut self, reading: &str, text: &str) {
-        self.candidates.retain(|(key, _)| key != reading);
-        push_bounded(&mut self.candidates, (reading.into(), text.into()));
+        self.rows.candidates.retain(|(key, _)| key != reading);
+        let row = (reading.into(), text.into());
+        push_bounded(&mut self.rows.candidates, row.clone(), LIMIT);
+        push_bounded(&mut self.pending.candidates, row, LIMIT);
     }
 
     pub(crate) fn remember_boundary(&mut self, reading: &str, at: usize, split: bool) {
@@ -91,8 +105,10 @@ impl History {
         let start = left.grapheme_indices(true).rev().nth(2).map_or(0, |(i, _)| i);
         let end = right.grapheme_indices(true).nth(3).map_or(right.len(), |(i, _)| i);
         let (left, right) = (&left[start..], &right[..end]);
-        self.boundaries.retain(|(l, r, _)| l != left || r != right);
-        push_bounded(&mut self.boundaries, (left.into(), right.into(), split));
+        self.rows.boundaries.retain(|(l, r, _)| l != left || r != right);
+        let row = (left.into(), right.into(), split);
+        push_bounded(&mut self.rows.boundaries, row.clone(), LIMIT);
+        push_bounded(&mut self.pending.boundaries, row, LIMIT);
     }
 
     pub(crate) fn boundaries(&self, reading: &str) -> BTreeMap<usize, bool> {
@@ -101,7 +117,8 @@ impl History {
             .skip(1)
             .filter_map(|(at, _)| {
                 let (prefix, suffix) = reading.split_at(at);
-                self.boundaries
+                self.rows
+                    .boundaries
                     .iter()
                     .enumerate()
                     .filter(|(_, (left, right, _))| {
@@ -114,9 +131,33 @@ impl History {
     }
 }
 
-fn push_bounded<T>(records: &mut VecDeque<T>, record: T) {
-    if records.len() == LIMIT {
+fn push_bounded<T>(records: &mut VecDeque<T>, record: T, limit: usize) {
+    if records.len() == limit {
         records.pop_front();
     }
     records.push_back(record);
+}
+
+#[test]
+fn predictions_survive_reload_without_replacing_explicit_preferences() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.sqlite");
+    load_history(&path);
+    learn(|history| {
+        history.remember_candidate("へんかん", "返還");
+        history.remember_boundary("きょうは", "きょう".len(), false);
+        true
+    });
+    assert!(predictions("へ").is_empty());
+    for _ in 0..2 {
+        remember_phrases([("へんかん".into(), "変換".into())]);
+    }
+    load_history(&path);
+    assert_eq!(predictions("へ"), [("へんかん".into(), "変換".into())]);
+    read(|history| {
+        assert_eq!(history.candidate("へんかん"), Some("返還"));
+        assert_eq!(history.boundaries("きょうは").get(&"きょう".len()), Some(&false));
+        assert_eq!(history.rows.phrases[0].confirmations, 2);
+        assert!(history.rows.phrases[0].last_confirmed > 0);
+    });
 }

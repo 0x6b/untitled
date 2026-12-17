@@ -17,18 +17,14 @@ use std::{
 };
 
 use crossterm::event::{KeyCode as K, KeyModifiers, ModifierKeyCode};
-use history::{History, open, read};
+use history::{History, read};
+pub use history::{load_history, predictions, remember_phrases};
 use jiff::{ToSpan, ZonedDateTime, civil::Date};
 use shizuku::{
     MAX_LENGTH, USER_DICTIONARY, convert, convert_with_clauses, halfwidth, reading_score,
     to_katakana, user_dictionary,
 };
 use unicode_segmentation::UnicodeSegmentation;
-
-/// Load the local learning store on the thread that handles composition.
-pub fn load_history(path: PathBuf) {
-    open(path);
-}
 
 pub const USER_DICTIONARY_TEMPLATE: &str = "\
 # Untitled Japanese user dictionary (UTF-8)\n\
@@ -1053,7 +1049,7 @@ mod tests {
     #[test]
     fn double_n_and_reading_edits_keep_the_same_live_candidate() {
         let dir = tempdir().unwrap();
-        load_history(dir.path().join("ime-history-v1.json"));
+        load_history(&dir.path().join("session.sqlite"));
         let mut input = JapaneseInput::default();
         let key = |input: &mut JapaneseInput, key| input.key(key, KeyModifiers::NONE, 12);
         // Select a dictionary candidate with the unambiguous spelling first.
@@ -1376,8 +1372,8 @@ mod tests {
     #[test]
     fn confirmed_candidate_is_shared_after_reload_and_used_for_live_preedit() {
         let dir = tempdir().unwrap();
-        let path = dir.path().join("ime-history-v1.json");
-        load_history(path.clone());
+        let path = dir.path().join("session.sqlite");
+        load_history(&path);
         let mut input = JapaneseInput::default();
         let key = |input: &mut JapaneseInput, key| input.key(key, KeyModifiers::NONE, 12);
         let start = |input: &mut JapaneseInput, expected| {
@@ -1391,16 +1387,15 @@ mod tests {
         key(&mut input, K::Char(' '));
         key(&mut input, K::Esc);
         key(&mut input, K::Esc);
-        assert!(!path.exists());
+        assert!(read(|h| h.candidate("へんかん").is_none()));
         start(&mut input, "変換");
         assert!(matches!(key(&mut input, K::Enter), KeyOutcome::Handled(Some(s)) if s == "変換"));
-        assert!(!path.exists());
+        assert!(read(|h| h.candidate("へんかん").is_none()));
         start(&mut input, "変換");
         assert!(
             matches!(key(&mut input, K::Char('2')), KeyOutcome::Handled(Some(s)) if s == "返還")
         );
-        assert!(path.is_file());
-        load_history(path);
+        load_history(&path);
         start(&mut input, "返還");
         assert_eq!(input.menu_rows(12)[0], ("1. 返還".into(), true));
         key(&mut input, K::Esc);
@@ -1416,8 +1411,8 @@ mod tests {
     #[test]
     fn confirmed_boundary_edits_record_local_context_only() {
         let dir = tempdir().unwrap();
-        let path = dir.path().join("ime-history-v1.json");
-        load_history(path.clone());
+        let path = dir.path().join("session.sqlite");
+        load_history(&path);
         let mut input = JapaneseInput::default();
         let key = |input: &mut JapaneseInput, key| input.key(key, KeyModifiers::NONE, 12);
         let start = |input: &mut JapaneseInput, reading: &str| {
@@ -1434,12 +1429,11 @@ mod tests {
         key(&mut input, K::Right);
         key(&mut input, K::Left);
         key(&mut input, K::Enter);
-        assert!(!path.exists());
+        assert!(read(|h| h.boundaries(full).is_empty()));
         start(&mut input, "きょうはいしゃにい");
         key(&mut input, K::Right);
         key(&mut input, K::Enter);
-        assert!(path.is_file());
-        load_history(path);
+        load_history(&path);
         for c in full.chars() {
             key(&mut input, K::Char(c));
         }
