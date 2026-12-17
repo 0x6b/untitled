@@ -596,24 +596,24 @@ impl Editor {
         });
         self.apply_sourced(doc, targets, &tx, Placement::EndOfEdit, Some(InputOrigin::Typed));
     }
-    /// Apply a review fix to one checked range, not to every editor cursor.
-    pub fn apply_review_edit(
-        &mut self,
-        range: ops::Range<usize>,
-        original: &str,
-        text: &str,
-    ) -> bool {
-        if self.mode() != Mode::Normal || self.buffer.text.get(range.clone()) != Some(original) {
+    /// Apply all fixes in document order as a single undo step.
+    pub fn apply_review_edits(&mut self, edits: &[(ops::Range<usize>, &str, &str)]) -> bool {
+        let Some((first, _, _)) = edits.first() else { return false };
+        if self.mode() != Mode::Normal
+            || edits.iter().any(|(r, before, _)| self.buffer.text.get(r.clone()) != Some(*before))
+            || edits.array_windows().any(|[a, b]| a.0.end > b.0.start)
+        {
             return false;
         }
         let doc = self.buffer.document();
-        let start = doc.byte_to_char(range.start);
-        let target = Selection::single(start, doc.byte_to_char(range.end));
-        let diff = compare_ropes(&Rope::from_str(original), &Rope::from_str(text));
-        let tx = Transaction::change(
-            &doc,
-            diff.changes_iter().map(|(a, b, text)| (start + a, start + b, text)),
-        );
+        let target = Selection::single(doc.byte_to_char(first.start), doc.byte_to_char(first.end));
+        let mut changes = Vec::new();
+        for (range, before, after) in edits {
+            let start = doc.byte_to_char(range.start);
+            let diff = compare_ropes(&Rope::from_str(before), &Rope::from_str(after));
+            changes.extend(diff.changes_iter().map(|(a, b, text)| (start + a, start + b, text)));
+        }
+        let tx = Transaction::change(&doc, changes.into_iter());
         self.apply_sourced(doc, target, &tx, Placement::EndOfEdit, Some(InputOrigin::Review));
         true
     }

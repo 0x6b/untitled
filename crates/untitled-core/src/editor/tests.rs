@@ -421,7 +421,7 @@ fn input_origins_follow_review_and_manual_edits_through_history() {
     let review = Some(InputOrigin::Review);
     assert_eq!(origins(&e), [paste; 7]);
     assert_eq!(e.buffer.typed_percent(), Some(0));
-    assert!(e.apply_review_edit(0..11, "猫 old 犬", "猫 NEW 犬"));
+    assert!(e.apply_review_edits(&[(0..11, "猫 old 犬", "猫 NEW 犬")]));
     let accepted = [paste, paste, review, review, review, paste, paste];
     assert_eq!(e.buffer.text.as_str(), "猫 NEW 犬");
     assert_eq!(origins(&e), accepted);

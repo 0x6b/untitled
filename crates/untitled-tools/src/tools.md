@@ -18,7 +18,9 @@ Find literal text in the current tab. Returns `{output}`. Use `next_line` as `st
 
 ## propose_edits
 
-Send one non-overlapping batch to Review in the {scope}. Each `original` must match exactly once within its inclusive line range. Use null bounds if unique. For `insert_before` or `insert_after`, keep `original` as the anchor and put only the addition, including needed newlines, in `replacement`. Use empty `original` only in an empty document. Use `replace` for rewrites or deletion (empty `replacement`). Returns `{proposed:count}` for pending suggestions, never applied edits. An error rejects the entire batch.
+Send one batch of up to 100 non-overlapping edits to Review in the {scope}. The writer accepts or declines each change set as a unit. Use a separate change set for each independent line edit, even when the reason repeats. Group edits only when accepting one without the others would break the text, such as merging two paragraphs.
+
+Each `original` must match exactly once within its inclusive line range. Use null bounds if unique. For `insert_before` or `insert_after`, keep `original` as the anchor and put only the addition, including needed newlines, in `replacement`. Use empty `original` only in an empty document. Use `replace` for rewrites or deletion (empty `replacement`). Returns `{proposed:count}` for pending change sets, never applied edits. An error rejects the entire batch.
 
 ## create_scratch
 

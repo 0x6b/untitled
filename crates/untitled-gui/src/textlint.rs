@@ -146,7 +146,7 @@ mod tests {
         review.finish(&mut editor.buffer, text, Ok(findings));
         // Editing 回 leaves the marked 三 intact but invalidates its wider fix.
         let unit = text.find('回').unwrap();
-        assert!(editor.apply_review_edit(unit..unit + '回'.len_utf8(), "回", "度"));
+        assert!(editor.apply_review_edits(&[(unit..unit + '回'.len_utf8(), "回", "度")]));
         let marks: Vec<_> = review
             .marks()
             .into_iter()

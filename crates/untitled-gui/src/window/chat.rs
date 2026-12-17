@@ -831,7 +831,16 @@ mod tests {
         let mut editor = Editor::from_text("猫と犬".into());
         let mut review = Review::proposal(
             &mut editor.buffer,
-            vec![(0..3, "子猫".into(), "first".into()), (6..9, "子犬".into(), "second".into())],
+            vec![
+                untitled_tools::ChangeSet {
+                    reason: "first".into(),
+                    edits: vec![(0..3, "子猫".into())],
+                },
+                untitled_tools::ChangeSet {
+                    reason: "second".into(),
+                    edits: vec![(6..9, "子犬".into())],
+                },
+            ],
             (id, 1),
         );
         review.decide(&mut editor, true);
@@ -845,8 +854,8 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(changes).unwrap(),
             serde_json::json!([
-                {"original":"猫", "replacement":"子猫", "decision":"accepted"},
-                {"original":"犬", "replacement":"子犬", "decision":"declined"}
+                {"edits":[{"original":"猫", "replacement":"子猫"}], "decision":"accepted"},
+                {"edits":[{"original":"犬", "replacement":"子犬"}], "decision":"declined"}
             ])
         );
         assert!(review.feedback(id + 1).is_none());
@@ -854,7 +863,10 @@ mod tests {
 
         let next = Review::proposal(
             &mut editor.buffer,
-            vec![(0..6, "ねこ".into(), "third".into())],
+            vec![untitled_tools::ChangeSet {
+                reason: "third".into(),
+                edits: vec![(0..6, "ねこ".into())],
+            }],
             (id, 1),
         );
         assert_eq!(chat.context(Some(&next)), chat.active.thread.messages);

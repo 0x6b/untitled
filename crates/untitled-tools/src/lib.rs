@@ -56,11 +56,17 @@ pub struct ProposedEdit {
     scope: usize,
     range: Range<usize>,
     replacement: String,
-    reason: String,
+    set: usize,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct ChangeSet {
+    pub reason: String,
+    pub edits: Vec<(Range<usize>, String)>,
 }
 
 pub enum Action {
-    Edits(Vec<ProposedEdit>),
+    Edits { edits: Vec<ProposedEdit>, reasons: Vec<String> },
     Scratch(String),
     Open(String),
 }
@@ -166,28 +172,42 @@ impl Document {
     }
 
     fn propose_edits(&self, args: ProposeEdits) -> ToolResult<Action> {
-        if !(1..=50).contains(&args.edits.len()) {
-            return Err("Expected 1 to 50 edits");
+        if args.changes.is_empty()
+            || args.changes.iter().any(|c| c.edits.is_empty())
+            || args.changes.iter().map(|c| c.edits.len()).sum::<usize>() > 100
+        {
+            return Err("Expected nonempty change sets with 1 to 100 edits in total");
         }
         let lines = Lines::new(&self.text);
         let mut edits = Vec::new();
-        for item in args.edits {
-            let index = match item.selection_id {
-                Some(id) if self.selected && (1..=self.scopes.len()).contains(&id) => id - 1,
-                None if self.scopes.len() == 1 => 0,
-                _ => return Err("Use a selection_id from read_selection, or null without a selection"),
-            };
-            let scope = &self.scopes[index];
-            let range = lines.locate(&item, scope)?;
-            if self.text[scope.clone()][range.clone()] == item.replacement {
-                return Err("Unchanged passage");
+        let mut reasons = Vec::new();
+        for (set, change) in args.changes.into_iter().enumerate() {
+            reasons.push(change.reason);
+            for item in change.edits {
+                if item.original.trim_end_matches(['\r', '\n']).contains(['\r', '\n']) {
+                    return Err("Use a separate edit for each original line");
+                }
+                let index = match item.selection_id {
+                    Some(id) if self.selected && (1..=self.scopes.len()).contains(&id) => id - 1,
+                    None if self.scopes.len() == 1 => 0,
+                    _ => {
+                        return Err(
+                            "Use a selection_id from read_selection, or null without a selection",
+                        );
+                    }
+                };
+                let scope = &self.scopes[index];
+                let range = lines.locate(&item, scope)?;
+                if self.text[scope.clone()][range.clone()] == item.replacement {
+                    return Err("Unchanged passage");
+                }
+                edits.push(ProposedEdit {
+                    scope: index,
+                    range,
+                    replacement: item.replacement,
+                    set,
+                });
             }
-            edits.push(ProposedEdit {
-                scope: index,
-                range,
-                replacement: item.replacement,
-                reason: item.reason,
-            });
         }
         edits.sort_by_key(|e| (e.scope, e.range.start));
         if edits.array_windows().any(|[a, b]| {
@@ -195,7 +215,7 @@ impl Document {
         }) {
             return Err("Overlapping changes");
         }
-        Ok(Action::Edits(edits))
+        Ok(Action::Edits { edits, reasons })
     }
 }
 
@@ -206,7 +226,7 @@ impl Action {
         self,
         target: &Target,
         session: &mut Session,
-        propose: impl FnOnce(&mut Editor, Vec<(Range<usize>, String, String)>) -> ToolResult<()>,
+        propose: impl FnOnce(&mut Editor, Vec<ChangeSet>) -> ToolResult<()>,
     ) -> ToolResult<Receipt> {
         match self {
             Action::Open(id) => {
@@ -232,7 +252,7 @@ impl Action {
                 session.panes = panes;
                 Ok(Receipt::Created(title))
             }
-            Action::Edits(edits) => {
+            Action::Edits { edits, reasons } => {
                 let Some(editor) = session
                     .tabs
                     .iter_mut()
@@ -250,9 +270,14 @@ impl Action {
                 }
                 let boundary =
                     |at| GraphemeCursor::new(at, text.len(), true).is_boundary(text, 0) == Ok(true);
-                let mut proposal = Vec::with_capacity(edits.len());
-                for ProposedEdit { scope, range, replacement, reason } in edits {
-                    let scope = scopes.get(scope).and_then(Option::as_ref).ok_or("Outside selection")?;
+                let mut proposal: Vec<_> = reasons
+                    .into_iter()
+                    .map(|reason| ChangeSet { reason, edits: Vec::new() })
+                    .collect();
+                let mut last_start = None;
+                for ProposedEdit { scope, range, replacement, set } in edits {
+                    let scope =
+                        scopes.get(scope).and_then(Option::as_ref).ok_or("Outside selection")?;
                     if text[scope.clone()].get(range.clone()).is_none() {
                         return Err("Outside selection");
                     }
@@ -260,13 +285,15 @@ impl Action {
                     if !boundary(range.start) || !boundary(range.end) {
                         return Err("Edit would split a character. Include the full grapheme.");
                     }
-                    proposal.push((range, replacement, reason));
+                    // Removing a gap can bring two insertion points together.
+                    if last_start == Some(range.start) {
+                        return Err("Overlapping changes");
+                    }
+                    last_start = Some(range.start);
+                    proposal[set].edits.push((range, replacement));
                 }
                 drop(scopes);
-                // Removing a gap can bring two insertion points together.
-                if proposal.array_windows().any(|[a, b]| a.0.start == b.0.start) {
-                    return Err("Overlapping changes");
-                }
+                proposal.sort_by_key(|change| change.edits[0].0.start);
                 let count = proposal.len();
                 propose(editor, proposal)?;
                 Ok(Receipt::Proposed(count))
@@ -321,8 +348,8 @@ mod tests {
                 {"selection_id":2,"start_line":1,"end_line":1,"text":"雨"}
             ], "next_cursor":null
         }));
-        let first = json!({"operation":"replace","selection_id":1,"original":"雨","replacement":"雪","reason":"朝"});
-        let second = json!({"operation":"replace","selection_id":2,"original":"雨","replacement":"霧","reason":"夜"});
+        let first = json!({"reason":"朝","edits":[{"operation":"replace","selection_id":1,"original":"雨","replacement":"雪"}]});
+        let second = json!({"reason":"夜","edits":[{"operation":"replace","selection_id":2,"original":"雨","replacement":"霧"}]});
         for (key, value) in [
             ("selection_id", Value::Null),
             ("selection_id", json!(3)),
@@ -330,14 +357,22 @@ mod tests {
             ("original", json!("雨と雨")),
         ] {
             let mut invalid = second.clone();
-            invalid[key] = value;
-            assert!(doc.call("propose_edits", &json!({"edits":[first,invalid]}))["error"].is_string());
+            invalid["edits"][0][key] = value;
+            assert!(
+                doc.call("propose_edits", &json!({"changes":[first,invalid]}))["error"].is_string()
+            );
         }
-        let args = json!({"edits":[second,first]});
+        let args = json!({"changes":[second,first]});
         let result = doc.invoke("propose_edits", &args, |action| {
             action.apply(&target, &mut session, |editor, edits| {
                 assert_eq!(editor.buffer.text(), "雨のち雨");
-                assert_eq!(edits, [(0..3, "雪".into(), "朝".into()), (9..12, "霧".into(), "夜".into())]);
+                assert_eq!(
+                    edits,
+                    [
+                        ChangeSet { reason: "朝".into(), edits: vec![(0..3, "雪".into())] },
+                        ChangeSet { reason: "夜".into(), edits: vec![(9..12, "霧".into())] },
+                    ]
+                );
                 Ok(())
             })
         });
@@ -352,7 +387,7 @@ mod tests {
         editor.set_external_selection(3..3);
         editor.replace(6, 9, "風");
         assert_eq!(editor.buffer.text(), "雨と風");
-        let args = json!({"edits":[{"operation":"replace","selection_id":1,"original":"雨","replacement":"雪","reason":"朝"}]});
+        let args = json!({"changes":[{"reason":"朝","edits":[{"operation":"replace","selection_id":1,"original":"雨","replacement":"雪"}]}]});
         let result = doc.dispatch("propose_edits", &args, |action| {
             action.apply(&target, &mut session, |_, _| panic!("stale proposal"))
         });
@@ -365,7 +400,7 @@ mod tests {
         session.add(None).unwrap();
         session.active().replace(0, 0, "か\u{3099}");
         let (target, mut doc) = Document::capture_tabs(&mut session, PathBuf::new(), 1);
-        let args = json!({"edits":[{"operation":"replace","original":"か","replacement":"き","reason":"修正"}]});
+        let args = json!({"changes":[{"reason":"修正","edits":[{"operation":"replace","original":"か","replacement":"き"}]}]});
         let result = doc.dispatch("propose_edits", &args, |action| {
             action.apply(&target, &mut session, |_, _| panic!("invalid proposal"))
         });
@@ -377,15 +412,16 @@ mod tests {
         let mut session = draft();
         let (_, mut doc) = Document::capture_tabs(&mut session, PathBuf::new(), 1);
         let edit = json!({"operation":"replace", "original":"雨", "replacement":"雪",
-            "start_line":null, "end_line":null, "reason":"天候"});
+            "start_line":null, "end_line":null});
         for (key, value) in
             [("operation", json!("overwrite")), ("extra", json!(true)), ("start_line", json!("1"))]
         {
             let mut invalid = edit.clone();
             invalid[key] = value;
-            assert!(doc.call("propose_edits", &json!({"edits":[invalid]}))["error"].is_string());
+            let args = json!({"changes":[{"reason":"天候","edits":[invalid]}]});
+            assert!(doc.call("propose_edits", &args)["error"].is_string());
         }
-        let args = json!({"edits":[edit]});
+        let args = json!({"changes":[{"reason":"天候","edits":[edit]}]});
         assert_eq!(
             doc.invoke("propose_edits", &args, |_| Err("Tab closed")),
             json!({"error":"Tab closed"})
@@ -440,7 +476,7 @@ mod tests {
         assert!(
             doc.call(
                 "propose_edits",
-                &json!({"edits":[{"operation":"replace","original":"別案","replacement":"差替","reason":"推敲"}]})
+                &json!({"changes":[{"reason":"推敲","edits":[{"operation":"replace","original":"別案","replacement":"差替"}]}]})
             )["error"]
                 .is_string()
         );
@@ -455,7 +491,7 @@ mod tests {
         assert!(
             doc.call(
                 "propose_edits",
-                &json!({"edits":[{"operation":"replace","original":"雨","replacement":"雪","reason":"天候"}]})
+                &json!({"changes":[{"reason":"天候","edits":[{"operation":"replace","original":"雨","replacement":"雪"}]}]})
             )["error"]
                 .is_string()
         );
@@ -484,17 +520,42 @@ mod tests {
     }
 
     #[test]
+    fn proposals_require_line_edits_and_limit_the_whole_batch() {
+        let text = (0..101).map(|i| format!("行{i}。\n")).collect::<String>();
+        let mut editor = Editor::from_text(text);
+        let (_, mut doc) = Document::capture(&mut editor, PathBuf::new(), 1);
+        let edit =
+            |original: &str| json!({"operation":"replace","original":original,"replacement":"新"});
+        let mut changes: Vec<_> = (0..100)
+            .map(|i| json!({"reason":"校正","edits":[edit(&format!("行{i}。"))]}))
+            .collect();
+        for invalid in
+            [json!([]), json!([edit("行0。\n行1。")]), json!([edit("行0。"), edit("行100。")])]
+        {
+            let mut batch = changes.clone();
+            batch[0]["edits"] = invalid;
+            assert!(doc.call("propose_edits", &json!({"changes":batch}))["error"].is_string());
+        }
+        changes[0]["edits"] = json!([edit("行0。\n")]);
+        let result = doc.invoke("propose_edits", &json!({"changes":changes}), |action| {
+            let Action::Edits { reasons, .. } = action else { panic!() };
+            Ok(Receipt::Proposed(reasons.len()))
+        });
+        assert_eq!(result["proposed"], 100);
+    }
+
+    #[test]
     fn batch_is_atomic_and_line_bounds_disambiguate() {
         let mut editor = Editor::from_text("雨\n雨\n雪".into());
         let (_, mut doc) = Document::capture(&mut editor, PathBuf::new(), 1);
-        let rain = json!({"operation":"replace","original":"雨","replacement":"霧","start_line":2,"end_line":2,"reason":"朝"});
-        let snow = json!({"operation":"replace","original":"雪","replacement":"霜","reason":"朝"});
-        assert!(doc.call("propose_edits", &json!({"edits":[rain,rain]}))["error"].is_string());
-        let result = doc.invoke("propose_edits", &json!({"edits":[snow,rain]}), |action| {
-            let Action::Edits(edits) = action else { panic!() };
+        let rain = json!({"reason":"朝","edits":[{"operation":"replace","original":"雨","replacement":"霧","start_line":2,"end_line":2}]});
+        let snow = json!({"reason":"朝","edits":[{"operation":"replace","original":"雪","replacement":"霜"}]});
+        assert!(doc.call("propose_edits", &json!({"changes":[rain,rain]}))["error"].is_string());
+        let result = doc.invoke("propose_edits", &json!({"changes":[snow,rain]}), |action| {
+            let Action::Edits { edits, reasons } = action else { panic!() };
             assert_eq!(edits[0].range, 4..7);
             assert_eq!(edits[1].range, 8..11);
-            Ok(Receipt::Proposed(edits.len()))
+            Ok(Receipt::Proposed(reasons.len()))
         });
         assert_eq!(result["proposed"], 2);
     }

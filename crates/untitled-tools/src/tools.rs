@@ -65,16 +65,25 @@ pub(super) struct Edit {
     pub start_line: Option<usize>,
     #[schemars(description = LINE, range(min = 1))]
     pub end_line: Option<usize>,
+    /// One line or part of it. Include trailing line breaks only to remove or change them.
+    #[schemars(regex(pattern = r"^[^\r\n]*[\r\n]*$"))]
     pub original: String,
     pub replacement: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ChangeSet {
     pub reason: String,
+    #[schemars(length(min = 1, max = 100))]
+    pub edits: Vec<Edit>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ProposeEdits {
-    #[schemars(length(min = 1, max = 50))]
-    pub edits: Vec<Edit>,
+    #[schemars(length(min = 1, max = 100))]
+    pub changes: Vec<ChangeSet>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -342,10 +351,14 @@ mod tests {
     fn schemas_keep_nullable_bounds_enums_and_page_shapes() {
         let all = tools(true);
         let tool = |name: &str| all.iter().find(|t| t.name == name).unwrap();
-        let edits = &tool("propose_edits").input_schema["properties"]["edits"];
+        let changes = &tool("propose_edits").input_schema["properties"]["changes"];
+        assert_eq!(changes["minItems"], 1);
+        assert_eq!(changes["maxItems"], 100);
+        let edits = &changes["items"]["properties"]["edits"];
         assert_eq!(edits["minItems"], 1);
-        assert_eq!(edits["maxItems"], 50);
+        assert_eq!(edits["maxItems"], 100);
         let edit = &edits["items"]["properties"];
+        assert_eq!(edit["original"]["pattern"], r"^[^\r\n]*[\r\n]*$");
         assert_eq!(edit["operation"]["enum"], json!(["replace", "insert_before", "insert_after"]));
         assert_eq!(edit["start_line"]["type"], json!(["integer", "null"]));
         assert_eq!(edit["start_line"]["minimum"], 1);

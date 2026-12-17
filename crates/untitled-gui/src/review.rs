@@ -61,8 +61,15 @@ pub struct Finding {
 
 struct Item {
     reason: String,
-    fix: Option<(String, String)>,
+    markers: Range<usize>,
+    fixes: Vec<Fix>,
     accepted: Option<bool>,
+}
+
+struct Fix {
+    range: usize,
+    before: String,
+    after: String,
 }
 
 pub struct Review {
@@ -138,15 +145,22 @@ impl Review {
         self.items = findings
             .into_iter()
             .map(|finding| {
-                let (edit, fix) = finding
+                let start = ranges.len();
+                ranges.push(Some(offset(finding.range.0)));
+                let markers = start..ranges.len();
+                // A lint fix may cover more text than its marker.
+                let fixes = finding
                     .fix
                     .and_then(|(GraphemeRange(range), after)| {
                         let before = selected.get(range.clone())?;
-                        (before != after).then(|| (offset(range), (before.to_owned(), after)))
+                        (before != after).then(|| {
+                            ranges.push(Some(offset(range)));
+                            Fix { range: ranges.len() - 1, before: before.to_owned(), after }
+                        })
                     })
-                    .unzip();
-                ranges.extend([Some(offset(finding.range.0)), edit]);
-                Item { reason: finding.reason, fix, accepted: None }
+                    .into_iter()
+                    .collect();
+                Item { reason: finding.reason, markers, fixes, accepted: None }
             })
             .collect();
         self.ranges = buffer.track_ranges(ranges);
@@ -159,21 +173,31 @@ impl Review {
 
     pub fn busy(&self) -> bool {
         // Before finish, even an invalidated scope still has a worker in flight.
-        self.ranges.borrow().len() == 1 || self.pending_marks().next().is_some()
+        let ranges = self.ranges.borrow();
+        (self.items.is_empty() && ranges.len() == 1)
+            || (0..self.items.len()).any(|i| self.pending(&ranges, i))
     }
 
     pub fn proposal(
         buffer: &mut Buffer,
-        edits: Vec<(Range<usize>, String, String)>,
+        changes: Vec<untitled_tools::ChangeSet>,
         message: (i64, usize),
     ) -> Self {
-        let mut ranges = Vec::with_capacity(2 * edits.len());
-        let items = edits
+        let mut ranges = Vec::new();
+        let items = changes
             .into_iter()
-            .map(|(range, after, reason)| {
-                let before = buffer.text()[range.clone()].to_owned();
-                ranges.extend([Some(range.clone()), Some(range)]);
-                Item { reason, fix: Some((before, after)), accepted: None }
+            .map(|change| {
+                let start = ranges.len();
+                let fixes = change
+                    .edits
+                    .into_iter()
+                    .map(|(range, after)| {
+                        let before = buffer.text()[range.clone()].to_owned();
+                        ranges.push(Some(range));
+                        Fix { range: ranges.len() - 1, before, after }
+                    })
+                    .collect();
+                Item { reason: change.reason, markers: start..ranges.len(), fixes, accepted: None }
             })
             .collect();
         Self {
@@ -206,10 +230,13 @@ impl Review {
             .items
             .iter()
             .map(|item| {
-                let (original, replacement) = item.fix.as_ref()?;
+                let edits: Vec<_> = item
+                    .fixes
+                    .iter()
+                    .map(|fix| json!({"original":fix.before,"replacement":fix.after}))
+                    .collect();
                 Some(json!({
-                    "original": original,
-                    "replacement": replacement,
+                    "edits": edits,
                     "decision": if item.accepted? { "accepted" } else { "declined" },
                 }))
             })
@@ -218,16 +245,20 @@ impl Review {
     }
 
     fn pending(&self, ranges: &[Option<Range<usize>>], i: usize) -> bool {
-        ranges[2 * i].is_some() && (self.items[i].fix.is_none() || ranges[2 * i + 1].is_some())
+        let item = &self.items[i];
+        item.accepted.is_none()
+            && ranges[item.markers.clone()].iter().all(Option::is_some)
+            && item.fixes.iter().all(|fix| ranges[fix.range].is_some())
     }
 
     pub fn follow_cursor(&mut self, byte: usize) -> Option<usize> {
         let ranges = self.ranges.borrow();
         let contains = |i| {
             self.pending(&ranges, i)
-                && ranges[2 * i]
-                    .as_ref()
-                    .is_some_and(|r| r.contains(&byte) || (r.is_empty() && r.start == byte))
+                && ranges[self.items[i].markers.clone()]
+                    .iter()
+                    .flatten()
+                    .any(|r| r.contains(&byte) || (r.is_empty() && r.start == byte))
         };
         // Keep the current finding when multiple markers cover this byte.
         let i = self
@@ -246,7 +277,8 @@ impl Review {
         self.active = (1..=len)
             .map(|n| if forward { (start + n) % len } else { (start + len - n) % len })
             .find(|&i| self.pending(&ranges, i));
-        if let Some(range) = self.active.and_then(|i| ranges[2 * i].as_ref()) {
+        if let Some(range) = self.active.and_then(|i| ranges[self.items[i].markers.start].as_ref())
+        {
             let at = range.start;
             editor.set_external_selection(at..at);
         }
@@ -258,26 +290,38 @@ impl Review {
         }
         let Some(i) = self.follow_cursor(editor.buffer.head()) else { return };
         if accept {
-            let Some((before, after)) = &self.items[i].fix else {
-                return;
-            };
-            let range = self.ranges.borrow()[2 * i + 1].clone().unwrap();
-            if !editor.apply_review_edit(range, before, after) {
+            let ranges = self.ranges.borrow();
+            let edits: Vec<_> = self.items[i]
+                .fixes
+                .iter()
+                .map(|fix| {
+                    (ranges[fix.range].clone().unwrap(), fix.before.as_str(), fix.after.as_str())
+                })
+                .collect();
+            drop(ranges);
+            if !editor.apply_review_edits(&edits) {
                 return;
             }
         }
-        self.ranges.borrow_mut()[2 * i] = None;
         self.items[i].accepted = Some(accept);
     }
 
     fn pending_marks(&self) -> impl Iterator<Item = (Range<usize>, bool)> {
         let ranges = self.ranges.borrow();
-        (0..self.items.len()).filter_map(move |i| {
-            if !self.pending(&ranges, i) {
-                return None;
+        let mut marks = Vec::new();
+        for (i, item) in self.items.iter().enumerate() {
+            if self.pending(&ranges, i) {
+                marks.extend(
+                    ranges[item.markers.clone()]
+                        .iter()
+                        .flatten()
+                        .map(|r| (r.clone(), self.active == Some(i))),
+                );
             }
-            Some((ranges[2 * i].clone()?, self.active == Some(i)))
-        })
+        }
+        // A set can straddle another set's markers.
+        marks.sort_by_key(|(r, _)| r.start);
+        marks.into_iter()
     }
 
     #[cfg(test)]
@@ -318,11 +362,14 @@ impl Review {
         if let Some(i) = self.active {
             let _ = write!(title, " · {}/{}", i + 1, self.items.len());
         }
+        if let Some(item) = item.filter(|item| item.fixes.len() > 1) {
+            let _ = write!(title, " · {} linked edits", item.fixes.len());
+        }
         if self.status.is_none() {
             let _ = write!(title, " · {left} pending");
         }
         let mut body = div()
-            .id("review-body")
+            .id(("review-body", self.active.unwrap_or_default()))
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
@@ -332,11 +379,13 @@ impl Review {
             body = body.child(status.clone());
         } else if let Some(item) = item {
             body = body.child(item.reason.clone());
-            if let Some((before, after)) = &item.fix {
-                let (removed, added) = changes(before, after);
+            for Fix { before, after, .. } in &item.fixes {
+                let before = preview_text(before);
+                let after = preview_text(after);
+                let (removed, added) = changes(&before, &after);
                 body = body
-                    .child(diff_row(before, &removed, true, theme))
-                    .child(diff_row(after, &added, false, theme));
+                    .child(diff_row(&before, &removed, true, theme))
+                    .child(diff_row(&after, &added, false, theme));
             }
         } else {
             body = body.child(if self.items.is_empty() {
@@ -401,6 +450,16 @@ pub fn resolve_openai(selected: &str, findings: Vec<untitled_openai::Finding>) -
             })
         })
         .collect()
+}
+
+// Make the paragraph breaks removed by a merge visible instead of showing blank rows.
+fn preview_text(text: &str) -> std::borrow::Cow<'_, str> {
+    let body = text.trim_end_matches(['\r', '\n']);
+    if body.len() == text.len() {
+        return text.into();
+    }
+    let breaks = text[body.len()..].graphemes(true).count();
+    format!("{body}{}", "↵".repeat(breaks)).into()
 }
 
 fn changes(before: &str, after: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
@@ -558,7 +617,7 @@ mod tests {
     fn review_skips_declined_and_accepted_findings_even_after_undo() {
         let text = "**試験公開**\n事前にあらかじめ\n事前にあらかじめ\n\n事前にあらかじめ\n\n参加者を絞ります。";
         let mut editor = Editor::default();
-        editor.apply_review_edit(0..0, "", text);
+        editor.apply_review_edits(&[(0..0, "", text)]);
         // Exclude the first finding; reject the repeated quote in the first selected block.
         let start = text.find('\n').unwrap() + 1;
         let mut review = Review::start(&mut editor, start..text.len(), Source::OpenAi);

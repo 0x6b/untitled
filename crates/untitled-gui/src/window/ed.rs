@@ -161,14 +161,14 @@ mod tests {
     fn insertions_keep_the_anchor_and_undo_independently() {
         let mut session = draft();
         let (target, mut doc) = Document::capture_tabs(&mut session, PathBuf::new(), 1);
-        let before = json!({"operation":"insert_before","original":"雨","replacement":"春の","reason":"季節"});
-        let after =
-            json!({"operation":"insert_after","original":"雨","replacement":"。","reason":"句点"});
+        let before = json!({"reason":"季節","edits":[{"operation":"insert_before","original":"雨","replacement":"春の"}]});
+        let after = json!({"reason":"句点","edits":[{"operation":"insert_after","original":"雨","replacement":"。"}]});
         assert!(
-            call(&mut doc, "propose_edits", &json!({"edits":[before,before]}))["error"].is_string()
+            call(&mut doc, "propose_edits", &json!({"changes":[before,before]}))["error"]
+                .is_string()
         );
         let mut reviews = HashMap::new();
-        let result = doc.invoke("propose_edits", &json!({"edits":[before,after]}), |action| {
+        let result = doc.invoke("propose_edits", &json!({"changes":[before,after]}), |action| {
             apply(action, &target, &mut session, &mut reviews, (1, 1)).map(|r| r.0)
         });
         assert_eq!(result, json!({"proposed":2}));
@@ -193,9 +193,9 @@ mod tests {
         editor.cmd = "雨".into();
         editor.select_matches(untitled_core::editor::Mode::Pattern);
         let (target, mut doc) = Document::capture_tabs(&mut session, PathBuf::new(), 1);
-        let args = json!({"edits":[
-            {"operation":"replace","selection_id":1,"original":"雨","replacement":"雪","reason":"朝"},
-            {"operation":"replace","selection_id":2,"original":"雨","replacement":"霧","reason":"夜"}
+        let args = json!({"changes":[
+            {"reason":"朝","edits":[{"operation":"replace","selection_id":1,"original":"雨","replacement":"雪"}]},
+            {"reason":"夜","edits":[{"operation":"replace","selection_id":2,"original":"雨","replacement":"霧"}]}
         ]});
         let mut reviews = HashMap::new();
         let result = doc.invoke("propose_edits", &args, |action| {
@@ -212,6 +212,71 @@ mod tests {
         review.decide(editor, false);
         assert_eq!(editor.buffer.text(), "雨と霧");
         assert_eq!(review.feedback(1).unwrap().1, "Accepted: 1 · Declined: 1");
+    }
+
+    #[test]
+    fn paragraph_merge_is_one_decision_and_one_undo() {
+        let text = "朝は雨。\n\n夜は雪。\n\n明日は晴。";
+        let mut session = Session::default();
+        session.add(None).unwrap();
+        session.active().replace(0, 0, text);
+        let (target, mut doc) = Document::capture_tabs(&mut session, PathBuf::new(), 1);
+        let args = json!({"changes":[
+            {"reason":"表記","edits":[{"operation":"replace","original":"晴","replacement":"晴れ"}]},
+            {"reason":"段落をまとめる","edits":[
+                {"operation":"replace","original":"夜は雪。","replacement":"夜は雪が降った。"},
+                {"operation":"replace","original":"朝は雨。\n\n","replacement":"朝は雨、"}
+            ]}
+        ]});
+        let mut reviews = HashMap::new();
+        let receipt = doc.invoke("propose_edits", &args, |action| {
+            apply(action, &target, &mut session, &mut reviews, (1, 1)).map(|r| r.0)
+        });
+        assert_eq!(receipt, json!({"proposed":2}));
+        let editor = session.active();
+        let review = reviews.get_mut(editor.buffer.document_id()).unwrap();
+        assert_eq!(review.marks(), [(0..14, true), (14..26, true), (37..40, false)]);
+        editor.set_external_selection(14..14);
+        review.decide(editor, true);
+        assert_eq!(editor.buffer.text(), "朝は雨、夜は雪が降った。\n\n明日は晴。");
+        review.step(editor, true);
+        review.decide(editor, false);
+        let (_, feedback) = review.feedback_context(1).unwrap();
+        let (summary, changes) = feedback.split_once('\n').unwrap();
+        assert_eq!(summary, "Accepted: 1 · Declined: 1");
+        let changes: Value = serde_json::from_str(changes).unwrap();
+        assert_eq!(changes[0]["edits"].as_array().unwrap().len(), 2);
+        assert_eq!(changes[1]["decision"], "declined");
+        editor.key_with_register(KeyCode::Char('u'), &mut Vec::new());
+        assert_eq!(editor.buffer.text(), text);
+        assert!(!review.busy());
+    }
+
+    #[test]
+    fn editing_one_linked_range_retires_only_its_set() {
+        let mut editor = Editor::from_text("朝\n昼\n夜".into());
+        let mut review = Review::proposal(
+            &mut editor.buffer,
+            vec![
+                untitled_tools::ChangeSet {
+                    reason: "両端".into(),
+                    edits: vec![(0..3, "午前".into()), (8..11, "午後".into())],
+                },
+                untitled_tools::ChangeSet {
+                    reason: "中央".into(),
+                    edits: vec![(4..7, "正午".into())],
+                },
+            ],
+            (1, 1),
+        );
+        assert_eq!(review.marks(), [(0..3, true), (4..7, false), (8..11, true)]);
+        editor.set_external_selection(8..8);
+        editor.replace(8, 11, "晩");
+        assert_eq!(editor.buffer.text(), "朝\n昼\n晩");
+        assert_eq!(review.marks(), [(4..7, false)]);
+        review.step(&mut editor, true);
+        review.decide(&mut editor, true);
+        assert_eq!(editor.buffer.text(), "朝\n正午\n晩");
     }
 
     #[test]
@@ -234,7 +299,7 @@ mod tests {
         let (second, mut other_doc) = Document::capture(other, PathBuf::new(), 2);
         other_doc.invoke(
             "propose_edits",
-            &json!({"edits":[{"operation":"replace","original":"海","replacement":"川","reason":"場所"}]}),
+            &json!({"changes":[{"reason":"場所","edits":[{"operation":"replace","original":"海","replacement":"川"}]}]}),
             |action| {
                 apply(action, &second, &mut session, &mut reviews, (2, 1))
                     .map(|r| r.0)
@@ -243,7 +308,7 @@ mod tests {
         reviews.get_mut(&other_id).unwrap().visible = false;
         doc.invoke(
             "propose_edits",
-            &json!({"edits":[{"operation":"replace","original":"雨","replacement":"雪","reason":"天候"}]}),
+            &json!({"changes":[{"reason":"天候","edits":[{"operation":"replace","original":"雨","replacement":"雪"}]}]}),
             |action| {
                 apply(action, &target, &mut session, &mut reviews, (1, 1))
                     .map(|r| r.0)
@@ -281,7 +346,7 @@ mod tests {
         let mut reviews = HashMap::new();
         let result = doc.invoke(
             "propose_edits",
-            &json!({"edits":[{"operation":"replace","original":"雨","replacement":"雪","reason":"天候"}]}),
+            &json!({"changes":[{"reason":"天候","edits":[{"operation":"replace","original":"雨","replacement":"雪"}]}]}),
             |action| {
                 apply(action, &target, &mut session, &mut reviews, (1, 1))
                     .map(|r| r.0)
