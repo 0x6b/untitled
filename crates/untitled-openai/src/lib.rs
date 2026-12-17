@@ -16,6 +16,9 @@ use reqwest::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, from_str, json};
 
+mod decisions;
+pub use decisions::choose_phrase;
+
 const RESPONSES: &str = "https://api.openai.com/v1/responses";
 const DEFAULT_MODEL: &str = "gpt-6.1-terra";
 
