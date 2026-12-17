@@ -5,7 +5,6 @@ use chat::Chat;
 use fs::write;
 use fs::{File, metadata};
 use markdown::highlights;
-use serde_json::to_writer;
 #[cfg(test)]
 use tempfile::tempdir;
 use untitled_core::editor::session::FileOrder;
@@ -19,7 +18,6 @@ pub(super) struct Sidebar {
     pub(super) chat: Option<Chat>,
     pub(super) browser: Option<FileBrowser>,
     pub(super) focus: FocusHandle,
-    pub(super) width: Option<f32>,
     pub(super) resize: Option<SidebarResize>,
 }
 
@@ -228,19 +226,11 @@ impl Workspace {
     pub(super) fn finish_sidebar_resize(&mut self, cx: &mut Context<Self>) {
         let Some(resize) = self.sidebar.resize.take() else { return };
         if resize.width != resize.start_width {
-            self.sidebar.width = Some(resize.width);
-            let save = || -> Result<()> {
-                let path = self.file.with_file_name("gui-file-browser-width.json");
-                let mut tmp = NamedTempFile::new_in(path.parent().unwrap())?;
-                to_writer(&mut tmp, &resize.width)?;
-                tmp.persist(path)?;
-                Ok(())
-            };
-            if let Err(err) = save() {
-                failure("gui.file_browser_width_save_failed", &err);
-            }
+            self.session.sidebar_width = Some(resize.width);
+            self.changed(cx);
+        } else {
+            cx.notify();
         }
-        cx.notify();
     }
 
     pub(super) fn toggle_file_browser(&mut self, w: &mut Window, cx: &mut Context<Self>) {

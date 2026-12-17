@@ -30,7 +30,6 @@ use std::{
     cmp::Reverse,
     collections::{HashMap, HashSet},
     fs,
-    fs::read,
     io::{Error, ErrorKind, Read, Result},
     mem::{replace, take},
     ops::Range,
@@ -51,9 +50,9 @@ use gpui::{Styled, prelude::*, *};
 use input::{Composition, ShiftTap};
 use motion::{Motion, MotionOrigin, wheel_steps};
 use pane::{Pane, PaneFrame};
-use serde_json::{Value, from_slice, json, to_writer};
 use sidebar::{SIDEBAR_SPLITTER, Sidebar, SidebarResize};
 use tabs::TabStrip;
+#[cfg(target_os = "linux")]
 use tempfile::NamedTempFile;
 use untitled_core::{
     editor::{
@@ -361,41 +360,6 @@ struct PanelResize {
     height: f32,
 }
 
-#[derive(Default)]
-struct PanelHeights {
-    review: Option<f32>,
-    terminal: Option<f32>,
-}
-
-impl PanelHeights {
-    fn load(path: &Path) -> Result<Self> {
-        let bytes = match read(path) {
-            Ok(bytes) => bytes,
-            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Self::default()),
-            Err(err) => return Err(err),
-        };
-        let value: Value = from_slice(&bytes)?;
-        let height = |key: &str| {
-            value[key]
-                .as_f64()
-                .map(|h| h as f32)
-                .filter(|h| h.is_finite() && *h > 0.)
-        };
-        Ok(Self {
-            review: height("review"),
-            terminal: height("terminal"),
-        })
-    }
-
-    fn save(&self, path: &Path) -> Result<()> {
-        let mut tmp = NamedTempFile::new_in(path.parent().unwrap())?;
-        let value = json!({ "review": self.review, "terminal": self.terminal });
-        to_writer(&mut tmp, &value)?;
-        tmp.persist(path)?;
-        Ok(())
-    }
-}
-
 #[derive(PartialEq)]
 enum Visibility {
     Hidden,
@@ -462,7 +426,6 @@ struct Workspace {
     prediction: prediction::Prediction,
     terminal: TerminalPanel,
     project_search: Option<Task<()>>,
-    panel_heights: PanelHeights,
     panel_resize: Option<PanelResize>,
     reviews: HashMap<DocumentId, Review>,
     nes: nes::Nes,
@@ -504,20 +467,6 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
         .inspect_err(|err| failure("ipc.publish_failed", err))?;
     let session = Session::open_locked(&file, paths, debug)
         .inspect_err(|err| failure("session.open_failed", err))?;
-    let panel_heights = PanelHeights::load(&file.with_file_name("gui-panel-heights.json"))
-        .inspect_err(|err| failure("gui.panel_heights_load_failed", err))
-        .unwrap_or_default();
-    let file_browser_width = (|| -> Result<Option<f32>> {
-        let bytes = match read(file.with_file_name("gui-file-browser-width.json")) {
-            Ok(bytes) => bytes,
-            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(err) => return Err(err),
-        };
-        let width: f32 = from_slice(&bytes)?;
-        Ok((width.is_finite() && width > 0.).then_some(width))
-    })()
-    .inspect_err(|err| failure("gui.file_browser_width_load_failed", err))
-    .unwrap_or_default();
     Application::new().run(move |cx| {
         if !cached {
             cx.text_system()
@@ -646,7 +595,6 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                                 chat: None,
                                 browser: None,
                                 focus: cx.focus_handle(),
-                                width: file_browser_width,
                                 resize: None,
                             },
                             panes: Default::default(),
@@ -657,7 +605,6 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                             prediction: Default::default(),
                             terminal: TerminalPanel::default(),
                             project_search: None,
-                            panel_heights,
                             panel_resize: None,
                             reviews: HashMap::new(),
                             nes: Default::default(),
@@ -740,16 +687,14 @@ impl Workspace {
         let Some(resize) = self.panel_resize.take() else { return };
         if resize.height != resize.start_height {
             if resize.terminal {
-                self.panel_heights.terminal = Some(resize.height);
+                self.session.terminal_height = Some(resize.height);
             } else {
-                self.panel_heights.review = Some(resize.height);
+                self.session.review_height = Some(resize.height);
             }
-            let path = self.file.with_file_name("gui-panel-heights.json");
-            if let Err(err) = self.panel_heights.save(&path) {
-                failure("gui.panel_heights_save_failed", &err);
-            }
+            self.changed(cx);
+        } else {
+            cx.notify();
         }
-        cx.notify();
     }
 
     fn toggle_terminal(&mut self, cx: &mut Context<Self>) -> Result<()> {
@@ -1347,7 +1292,7 @@ impl Render for Workspace {
                 .resize
                 .as_ref()
                 .map(|resize| resize.width)
-                .or(self.sidebar.width)
+                .or(s.sidebar_width)
                 .unwrap_or_else(
                     || if chat_visible { 420. } else { (viewport_width * 0.28).min(240.) },
                 )
@@ -1404,9 +1349,9 @@ impl Render for Workspace {
         let panel_min = (3. * line_height).min(panel_max);
         let panel_height = if show_panel {
             let saved = if self.terminal.visible() {
-                self.panel_heights.terminal
+                self.session.terminal_height
             } else {
-                self.panel_heights.review
+                self.session.review_height
             };
             self.panel_resize
                 .filter(|r| r.terminal == self.terminal.visible())

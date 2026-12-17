@@ -344,6 +344,12 @@ pub struct Session<T = Editor> {
     #[serde(default)]
     pub file_browser_order: FileOrder,
     #[serde(default)]
+    pub sidebar_width: Option<f32>,
+    #[serde(default)]
+    pub review_height: Option<f32>,
+    #[serde(default)]
+    pub terminal_height: Option<f32>,
+    #[serde(default)]
     pub appearance: Appearance,
     pub tabs: Vec<T>,
     #[serde(flatten)]
@@ -511,6 +517,9 @@ impl<T> Session<T> {
             ime_decisions: self.ime_decisions,
             nes_enabled: self.nes_enabled,
             file_browser_order: self.file_browser_order,
+            sidebar_width: self.sidebar_width,
+            review_height: self.review_height,
+            terminal_height: self.terminal_height,
             appearance: self.appearance,
             panes: self.panes,
             closed_tabs: Vec::new(),
