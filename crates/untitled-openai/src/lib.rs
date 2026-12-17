@@ -17,7 +17,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, from_str, json};
 
 mod decisions;
+mod nes;
 pub use decisions::choose_phrase;
+pub use nes::{Suggestion, suggest, suggestion_request};
 
 const RESPONSES: &str = "https://api.openai.com/v1/responses";
 const DEFAULT_MODEL: &str = "gpt-6.1-terra";
@@ -83,9 +85,9 @@ fn request(model: &str, blocks: &[&str]) -> Value {
     with_model(model, body)
 }
 
-fn decode(response: &Value) -> Result<Vec<Finding>, &'static str> {
+fn output_text(response: &Value) -> Result<String, &'static str> {
     if response["status"] != "completed" {
-        return Err("OpenAI did not complete the review.");
+        return Err("OpenAI did not complete the request.");
     }
     let mut text = String::new();
     for item in response["output"].as_array().into_iter().flatten() {
@@ -94,13 +96,17 @@ fn decode(response: &Value) -> Result<Vec<Finding>, &'static str> {
         }
         for content in item["content"].as_array().into_iter().flatten() {
             match content["type"].as_str() {
-                Some("refusal") => return Err("OpenAI declined to review this selection."),
+                Some("refusal") => return Err("OpenAI declined the request."),
                 Some("output_text") => text.push_str(content["text"].as_str().unwrap_or_default()),
                 _ => (),
             }
         }
     }
-    from_str::<Findings>(&text)
+    Ok(text)
+}
+
+fn decode(response: &Value) -> Result<Vec<Finding>, &'static str> {
+    from_str::<Findings>(&output_text(response)?)
         .map(|result| result.findings)
         .map_err(|_| "OpenAI returned invalid review findings.")
 }
@@ -108,20 +114,20 @@ fn decode(response: &Value) -> Result<Vec<Finding>, &'static str> {
 /// Send only the supplied blocks. Run this outside the UI thread.
 pub fn review(blocks: &[&str]) -> Result<Vec<Finding>, String> {
     let key = api_key("Review")?;
-    send(RESPONSES, key.trim(), &request(&model("OPENAI_MODEL"), blocks))
+    send(RESPONSES, key.trim(), &request(&model("OPENAI_MODEL", DEFAULT_MODEL), blocks))
 }
 
 fn send(url: &str, key: &str, body: &Value) -> Result<Vec<Finding>, String> {
-    let response = post(url, key, body)?;
+    let response = post(url, key, body, Duration::from_secs(60))?;
     decode(&response.json().map_err(|_| "OpenAI returned an invalid response.")?)
         .map_err(Into::into)
 }
 
-fn model(variable: &str) -> String {
+fn model(variable: &str, default: &str) -> String {
     var(variable)
         .ok()
         .filter(|model| !model.trim().is_empty())
-        .unwrap_or_else(|| DEFAULT_MODEL.into())
+        .unwrap_or_else(|| default.into())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -176,13 +182,13 @@ pub fn chat(
     mut delta: impl FnMut(&str) -> bool,
 ) -> Result<(), String> {
     let key = api_key("Ed")?;
-    let mut request = chat_request(&model("OPENAI_CHAT_MODEL"), messages);
+    let mut request = chat_request(&model("OPENAI_CHAT_MODEL", DEFAULT_MODEL), messages);
     request["tools"] = tools;
     for _ in 0..32 {
         if !delta("") {
             return Err("Stopped".into());
         }
-        let response = post(RESPONSES, key.trim(), &request)?;
+        let response = post(RESPONSES, key.trim(), &request, Duration::from_secs(60))?;
         let output = read_chat(BufReader::new(response), &mut delta)?;
         if !continue_chat(&mut request, output, &mut call)? {
             return Ok(());
@@ -312,13 +318,14 @@ fn api_key(feature: &str) -> Result<String, String> {
         .ok_or_else(|| format!("Set OPENAI_API_KEY before launching Untitled to use {feature}."))
 }
 
-fn post(url: &str, key: &str, body: &Value) -> Result<Response, String> {
-    let response = Client::builder()
-        .timeout(Duration::from_secs(60))
-        .redirect(Policy::none())
-        .build()
+fn post(url: &str, key: &str, body: &Value, timeout: Duration) -> Result<Response, String> {
+    static CLIENT: std::sync::LazyLock<Result<Client, reqwest::Error>> =
+        std::sync::LazyLock::new(|| Client::builder().redirect(Policy::none()).build());
+    let response = CLIENT
+        .as_ref()
         .map_err(|_| "Could not initialize the OpenAI connection.")?
         .post(url)
+        .timeout(timeout)
         .bearer_auth(key)
         .json(body)
         .send()
