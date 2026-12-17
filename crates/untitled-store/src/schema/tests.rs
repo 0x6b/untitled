@@ -1,10 +1,18 @@
-use std::{fs, io::Result, path::Path, sync::mpsc};
+#[cfg(test)]
+use std::sync::mpsc::channel;
+use std::{
+    fs,
+    io::{Error, Result},
+    path::Path,
+};
 
 use tempfile::tempdir;
 use toasty::sql::query;
 
 use super::scalar;
-use crate::{chat, ime, load, open_database, run, suggestions};
+#[cfg(test)]
+use crate::suggestions::record;
+use crate::{chat, ime, load, open_database, run};
 
 fn sql(path: &Path, statements: &[&str]) -> Result<i64> {
     run(async {
@@ -13,7 +21,7 @@ fn sql(path: &Path, statements: &[&str]) -> Result<i64> {
         for &statement in setup {
             query(statement).exec(&mut db).await.unwrap();
         }
-        scalar(query(last).exec(&mut db).await.unwrap()).map_err(std::io::Error::other)
+        scalar(query(last).exec(&mut db).await.unwrap()).map_err(Error::other)
     })
 }
 
@@ -32,8 +40,8 @@ fn stores_adopt_unversioned_data_and_refuse_newer_versions() -> Result<()> {
             "chat" => chat::Store::open(&path).map(drop),
             "ime" => ime::Store::open(&db).map(drop),
             "suggestions" => {
-                let (_, events) = mpsc::channel();
-                suggestions::record(&db, events)
+                let (_, events) = channel();
+                record(&db, events)
             }
             _ => unreachable!(),
         };

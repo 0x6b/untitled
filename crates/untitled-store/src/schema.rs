@@ -9,7 +9,10 @@ use toasty::{
 mod tests;
 
 pub(super) fn scalar<T: Load<Output = T>>(rows: Vec<Value>) -> Result<T> {
-    let row = rows.into_iter().next().ok_or_else(|| Error::invalid_statement("Missing result"))?;
+    let row = rows
+        .into_iter()
+        .next()
+        .ok_or_else(|| Error::invalid_statement("Missing result"))?;
     T::load(row.into_record()[0].take())
 }
 
@@ -32,7 +35,10 @@ pub(super) async fn migrate(
     if !pending.is_empty() {
         if version == 0
             && !create.is_empty()
-            && query("SELECT 1 FROM sqlite_schema LIMIT 1").exec(&mut tx).await?.is_empty()
+            && query("SELECT 1 FROM sqlite_schema LIMIT 1")
+                .exec(&mut tx)
+                .await?
+                .is_empty()
         {
             for &sql in create {
                 statement(sql).exec(&mut tx).await?;
@@ -44,7 +50,9 @@ pub(super) async fn migrate(
                 }
             }
         }
-        statement(format!("PRAGMA user_version = {}", steps.len())).exec(&mut tx).await?;
+        statement(format!("PRAGMA user_version = {}", steps.len()))
+            .exec(&mut tx)
+            .await?;
     }
     tx.commit().await
 }

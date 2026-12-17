@@ -6,6 +6,7 @@ use std::{
 
 use ed::{Document, Update, apply, run};
 use markdown::highlights;
+use pane::cursor_style;
 use untitled_core::theme::{Theme, highlight_scopes};
 use untitled_layout::RowIndex;
 use untitled_store::chat::{Message, Role, Store, Thread, ThreadSummary};
@@ -737,7 +738,7 @@ impl Chat {
                     }
                     let view = cx.entity();
                     let focus = focus.clone();
-                    let style = pane::cursor_style(theme, true, self.prompt.japanese_enabled());
+                    let style = cursor_style(theme, true, self.prompt.japanese_enabled());
                     let ink = rgb(style.bg.unwrap());
                     bottom = bottom.relative().child(
                         canvas(

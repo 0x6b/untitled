@@ -276,8 +276,10 @@ impl Action {
                     .collect();
                 let mut last_start = None;
                 for ProposedEdit { scope, range, replacement, set } in edits {
-                    let scope =
-                        scopes.get(scope).and_then(Option::as_ref).ok_or("Outside selection")?;
+                    let scope = scopes
+                        .get(scope)
+                        .and_then(Option::as_ref)
+                        .ok_or("Outside selection")?;
                     if text[scope.clone()].get(range.clone()).is_none() {
                         return Err("Outside selection");
                     }
@@ -309,6 +311,7 @@ mod tests {
 
     #[cfg(test)]
     use tempfile::tempdir;
+    use untitled_core::editor::Mode;
 
     use super::*;
 
@@ -330,9 +333,9 @@ mod tests {
         let mut session = draft();
         let editor = session.active();
         editor.set_external_selection(0..9);
-        editor.set_mode(untitled_core::editor::Mode::Normal);
+        editor.set_mode(Mode::Normal);
         editor.cmd = "雨".into();
-        editor.select_matches(untitled_core::editor::Mode::Pattern);
+        editor.select_matches(Mode::Pattern);
         session
     }
 
@@ -342,12 +345,15 @@ mod tests {
         let (target, mut doc) = Document::capture_tabs(&mut session, PathBuf::new(), 1);
         session.active().set_external_selection(3..3);
         session.active().replace(3, 6, "のち");
-        assert_eq!(doc.call("read_selection", &json!({})), json!({
-            "selections": [
-                {"selection_id":1,"start_line":1,"end_line":1,"text":"雨"},
-                {"selection_id":2,"start_line":1,"end_line":1,"text":"雨"}
-            ], "next_cursor":null
-        }));
+        assert_eq!(
+            doc.call("read_selection", &json!({})),
+            json!({
+                "selections": [
+                    {"selection_id":1,"start_line":1,"end_line":1,"text":"雨"},
+                    {"selection_id":2,"start_line":1,"end_line":1,"text":"雨"}
+                ], "next_cursor":null
+            })
+        );
         let first = json!({"reason":"朝","edits":[{"operation":"replace","selection_id":1,"original":"雨","replacement":"雪"}]});
         let second = json!({"reason":"夜","edits":[{"operation":"replace","selection_id":2,"original":"雨","replacement":"霧"}]});
         for (key, value) in [
@@ -369,8 +375,14 @@ mod tests {
                 assert_eq!(
                     edits,
                     [
-                        ChangeSet { reason: "朝".into(), edits: vec![(0..3, "雪".into())] },
-                        ChangeSet { reason: "夜".into(), edits: vec![(9..12, "霧".into())] },
+                        ChangeSet {
+                            reason: "朝".into(),
+                            edits: vec![(0..3, "雪".into())]
+                        },
+                        ChangeSet {
+                            reason: "夜".into(),
+                            edits: vec![(9..12, "霧".into())]
+                        },
                     ]
                 );
                 Ok(())

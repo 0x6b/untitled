@@ -18,8 +18,11 @@ use serde_json::{Value, from_str, json};
 
 mod decisions;
 mod nes;
+use std::sync::LazyLock;
+
 pub use decisions::choose_phrase;
 pub use nes::{Suggestion, suggest, suggestion_request};
+use reqwest::Error;
 
 const RESPONSES: &str = "https://api.openai.com/v1/responses";
 const DEFAULT_MODEL: &str = "gpt-6.1-terra";
@@ -319,8 +322,8 @@ fn api_key(feature: &str) -> Result<String, String> {
 }
 
 fn post(url: &str, key: &str, body: &Value, timeout: Duration) -> Result<Response, String> {
-    static CLIENT: std::sync::LazyLock<Result<Client, reqwest::Error>> =
-        std::sync::LazyLock::new(|| Client::builder().redirect(Policy::none()).build());
+    static CLIENT: LazyLock<Result<Client, Error>> =
+        LazyLock::new(|| Client::builder().redirect(Policy::none()).build());
     let response = CLIENT
         .as_ref()
         .map_err(|_| "Could not initialize the OpenAI connection.")?

@@ -1413,7 +1413,9 @@ mod tests {
         key(&mut input, K::Esc);
         assert!(read(|h| h.candidate("へんかん").is_none()));
         start(&mut input, "変換");
-        assert!(matches!(key(&mut input, K::Enter), KeyOutcome::Handled(Some(s)) if s.text == "変換"));
+        assert!(
+            matches!(key(&mut input, K::Enter), KeyOutcome::Handled(Some(s)) if s.text == "変換")
+        );
         assert!(read(|h| h.candidate("へんかん").is_none()));
         start(&mut input, "変換");
         assert!(
@@ -1429,7 +1431,9 @@ mod tests {
         }
         assert_eq!(input.preedit().as_deref(), Some("返還m"));
         key(&mut input, K::Backspace);
-        assert!(matches!(key(&mut input, K::Enter), KeyOutcome::Handled(Some(s)) if s.text == "返還"));
+        assert!(
+            matches!(key(&mut input, K::Enter), KeyOutcome::Handled(Some(s)) if s.text == "返還")
+        );
     }
 
     #[test]

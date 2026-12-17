@@ -7,10 +7,9 @@ use fs::{File, metadata};
 use markdown::highlights;
 #[cfg(test)]
 use tempfile::tempdir;
-use untitled_core::editor::session::FileOrder;
 #[cfg(test)]
 use untitled_core::theme::Appearance;
-use untitled_core::theme::Theme;
+use untitled_core::{editor::session::FileOrder, theme::Theme};
 
 use super::*;
 

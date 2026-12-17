@@ -1,4 +1,8 @@
 //! Bounded IME learning, independent of document checkpoints.
+#[cfg(test)]
+use std::fs::write;
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 use std::{
     collections::VecDeque,
     fs::OpenOptions,
@@ -6,6 +10,8 @@ use std::{
     path::Path,
 };
 
+#[cfg(test)]
+use tempfile::tempdir;
 use toasty::{
     Db, Executor,
     schema::Load,
@@ -13,6 +19,8 @@ use toasty::{
 };
 use toasty_driver_sqlite::Sqlite;
 use tokio::runtime::{Builder, Runtime};
+
+use super::schema::migrate_wal;
 
 pub const LIMIT: usize = 512;
 pub const PHRASE_LIMIT: usize = 256;
@@ -59,16 +67,13 @@ impl Store {
         let path = session.with_file_name("ime.sqlite");
         let mut options = OpenOptions::new();
         #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        OpenOptionsExt::mode(&mut options, 0o600);
         options.create(true).append(true).open(&path)?;
         let runtime = Builder::new_current_thread().enable_all().build()?;
         let (db, rows) = runtime
             .block_on(async {
-                let mut db = Db::builder()
-                    .max_pool_size(1)
-                    .build(Sqlite::open(&path))
-                    .await?;
-                super::schema::migrate_wal(&mut db, "ime", CREATE, MIGRATIONS).await?;
+                let mut db = Db::builder().max_pool_size(1).build(Sqlite::open(&path)).await?;
+                migrate_wal(&mut db, "ime", CREATE, MIGRATIONS).await?;
                 let mut tx = db.transaction().await?;
                 let mut rows = Rows::default();
                 for row in
@@ -177,11 +182,11 @@ async fn trim(tx: &mut dyn Executor, table: &'static str, limit: usize) -> toast
 
 #[test]
 fn history_is_bounded_and_independent_of_the_session_and_legacy_json() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = tempdir()?;
     let session = dir.path().join("session.sqlite");
     let legacy = dir.path().join("ime-history-v1.json");
     let json = r#"{"candidates":[["へんかん","返還"]],"boundaries":[]}"#;
-    std::fs::write(&legacy, json)?;
+    write(&legacy, json)?;
     let (mut store, mut rows) = Store::open(&session)?;
     assert!(rows.candidates.is_empty());
     for i in 0..=PHRASE_LIMIT {

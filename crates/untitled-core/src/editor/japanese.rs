@@ -2,9 +2,13 @@ use std::{borrow::Cow, ops::Range};
 
 use crossterm::event::{KeyCode, KeyModifiers};
 #[cfg(feature = "ime")]
+use untitled_ime::predictions;
+#[cfg(feature = "ime")]
 use untitled_ime::{Commit, JapaneseInput, remember_phrases};
 use untitled_layout::{ByteEdit, Layout, RowIndex};
 
+#[cfg(feature = "ime")]
+use super::TextVersion;
 use super::{Editor, Mode, session::Session};
 #[cfg(feature = "ime")]
 use super::{
@@ -24,7 +28,7 @@ pub struct InlineDisplay {
 
 #[cfg(feature = "ime")]
 pub(super) struct PreviousCommit {
-    version: super::TextVersion,
+    version: TextVersion,
     head: usize,
     reading: String,
     text: String,
@@ -124,7 +128,8 @@ impl InlineDisplay {
         let at = self.primary.end;
         self.text.insert_str(at, suffix);
         edit.new_end += suffix.len();
-        self.index.update(&self.text, &[ByteEdit { old: at..at, new_end: edit.new_end }]);
+        self.index
+            .update(&self.text, &[ByteEdit { old: at..at, new_end: edit.new_end }]);
     }
 
     pub fn layout(&self) -> Layout<'_> {
@@ -179,7 +184,7 @@ impl Editor {
         if self.can_predict_japanese()
             && let Some(reading) = self.japanese_reading()
         {
-            return untitled_ime::predictions(reading);
+            return predictions(reading);
         }
         Vec::new()
     }

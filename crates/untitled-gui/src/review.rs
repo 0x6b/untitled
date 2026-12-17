@@ -1,4 +1,4 @@
-use std::{fmt::Write as _, ops::Range, rc::Rc};
+use std::{borrow::Cow, fmt::Write as _, ops::Range, rc::Rc};
 
 use gpui::{prelude::*, *};
 use imara_diff::{Algorithm, Diff, InternedInput};
@@ -8,6 +8,7 @@ use untitled_core::{
     editor::{Buffer, DocumentId, Editor, TrackedRanges},
     theme::{Theme, highlight_scopes},
 };
+use untitled_tools::ChangeSet;
 
 #[derive(Clone, Copy)]
 pub enum Source {
@@ -155,12 +156,21 @@ impl Review {
                         let before = selected.get(range.clone())?;
                         (before != after).then(|| {
                             ranges.push(Some(offset(range)));
-                            Fix { range: ranges.len() - 1, before: before.to_owned(), after }
+                            Fix {
+                                range: ranges.len() - 1,
+                                before: before.to_owned(),
+                                after,
+                            }
                         })
                     })
                     .into_iter()
                     .collect();
-                Item { reason: finding.reason, markers, fixes, accepted: None }
+                Item {
+                    reason: finding.reason,
+                    markers,
+                    fixes,
+                    accepted: None,
+                }
             })
             .collect();
         self.ranges = buffer.track_ranges(ranges);
@@ -178,11 +188,7 @@ impl Review {
             || (0..self.items.len()).any(|i| self.pending(&ranges, i))
     }
 
-    pub fn proposal(
-        buffer: &mut Buffer,
-        changes: Vec<untitled_tools::ChangeSet>,
-        message: (i64, usize),
-    ) -> Self {
+    pub fn proposal(buffer: &mut Buffer, changes: Vec<ChangeSet>, message: (i64, usize)) -> Self {
         let mut ranges = Vec::new();
         let items = changes
             .into_iter()
@@ -197,7 +203,12 @@ impl Review {
                         Fix { range: ranges.len() - 1, before, after }
                     })
                     .collect();
-                Item { reason: change.reason, markers: start..ranges.len(), fixes, accepted: None }
+                Item {
+                    reason: change.reason,
+                    markers: start..ranges.len(),
+                    fixes,
+                    accepted: None,
+                }
             })
             .collect();
         Self {
@@ -453,7 +464,7 @@ pub fn resolve_openai(selected: &str, findings: Vec<untitled_openai::Finding>) -
 }
 
 // Make the paragraph breaks removed by a merge visible instead of showing blank rows.
-fn preview_text(text: &str) -> std::borrow::Cow<'_, str> {
+fn preview_text(text: &str) -> Cow<'_, str> {
     let body = text.trim_end_matches(['\r', '\n']);
     if body.len() == text.len() {
         return text.into();

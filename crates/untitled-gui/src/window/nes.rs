@@ -1,10 +1,11 @@
 use std::{
     sync::mpsc::{Sender, channel},
-    thread::{self, JoinHandle},
+    thread::{JoinHandle, spawn},
 };
 
 use jiff::Timestamp;
-use untitled_store::suggestions::{Event, record};
+use untitled_openai::{suggest, suggestion_request};
+use untitled_store::suggestions::{Event, Event::Response, record};
 
 use super::*;
 
@@ -42,7 +43,10 @@ impl Target {
         session.nes_enabled
             && self.pane == session.panes.focus()
             && self.tab == session.panes.active()
-            && self.versions.iter().eq(session.tabs.iter().map(|e| e.buffer.text_version()))
+            && self
+                .versions
+                .iter()
+                .eq(session.tabs.iter().map(|e| e.buffer.text_version()))
             && self.head == session.tabs[self.tab].buffer.head()
             && session.tabs[self.tab].can_suggest()
     }
@@ -103,7 +107,7 @@ impl Nes {
         }
         let (tx, rx) = channel();
         let file = file.to_owned();
-        let task = thread::spawn(move || {
+        let task = spawn(move || {
             if let Err(err) = record(&file, rx) {
                 failure("nes.record_failed", &err);
             }
@@ -234,7 +238,9 @@ impl Workspace {
                 }) else {
                     break;
                 };
-                cx.background_executor().timer(due.saturating_duration_since(Instant::now())).await;
+                cx.background_executor()
+                    .timer(due.saturating_duration_since(Instant::now()))
+                    .await;
                 let Ok(Some((draft, body))) = view.update_in(cx, |v, w, _| {
                     v.check_nes(w);
                     if v.nes.due != Some(due) {
@@ -243,8 +249,7 @@ impl Workspace {
                     v.nes.due = None;
                     let draft = Draft::capture(&v.session, &v.nes.recent);
                     let context: Vec<_> = draft.context.iter().map(String::as_str).collect();
-                    let body =
-                        untitled_openai::suggestion_request(&context, &draft.prefix, &draft.suffix);
+                    let body = suggestion_request(&context, &draft.prefix, &draft.suffix);
                     v.nes.start_log(&v.file);
                     v.nes.log(Event::Request(body.clone()));
                     v.nes.in_flight = true;
@@ -252,16 +257,14 @@ impl Workspace {
                 }) else {
                     continue;
                 };
-                let result =
-                    cx.background_executor()
-                        .spawn(async move {
-                            untitled_openai::suggest(&body, &draft.prefix, &draft.suffix)
-                        })
-                        .await;
+                let result = cx
+                    .background_executor()
+                    .spawn(async move { suggest(&body, &draft.prefix, &draft.suffix) })
+                    .await;
                 if view
                     .update_in(cx, |v, w, cx| {
                         v.nes.in_flight = false;
-                        v.nes.log(Event::Response {
+                        v.nes.log(Response {
                             body: result.response,
                             latency_ms: result.latency_ms,
                             error: result.insertion.as_ref().err().cloned(),

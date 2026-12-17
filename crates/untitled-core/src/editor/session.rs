@@ -38,6 +38,8 @@ use crate::theme::Appearance;
 
 mod checkpoint;
 mod save;
+#[cfg(test)]
+use std::time;
 use std::{cell::Cell, sync::Mutex};
 
 pub use checkpoint::CheckpointSchedule;
@@ -1192,10 +1194,7 @@ fn command_line_location_reuses_tab_and_counts_graphemes() -> Result<()> {
 
 #[test]
 fn project_search_updates_for_literal_queries_and_visits_live_text() -> Result<()> {
-    use std::{
-        thread::sleep,
-        time::{Duration, Instant},
-    };
+    use std::thread::sleep;
 
     let dir = tempdir()?;
     let path = |name| dir.path().join(name);
@@ -1217,10 +1216,10 @@ fn project_search_updates_for_literal_queries_and_visits_live_text() -> Result<(
     s.active().clipboard_paste("other".into());
     assert!(s.project_search_running());
     s.active().prompt_replace(0..5, "[猫]");
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while s.project_search_running() && Instant::now() < deadline {
+    let deadline = time::Instant::now() + time::Duration::from_secs(5);
+    while s.project_search_running() && time::Instant::now() < deadline {
         s.poll_project_search();
-        sleep(Duration::from_millis(10));
+        sleep(time::Duration::from_millis(10));
     }
     assert!(!s.project_search_running());
     assert_eq!(s.active().menu_rows(1, false), [MenuRow::plain("first.md:1:1  ·  [猫]", true)]);

@@ -111,7 +111,9 @@ impl<'a> Lines<'a> {
             let start_line = self.number(start);
             let line_limit = self.offset(start_line - 1 + remaining);
             let byte_limit = start + (MAX_BYTES - bytes);
-            let end = self.text.floor_char_boundary(range.end.min(byte_limit).min(line_limit));
+            let end = self
+                .text
+                .floor_char_boundary(range.end.min(byte_limit).min(line_limit));
             if end > start {
                 let end_line = self.number(end - 1);
                 selections.push(Passage {

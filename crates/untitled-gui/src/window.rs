@@ -29,6 +29,7 @@ use std::{
     cell::{Cell, OnceCell},
     cmp::Reverse,
     collections::{HashMap, HashSet},
+    env::var,
     fs,
     io::{Error, ErrorKind, Read, Result},
     mem::{replace, take},
@@ -49,7 +50,9 @@ use ghosttext::GhostText;
 use gpui::{Styled, prelude::*, *};
 use input::{Composition, ShiftTap};
 use motion::{Motion, MotionOrigin, wheel_steps};
+use nes::Nes;
 use pane::{Pane, PaneFrame};
+use prediction::Prediction;
 use sidebar::{SIDEBAR_SPLITTER, Sidebar, SidebarResize};
 use tabs::TabStrip;
 #[cfg(target_os = "linux")]
@@ -423,12 +426,12 @@ struct Workspace {
     ime_caret: Rc<Cell<Option<Bounds<Pixels>>>>,
     clipboard: RichClipboard,
     ghosttext: GhostText,
-    prediction: prediction::Prediction,
+    prediction: Prediction,
     terminal: TerminalPanel,
     project_search: Option<Task<()>>,
     panel_resize: Option<PanelResize>,
     reviews: HashMap<DocumentId, Review>,
-    nes: nes::Nes,
+    nes: Nes,
     shift_tap: ShiftTap,
     tabs: TabStrip,
     zoom_scroll: f32,
@@ -886,7 +889,7 @@ impl Workspace {
                 self.session.ime_decisions = !self.session.ime_decisions;
                 self.session.active().msg = if !self.session.ime_decisions {
                     "IME predictions: local only"
-                } else if std::env::var("OPENAI_API_KEY").is_ok_and(|k| !k.trim().is_empty()) {
+                } else if var("OPENAI_API_KEY").is_ok_and(|k| !k.trim().is_empty()) {
                     "IME predictions: OpenAI Decisions on"
                 } else {
                     "Decisions on, using local predictions until OPENAI_API_KEY is set"
@@ -1494,7 +1497,8 @@ impl Render for Workspace {
                 {
                     v.nes_after_input(&version, w, cx);
                 }
-                // Restarting the animation on every repeat leaves the caret behind the edit position.
+                // Restarting the animation on every repeat leaves the caret behind the edit
+                // position.
                 if !ev.is_held
                     && let Some((pane, pos, version, head, mode, row)) = &keyboard_caret
                     && *pane == v.session.panes.focus()

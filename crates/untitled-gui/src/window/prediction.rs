@@ -1,3 +1,5 @@
+use untitled_openai::choose_phrase;
+
 use super::{Context, DocumentId, Editor, KeyCode, KeyModifiers, Task, TextVersion, Workspace};
 
 #[derive(Clone)]
@@ -29,7 +31,12 @@ pub(super) struct Prediction {
 
 fn context(e: &Editor) -> String {
     let before = &e.buffer.text()[..e.buffer.head()];
-    let line = before.strip_suffix('\n').unwrap_or(before).rsplit('\n').next().unwrap();
+    let line = before
+        .strip_suffix('\n')
+        .unwrap_or(before)
+        .rsplit('\n')
+        .next()
+        .unwrap();
     let start = line.char_indices().rev().nth(159).map_or(0, |(i, _)| i);
     line[start..].to_owned()
 }
@@ -98,7 +105,12 @@ impl Prediction {
             .collect();
         let first = candidates.first()?;
         let choice = (!decisions).then(|| first.clone());
-        self.lookup = Some(Lookup { anchor, prefix: reading.into(), choice, request: None });
+        self.lookup = Some(Lookup {
+            anchor,
+            prefix: reading.into(),
+            choice,
+            request: None,
+        });
         decisions.then_some(candidates)
     }
 }
@@ -127,7 +139,7 @@ impl Workspace {
                     .background_executor()
                     .spawn(async move {
                         let texts = candidates.iter().map(|p| p.text.clone()).collect::<Vec<_>>();
-                        untitled_openai::choose_phrase(&line, &prefix, &texts)
+                        choose_phrase(&line, &prefix, &texts)
                             .unwrap_or(Some(0))
                             .map(|i| candidates[i].clone())
                     })
@@ -259,7 +271,9 @@ mod tests {
         let mut p = Prediction::default();
         let dir = tempdir().unwrap();
         let mut session = japanese_session(&dir);
-        session.active().commit_prediction("よろしく".into(), "よろしく".into());
+        session
+            .active()
+            .commit_prediction("よろしく".into(), "よろしく".into());
         session.active().commit_prediction("あした".into(), "明日".into());
         let mut e = Editor::from_text("古い行\nそれでは、\n続き".into());
         let at = e.buffer.text().find('続').unwrap();
@@ -301,7 +315,9 @@ mod tests {
     fn a_single_n_does_not_send_a_provisional_reading() {
         let mut p = Prediction::default();
         let dir = tempdir().unwrap();
-        japanese_session(&dir).active().commit_prediction("んです".into(), "んです".into());
+        japanese_session(&dir)
+            .active()
+            .commit_prediction("んです".into(), "んです".into());
         let mut e = Editor::from_text(String::new());
         e.japanese_key(KeyCode::F(2), KeyModifiers::NONE);
         type_keys(&mut e, "n");
@@ -314,7 +330,9 @@ mod tests {
     fn local_prediction_keeps_the_suffix_until_the_next_kana() {
         let mut p = Prediction::default();
         let dir = tempdir().unwrap();
-        japanese_session(&dir).active().commit_prediction("よろしく".into(), "よろしく".into());
+        japanese_session(&dir)
+            .active()
+            .commit_prediction("よろしく".into(), "よろしく".into());
         let mut e = Editor::from_text(String::new());
         e.japanese_key(KeyCode::F(2), KeyModifiers::NONE);
         type_keys(&mut e, "yorosi");

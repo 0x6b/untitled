@@ -45,6 +45,8 @@ use commands::{MatchKey, image::PastedImage, newline::Markdown};
 use completion::Completion;
 use crossterm::event::{KeyCode as K, KeyModifiers};
 use helix_core::Rope;
+#[cfg(feature = "ime")]
+use japanese::PreviousCommit;
 use named::{Builtin, PrefixCommand, completion_label};
 use picker::Picker;
 pub use picker::text_file_prefix;
@@ -297,7 +299,7 @@ pub struct Editor {
     japanese: Option<JapaneseInput>,
     #[cfg(feature = "ime")]
     #[serde(skip)]
-    previous_commit: Option<japanese::PreviousCommit>,
+    previous_commit: Option<PreviousCommit>,
     pub path: PathBuf,
     #[serde(skip)]
     pub ghosttext_connected: bool,

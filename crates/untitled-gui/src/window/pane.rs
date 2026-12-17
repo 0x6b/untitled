@@ -180,9 +180,11 @@ impl Workspace {
             e.buffer.spans().cursors(&original).map(|(c, _)| c.line).collect();
         e.top = e.top.min(head.row).max((head.row + 1).saturating_sub(rows));
         let focused = p == s.panes.focus() && self.terminal.focused().is_none();
-        let chat = self.sidebar.chat.as_ref().filter(|c| {
-            focused && c.visible && self.sidebar.focus.is_focused(w)
-        });
+        let chat = self
+            .sidebar
+            .chat
+            .as_ref()
+            .filter(|c| focused && c.visible && self.sidebar.focus.is_focused(w));
         let labels = &mut pane.presentation;
         labels.prepare(e, &original, focused);
         let compact = !labels.is_empty();
@@ -474,9 +476,8 @@ impl Workspace {
             } else {
                 None
             };
-            let run_style = run_style.or_else(|| {
-                (!composing && compact && labels.contains(at)).then_some("ui.menu")
-            });
+            let run_style = run_style
+                .or_else(|| (!composing && compact && labels.contains(at)).then_some("ui.menu"));
             let cursor = if p != s.panes.focus() {
                 None
             } else if display.is_some() && c.at == caret.at {

@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use super::*;
 
 const LUNA: &str = "gpt-6-luna";
@@ -70,7 +72,7 @@ pub fn suggestion_request(context: &[&str], prefix: &str, suffix: &str) -> Value
 }
 
 pub fn suggest(body: &Value, prefix: &str, suffix: &str) -> Suggestion {
-    let start = std::time::Instant::now();
+    let start = Instant::now();
     let mut response = None;
     let insertion = (|| {
         let key = api_key("NES")?;
@@ -78,7 +80,11 @@ pub fn suggest(body: &Value, prefix: &str, suffix: &str) -> Suggestion {
         let json = reply.json().map_err(|_| "OpenAI returned an invalid response.")?;
         decode(response.insert(json), prefix, suffix)
     })();
-    Suggestion { response, latency_ms: start.elapsed().as_millis() as i64, insertion }
+    Suggestion {
+        response,
+        latency_ms: start.elapsed().as_millis() as i64,
+        insertion,
+    }
 }
 
 #[cfg(test)]

@@ -18,6 +18,7 @@ use std::{
 };
 
 use jiff::Timestamp;
+use schema::{migrate, scalar};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{from_slice, to_string, to_vec};
 use tempfile::{NamedTempFile, TempPath};
@@ -99,7 +100,9 @@ async fn connect(path: &Path) -> Result<Db> {
         return Err(Error::new(ErrorKind::NotFound, "Session database is missing"));
     }
     let mut db = open_database(path).await?;
-    schema::migrate(&mut db, "session", &[], SESSION_MIGRATIONS).await.map_err(Error::other)?;
+    migrate(&mut db, "session", &[], SESSION_MIGRATIONS)
+        .await
+        .map_err(Error::other)?;
     Ok(db)
 }
 
@@ -395,8 +398,11 @@ fn move_legacy_session(path: &Path) -> Result<()> {
     // Under the shared editor lock, fold any WAL into the file before moving it.
     run(async {
         let mut db = connect(&old).await?;
-        let rows = query("PRAGMA journal_mode=DELETE").exec(&mut db).await.map_err(Error::other)?;
-        let mode: String = schema::scalar(rows).map_err(Error::other)?;
+        let rows = query("PRAGMA journal_mode=DELETE")
+            .exec(&mut db)
+            .await
+            .map_err(Error::other)?;
+        let mode: String = scalar(rows).map_err(Error::other)?;
         if mode != "delete" {
             return Err(Error::other("Cannot checkpoint session-v3.sqlite"));
         }

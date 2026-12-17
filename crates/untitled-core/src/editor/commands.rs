@@ -600,7 +600,9 @@ impl Editor {
     pub fn apply_review_edits(&mut self, edits: &[(ops::Range<usize>, &str, &str)]) -> bool {
         let Some((first, _, _)) = edits.first() else { return false };
         if self.mode() != Mode::Normal
-            || edits.iter().any(|(r, before, _)| self.buffer.text.get(r.clone()) != Some(*before))
+            || edits
+                .iter()
+                .any(|(r, before, _)| self.buffer.text.get(r.clone()) != Some(*before))
             || edits.array_windows().any(|[a, b]| a.0.end > b.0.start)
         {
             return false;

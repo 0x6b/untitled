@@ -1,4 +1,8 @@
 //! One ordered event stream per window. NES never overlaps requests in a window.
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
+#[cfg(test)]
+use std::sync::mpsc::channel;
 use std::{
     fs::OpenOptions,
     io::{Error, Result},
@@ -8,12 +12,16 @@ use std::{
 
 use jiff::Timestamp;
 use serde_json::Value;
+#[cfg(test)]
+use tempfile::tempdir;
 use toasty::{
     Db,
     schema::{Load, db::Type},
     sql::{query, statement},
 };
 use toasty_driver_sqlite::Sqlite;
+
+use super::{run, schema::migrate_wal};
 
 pub enum Event {
     Request(Value),
@@ -34,7 +42,8 @@ const CREATE: &[&str] = &["CREATE TABLE suggestions (
     cached_tokens INTEGER AS (response ->> '$.usage.input_tokens_details.cached_tokens'),
     cache_write_tokens INTEGER AS (response ->> '$.usage.input_tokens_details.cache_write_tokens')
 )"];
-const MIGRATIONS: &[&[&str]] = &[&["SELECT id, requested_at, request, response, latency_ms, error,
+const MIGRATIONS: &[&[&str]] =
+    &[&["SELECT id, requested_at, request, response, latency_ms, error,
     displayed_at, decided_at, outcome, model, reasoning_effort, service_tier, input_tokens,
     output_tokens, cached_tokens, cache_write_tokens FROM suggestions LIMIT 0"]];
 
@@ -42,15 +51,15 @@ pub fn record(session: &Path, events: Receiver<(Timestamp, Event)>) -> Result<()
     let path = session.with_file_name("suggestions.sqlite");
     let mut options = OpenOptions::new();
     #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    OpenOptionsExt::mode(&mut options, 0o600);
     options.create(true).append(true).open(&path)?;
-    super::run(async {
+    run(async {
         let mut db = Db::builder()
             .max_pool_size(1)
             .build(Sqlite::open(&path))
             .await
             .map_err(Error::other)?;
-        super::schema::migrate_wal(&mut db, "suggestions", CREATE, MIGRATIONS)
+        migrate_wal(&mut db, "suggestions", CREATE, MIGRATIONS)
             .await
             .map_err(Error::other)?;
         let mut id = 0;
@@ -91,8 +100,8 @@ pub fn record(session: &Path, events: Receiver<(Timestamp, Event)>) -> Result<()
 fn decisions_and_usage_stay_with_their_request() {
     use serde_json::json;
 
-    let dir = tempfile::tempdir().unwrap();
-    let (tx, rx) = std::sync::mpsc::channel();
+    let dir = tempdir().unwrap();
+    let (tx, rx) = channel();
     for event in [
         Event::Request(json!({"model":"alias", "reasoning":{"effort":"none"}})),
         Event::Response {
@@ -105,14 +114,18 @@ fn decisions_and_usage_stay_with_their_request() {
         Event::Displayed,
         Event::Decided("accepted"),
         Event::Request(json!({"model":"other"})),
-        Event::Response { body: None, latency_ms: 8000, error: Some("timeout".into()) },
+        Event::Response {
+            body: None,
+            latency_ms: 8000,
+            error: Some("timeout".into()),
+        },
         Event::Decided("error"),
     ] {
         tx.send((Timestamp::now(), event)).unwrap();
     }
     drop(tx);
     record(&dir.path().join("session.sqlite"), rx).unwrap();
-    super::run(async {
+    run(async {
         let mut db = Db::builder()
             .build(Sqlite::open(dir.path().join("suggestions.sqlite")))
             .await

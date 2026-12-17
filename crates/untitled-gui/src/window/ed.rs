@@ -17,7 +17,11 @@ pub(super) enum Update {
 
 pub(super) fn label(editor: &Editor) -> String {
     let title = editor.title();
-    if editor.external_selections().next().is_none() { title } else { format!("Selection · {title}") }
+    if editor.external_selections().next().is_none() {
+        title
+    } else {
+        format!("Selection · {title}")
+    }
 }
 
 fn functions(document: &Document) -> Value {
@@ -112,9 +116,13 @@ mod tests {
     use std::path::PathBuf;
 
     use crossterm::event::KeyCode;
+    #[cfg(test)]
+    use serde_json::from_str;
     use serde_json::json;
     #[cfg(test)]
     use tempfile::tempdir;
+    #[cfg(test)]
+    use untitled_core::editor::Mode;
 
     use super::*;
 
@@ -191,7 +199,7 @@ mod tests {
         let editor = session.active();
         editor.set_external_selection(0..9);
         editor.cmd = "雨".into();
-        editor.select_matches(untitled_core::editor::Mode::Pattern);
+        editor.select_matches(Mode::Pattern);
         let (target, mut doc) = Document::capture_tabs(&mut session, PathBuf::new(), 1);
         let args = json!({"changes":[
             {"reason":"朝","edits":[{"operation":"replace","selection_id":1,"original":"雨","replacement":"雪"}]},
@@ -244,7 +252,7 @@ mod tests {
         let (_, feedback) = review.feedback_context(1).unwrap();
         let (summary, changes) = feedback.split_once('\n').unwrap();
         assert_eq!(summary, "Accepted: 1 · Declined: 1");
-        let changes: Value = serde_json::from_str(changes).unwrap();
+        let changes: Value = from_str(changes).unwrap();
         assert_eq!(changes[0]["edits"].as_array().unwrap().len(), 2);
         assert_eq!(changes[1]["decision"], "declined");
         editor.key_with_register(KeyCode::Char('u'), &mut Vec::new());
@@ -360,10 +368,10 @@ mod tests {
 
     #[test]
     fn conversation_search_only_returns_sent_messages_from_other_threads() {
-        use untitled_store::chat::{Message, Role, Store, Thread};
+        use untitled_store::chat::{Message, Role, Thread};
         let dir = tempdir().unwrap();
         let path = dir.path().join("chat.sqlite");
-        let mut store = Store::open(&path).unwrap();
+        let mut store = chat::Store::open(&path).unwrap();
         let db = dir.path().join("session.sqlite");
         let mut session = Session::restore(&db).unwrap();
         session.add(None).unwrap();

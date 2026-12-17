@@ -6,6 +6,8 @@ use std::env::var_os;
 use std::os::unix::fs::symlink;
 #[cfg(test)]
 use std::thread::spawn;
+#[cfg(test)]
+use std::time;
 use std::{fs, path::PathBuf, process::Command, time::Instant};
 
 use helix_core::{Range, Selection, Transaction};
@@ -187,7 +189,7 @@ fn failed_close_keeps_the_tab_and_preserves_the_last_checkpoint() -> Result<()> 
 
 #[test]
 fn timestamps_distinguish_group_edits_from_checkpoints() -> Result<()> {
-    use std::{thread::sleep, time::Duration};
+    use std::thread::sleep;
 
     let dir = tempdir()?;
     let db = dir.path().join("timestamps.sqlite");
@@ -201,7 +203,7 @@ fn timestamps_distinguish_group_edits_from_checkpoints() -> Result<()> {
     let first_edit = clock();
     keys(session.active(), "iA");
     let end_first_edit = clock();
-    sleep(Duration::from_millis(10));
+    sleep(time::Duration::from_millis(10));
     session.persist(&db)?;
 
     let read = || timestamps(&db, &id, &canonical_file, 2);
@@ -216,7 +218,7 @@ fn timestamps_distinguish_group_edits_from_checkpoints() -> Result<()> {
     let last_edit = clock();
     keys(session.active(), "B\x1b");
     let end_last_edit = clock();
-    sleep(Duration::from_millis(10));
+    sleep(time::Duration::from_millis(10));
     session.persist(&db)?;
     let second = read()?;
     assert_eq!(first.map(|t| t.0), second.map(|t| t.0));

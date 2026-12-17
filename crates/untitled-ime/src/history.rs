@@ -5,6 +5,8 @@ use std::{
 };
 
 use jiff::Timestamp;
+#[cfg(test)]
+use tempfile::tempdir;
 use unicode_segmentation::UnicodeSegmentation;
 use untitled_store::ime::{LIMIT, PHRASE_LIMIT, Phrase, Rows, Store};
 
@@ -140,7 +142,7 @@ fn push_bounded<T>(records: &mut VecDeque<T>, record: T, limit: usize) {
 
 #[test]
 fn predictions_survive_reload_without_replacing_explicit_preferences() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempdir().unwrap();
     let path = dir.path().join("session.sqlite");
     load_history(&path);
     learn(|history| {
