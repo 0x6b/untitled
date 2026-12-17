@@ -572,7 +572,7 @@ impl Chat {
         &mut self,
         focus: &FocusHandle,
         (editor, review): (&Editor, Option<&Review>),
-        (width, cell): (f32, f32),
+        (width, cell, line_height): (f32, f32, f32),
         theme: &Theme,
         w: &mut Window,
         cx: &mut Context<Workspace>,
@@ -591,14 +591,15 @@ impl Chat {
         let border = rgb(theme["ui.window"].fg.unwrap());
         let cols = ((width - 32.) / cell).floor().max(4.) as usize;
         let row = || div().px(px(14.)).flex_none().truncate();
-        let label = || row().font_weight(FontWeight::BOLD).mt_3().mb_1();
+        // GPUI excludes the first child's top margin from the scroll range.
+        let label = || row().font_weight(FontWeight::BOLD).pt_3().mb_1();
         let mut body = div()
             .id("chat-scroll")
             .track_scroll(&self.scroll)
             .overflow_y_scroll()
             .flex_1()
             .min_h_0()
-            .pb_3();
+            .mb(px(line_height));
         let mut bottom = div().flex_none();
         let mut counter = None;
         match &mut self.screen {
@@ -703,27 +704,27 @@ impl Chat {
                 if chat.request.is_some() {
                     body = body.child(row().child("…"));
                 }
-                let value = if focused {
-                    self.prompt.command_line().replacen("Files: ", "", 1)
-                } else {
-                    self.prompt.cmd.clone()
-                };
+                let mut value = self.prompt.cmd.clone();
+                let mut caret = self.prompt.prompt_pos();
+                if focused && let Some(preedit) = self.prompt.japanese_preedit() {
+                    value.insert_str(caret, &preedit);
+                    caret += preedit.len();
+                }
                 let layout = RowIndex::default().layout(&value, cols);
-                let caret = self.prompt.prompt_pos()
-                    + value.len().saturating_sub(self.prompt.cmd.len() + '▏'.len_utf8());
                 let cursor = layout.at(caret).row;
                 let first = cursor.saturating_sub(5);
                 let spans = highlight_scopes(&value, 0..value.len());
+                let mut caret_layout = None;
                 for i in first..=(first + 5).min(layout.last_row()) {
-                    bottom = bottom.child(row().min_h_5().child(styled_row(
-                        &value,
-                        layout.visible_bytes(i, 1),
-                        &spans,
-                        theme,
-                        None,
-                    )));
+                    let line = layout.visible_bytes(i, 1);
+                    let offset = line.start;
+                    let text = styled_row(&value, line, &spans, theme, None);
+                    if focused && i == cursor {
+                        caret_layout = Some((text.layout().clone(), caret - offset));
+                    }
+                    bottom = bottom.child(row().h(px(line_height)).child(text));
                 }
-                if focused {
+                if let Some((text, index)) = caret_layout {
                     for candidate in self.prompt.menu_rows(5, true) {
                         bottom = bottom.child(
                             row()
@@ -736,10 +737,16 @@ impl Chat {
                     }
                     let view = cx.entity();
                     let focus = focus.clone();
+                    let style = pane::cursor_style(theme, true, self.prompt.japanese_enabled());
+                    let ink = rgb(style.bg.unwrap());
                     bottom = bottom.relative().child(
                         canvas(
                             |_, _, _| (),
                             move |bounds, (), w, cx| {
+                                if let Some(pos) = text.position_for_index(index) {
+                                    let caret = Bounds::new(pos, size(px(2.), px(line_height)));
+                                    w.paint_quad(fill(caret, ink));
+                                }
                                 w.handle_input(&focus, ElementInputHandler::new(bounds, view), cx);
                             },
                         )
@@ -749,6 +756,7 @@ impl Chat {
                         .size_full(),
                     );
                 }
+                bottom = bottom.child(div().h(px(line_height)));
             }
         }
         let notice = if chat.unsaved { "Chat not saved" } else { &chat.notice };

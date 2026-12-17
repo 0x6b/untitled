@@ -1,12 +1,23 @@
 use std::iter::{from_fn, once};
 
 use startup::clock;
-use untitled_core::theme::Theme;
+use untitled_core::theme::{Style, Theme};
 #[cfg(test)]
 use untitled_layout::RowIndex;
 use untitled_layout::{Cell as LayoutCell, Layout};
 
 use super::*;
+
+pub(super) fn cursor_style(theme: &Theme, primary: bool, japanese: bool) -> Style {
+    let scope = if japanese {
+        "ui.menu.selected"
+    } else if primary {
+        "ui.cursor.primary"
+    } else {
+        "ui.cursor"
+    };
+    theme[scope]
+}
 
 #[derive(Default, PartialEq)]
 struct CellStyle {
@@ -169,6 +180,9 @@ impl Workspace {
             e.buffer.spans().cursors(&original).map(|(c, _)| c.line).collect();
         e.top = e.top.min(head.row).max((head.row + 1).saturating_sub(rows));
         let focused = p == s.panes.focus() && self.terminal.focused().is_none();
+        let chat = self.sidebar.chat.as_ref().filter(|c| {
+            focused && c.visible && self.sidebar.focus.is_focused(w)
+        });
         let labels = &mut pane.presentation;
         labels.prepare(e, &original, focused);
         let compact = !labels.is_empty();
@@ -581,12 +595,9 @@ impl Workspace {
                 glyph = glyph.text_color(ink);
             }
             if let Some(primary) = paint.cursor {
-                let style = theme[if primary { "ui.cursor.primary" } else { "ui.cursor" }];
-                let ink = if ime && e.mode() == Mode::Insert {
-                    rgb(theme["ui.menu.selected"].bg.unwrap())
-                } else {
-                    rgb(style.bg.unwrap())
-                };
+                let japanese = chat.is_none() && ime && e.mode() == Mode::Insert;
+                let style = cursor_style(theme, primary, japanese);
+                let ink = rgb(style.bg.unwrap());
                 if primary
                     && scroll.is_none()
                     && display.is_none()
@@ -938,7 +949,8 @@ impl Workspace {
                 StatusLine {
                     focused: p == s.panes.focus(),
                     tab,
-                    ime,
+                    ime: chat.map_or(ime, |c| c.composing() && c.prompt.japanese_enabled()),
+                    chat_focused: chat.is_some(),
                     composition: &self.composition,
                     show_input_origins: self.show_input_origins,
                     previews: &self.previews,
@@ -953,6 +965,7 @@ struct StatusLine<'a> {
     focused: bool,
     tab: usize,
     ime: bool,
+    chat_focused: bool,
     composition: &'a Composition,
     show_input_origins: bool,
     previews: &'a Previews,
@@ -970,7 +983,7 @@ impl StatusLine<'_> {
     ) -> Div {
         let PaneFrame { theme, cols, .. } = *frame;
         let tab = self.tab;
-        let status = if e.mode().status_label().is_none() {
+        let status = if !self.chat_focused && e.mode().status_label().is_none() {
             e.command_line()
         } else if self.focused
             && let Composition::Overlay(preedit) = self.composition
@@ -987,7 +1000,7 @@ impl StatusLine<'_> {
             } else {
                 status
             };
-            (status, e.regex_placeholder())
+            (status, if self.chat_focused { None } else { e.regex_placeholder() })
         };
         let placeholder_style = placeholder.map(|placeholder| {
             let start = status.len();

@@ -677,7 +677,7 @@ impl Sidebar {
                     chat.panel(
                         &self.focus,
                         (editor, review),
-                        (sidebar_width, cell_width),
+                        (sidebar_width, cell_width, line_height),
                         theme,
                         w,
                         cx,
