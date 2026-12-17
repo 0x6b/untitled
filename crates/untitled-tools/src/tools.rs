@@ -58,6 +58,9 @@ pub(super) enum Operation {
 #[serde(deny_unknown_fields)]
 pub(super) struct Edit {
     pub operation: Operation,
+    /// Copy selection_id from read_selection for each edit. Use null without a selection.
+    #[schemars(range(min = 1))]
+    pub selection_id: Option<usize>,
     #[schemars(description = LINE, range(min = 1))]
     pub start_line: Option<usize>,
     #[schemars(description = LINE, range(min = 1))]
@@ -228,7 +231,7 @@ pub struct Tool {
 }
 
 fn definition<I: JsonSchema>(name: &'static str, selected: bool, output: &str) -> Tool {
-    let scope = if selected { "primary selection" } else { "current tab" };
+    let scope = if selected { "selected passages" } else { "current tab" };
     let description = DESCRIPTIONS
         .split("\n## ")
         .skip(1)
@@ -325,7 +328,7 @@ mod tests {
         names.sort_unstable();
         headings.sort_unstable();
         assert_eq!(names, headings);
-        assert!(all.iter().any(|t| t.description.contains("in the primary selection")));
+        assert!(all.iter().any(|t| t.description.contains("in the selected passages")));
         let unselected = tools(false);
         assert!(
             unselected

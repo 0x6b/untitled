@@ -30,9 +30,9 @@ pub enum Receipt {
 // Only the immutable snapshot crosses into the network worker.
 pub struct Target {
     document: DocumentId,
-    scope: Rc<TrackedRanges>,
+    scopes: Rc<TrackedRanges>,
     snapshot: Arc<String>,
-    original: Range<usize>,
+    original: Arc<[Range<usize>]>,
 }
 
 struct Tab {
@@ -44,22 +44,30 @@ struct Tab {
 pub struct Document {
     text: Arc<String>,
     tabs: BTreeMap<String, Tab>,
-    selection: Range<usize>,
+    scopes: Arc<[Range<usize>]>,
+    selected: bool,
     current: Option<String>,
     history: PathBuf,
     thread: i64,
     acted: bool,
 }
 
+pub struct ProposedEdit {
+    scope: usize,
+    range: Range<usize>,
+    replacement: String,
+    reason: String,
+}
+
 pub enum Action {
-    Edits(Vec<(Range<usize>, String, String)>),
+    Edits(Vec<ProposedEdit>),
     Scratch(String),
     Open(String),
 }
 
 impl Document {
     pub fn tools(&self) -> Vec<Tool> {
-        tools::tools(!self.selection.is_empty())
+        tools::tools(self.selected)
     }
 
     pub fn current_id(&self) -> Option<&str> {
@@ -84,30 +92,31 @@ impl Document {
 
     pub fn capture(editor: &mut Editor, history: PathBuf, thread: i64) -> (Target, Self) {
         let text = editor.buffer.snapshot();
-        let selection = editor.external_selection();
-        let scope = if selection.is_empty() { 0..text.len() } else { selection.clone() };
+        let mut ranges: Vec<_> = editor.external_selections().collect();
+        let selected = !ranges.is_empty();
+        if !selected {
+            ranges.push(0..text.len());
+        }
+        let scopes: Arc<[_]> = ranges.into();
         let target = Target {
             document: editor.buffer.document_id().clone(),
-            original: scope.clone(),
+            original: scopes.clone(),
             snapshot: text.clone(),
-            scope: editor.buffer.track_ranges(vec![Some(scope)]),
+            scopes: editor.buffer.track_ranges(scopes.iter().cloned().map(Some).collect()),
         };
         (
             target,
             Self {
                 text,
                 tabs: Default::default(),
-                selection,
+                scopes,
+                selected,
                 current: editor.persistent_document_id().map(str::to_owned),
                 history,
                 thread,
                 acted: false,
             },
         )
-    }
-
-    fn scope(&self) -> Range<usize> {
-        if self.selection.is_empty() { 0..self.text.len() } else { self.selection.clone() }
     }
 
     pub fn invoke(
@@ -121,10 +130,10 @@ impl Document {
     }
 
     fn read_selection(&self, args: &Cursor) -> ToolResult<SelectionPage> {
-        if self.selection.is_empty() {
+        if !self.selected {
             return Err("No selection. Use read_document.");
         }
-        Lines::new(&self.text).selection(self.selection.clone(), args.cursor.unwrap_or_default())
+        Lines::new(&self.text).selection(&self.scopes, args.cursor.unwrap_or_default())
     }
 
     fn read_document(&self, args: &ReadDocument) -> ToolResult<TextPage> {
@@ -161,20 +170,29 @@ impl Document {
             return Err("Expected 1 to 50 edits");
         }
         let lines = Lines::new(&self.text);
-        let scope = self.scope();
         let mut edits = Vec::new();
         for item in args.edits {
-            let range = lines.locate(&item, &scope)?;
+            let index = match item.selection_id {
+                Some(id) if self.selected && (1..=self.scopes.len()).contains(&id) => id - 1,
+                None if self.scopes.len() == 1 => 0,
+                _ => return Err("Use a selection_id from read_selection, or null without a selection"),
+            };
+            let scope = &self.scopes[index];
+            let range = lines.locate(&item, scope)?;
             if self.text[scope.clone()][range.clone()] == item.replacement {
                 return Err("Unchanged passage");
             }
-            edits.push((range, item.replacement, item.reason));
+            edits.push(ProposedEdit {
+                scope: index,
+                range,
+                replacement: item.replacement,
+                reason: item.reason,
+            });
         }
-        edits.sort_by_key(|e| e.0.start);
-        if edits
-            .windows(2)
-            .any(|pair| pair[0].0.end > pair[1].0.start || pair[0].0.start == pair[1].0.start)
-        {
+        edits.sort_by_key(|e| (e.scope, e.range.start));
+        if edits.array_windows().any(|[a, b]| {
+            a.scope == b.scope && (a.range.end > b.range.start || a.range.start == b.range.start)
+        }) {
             return Err("Overlapping changes");
         }
         Ok(Action::Edits(edits))
@@ -214,7 +232,7 @@ impl Action {
                 session.panes = panes;
                 Ok(Receipt::Created(title))
             }
-            Action::Edits(mut edits) => {
+            Action::Edits(edits) => {
                 let Some(editor) = session
                     .tabs
                     .iter_mut()
@@ -222,26 +240,35 @@ impl Action {
                 else {
                     return Err("Tab closed. No edit proposed.");
                 };
-                let scope = target.scope.borrow()[0].clone();
+                let scopes = target.scopes.borrow();
                 let text = editor.buffer.text();
-                let Some(scope) = scope.filter(|r| {
-                    text.get(r.clone()) == Some(&target.snapshot[target.original.clone()])
-                }) else {
+                if scopes.iter().zip(target.original.iter()).any(|(live, original)| {
+                    live.as_ref().and_then(|r| text.get(r.clone()))
+                        != Some(&target.snapshot[original.clone()])
+                }) {
                     return Err("Text changed. A new turn is needed to read the updated draft.");
-                };
+                }
                 let boundary =
                     |at| GraphemeCursor::new(at, text.len(), true).is_boundary(text, 0) == Ok(true);
-                for (range, _, _) in &mut edits {
+                let mut proposal = Vec::with_capacity(edits.len());
+                for ProposedEdit { scope, range, replacement, reason } in edits {
+                    let scope = scopes.get(scope).and_then(Option::as_ref).ok_or("Outside selection")?;
                     if text[scope.clone()].get(range.clone()).is_none() {
                         return Err("Outside selection");
                     }
-                    *range = scope.start + range.start..scope.start + range.end;
+                    let range = scope.start + range.start..scope.start + range.end;
                     if !boundary(range.start) || !boundary(range.end) {
                         return Err("Edit would split a character. Include the full grapheme.");
                     }
+                    proposal.push((range, replacement, reason));
                 }
-                let count = edits.len();
-                propose(editor, edits)?;
+                drop(scopes);
+                // Removing a gap can bring two insertion points together.
+                if proposal.array_windows().any(|[a, b]| a.0.start == b.0.start) {
+                    return Err("Overlapping changes");
+                }
+                let count = proposal.len();
+                propose(editor, proposal)?;
                 Ok(Receipt::Proposed(count))
             }
         }
@@ -270,6 +297,66 @@ mod tests {
         session.active().replace(0, 0, "雨と雨");
         session.active().set_external_selection(6..9);
         session
+    }
+
+    fn selected_matches() -> Session {
+        let mut session = draft();
+        let editor = session.active();
+        editor.set_external_selection(0..9);
+        editor.set_mode(untitled_core::editor::Mode::Normal);
+        editor.cmd = "雨".into();
+        editor.select_matches(untitled_core::editor::Mode::Pattern);
+        session
+    }
+
+    #[test]
+    fn selections_exclude_gaps_and_track_identical_passages_independently() {
+        let mut session = selected_matches();
+        let (target, mut doc) = Document::capture_tabs(&mut session, PathBuf::new(), 1);
+        session.active().set_external_selection(3..3);
+        session.active().replace(3, 6, "のち");
+        assert_eq!(doc.call("read_selection", &json!({})), json!({
+            "selections": [
+                {"selection_id":1,"start_line":1,"end_line":1,"text":"雨"},
+                {"selection_id":2,"start_line":1,"end_line":1,"text":"雨"}
+            ], "next_cursor":null
+        }));
+        let first = json!({"operation":"replace","selection_id":1,"original":"雨","replacement":"雪","reason":"朝"});
+        let second = json!({"operation":"replace","selection_id":2,"original":"雨","replacement":"霧","reason":"夜"});
+        for (key, value) in [
+            ("selection_id", Value::Null),
+            ("selection_id", json!(3)),
+            ("original", json!("と")),
+            ("original", json!("雨と雨")),
+        ] {
+            let mut invalid = second.clone();
+            invalid[key] = value;
+            assert!(doc.call("propose_edits", &json!({"edits":[first,invalid]}))["error"].is_string());
+        }
+        let args = json!({"edits":[second,first]});
+        let result = doc.invoke("propose_edits", &args, |action| {
+            action.apply(&target, &mut session, |editor, edits| {
+                assert_eq!(editor.buffer.text(), "雨のち雨");
+                assert_eq!(edits, [(0..3, "雪".into(), "朝".into()), (9..12, "霧".into(), "夜".into())]);
+                Ok(())
+            })
+        });
+        assert_eq!(result, json!({"proposed":2}));
+    }
+
+    #[test]
+    fn changing_another_selection_invalidates_the_turn() {
+        let mut session = selected_matches();
+        let editor = session.active();
+        let (target, mut doc) = Document::capture(editor, PathBuf::new(), 1);
+        editor.set_external_selection(3..3);
+        editor.replace(6, 9, "風");
+        assert_eq!(editor.buffer.text(), "雨と風");
+        let args = json!({"edits":[{"operation":"replace","selection_id":1,"original":"雨","replacement":"雪","reason":"朝"}]});
+        let result = doc.dispatch("propose_edits", &args, |action| {
+            action.apply(&target, &mut session, |_, _| panic!("stale proposal"))
+        });
+        assert!(result.is_err_and(|error| error.contains("Text changed")));
     }
 
     #[test]
@@ -405,8 +492,8 @@ mod tests {
         assert!(doc.call("propose_edits", &json!({"edits":[rain,rain]}))["error"].is_string());
         let result = doc.invoke("propose_edits", &json!({"edits":[snow,rain]}), |action| {
             let Action::Edits(edits) = action else { panic!() };
-            assert_eq!(edits[0].0, 4..7);
-            assert_eq!(edits[1].0, 8..11);
+            assert_eq!(edits[0].range, 4..7);
+            assert_eq!(edits[1].range, 8..11);
             Ok(Receipt::Proposed(edits.len()))
         });
         assert_eq!(result["proposed"], 2);

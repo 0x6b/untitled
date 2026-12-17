@@ -11,10 +11,16 @@ use super::{
 
 #[derive(Serialize, JsonSchema)]
 pub(super) struct SelectionPage {
+    selections: Vec<Passage>,
+    next_cursor: Option<usize>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct Passage {
+    selection_id: usize,
     start_line: usize,
     end_line: usize,
     text: String,
-    next_cursor: Option<usize>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -85,22 +91,47 @@ impl<'a> Lines<'a> {
         self.starts.get(index).copied().unwrap_or(self.text.len())
     }
 
-    pub fn selection(&self, range: Range<usize>, cursor: usize) -> ToolResult<SelectionPage> {
-        let selected = &self.text[range.clone()];
-        if cursor >= selected.len() || !selected.is_char_boundary(cursor) {
+    pub fn selection(&self, ranges: &[Range<usize>], cursor: usize) -> ToolResult<SelectionPage> {
+        // Count selected bytes only, so gaps never appear in a page.
+        let mut skip = cursor;
+        let mut bytes = 0;
+        let mut remaining = 200;
+        let mut selections = Vec::new();
+        let mut next_cursor = None;
+        for (i, range) in ranges.iter().enumerate() {
+            if skip >= range.len() {
+                skip -= range.len();
+                continue;
+            }
+            let start = range.start + skip;
+            skip = 0;
+            if !self.text.is_char_boundary(start) {
+                return Err("Invalid selection cursor; use next_cursor from read_selection");
+            }
+            let start_line = self.number(start);
+            let line_limit = self.offset(start_line - 1 + remaining);
+            let byte_limit = start + (MAX_BYTES - bytes);
+            let end = self.text.floor_char_boundary(range.end.min(byte_limit).min(line_limit));
+            if end > start {
+                let end_line = self.number(end - 1);
+                selections.push(Passage {
+                    selection_id: i + 1,
+                    start_line,
+                    end_line,
+                    text: self.text[start..end].into(),
+                });
+                bytes += end - start;
+                remaining -= end_line - start_line + 1;
+            }
+            if end < range.end {
+                next_cursor = Some(cursor + bytes);
+                break;
+            }
+        }
+        if selections.is_empty() {
             return Err("Invalid selection cursor; use next_cursor from read_selection");
         }
-        let start = range.start + cursor;
-        let line = self.number(start);
-        let end = self
-            .text
-            .floor_char_boundary((start + MAX_BYTES).min(range.end).min(self.offset(line + 199)));
-        Ok(SelectionPage {
-            start_line: line,
-            end_line: self.number(end - 1),
-            text: self.text[start..end].into(),
-            next_cursor: (end < range.end).then_some(end - range.start),
-        })
+        Ok(SelectionPage { selections, next_cursor })
     }
 
     pub fn read(&self, first: Option<usize>, last: Option<usize>) -> ToolResult<TextPage> {
@@ -230,20 +261,22 @@ mod tests {
 
     #[test]
     fn selection_pages_preserve_partial_lines_and_multibyte_text() {
-        let passage = format!("{}{}末", "雨\n".repeat(200), "橋".repeat(11000));
-        let text = format!("前\n外{passage}外");
+        let first_passage = "雨\n".repeat(200);
+        let text = format!("前\n外{first_passage}外{}末外", "橋".repeat(11000));
         let lines = Lines::new(&text);
-        let range = 7..7 + passage.len();
-        let first = lines.selection(range.clone(), 0).unwrap();
-        assert_eq!(first.start_line, 2);
-        assert_eq!(first.end_line, 201);
-        assert_eq!(first.text, "雨\n".repeat(200));
-        let second = lines.selection(range.clone(), first.next_cursor.unwrap()).unwrap();
-        assert_eq!(second.text, "橋".repeat(10922));
-        let last = lines.selection(range.clone(), second.next_cursor.unwrap()).unwrap();
-        assert_eq!(last.text, format!("{}末", "橋".repeat(78)));
+        let ranges = [7..7 + first_passage.len(), text.find('橋').unwrap()..text.len() - 3];
+        let first = lines.selection(&ranges, 0).unwrap();
+        assert_eq!(first.selections[0].start_line, 2);
+        assert_eq!(first.selections[0].end_line, 201);
+        assert_eq!(first.selections[0].text, "雨\n".repeat(200));
+        let second = lines.selection(&ranges, first.next_cursor.unwrap()).unwrap();
+        assert_eq!(second.selections[0].selection_id, 2);
+        assert_eq!(second.selections[0].text, "橋".repeat(10922));
+        let last = lines.selection(&ranges, second.next_cursor.unwrap()).unwrap();
+        assert_eq!(last.selections[0].selection_id, 2);
+        assert_eq!(last.selections[0].text, format!("{}末", "橋".repeat(78)));
         assert_eq!(last.next_cursor, None);
-        assert!(lines.selection(range, 1).is_err());
+        assert!(lines.selection(&ranges, 1).is_err());
     }
 
     #[test]

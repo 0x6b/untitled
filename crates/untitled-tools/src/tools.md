@@ -6,7 +6,7 @@ Read an open tab as of send time, including unsaved text, by inclusive line rang
 
 ## read_selection
 
-Read only the primary selection, up to 200 lines or 32 KiB. Returns `{output}` with absolute document lines. Pages can split a long line. Use `next_cursor` if more text is needed; null ends the selection.
+Read all selected passages in document order, excluding gaps. Returns `{output}` with absolute document lines. Follow `next_cursor` until null to read all passages. Pages split at 200 lines or 32 KiB; a passage keeps its `selection_id` across pages.
 
 ## get_outline
 

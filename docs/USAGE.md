@@ -142,7 +142,7 @@ On Linux the file is `$XDG_DATA_HOME/untitled/ime-dictionary.tsv` (`~/.local/sha
 
 Press <kbd>F8</kbd> or run `:ed` (also `:chat`) to open or focus Ed in the right sidebar. Set `OPENAI_API_KEY` before launching the GUI. Ed uses `gpt-5.4` by default; `OPENAI_CHAT_MODEL` overrides it independently of Review. Choose a model that supports function calling.
 
-**Ed can send unsaved text from any open tab to OpenAI.** Ed reads tabs as they were when you sent the message. Only the active tab at that point can receive proposals. Selecting a passage limits edits to that passage without restricting reading. Ed can request the primary selection, Markdown headings, literal matches, or pages of text by line number. The sidebar shows what Ed read for the latest request.
+**Ed can send unsaved text from any open tab to OpenAI.** Ed reads tabs as they were when you sent the message. Only the active tab at that point can receive proposals. With multiple selections, Ed can read all selected passages in document order. Each proposed edit must stay within one selected passage. Ed can still read surrounding text, Markdown headings, literal matches, or pages of text by line number. The sidebar shows what Ed read for the latest request.
 
 Try “Take the last sentence from the notes tab and insert it after the introduction here.” Ed can propose inserting text before or after a passage without replacing it. You can review each insertion separately.
 

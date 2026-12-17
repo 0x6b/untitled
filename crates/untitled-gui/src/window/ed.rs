@@ -17,7 +17,7 @@ pub(super) enum Update {
 
 pub(super) fn label(editor: &Editor) -> String {
     let title = editor.title();
-    if editor.external_selection().is_empty() { title } else { format!("Selection · {title}") }
+    if editor.external_selections().next().is_none() { title } else { format!("Selection · {title}") }
 }
 
 fn functions(document: &Document) -> Value {
@@ -186,6 +186,35 @@ mod tests {
     }
 
     #[test]
+    fn review_can_accept_only_one_of_two_identical_selections() {
+        let mut session = draft();
+        let editor = session.active();
+        editor.set_external_selection(0..9);
+        editor.cmd = "雨".into();
+        editor.select_matches(untitled_core::editor::Mode::Pattern);
+        let (target, mut doc) = Document::capture_tabs(&mut session, PathBuf::new(), 1);
+        let args = json!({"edits":[
+            {"operation":"replace","selection_id":1,"original":"雨","replacement":"雪","reason":"朝"},
+            {"operation":"replace","selection_id":2,"original":"雨","replacement":"霧","reason":"夜"}
+        ]});
+        let mut reviews = HashMap::new();
+        let result = doc.invoke("propose_edits", &args, |action| {
+            apply(action, &target, &mut session, &mut reviews, (1, 1)).map(|r| r.0)
+        });
+        assert_eq!(result, json!({"proposed":2}));
+        let editor = session.active();
+        assert_eq!(editor.buffer.text(), "雨と雨");
+        let review = reviews.get_mut(editor.buffer.document_id()).unwrap();
+        assert_eq!(review.marks(), [(0..3, true), (6..9, false)]);
+        review.step(editor, true);
+        review.decide(editor, true);
+        review.step(editor, true);
+        review.decide(editor, false);
+        assert_eq!(editor.buffer.text(), "雨と霧");
+        assert_eq!(review.feedback(1).unwrap().1, "Accepted: 1 · Declined: 1");
+    }
+
+    #[test]
     fn background_proposal_follows_selection_without_replacing_active_review() {
         let mut session = draft();
         let editor = session.active();
@@ -195,7 +224,7 @@ mod tests {
         editor.set_external_selection(0..0);
         editor.replace(0, 0, "春の");
         assert_eq!(existing.borrow()[0], Some(6..9));
-        assert_eq!(call(&mut doc, "read_selection", &json!({}))["text"], "雨");
+        assert_eq!(call(&mut doc, "read_selection", &json!({}))["selections"][0]["text"], "雨");
         assert_eq!(call(&mut doc, "read_document", &json!({}))["text"], "雨と雨");
         session.add(None).unwrap();
         let mut reviews = HashMap::new();
