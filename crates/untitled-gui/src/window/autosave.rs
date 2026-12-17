@@ -63,6 +63,7 @@ impl Workspace {
             cx.notify();
             false
         } else {
+            self.nes.shutdown();
             true
         }
     }

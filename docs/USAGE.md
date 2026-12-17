@@ -153,6 +153,19 @@ In Insert mode with one caret, pause for 200 ms after editing to request a short
 
 NES sends up to 8 KiB from other tabs, most recently visited first, then up to 4 KiB before and 1 KiB after the caret. These limits count UTF-8 text before JSON encoding. On Luna and Terra, NES marks the end of the other tabs as the prompt cache boundary. An unchanged prefix of at least 1,024 tokens can be reused while you edit the current tab. NES runs one request at a time, limits output to 256 tokens and sends no chat or document history.
 
+**NES always saves request and response JSON in plaintext** in `suggestions.sqlite` beside the session database. This includes the draft excerpts above. NES omits authorization headers and HTTP error bodies. Turning NES off does not erase earlier records. To clear them, quit the editor and delete `suggestions.sqlite` and its `-wal` and `-shm` files if present.
+
+Each row records the model, reasoning effort, service tier, API latency in milliseconds, token and cache counts when available, and request, display and decision times. `accepted` means Tab, `dismissed` means Esc and `ignored` means a displayed suggestion disappeared for another reason. `stale` means invalidated before display, `empty` means no usable insertion and `error` means the request or decoding failed. An unfinished request or suggestion stays `pending`.
+
+To compare only suggestions you saw, run this query against `suggestions.sqlite`:
+
+```sql
+SELECT model, outcome, count(*) AS suggestions, round(avg(latency_ms)) AS avg_ms
+FROM suggestions
+WHERE displayed_at IS NOT NULL AND decided_at IS NOT NULL
+GROUP BY model, outcome;
+```
+
 ## Desktop chat
 
 Press <kbd>F8</kbd> or run `:ed` (also `:chat`) to open or focus Ed in the right sidebar. Set `OPENAI_API_KEY` before launching the GUI. Ed and Review default to `gpt-6.1-terra` with `low` reasoning effort. `OPENAI_CHAT_MODEL` overrides the model independently of Review. Choose a model that supports function calling. Other models use their own default reasoning effort.
@@ -279,7 +292,7 @@ Each tab keeps its own review, including pending requests, your place and whethe
 
 | Key or command | Where | Action |
 |---|---|---|
-| `:toggle-suggestions` | GUI | Toggle [next edit suggestions](#next-edit-suggestions), including automatic requests. |
+| `:toggle-suggestions` | GUI | Toggle [next edit suggestions](#next-edit-suggestions), including automatic requests and local logging. |
 | `:toggle-input-origins` | GUI | Show or hide input origins in every mode: orange–violet for pastes, blue–teal for accepted review fixes and next edit suggestions. |
 | <kbd>F12</kbd> / `:toggle-terminal` | GUI | Show or hide the terminal panel without ending the shell. If the shell has exited, start a new one. The shortcut also works inside the terminal. |
 | Drag the line above Review, Lint, or Terminal | GUI, lower panel open | Resize the panel. Review and Lint share one saved height; Terminal has its own. The editor restores both heights after restarting. |

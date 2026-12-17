@@ -914,7 +914,7 @@ impl Workspace {
                 self.nes.clear();
                 self.session.nes_enabled = !self.session.nes_enabled;
                 self.session.active().msg = if self.session.nes_enabled {
-                    "NES sends open tabs to OpenAI"
+                    "NES sends open tabs to OpenAI and saves a local plaintext log"
                 } else {
                     "NES off"
                 }

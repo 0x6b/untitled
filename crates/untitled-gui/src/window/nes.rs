@@ -1,3 +1,11 @@
+use std::{
+    sync::mpsc::{Sender, channel},
+    thread::{self, JoinHandle},
+};
+
+use jiff::Timestamp;
+use untitled_store::suggestions::{Event, record};
+
 use super::*;
 
 #[derive(Default)]
@@ -8,6 +16,8 @@ pub(super) struct Nes {
     running: bool,
     suggestion: Option<String>,
     displayed: bool,
+    in_flight: bool,
+    log: Option<(Sender<(Timestamp, Event)>, JoinHandle<()>)>,
 }
 
 struct Target {
@@ -81,9 +91,43 @@ impl Draft {
 }
 
 impl Nes {
+    fn log(&self, event: Event) {
+        if let Some((tx, _)) = &self.log {
+            let _ = tx.send((Timestamp::now(), event));
+        }
+    }
+
+    fn start_log(&mut self, file: &Path) {
+        if self.log.as_ref().is_some_and(|(_, task)| !task.is_finished()) {
+            return;
+        }
+        let (tx, rx) = channel();
+        let file = file.to_owned();
+        let task = thread::spawn(move || {
+            if let Err(err) = record(&file, rx) {
+                failure("nes.record_failed", &err);
+            }
+        });
+        self.log = Some((tx, task));
+    }
+
+    pub(super) fn shutdown(&mut self) {
+        self.clear();
+        if self.in_flight {
+            self.log(Event::Decided("stale"));
+        }
+        if let Some((tx, task)) = self.log.take() {
+            drop(tx);
+            let _ = task.join();
+        }
+    }
+
     pub(super) fn display(&mut self) -> Option<&str> {
         let text = self.suggestion.as_deref()?;
-        self.displayed = true;
+        if !self.displayed {
+            self.log(Event::Displayed);
+            self.displayed = true;
+        }
         Some(text)
     }
 
@@ -98,6 +142,9 @@ impl Nes {
     }
 
     pub(super) fn clear(&mut self) {
+        if self.suggestion.is_some() {
+            self.log(Event::Decided(if self.displayed { "ignored" } else { "stale" }));
+        }
         self.displayed = false;
         self.target = None;
         self.due = None;
@@ -133,12 +180,15 @@ impl Workspace {
         }
         match ev.keystroke.key.as_str() {
             "escape" => {
+                self.nes.log(Event::Decided("dismissed"));
+                self.nes.suggestion = None;
                 self.nes.clear();
                 cx.notify();
             }
             "tab" => {
                 if !ev.is_held {
                     let text = self.nes.suggestion.take().unwrap();
+                    self.nes.log(Event::Decided("accepted"));
                     self.nes.clear();
                     self.session.active().accept_suggestion(&text);
                     self.changed(cx);
@@ -195,6 +245,9 @@ impl Workspace {
                     let context: Vec<_> = draft.context.iter().map(String::as_str).collect();
                     let body =
                         untitled_openai::suggestion_request(&context, &draft.prefix, &draft.suffix);
+                    v.nes.start_log(&v.file);
+                    v.nes.log(Event::Request(body.clone()));
+                    v.nes.in_flight = true;
                     Some((draft, body))
                 }) else {
                     continue;
@@ -207,16 +260,25 @@ impl Workspace {
                         .await;
                 if view
                     .update_in(cx, |v, w, cx| {
+                        v.nes.in_flight = false;
+                        v.nes.log(Event::Response {
+                            body: result.response,
+                            latency_ms: result.latency_ms,
+                            error: result.insertion.as_ref().err().cloned(),
+                        });
                         v.check_nes(w);
                         if v.nes.target.is_none() || v.nes.due.is_some() {
+                            v.nes.log(Event::Decided("stale"));
                             return;
                         }
                         match result.insertion {
                             Ok(Some(text)) => v.nes.suggestion = Some(text),
                             Ok(None) => {
+                                v.nes.log(Event::Decided("empty"));
                                 v.nes.clear();
                             }
                             Err(error) => {
+                                v.nes.log(Event::Decided("error"));
                                 v.nes.clear();
                                 v.session.active().msg = format!("NES: {error}");
                             }
