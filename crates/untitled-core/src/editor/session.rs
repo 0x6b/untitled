@@ -371,8 +371,14 @@ pub(super) struct CheckpointTab {
     baseline: Option<Arc<String>>,
     undo: VecDeque<Revision>,
     redo: VecDeque<Revision>,
-    spans: Spans,
     text: Arc<String>,
+    #[serde(flatten)]
+    pub(super) view: Arc<CheckpointView>,
+}
+
+#[derive(Default, PartialEq, Serialize)]
+pub(super) struct CheckpointView {
+    spans: Spans,
     head: usize,
     mode: Mode,
     path: PathBuf,
@@ -393,26 +399,28 @@ impl CheckpointKind {
     pub(super) fn capture(&self, e: &Editor) -> CheckpointTab {
         let mut tab = CheckpointTab {
             text: e.buffer.text.clone(),
-            scratch_number: e.scratch_number,
             ..Default::default()
         };
+        let view = Arc::get_mut(&mut tab.view).unwrap();
+        view.scratch_number = e.scratch_number;
         if e.ghosttext_connected {
             // Recover browser text as an unnamed draft without connection state.
-            tab.dirty = !tab.text.is_empty();
+            view.dirty = !tab.text.is_empty();
             if matches!(self, Self::Json) {
                 return tab;
             }
         } else {
             tab.baseline.clone_from(&e.buffer.baseline);
-            tab.mode = e.mode();
-            tab.path.clone_from(&e.path);
-            tab.dirty = e.buffer.dirty;
-            tab.cmd.clone_from(&e.cmd);
-            tab.msg.clone_from(&e.msg);
-            tab.top = e.top;
+            view.mode = e.mode();
+            view.path.clone_from(&e.path);
+            view.dirty = e.buffer.dirty;
+            view.cmd.clone_from(&e.cmd);
+            view.msg.clone_from(&e.msg);
+            view.top = e.top;
         }
-        tab.spans = e.buffer.spans.clone();
-        tab.head = e.buffer.head;
+        view.spans.ranges.clone_from(&e.buffer.spans.ranges);
+        view.spans.primary = e.buffer.spans.primary;
+        view.head = e.buffer.head;
         match self {
             Self::Json => {
                 tab.undo.clone_from(&e.buffer.undo);
@@ -420,7 +428,7 @@ impl CheckpointKind {
             }
             Self::Sqlite => {
                 // Keep browser drafts identifiable even when no source metadata was supplied.
-                tab.ghosttext_source = e.ghosttext_source.clone().or_else(|| {
+                view.ghosttext_source = e.ghosttext_source.clone().or_else(|| {
                     e.ghosttext_connected.then_some(GhostTextSource {
                         host: None,
                         page_url: None,

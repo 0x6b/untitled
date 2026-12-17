@@ -11,7 +11,7 @@ use std::iter::from_fn;
 pub use origins::{InputOrigin, Origins};
 
 // The UI, IME and persisted drafts use UTF-8 byte offsets. Convert only at the core boundary.
-#[derive(Default, Clone, Serialize, Deserialize)]
+#[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Spans {
     pub ranges: Vec<(usize, usize)>,
     pub primary: usize,

@@ -121,6 +121,9 @@ impl Buffer {
 
     pub(super) fn finish_undo_group(&mut self) {
         if let Some(revision) = self.undo.back_mut() {
+            if let Some(journal) = &mut self.journal {
+                journal.invalidate_checkpoint();
+            }
             self.history_bytes -= revision.next.bytes();
             revision.next = self.spans.clone();
             self.history_bytes += revision.next.bytes();

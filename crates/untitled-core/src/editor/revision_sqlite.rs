@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicI64, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicI64, Ordering::Relaxed},
     },
 };
 
@@ -22,9 +22,17 @@ use untitled_store::{
 use uuid::Uuid;
 
 use super::{
-    Buffer, Editor, HistoryDirection, InputState, InsertState, Mode, Revision,
-    session::{CheckpointKind, Session},
+    Buffer, Editor, HistoryDirection, InputState, InsertState, Mode, Revision, TextVersion,
+    session::{CheckpointKind, CheckpointView, Session},
 };
+
+// Keep the version identity, not the text Arc: retaining the latter would force
+// the next keystroke to copy the entire buffer.
+struct PreparedTab {
+    version: TextVersion,
+    view: Arc<CheckpointView>,
+    committed: Arc<AtomicBool>,
+}
 
 pub(super) struct Journal {
     database: PathBuf,
@@ -34,6 +42,7 @@ pub(super) struct Journal {
     disk_undo_len: usize,
     last: i64,
     saved: Arc<AtomicI64>,
+    prepared: RefCell<Option<PreparedTab>>,
     discarded: RefCell<Vec<Revision>>,
 }
 impl Journal {
@@ -46,6 +55,7 @@ impl Journal {
             disk_undo_len: 0,
             last: 0,
             saved: Default::default(),
+            prepared: RefCell::default(),
             discarded: RefCell::default(),
         }
     }
@@ -76,7 +86,12 @@ impl Journal {
         (self.last, replace(&mut self.current, self.last))
     }
 
+    pub(super) fn invalidate_checkpoint(&mut self) {
+        self.prepared.get_mut().take();
+    }
+
     pub(super) fn retain(&mut self, revision: Revision) {
+        self.invalidate_checkpoint();
         // The last checkpoint's newest group can still have grown in Insert mode.
         if revision.ids.0 >= self.saved.load(Relaxed) {
             self.discarded.get_mut().push(revision);
@@ -99,6 +114,7 @@ impl Editor {
             }
             journal.disk = journal.current;
             journal.disk_undo_len = self.buffer.undo.len();
+            journal.invalidate_checkpoint();
         }
     }
 
@@ -187,14 +203,33 @@ pub(super) fn prepare_session(
         .map(|(_, j)| j.document.clone())
         .collect();
     let workspace = session.with_tabs(tabs);
+    let committed = Arc::new(AtomicBool::new(false));
     let documents = documents
         .into_iter()
         .enumerate()
-        .map(|(index, (e, j))| {
+        .filter_map(|(index, (e, j))| {
             let b = &e.buffer;
             let mut discarded = j.discarded.borrow_mut();
             let saved = j.saved.load(Relaxed);
             discarded.retain(|r| r.ids.0 >= saved);
+            let closed = index >= session.tabs.len();
+            let state = CheckpointKind::Sqlite.capture(e);
+            let mut prepared = j.prepared.borrow_mut();
+            if !closed
+                && let Some(previous) = prepared.as_ref()
+                && previous.committed.load(Relaxed)
+                && previous.version == b.text_version
+                && previous.view == state.view
+            {
+                return None;
+            }
+            // Replace even an in-flight snapshot. A cursor can move back to its
+            // last saved position while the intermediate position is being written.
+            *prepared = (!closed).then(|| PreparedTab {
+                version: b.text_version.clone(),
+                view: state.view.clone(),
+                committed: committed.clone(),
+            });
             let revisions = b
                 .undo
                 .iter()
@@ -203,7 +238,7 @@ pub(super) fn prepare_session(
                 .filter(|r| r.ids.0 >= saved)
                 .cloned()
                 .collect::<Vec<_>>();
-            Checkpoint {
+            Some(Checkpoint {
                 document: j.document.clone(),
                 current: j.current,
                 disk: j.disk,
@@ -212,11 +247,11 @@ pub(super) fn prepare_session(
                 watermark: j.saved.clone(),
                 active_tip: b.redo.front().map_or(j.current, |r| r.ids.0),
                 undo_len: b.undo.len(),
-                closed: index >= session.tabs.len(),
+                closed,
                 path: e.path.clone(),
-                state: CheckpointKind::Sqlite.capture(e),
+                state,
                 revisions,
-            }
+            })
         })
         .collect::<Vec<_>>();
     let path = path.to_owned();
@@ -233,7 +268,9 @@ pub(super) fn prepare_session(
         }
         // A late autosave must not overwrite a newer close, quit, or save-as checkpoint.
         *latest = ticket;
-        save(&path, &workspace, documents, discard)
+        save(&path, &workspace, documents, discard)?;
+        committed.store(true, Relaxed);
+        Ok(())
     })
 }
 
@@ -265,6 +302,12 @@ impl Editor {
         }
         self.buffer.undo = undo;
         self.buffer.redo = path_to(graph, doc.active_tip, doc.current)?;
+        // Reopening an archived tab must clear its closed flag even without edits.
+        let prepared = (!doc.closed).then(|| PreparedTab {
+            version: self.buffer.text_version.clone(),
+            view: CheckpointKind::Sqlite.capture(self).view,
+            committed: Arc::new(AtomicBool::new(true)),
+        });
         self.buffer.journal = Some(Journal {
             database: database.to_owned(),
             document: doc.id,
@@ -273,6 +316,7 @@ impl Editor {
             disk_undo_len: doc.disk_undo_len as usize,
             last: doc.last,
             saved: Arc::new(AtomicI64::new(doc.last)),
+            prepared: RefCell::new(prepared),
             discarded: RefCell::default(),
         });
         Ok(())

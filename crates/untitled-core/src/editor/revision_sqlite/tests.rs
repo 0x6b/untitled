@@ -228,12 +228,52 @@ fn timestamps_distinguish_group_edits_from_checkpoints() -> Result<()> {
     assert_eq!(second[1].1, second[2].1);
     assert_eq!(second[3], first[3]);
 
+    // A checkpoint for another tab must not make this file look recently edited.
+    session.add(None)?;
+    keys(session.active(), "iother\x1b");
+    sleep(time::Duration::from_millis(10));
+    session.persist(&db)?;
+    let third = read()?;
+    assert!(third[1].1 > second[1].1);
+    assert_eq!(third[2], second[2]);
+    session.panes.select(0);
+    session.persist(&db)?;
+
     drop(session);
     let mut session = Session::restore(&db)?;
+    session.persist(&db)?;
+    assert_eq!(read()?[2], second[2]);
     keys(session.active(), "uU");
     assert_eq!(session.active().buffer.text.as_str(), "ABbefore");
     session.persist(&db)?;
     assert_eq!(read()?[0], second[0]);
+    Ok(())
+}
+
+#[test]
+fn pending_and_failed_checkpoints_do_not_hide_cursor_changes() -> Result<()> {
+    let dir = tempdir()?;
+    let db = dir.path().join("session.sqlite");
+    let backup = dir.path().join("backup.sqlite");
+    let mut session = Session::restore(&db)?;
+    session.add(None)?;
+    keys(session.active(), "iabc\x1bgh");
+    session.persist(&db)?;
+    keys(session.active(), "l");
+    let moved = session.prepare_sqlite_checkpoint(&db)?;
+    keys(session.active(), "h");
+    let returned = session.prepare_sqlite_checkpoint(&db)?;
+    moved()?;
+    assert_eq!(Session::restore(&db)?.active().buffer.head(), 1);
+    returned()?;
+    assert_eq!(Session::restore(&db)?.active().buffer.head(), 0);
+
+    keys(session.active(), "l");
+    fs::rename(&db, &backup)?;
+    assert!(session.persist(&db).is_err());
+    fs::rename(&backup, &db)?;
+    session.persist(&db)?;
+    assert_eq!(Session::restore(&db)?.active().buffer.head(), 1);
     Ok(())
 }
 

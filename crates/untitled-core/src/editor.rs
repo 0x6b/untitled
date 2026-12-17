@@ -324,7 +324,7 @@ pub struct Editor {
     pub wrap_cols: usize,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct GhostTextSource {
     pub host: Option<String>,
     pub page_url: Option<String>,
