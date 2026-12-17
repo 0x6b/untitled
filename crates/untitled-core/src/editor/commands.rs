@@ -48,6 +48,17 @@ use super::is_json;
 // Helix's Markdown language config uses two-column tabs and a two-space indent.
 const MARKDOWN_TAB_WIDTH: usize = 2;
 
+impl Navigation {
+    fn normal_binding(&self, key: K) -> Binding {
+        // A count targets a relative line number, just like counted gj/gk.
+        if self.count > 0 && matches!(key, K::Char('j' | 'k')) {
+            Binding::Goto(key)
+        } else {
+            Binding::Normal(key)
+        }
+    }
+}
+
 fn visual_target(
     cells: &Layout<'_>,
     at: usize,
@@ -204,16 +215,16 @@ impl Editor {
         display_at: impl Fn(usize) -> usize,
         source_at: impl Fn(usize) -> usize,
     ) -> bool {
-        let Some(action @ (MoveCharLeft | MoveCharRight | MoveVisualLineUp | MoveVisualLineDown)) =
-            Action::bound(Binding::Normal(key))
-        else {
-            return false;
-        };
         let extend = self.mode() == Mode::Select;
         let Some(nav) = self.navigation() else { return false };
         if nav.pending != Pending::None {
             return false;
         }
+        let Some(action @ (MoveCharLeft | MoveCharRight | MoveVisualLineUp | MoveVisualLineDown)) =
+            Action::bound(nav.normal_binding(key))
+        else {
+            return false;
+        };
         let n = take(&mut nav.count).max(1);
         self.msg.clear();
         let doc = self.buffer.document();
@@ -1135,7 +1146,7 @@ impl Editor {
             Pending::Match(MatchKey::Menu) => Binding::Match(k),
             Pending::Match(MatchKey::Paragraph(Direction::Forward)) => Binding::Next(k),
             Pending::Match(MatchKey::Paragraph(Direction::Backward)) => Binding::Prev(k),
-            Pending::None if k != K::Char('G') || nav.count > 0 => Binding::Normal(k),
+            Pending::None if k != K::Char('G') || nav.count > 0 => nav.normal_binding(k),
             _ => return,
         };
         if let Some(action) = Action::bound(binding) {

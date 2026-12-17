@@ -46,8 +46,8 @@ Normal mode is the default mode when you launch helix. You can return to it from
 | Key | Description | Command | untitled support |
 | ----- | ----------- | ------- | --- |
 | <kbd>h</kbd>, <kbd>Left</kbd> | Move left | `move-char-left` | ○ |
-| <kbd>j</kbd>, <kbd>Down</kbd> | Move down | `move-visual-line-down` | ○ |
-| <kbd>k</kbd>, <kbd>Up</kbd> | Move up | `move-visual-line-up` | ○ |
+| <kbd>j</kbd>, <kbd>Down</kbd> | Move down | `move-visual-line-down` | △ With a count, `j` moves by logical lines to match relative line numbers. `Down` always moves by display rows. |
+| <kbd>k</kbd>, <kbd>Up</kbd> | Move up | `move-visual-line-up` | △ With a count, `k` moves by logical lines to match relative line numbers. `Up` always moves by display rows. |
 | <kbd>l</kbd>, <kbd>Right</kbd> | Move right | `move-char-right` | ○ |
 | <kbd>w</kbd> | Move next word start | `move-next-word-start` | △ Also stops at Japanese character-type boundaries |
 | <kbd>b</kbd> | Move previous word start | `move-prev-word-start` | △ Also stops at Japanese character-type boundaries |

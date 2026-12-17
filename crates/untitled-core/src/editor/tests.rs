@@ -315,6 +315,19 @@ fn yank_across_buffers_adapts_line_endings_and_selection_count() {
 }
 
 #[test]
+fn counted_j_and_k_follow_line_numbers_even_with_an_explicit_one() {
+    let mut e = Editor::from_text("abcdefghijklmnopq\nB\nC\nD\nE".into());
+    e.wrap_cols = 4;
+    let moves = [("3j", 'D'), ("3k", 'a'), ("1j", 'B'), ("k", 'q'), ("j", 'B'), ("1k", 'a')];
+    for (keys, expected) in moves {
+        for key in keys.chars() {
+            e.key(K::Char(key));
+        }
+        assert!(e.buffer.text[e.buffer.head..].starts_with(expected), "{keys}");
+    }
+}
+
+#[test]
 fn wrapped_navigation_keeps_graphemes_and_logical_lines_intact() {
     let text = "abc👩‍💻か\u{3099}Z\r\nnext";
     let mut e = Editor {
