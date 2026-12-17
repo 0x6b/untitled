@@ -10,7 +10,7 @@ use helix_core::{
     graphemes::{ensure_grapheme_boundary_next, next_grapheme_boundary},
 };
 use jiff::Timestamp;
-use untitled_layout::{ByteEdit, Layout};
+use untitled_layout::{ByteEdit, Layout, ResolvedRange, Utf16Range};
 
 use super::{
     Buffer, DocumentId, HistoryDirection, InputOrigin, Revision, Spans, TextVersion,
@@ -77,6 +77,27 @@ impl Buffer {
 
     pub fn head(&self) -> usize {
         self.head
+    }
+
+    pub fn utf16_range(&self, bytes: ops::Range<usize>) -> Utf16Range {
+        let doc = self.document();
+        let units = |at| doc.char_to_utf16_cu(doc.byte_to_char(at));
+        let start = units(bytes.start);
+        Utf16Range(start..if bytes.is_empty() { start } else { units(bytes.end) })
+    }
+
+    /// Platform input rounds a split surrogate pair up to the next character.
+    pub fn resolve_utf16(&self, Utf16Range(range): Utf16Range) -> ResolvedRange {
+        let doc = self.document();
+        let boundary = |offset: usize| {
+            let units = offset.min(doc.len_utf16_cu());
+            let index = doc.utf16_cu_to_char(units);
+            let split = usize::from(doc.char_to_utf16_cu(index) < units);
+            (doc.char_to_byte(index + split), units + split)
+        };
+        let (start, a) = boundary(range.start);
+        let (end, b) = if range.is_empty() { (start, a) } else { boundary(range.end) };
+        ResolvedRange { bytes: start..end, actual: Utf16Range(a..b) }
     }
 
     pub fn is_dirty(&self) -> bool {

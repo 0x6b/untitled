@@ -6,6 +6,35 @@ use untitled_layout::ByteEdit;
 use super::*;
 
 #[test]
+fn indexed_input_offsets_match_utf16_after_replacement_and_undo() {
+    use untitled_layout::{Surrogate, Utf16Range};
+
+    let prefix = "猫🙂".repeat(600);
+    let mut e = Editor::from_text(format!("{prefix}🌍a"));
+    let at = prefix.len();
+    e.set_mode(Mode::Insert);
+    e.set_external_selection(at..at);
+    assert_eq!(e.replace(at, at + 4, "雨🙂"), at..at + 7);
+    let check = |e: &Editor, expected_tail: &str| {
+        let s = e.buffer.text();
+        assert_eq!(&s[at..], expected_tail);
+        for start in [1799, 1800, 1801, 1802, 1803, usize::MAX] {
+            for end in [start, usize::MAX] {
+                let expected = Utf16Range(start..end).resolve(s, Surrogate::After);
+                let actual = e.buffer.resolve_utf16(Utf16Range(start..end));
+                assert_eq!(actual.bytes, expected.bytes);
+                assert_eq!(actual.actual.0, expected.actual.0);
+                assert_eq!(e.buffer.utf16_range(actual.bytes).0, expected.actual.0);
+            }
+        }
+    };
+    check(&e, "雨🙂a");
+    e.key(K::Esc);
+    e.key(K::Char('u'));
+    check(&e, "🌍a");
+}
+
+#[test]
 fn candidate_panel_fits_around_the_whole_clause_and_keeps_selection_visible() {
     let page = || (1..=4).map(|i| MenuRow::plain(i.to_string(), i == 4)).collect();
     let panel = |clause, rows, border| MenuRow::candidate_panel(page(), clause, rows, border);

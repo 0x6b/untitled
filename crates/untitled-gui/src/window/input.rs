@@ -1,6 +1,30 @@
 use crossterm::event::ModifierKeyCode;
+use untitled_core::editor::Buffer;
+use untitled_layout::ResolvedRange;
 
 use super::*;
+
+enum InputText<'a> {
+    Document(&'a Buffer),
+    Plain(&'a str),
+}
+
+impl<'a> InputText<'a> {
+    fn utf16(&self, range: Range<usize>) -> Range<usize> {
+        match self {
+            Self::Document(buffer) => buffer.utf16_range(range).0,
+            Self::Plain(s) => Utf16Range::from_bytes(s, range).0,
+        }
+    }
+
+    fn resolve(self, range: Range<usize>) -> (&'a str, ResolvedRange) {
+        let range = Utf16Range(range);
+        match self {
+            Self::Document(buffer) => (buffer.text(), buffer.resolve_utf16(range)),
+            Self::Plain(s) => (s, range.resolve(s, Surrogate::After)),
+        }
+    }
+}
 
 pub(super) enum Composition {
     Idle,
@@ -90,19 +114,19 @@ impl Workspace {
         }
     }
 
-    fn input(&self) -> (&str, usize) {
+    fn input(&self) -> (InputText<'_>, usize) {
         if let Some(term) = self.terminal.focused() {
             let s = &term.preedit;
-            return (s, s.len());
+            return (InputText::Plain(s), s.len());
         }
         if let Composition::Overlay(s) = &self.composition {
-            return (s, s.len());
+            return (InputText::Plain(s), s.len());
         }
         let e = &self.session.tabs[self.session.panes.active()];
         if e.mode().status_label().is_none() {
-            (&e.cmd, e.prompt_pos())
+            (InputText::Plain(&e.cmd), e.prompt_pos())
         } else {
-            (e.buffer.text(), e.buffer.head())
+            (InputText::Document(&e.buffer), e.buffer.head())
         }
     }
     fn replacement(
@@ -111,9 +135,9 @@ impl Workspace {
         text: &str,
         committed: bool,
     ) -> Range<usize> {
-        let (s, head) = self.input();
+        let (input, head) = self.input();
         let range = r
-            .map(|r| Utf16Range(r).resolve(s, Surrogate::After).bytes)
+            .map(|r| input.resolve(r).1.bytes)
             .or_else(|| self.composition.marked())
             .or_else(|| {
                 let e = &self.session.tabs[self.session.panes.active()];
@@ -145,18 +169,16 @@ impl EntityInputHandler for Workspace {
             let n = prompt.cmd[..prompt.prompt_pos()].encode_utf16().count();
             return Some(UTF16Selection { range: n..n, reversed: false });
         }
-        let (s, i) = self.input();
+        let (input, i) = self.input();
         let e = &self.session.tabs[self.session.panes.active()];
-        if self.terminal.focused().is_none()
-            && !matches!(self.composition, Composition::Overlay(_))
+        if let InputText::Document(buffer) = input
             && e.mode() == Mode::Insert
         {
-            let r = e.buffer.primary_range();
+            let r = buffer.primary_range();
             let reversed = !r.is_empty() && i == r.start;
-            return Some(UTF16Selection { range: Utf16Range::from_bytes(s, r).0, reversed });
+            return Some(UTF16Selection { range: buffer.utf16_range(r).0, reversed });
         }
-        let n = s[..i].encode_utf16().count();
-        Some(UTF16Selection { range: n..n, reversed: false })
+        Some(UTF16Selection { range: input.utf16(i..i), reversed: false })
     }
     fn text_for_range(
         &mut self,
@@ -165,10 +187,10 @@ impl EntityInputHandler for Workspace {
         w: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
-        let s = self
+        let input = self
             .sidebar_input(w)
-            .map_or_else(|| self.input().0, |(p, _)| p.cmd.as_str());
-        let resolved = Utf16Range(r).resolve(s, Surrogate::After);
+            .map_or_else(|| self.input().0, |(p, _)| InputText::Plain(&p.cmd));
+        let (s, resolved) = input.resolve(r);
         *actual = Some(resolved.actual.0);
         Some(s[resolved.bytes].into())
     }
@@ -177,11 +199,11 @@ impl EntityInputHandler for Workspace {
             let s = &prompt.cmd;
             return marked.map(|r| Utf16Range::from_bytes(s, r.clone()).0);
         }
-        let (s, _) = self.input();
-        if self.terminal.focused().is_some() {
+        if let Some(term) = self.terminal.focused() {
+            let s = &term.preedit;
             return (!s.is_empty()).then(|| 0..s.encode_utf16().count());
         }
-        self.composition.marked().map(|r| Utf16Range::from_bytes(s, r).0)
+        self.composition.marked().map(|r| self.input().0.utf16(r))
     }
     fn unmark_text(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.chat_focused(w) {

@@ -6,7 +6,7 @@ use unicode_width::UnicodeWidthStr;
 mod utf16;
 use std::iter::from_fn;
 
-pub use utf16::{Surrogate, Utf16Range};
+pub use utf16::{ResolvedRange, Surrogate, Utf16Range};
 
 /// Ranges refer to the original text; ends include all earlier edits in the batch.
 pub struct ByteEdit {

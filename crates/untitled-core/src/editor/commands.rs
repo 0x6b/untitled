@@ -582,12 +582,7 @@ impl Editor {
         });
         let start = tx.changes().map_pos(targets.primary().from(), Assoc::Before);
         self.apply_sourced(doc, targets, &tx, Placement::EndOfEdit, origin);
-        let start = self
-            .buffer
-            .text
-            .char_indices()
-            .nth(start)
-            .map_or(self.buffer.text.len(), |(i, _)| i);
+        let start = self.buffer.document().char_to_byte(start);
         start..start + s.len()
     }
     fn type_at(&mut self, doc: Rope, targets: Selection, s: &str) {
