@@ -12,8 +12,8 @@ use super::{
     session::user_dictionary_path,
 };
 
-/// Display-only IME insertions. Document offsets never include the preedit.
-pub struct JapaneseDisplay {
+/// Display-only insertions. Document offsets exclude IME preedits and suggestions.
+pub struct InlineDisplay {
     text: String,
     index: RowIndex,
     cols: usize,
@@ -64,7 +64,7 @@ impl Session {
     }
 }
 
-impl JapaneseDisplay {
+impl InlineDisplay {
     /// Keep the caret at the end of the actual preedit, before the virtual suffix.
     pub fn append_prediction(&mut self, suffix: &str) {
         let [edit] = self.edits.as_mut_slice() else { return };
@@ -137,8 +137,12 @@ impl Editor {
         }
     }
 
-    pub fn japanese_display(&self, original: &Layout<'_>) -> Option<JapaneseDisplay> {
+    pub fn japanese_display(&self, original: &Layout<'_>) -> Option<InlineDisplay> {
         self.japanese_display_on(original, original.text, &self.buffer.index.borrow(), |at| at)
+    }
+
+    pub fn suggestion_display(&self, original: &Layout<'_>, text: &str) -> InlineDisplay {
+        self.inline_display(original, original.text, &self.buffer.index.borrow(), |at| at, text)
     }
 
     /// Insert preedits into the same text and row index the pane will paint.
@@ -148,11 +152,22 @@ impl Editor {
         base: &str,
         index: &RowIndex,
         display_at: impl Fn(usize) -> usize,
-    ) -> Option<JapaneseDisplay> {
+    ) -> Option<InlineDisplay> {
         if self.mode() != Mode::Insert {
             return None;
         }
         let preedit = self.japanese_preedit()?;
+        Some(self.inline_display(original, base, index, display_at, &preedit))
+    }
+
+    pub fn inline_display(
+        &self,
+        original: &Layout<'_>,
+        base: &str,
+        index: &RowIndex,
+        display_at: impl Fn(usize) -> usize,
+        preedit: &str,
+    ) -> InlineDisplay {
         let count = self.buffer.spans.ranges.len().max(1);
         let mut text = String::with_capacity(base.len() + count * preedit.len());
         let mut edits = Vec::with_capacity(count);
@@ -162,7 +177,7 @@ impl Editor {
             let at = display_at(cursor.at);
             text.push_str(&base[previous..at]);
             let start = text.len();
-            text.push_str(&preedit);
+            text.push_str(preedit);
             edits.push(ByteEdit { old: at..at, new_end: text.len() });
             if active {
                 primary = start..text.len();
@@ -172,14 +187,14 @@ impl Editor {
         text.push_str(&base[previous..]);
         let mut index = index.clone();
         index.update(&text, &edits);
-        Some(JapaneseDisplay {
+        InlineDisplay {
             text,
             index,
             cols: self.wrap_cols,
             edits,
             primary,
             clause: self.japanese_active_clause(),
-        })
+        }
     }
 }
 

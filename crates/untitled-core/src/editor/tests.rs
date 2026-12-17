@@ -406,6 +406,32 @@ fn wrapped_motion_tracks_reload_undo_and_resize() {
 }
 
 #[test]
+fn inline_suggestions_are_virtual_until_accepted_and_undo_individually() {
+    let mut e = Editor::default();
+    e.key(K::Char('i'));
+    assert!(!e.can_suggest());
+    e.key(K::Char('猫'));
+    assert!(e.can_suggest());
+    e.wrap_cols = 20;
+    let display = e.suggestion_display(&e.buffer.layout(20), "と犬");
+    assert_eq!(display.layout().text, "猫と犬");
+    assert_eq!(display.source(6), (3, Some(3)));
+    assert_eq!(display.source(9), (3, None));
+    assert_eq!(e.buffer.text(), "猫");
+    e.accept_suggestion("と犬");
+    e.accept_suggestion("\n鳥");
+    assert_eq!(e.buffer.head(), "猫と犬\n鳥".len());
+    assert_eq!(e.buffer.input_origin(0), Some(InputOrigin::Typed));
+    assert_eq!(e.buffer.input_origin(3), Some(InputOrigin::Review));
+    assert_eq!(e.buffer.typed_percent(), Some(25));
+    e.key(K::Esc);
+    e.key(K::Char('u'));
+    assert_eq!(e.buffer.text(), "猫と犬");
+    e.key(K::Char('u'));
+    assert_eq!(e.buffer.text(), "猫");
+}
+
+#[test]
 fn input_origins_follow_review_and_manual_edits_through_history() {
     let mut e = Editor::default();
     assert_eq!(e.buffer.typed_percent(), None);
@@ -559,6 +585,7 @@ fn normal_f2_starts_japanese_insert_and_undo_restores_the_selection() {
     }
     assert_eq!(e.buffer.typed_percent(), None);
     assert_eq!(e.japanese_preedit().as_deref(), Some("日本語"));
+    assert!(!e.can_suggest());
     assert!(e.japanese_key(K::F(2), KeyModifiers::NONE));
     assert_eq!(e.buffer.text.as_str(), "x日本語yz");
     assert_eq!(e.buffer.typed_percent(), Some(100));

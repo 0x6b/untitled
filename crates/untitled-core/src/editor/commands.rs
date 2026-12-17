@@ -617,6 +617,21 @@ impl Editor {
         self.apply_sourced(doc, target, &tx, Placement::EndOfEdit, Some(InputOrigin::Review));
         true
     }
+    pub fn can_suggest(&self) -> bool {
+        self.mode() == Mode::Insert
+            && self.pasted_image.is_none()
+            && !self.has_japanese_preedit()
+            && self.buffer.spans().ranges.len() <= 1
+            && !self.buffer.has_selected_text()
+            && self.buffer.head > 0
+    }
+    pub fn accept_suggestion(&mut self, text: &str) {
+        debug_assert!(self.can_suggest());
+        self.input = InputState::Insert(InsertState::Fresh);
+        let at = self.buffer.head;
+        self.replace_with_origin(at, at, text, Some(InputOrigin::Review));
+        self.input = InputState::Insert(InsertState::Fresh);
+    }
     #[cfg(feature = "ime")]
     pub(super) fn insert_committed_text(&mut self, text: &str) {
         if text.is_empty() {
