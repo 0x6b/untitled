@@ -423,6 +423,27 @@ fn restore_follows_the_active_branch_across_history_pages() -> Result<()> {
 }
 
 #[test]
+fn checkpoint_keeps_a_group_extended_and_discarded_during_the_write() -> Result<()> {
+    let dir = tempdir()?;
+    let db = dir.path().join("branches.sqlite");
+    let file = dir.path().join("note.txt");
+    fs::write(&file, "原本")?;
+    let mut session = Session::restore(&db)?;
+    session.add(Some(file))?;
+    let id = document_id(session.active()).unwrap().to_owned();
+    keys(session.active(), "i猫");
+    let save = session.prepare_sqlite_checkpoint(&db)?;
+    keys(session.active(), "犬\x1bui鳥\x1b");
+    save()?;
+    assert_eq!(recover_revision(&db, &id, 2)?, "猫原本");
+    session.persist(&db)?;
+    assert_eq!(recover_revision(&db, &id, 1)?, "原本");
+    assert_eq!(recover_revision(&db, &id, 2)?, "猫犬原本");
+    assert_eq!(recover_revision(&db, &id, 3)?, "鳥原本");
+    Ok(())
+}
+
+#[test]
 fn recovery_keeps_revisions_evicted_from_live_undo() -> Result<()> {
     let dir = tempdir()?;
     let db = dir.path().join("eviction.sqlite");

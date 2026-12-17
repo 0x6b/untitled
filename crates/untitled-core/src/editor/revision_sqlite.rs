@@ -7,7 +7,7 @@ use std::{
     mem::{replace, take},
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicI64, Ordering::Relaxed},
     },
 };
@@ -53,7 +53,7 @@ pub(super) struct Journal {
     last: i64,
     saved: Arc<AtomicI64>,
     prepared: RefCell<Option<PreparedTab>>,
-    discarded: RefCell<Vec<Revision>>,
+    discarded: Arc<Mutex<Vec<Revision>>>,
 }
 impl Journal {
     pub(super) fn new(database: &Path) -> Self {
@@ -66,7 +66,7 @@ impl Journal {
             last: 0,
             saved: Default::default(),
             prepared: RefCell::default(),
-            discarded: RefCell::default(),
+            discarded: Default::default(),
         }
     }
 
@@ -86,7 +86,7 @@ impl Journal {
         Ok(Self {
             current: self.current,
             last: self.last,
-            discarded: RefCell::new(revisions.into_values().collect()),
+            discarded: Arc::new(Mutex::new(revisions.into_values().collect())),
             ..Self::new(&self.database)
         })
     }
@@ -104,7 +104,7 @@ impl Journal {
         self.invalidate_checkpoint();
         // The last checkpoint's newest group can still have grown in Insert mode.
         if revision.ids.0 >= self.saved.load(Relaxed) {
-            self.discarded.get_mut().push(revision);
+            self.discarded.lock().unwrap().push(revision);
         }
     }
 }
@@ -214,14 +214,12 @@ pub(super) fn prepare_session(
         .collect();
     let mut workspace = Workspace { session: session.with_tabs(tabs), positions: BTreeMap::new() };
     let committed = Arc::new(AtomicBool::new(false));
+    let mut archived = Vec::new();
     let documents = documents
         .into_iter()
         .enumerate()
         .filter_map(|(index, (e, j))| {
             let b = &e.buffer;
-            let mut discarded = j.discarded.borrow_mut();
-            let saved = j.saved.load(Relaxed);
-            discarded.retain(|r| r.ids.0 >= saved);
             let closed = index >= session.tabs.len();
             let state = CheckpointKind::Sqlite.capture(e);
             let mut prepared = j.prepared.borrow_mut();
@@ -245,6 +243,11 @@ pub(super) fn prepare_session(
                 position: state.position.clone(),
                 committed: committed.clone(),
             });
+            let discarded = j.discarded.lock().unwrap();
+            let saved = j.saved.load(Relaxed);
+            if let Some(through) = discarded.iter().map(|r| r.ids.0).max() {
+                archived.push((j.discarded.clone(), through));
+            }
             let revisions = b
                 .undo
                 .iter()
@@ -284,6 +287,11 @@ pub(super) fn prepare_session(
         // A late autosave must not overwrite a newer close, quit, or save-as checkpoint.
         *latest = ticket;
         save(&path, &workspace, documents, discard)?;
+        // Discarded revisions are sealed, including the full initial file. The
+        // newest live group may still grow and be discarded during this write.
+        for (discarded, through) in archived {
+            discarded.lock().unwrap().retain(|r| r.ids.0 > through);
+        }
         committed.store(true, Relaxed);
         Ok(())
     })
@@ -336,7 +344,7 @@ impl Editor {
             last: doc.last,
             saved: Arc::new(AtomicI64::new(doc.last)),
             prepared: RefCell::new(prepared),
-            discarded: RefCell::default(),
+            discarded: Default::default(),
         });
         Ok(())
     }
