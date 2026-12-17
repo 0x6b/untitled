@@ -913,6 +913,24 @@ impl Workspace {
                 .into();
                 self.changed(cx);
             }
+            GuiCommand::ToggleImeDecisions => {
+                if !cfg!(feature = "ime") {
+                    self.session.active().msg = "IME prediction requires the ime feature".into();
+                    cx.notify();
+                    return;
+                }
+                self.prediction.cancel_lookup();
+                self.session.ime_decisions = !self.session.ime_decisions;
+                self.session.active().msg = if !self.session.ime_decisions {
+                    "IME predictions: local only"
+                } else if std::env::var("OPENAI_API_KEY").is_ok_and(|k| !k.trim().is_empty()) {
+                    "IME predictions: OpenAI Decisions on"
+                } else {
+                    "Decisions on, using local predictions until OPENAI_API_KEY is set"
+                }
+                .into();
+                self.changed(cx);
+            }
             GuiCommand::ZoomIn | GuiCommand::ZoomOut => {
                 let step = if matches!(command, GuiCommand::ZoomIn) { 1 } else { -1 };
                 self.zoom(step, cx);
@@ -1052,7 +1070,7 @@ impl Workspace {
         {
             let (code, mods) = japanese_keystroke(key);
             if (ev.is_held && matches!(code, KeyCode::F(2 | 13 | 14)))
-                || self.ime_key(code, mods)
+                || self.ime_key(code, mods, cx)
             {
                 w.prevent_default();
                 cx.stop_propagation();

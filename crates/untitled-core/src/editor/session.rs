@@ -338,6 +338,8 @@ pub struct Session<T = Editor> {
     #[serde(default)]
     pub show_input_origins: bool,
     #[serde(default)]
+    pub ime_decisions: bool,
+    #[serde(default)]
     pub file_browser_order: FileOrder,
     #[serde(default)]
     pub appearance: Appearance,
@@ -504,6 +506,7 @@ impl<T> Session<T> {
             tabs,
             zoom_steps: self.zoom_steps,
             show_input_origins: self.show_input_origins,
+            ime_decisions: self.ime_decisions,
             file_browser_order: self.file_browser_order,
             appearance: self.appearance,
             panes: self.panes,

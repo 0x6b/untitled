@@ -70,21 +70,27 @@ fn missing_database_is_initialized_but_invalid_database_is_preserved() -> Result
 }
 
 #[test]
-fn input_origin_visibility_survives_session_restarts() -> Result<()> {
+fn gui_toggles_survive_session_restarts() -> Result<()> {
     let dir = tempdir()?;
     let db = dir.path().join("session.sqlite");
     let mut session = Session::restore(&db)?;
     session.add(None)?;
     assert!(!session.show_input_origins);
+    assert!(!session.ime_decisions);
 
     session.show_input_origins = true;
+    session.ime_decisions = true;
     session.prepare_sqlite_checkpoint(&db)?()?;
     let mut restored = Session::restore(&db)?;
     assert!(restored.show_input_origins);
+    assert!(restored.ime_decisions);
 
     restored.show_input_origins = false;
+    restored.ime_decisions = false;
     restored.persist(&db)?;
-    assert!(!Session::restore(&db)?.show_input_origins);
+    let restored = Session::restore(&db)?;
+    assert!(!restored.show_input_origins);
+    assert!(!restored.ime_decisions);
     Ok(())
 }
 

@@ -1,4 +1,6 @@
-use super::{DocumentId, Editor, KeyCode, KeyModifiers, Mode, TextVersion, Workspace};
+use super::{
+    Context, DocumentId, Editor, KeyCode, KeyModifiers, Mode, Task, TextVersion, Workspace,
+};
 
 #[derive(Clone)]
 struct Phrase {
@@ -18,7 +20,8 @@ impl Anchor {
 struct Lookup {
     anchor: Anchor,
     prefix: String,
-    choice: Phrase,
+    choice: Option<Phrase>,
+    request: Option<Task<()>>,
 }
 
 #[derive(Default)]
@@ -36,8 +39,15 @@ fn eligible(e: &Editor) -> bool {
         && !e.buffer.has_selected_text()
 }
 
+fn context(e: &Editor) -> String {
+    let before = &e.buffer.text()[..e.buffer.head()];
+    let line = before.strip_suffix('\n').unwrap_or(before).rsplit('\n').next().unwrap();
+    let start = line.char_indices().rev().nth(159).map_or(0, |(i, _)| i);
+    line[start..].to_owned()
+}
+
 impl Prediction {
-    fn cancel_lookup(&mut self) {
+    pub(super) fn cancel_lookup(&mut self) {
         self.lookup = None;
     }
 
@@ -74,7 +84,7 @@ impl Prediction {
 
     fn visible(&self, e: &Editor) -> Option<&Phrase> {
         let lookup = self.lookup.as_ref()?;
-        let phrase = &lookup.choice;
+        let phrase = lookup.choice.as_ref()?;
         let reading = e.japanese_prediction_prefix()?;
         (eligible(e)
             && e.japanese_active_clause().is_none()
@@ -102,13 +112,13 @@ impl Prediction {
         true
     }
 
-    fn update(&mut self, e: &Editor) {
+    fn update(&mut self, e: &Editor, decisions: bool) -> Option<Vec<Phrase>> {
         let Some(reading) = e
             .japanese_prediction_prefix()
             .filter(|_| eligible(e) && e.japanese_active_clause().is_none())
         else {
             self.cancel_lookup();
-            return;
+            return None;
         };
         let anchor = Anchor::at(e);
         // Keep the same request across incomplete romaji (yo → yor → yoro).
@@ -117,25 +127,37 @@ impl Prediction {
             .as_ref()
             .is_some_and(|l| l.anchor == anchor && reading.starts_with(&l.prefix))
         {
-            return;
+            return None;
         }
         self.cancel_lookup();
         if Some(reading) != e.japanese_reading()
             || !reading.chars().all(|c| matches!(c, 'ぁ'..='ゖ' | 'ー'))
         {
-            return;
+            return None;
         }
-        if let Some(phrase) =
-            self.history.iter().find(|p| p.reading.starts_with(reading) && p.reading != reading)
-        {
-            self.lookup = Some(Lookup { anchor, prefix: reading.into(), choice: phrase.clone() });
-        }
+        let candidates: Vec<_> = self
+            .history
+            .iter()
+            .filter(|p| p.reading.starts_with(reading) && p.reading != reading)
+            .take(8)
+            .cloned()
+            .collect();
+        let first = candidates.first()?;
+        let choice = (!decisions).then(|| first.clone());
+        self.lookup = Some(Lookup { anchor, prefix: reading.into(), choice, request: None });
+        decisions.then_some(candidates)
     }
 }
 
 impl Workspace {
-    pub(super) fn ime_key(&mut self, code: KeyCode, mods: KeyModifiers) -> bool {
+    pub(super) fn ime_key(
+        &mut self,
+        code: KeyCode,
+        mods: KeyModifiers,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let prediction = &mut self.prediction;
+        let decisions = self.session.ime_decisions;
         let e = self.session.active();
         if code == KeyCode::Tab && mods.is_empty() && prediction.accept(e) {
             return true;
@@ -149,7 +171,29 @@ impl Workspace {
         {
             prediction.learn(anchor, reading, e);
         }
-        prediction.update(e);
+        if let Some(candidates) = prediction.update(e, decisions) {
+            let lookup = prediction.lookup.as_mut().unwrap();
+            let line = context(e);
+            let prefix = lookup.prefix.clone();
+            lookup.request = Some(cx.spawn(async move |view, cx| {
+                let choice = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let texts = candidates.iter().map(|p| p.text.clone()).collect::<Vec<_>>();
+                        untitled_openai::choose_phrase(&line, &prefix, &texts)
+                            .unwrap_or(Some(0))
+                            .map(|i| candidates[i].clone())
+                    })
+                    .await;
+                let _ = view.update(cx, |v, cx| {
+                    // Dropping a lookup cancels its UI task, including delayed replies.
+                    if let Some(lookup) = &mut v.prediction.lookup {
+                        lookup.choice = choice;
+                        cx.notify();
+                    }
+                });
+            }));
+        }
         handled
     }
 }
@@ -184,7 +228,7 @@ mod tests {
         e.wrap_cols = 8;
         e.japanese_key(KeyCode::F(2), KeyModifiers::NONE);
         type_keys(&mut e, "yo");
-        p.update(&e);
+        assert!(p.update(&e, false).is_none());
         let mut display = e.japanese_display(&e.buffer.layout(8)).unwrap();
         let end = display.primary.end;
         display.append_prediction(&p.suffix(&e).unwrap());
@@ -203,21 +247,74 @@ mod tests {
     }
 
     #[test]
+    fn delayed_choice_requires_matching_live_reading_and_document() {
+        let mut p = Prediction::default();
+        p.remember(Phrase { reading: "よろしく".into(), text: "よろしく".into() });
+        p.remember(Phrase { reading: "あした".into(), text: "明日".into() });
+        let mut e = Editor::from_text("古い行\nそれでは、\n続き".into());
+        let at = e.buffer.text().find('続').unwrap();
+        e.set_external_selection(at..at);
+        e.japanese_key(KeyCode::F(2), KeyModifiers::NONE);
+        assert!(p.update(&e, true).is_none());
+        assert_eq!(context(&e), "それでは、");
+        type_keys(&mut e, "y");
+        assert!(p.update(&e, true).is_none());
+        type_keys(&mut e, "o");
+        e.ghosttext_connected = true;
+        assert!(p.update(&e, true).is_none());
+        e.ghosttext_connected = false;
+        let candidates = p.update(&e, true).unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(p.lookup.as_ref().unwrap().prefix, "よ");
+        type_keys(&mut e, "r");
+        assert!(p.update(&e, true).is_none());
+        p.lookup.as_mut().unwrap().choice = candidates.into_iter().next();
+        assert!(p.suffix(&e).is_some());
+        type_keys(&mut e, "o");
+        assert!(p.update(&e, true).is_none());
+        assert!(p.suffix(&e).is_some());
+        let mut other = Editor::from_text(String::new());
+        other.japanese_key(KeyCode::F(2), KeyModifiers::NONE);
+        type_keys(&mut other, "yo");
+        assert!(!p.accept(&mut other));
+        type_keys(&mut e, "k");
+        assert!(p.suffix(&e).is_some());
+        type_keys(&mut e, "u");
+        assert!(!p.accept(&mut e));
+        e.japanese_key(KeyCode::Esc, KeyModifiers::NONE);
+        p.update(&e, true);
+        assert!(p.lookup.is_none());
+        assert!(e.japanese_enabled());
+    }
+
+    #[test]
+    fn a_single_n_does_not_send_a_provisional_reading() {
+        let mut p = Prediction::default();
+        p.remember(Phrase { reading: "んです".into(), text: "んです".into() });
+        let mut e = Editor::from_text(String::new());
+        e.japanese_key(KeyCode::F(2), KeyModifiers::NONE);
+        type_keys(&mut e, "n");
+        assert!(p.update(&e, true).is_none());
+        type_keys(&mut e, "n");
+        assert!(p.update(&e, true).is_some());
+    }
+
+    #[test]
     fn local_prediction_keeps_the_suffix_until_the_next_kana() {
         let mut p = Prediction::default();
         p.remember(Phrase { reading: "よろしく".into(), text: "よろしく".into() });
         let mut e = Editor::from_text(String::new());
         e.japanese_key(KeyCode::F(2), KeyModifiers::NONE);
         type_keys(&mut e, "yorosi");
-        p.update(&e);
+        p.update(&e, false);
         assert_eq!(p.suffix(&e).as_deref(), Some("く"));
         for key in ["s", "h"] {
             type_keys(&mut e, key);
-            p.update(&e);
+            p.update(&e, false);
             assert_eq!(p.suffix(&e).as_deref(), Some("く"));
         }
         type_keys(&mut e, "i");
-        p.update(&e);
+        p.update(&e, false);
         assert!(p.suffix(&e).is_none());
     }
 }
