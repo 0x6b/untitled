@@ -72,6 +72,30 @@ fn missing_database_is_initialized_but_invalid_database_is_preserved() -> Result
 }
 
 #[test]
+fn background_cursor_survives_checkpoint_before_first_edit() -> Result<()> {
+    let dir = tempdir()?;
+    let db = dir.path().join("session.sqlite");
+    let mut s = Session::restore(&db)?;
+    s.add(None)?;
+    s.active().replace(0, 0, "猫か\u{3099}犬");
+    s.active().set_external_selection(3..3);
+    s.add(None)?;
+    s.persist(&db)?;
+
+    let s = Session::restore(&db)?;
+    assert_eq!(s.tabs[0].buffer.primary_range(), 3..9);
+    assert!(s.tabs[0].buffer.rope.get().is_none());
+    s.persist(&db)?;
+    let mut s = Session::restore(&db)?;
+    s.panes.select(0);
+    keys(s.active(), "d");
+    assert_eq!(s.active().buffer.text(), "猫犬");
+    keys(s.active(), "u");
+    assert_eq!(s.active().buffer.text(), "猫か\u{3099}犬");
+    Ok(())
+}
+
+#[test]
 fn legacy_session_moves_once_with_drafts_and_undo_history() -> Result<()> {
     let dir = tempdir()?;
     let old = dir.path().join("session-v3.sqlite");

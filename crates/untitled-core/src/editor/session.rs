@@ -684,7 +684,7 @@ impl Session {
         {
             return Err(Error::other("Invalid session; original preserved"));
         }
-        for e in &mut s.tabs {
+        for (index, e) in s.tabs.iter_mut().enumerate() {
             if !e.path.as_os_str().is_empty() {
                 let current = disk(&e.path);
                 if current.as_ref().ok() != Some(&e.buffer.baseline) {
@@ -704,16 +704,11 @@ impl Session {
                         if let Some(journal) = journal {
                             e.start_disk_history(journal);
                         }
+                    } else if e.buffer.journal.is_some() {
+                        // Keep the path owner unique and let the normal write guard
+                        // reject overwriting a changed or removed source file.
+                        e.disk_conflict = true;
                     } else {
-                        if e.buffer.journal.is_some() {
-                            // Keep the path owner unique and let the normal write guard
-                            // reject overwriting a changed or removed source file.
-                            e.disk_conflict = true;
-                            e.set_mode(Mode::Normal);
-                            e.buffer.normalize();
-                            e.cmd.clear();
-                            continue;
-                        }
                         let old = e.path.display().to_string();
                         e.path.clear();
                         e.scratch_number = 0;
@@ -728,8 +723,21 @@ impl Session {
                 e.scratch_number = s.last_scratch_number;
             }
             e.set_mode(Mode::Normal);
-            e.buffer.normalize();
             e.cmd.clear();
+            // A validated single cursor needs only its block width. Leave the
+            // background tab's Rope unbuilt until the first editing operation.
+            let b = &mut e.buffer;
+            if !s.panes.tabs().contains(&index)
+                && let [(anchor, end)] = b.spans.ranges.as_mut_slice()
+                && *anchor == b.head
+            {
+                let next = b.head + b.text[b.head..].graphemes(true).next().map_or(0, str::len);
+                if *end == b.head || *end == next {
+                    *end = next;
+                    continue;
+                }
+            }
+            b.normalize();
         }
         Ok(s)
     }
