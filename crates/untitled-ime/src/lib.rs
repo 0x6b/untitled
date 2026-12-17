@@ -654,8 +654,7 @@ impl JapaneseInput {
                         if read(|history| {
                             history.candidate(reading).is_some_and(|pick| pick != text)
                         }) {
-                            *text =
-                                Clause::new(reading.clone(), Some(take(text))).text().to_owned();
+                            Clause::new(reading.clone(), Some(take(text))).text().clone_into(text);
                         }
                     }
                     self.live_clauses = parts;

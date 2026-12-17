@@ -1184,7 +1184,7 @@ fn japanese_clause_focus_resize_and_cancel_leave_the_buffer_untouched() {
     assert!(e.japanese_preedit().unwrap().starts_with(&edited));
     let snapshot = |e: &mut Editor| {
         (
-            e.japanese_preedit().map(|s| s.into_owned()),
+            e.japanese_preedit().map(Cow::into_owned),
             e.japanese_active_clause(),
             e.menu_rows(12, false),
         )

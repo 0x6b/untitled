@@ -9,6 +9,8 @@ use untitled_store::suggestions::{Event, Event::Response, record};
 
 use super::*;
 
+type SuggestionLog = (Sender<(Timestamp, Event)>, JoinHandle<()>);
+
 #[derive(Default)]
 pub(super) struct Nes {
     recent: Vec<DocumentId>,
@@ -18,7 +20,7 @@ pub(super) struct Nes {
     suggestion: Option<String>,
     displayed: bool,
     in_flight: bool,
-    log: Option<(Sender<(Timestamp, Event)>, JoinHandle<()>)>,
+    log: Option<SuggestionLog>,
 }
 
 struct Target {
