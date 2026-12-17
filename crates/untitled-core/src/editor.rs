@@ -511,13 +511,7 @@ impl Editor {
     }
     pub fn status_details(&self, head: &Cell<'_>, cells: &Layout<'_>, full: bool) -> String {
         let row = head.line + 1;
-        let column = self.buffer.text[..head.at]
-            .rsplit('\n')
-            .next()
-            .unwrap()
-            .graphemes(true)
-            .count()
-            + 1;
+        let column = head.grapheme + 1;
         let percent = row * 100 / (cells.last_line() + 1);
         let selections = self.buffer.spans.cursors(cells).count();
         let mut details = format!("{selections} sel  {row}:{column}  {percent}%");

@@ -21,6 +21,8 @@ pub struct Cell<'a> {
     pub row_start: bool,
     pub line: usize,
     pub line_start: bool,
+    /// Zero-based grapheme offset in the logical line, across soft wraps.
+    pub grapheme: usize,
     pub col: usize,
     pub width: usize,
     pub glyph: &'a str,
@@ -71,7 +73,7 @@ struct RowStart {
     at: usize,
     col: usize,
     line: usize,
-    line_start: bool,
+    grapheme: usize,
     indent: Option<usize>,
 }
 
@@ -93,19 +95,23 @@ impl RowDelta {
 fn edit_groups<'a>(
     rows: &'a [RowStart],
     edits: &'a [ByteEdit],
-) -> impl Iterator<Item = (Range<usize>, isize)> + 'a {
+) -> impl Iterator<Item = (Range<usize>, &'a ByteEdit)> + 'a {
     let line_at = |at| rows[rows.partition_point(|r| r.at <= at) - 1].line;
     let mut edits = edits.iter().peekable();
     from_fn(move || {
         let mut edit = edits.next()?;
+        // An edit can change the previous grapheme and move it across a wrap.
+        // Restart one row before that grapheme, but never cross a hard newline.
         let line = line_at(edit.old.start);
-        let from = rows.partition_point(|r| r.line < line);
+        let from = rows
+            .partition_point(|r| r.line < line)
+            .max(rows.partition_point(|r| r.at < edit.old.start).saturating_sub(2));
         loop {
             let end_line = line_at(edit.old.end);
             let last = rows.partition_point(|r| r.line <= end_line);
             let Some(next) = edits.next_if(|e| rows.get(last).is_none_or(|r| e.old.start < r.at))
             else {
-                return Some((from..last, edit.new_end as isize - edit.old.end as isize));
+                return Some((from..last, edit));
             };
             edit = next;
         }
@@ -114,15 +120,15 @@ fn edit_groups<'a>(
 
 #[test]
 fn incremental_rows_match_full_layout_after_batched_edits() {
-    let old = "  猫abcdef\tg\r\n短い\n\t👩‍💻xyz\n\nend";
+    let old = "  猫abcdef\tg\r\n短い\n\t👩‍💻xyz\n\n  long wrapped line with 猫と犬 and e\u{301} at the end";
     let offsets: Vec<_> = old.char_indices().map(|(i, _)| i).chain(once(old.len())).collect();
-    let inserts = ["", "\n", "猫", "\r\n", "\t", "a\nb", "e\u{301}"];
+    let inserts = ["", "\n", "猫", "\r\n", "\t", "a\nb", "e\u{301}", "\u{301}", "\u{200d}"];
     let mut seed = 42u32;
     let mut pick = |limit| {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         (seed >> 8) as usize % limit
     };
-    for (cols, indent) in [(1, 0), (5, 2), (12, 0)] {
+    for (cols, indent) in [(1, 0), (5, 2), (8, 2), (12, 0)] {
         let mut base = RowIndex::default();
         base.set_wrap_indent(indent);
         base.layout(old, cols);
@@ -130,7 +136,7 @@ fn incremental_rows_match_full_layout_after_batched_edits() {
             let mut new = String::new();
             let mut edits = Vec::new();
             let mut cursor = 0;
-            let mut i = pick(5);
+            let mut i = pick(offsets.len());
             while i < offsets.len() {
                 let start = offsets[i];
                 i += pick((offsets.len() - i).min(4));
@@ -158,8 +164,8 @@ fn scan<'a>(
     mut row: usize,
     start: RowStart,
 ) -> impl Iterator<Item = Cell<'a>> {
-    let (mut col, mut line, mut line_start, mut indent) =
-        (start.col, start.line, start.line_start, start.indent);
+    let (mut col, mut line, mut grapheme) = (start.col, start.line, start.grapheme);
+    let mut indent = if grapheme == 0 { Some(0) } else { start.indent };
     let mut continuation = start.col;
     text[start.at..]
         .grapheme_indices(true)
@@ -186,6 +192,7 @@ fn scan<'a>(
             {
                 continuation = leading + wrap_indent;
             }
+            let line_start = grapheme == 0;
             let wrapped = offset != 0 && !line_start && col + width > cols;
             if wrapped {
                 row += 1;
@@ -206,19 +213,21 @@ fn scan<'a>(
                 row_start: offset == 0 || line_start || wrapped,
                 line,
                 line_start,
+                grapheme,
                 col,
                 width,
                 glyph,
                 indent: indent.filter(|_| matches!(g, " " | "\t")),
             };
             indent = if newline { Some(0) } else { cell.indent.map(|n| n + width) };
-            line_start = newline;
             if newline {
+                grapheme = 0;
                 line += 1;
                 row += 1;
                 col = 0;
                 continuation = 0;
             } else {
+                grapheme += 1;
                 col += width;
             }
             cell
@@ -278,7 +287,7 @@ impl RowIndex {
         let mut first = None;
         let mut last = 0;
         let mut delta = RowDelta::default();
-        for (group, bytes) in edit_groups(rows, edits) {
+        for (group, edit) in edit_groups(rows, edits) {
             if first.is_some() {
                 replacement.extend(rows[last..group.start].iter().copied().map(|mut row| {
                     delta.apply(&mut row);
@@ -289,20 +298,34 @@ impl RowIndex {
             last = group.end;
             let mut start = rows[group.start];
             delta.apply(&mut start);
-            delta.bytes = bytes;
+            delta.bytes = edit.new_end as isize - edit.old.end as isize;
             let stop = rows
                 .get(last)
-                .map_or(new.len(), |r| r.at.checked_add_signed(bytes).unwrap());
-            let segment = &new[start.at..stop];
-            replacement.extend(
-                row_starts(segment, self.cols, self.wide, self.wrap_indent)
-                    .take_while(|r| last == rows.len() || r.at < segment.len())
-                    .map(|r| RowStart {
-                        at: start.at + r.at,
-                        line: start.line + r.line,
-                        ..r
-                    }),
-            );
+                .map_or(new.len(), |r| r.at.checked_add_signed(delta.bytes).unwrap());
+            let mut tail = rows[group].iter().peekable();
+            for row in row_starts(&new[..stop], self.cols, self.wide, self.wrap_indent, start) {
+                if last != rows.len() && row.at == stop {
+                    break;
+                }
+                replacement.push(row);
+                if row.at <= edit.new_end {
+                    continue;
+                }
+                // Once wrapping agrees beyond the final edit, the remaining rows
+                // of this line only need new byte, line and grapheme offsets.
+                let at = edit.old.end + (row.at - edit.new_end);
+                while tail.next_if(|old| old.at < at).is_some() {}
+                let Some(old) = tail.next_if(|old| old.at == at) else { continue };
+                if old.col == row.col && old.indent == row.indent {
+                    replacement.extend(tail.map(|r| RowStart {
+                        at: row.at + (r.at - old.at),
+                        line: row.line,
+                        grapheme: row.grapheme + (r.grapheme - old.grapheme),
+                        ..*r
+                    }));
+                    break;
+                }
+            }
             if let Some(next) = rows.get(last) {
                 delta.lines = (replacement.last().unwrap().line + 1) as isize - next.line as isize;
             }
@@ -321,7 +344,8 @@ impl RowIndex {
             self.cols = cols;
             let rows = Rc::make_mut(&mut self.rows);
             rows.clear();
-            rows.extend(row_starts(text, cols, self.wide, self.wrap_indent));
+            let first = RowStart { at: 0, col: 0, line: 0, grapheme: 0, indent: Some(0) };
+            rows.extend(row_starts(text, cols, self.wide, self.wrap_indent, first));
         }
         Layout {
             text,
@@ -337,21 +361,15 @@ fn row_starts(
     cols: usize,
     wide: &'static [(char, char)],
     wrap_indent: usize,
+    first: RowStart,
 ) -> impl Iterator<Item = RowStart> {
-    let first = RowStart {
-        at: 0,
-        col: 0,
-        line: 0,
-        line_start: true,
-        indent: Some(0),
-    };
     scan(text, cols, wide, wrap_indent, 0, first)
         .filter(|c| c.row_start)
         .map(|c| RowStart {
             at: c.at,
             col: c.col,
             line: c.line,
-            line_start: c.line_start,
+            grapheme: c.grapheme,
             indent: c.indent,
         })
 }
