@@ -24,6 +24,7 @@ use tempfile::Builder;
 use tempfile::NamedTempFile;
 #[cfg(test)]
 use tempfile::tempdir;
+use unicode_segmentation::GraphemeCursor;
 #[cfg(feature = "ime")]
 use untitled_ime::USER_DICTIONARY_TEMPLATE;
 #[cfg(feature = "ime")]
@@ -227,8 +228,10 @@ impl Editor {
         Some(title.replace(char::is_control, "�"))
     }
     pub(super) fn validate_history(&mut self) -> bool {
-        let boundary = |s: &str, i| i == s.len() || s.grapheme_indices(true).any(|(at, _)| at == i);
-        let valid = boundary(&self.buffer.text, self.buffer.head)
+        let text = self.buffer.text.as_str();
+        let head = self.buffer.head;
+        let valid = text.is_char_boundary(head)
+            && GraphemeCursor::new(head, text.len(), true).is_boundary(text, 0) == Ok(true)
             && self.buffer.spans.valid(&self.buffer.text)
             && Revision::valid_stack(
                 self.buffer.undo.make_contiguous(),
@@ -1591,6 +1594,20 @@ fn reload_only_clean_files_and_keep_undo_and_disk_conflict_protection() -> Resul
     assert_eq!(e.buffer.text.as_str(), "日本語\nRust");
     assert!(e.buffer.dirty);
     Ok(())
+}
+
+#[test]
+fn restore_accepts_only_grapheme_boundaries() {
+    let text = "猫か\u{3099}👩‍💻🇯🇵\r\n";
+    let mut editor = Editor::from_text(text.into());
+    for head in 0..=text.len() + 1 {
+        editor.buffer.head = head;
+        assert_eq!(
+            editor.validate_history(),
+            head == text.len() || text.grapheme_indices(true).any(|(at, _)| at == head),
+            "byte {head}"
+        );
+    }
 }
 
 #[test]
