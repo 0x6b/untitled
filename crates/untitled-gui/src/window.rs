@@ -1549,8 +1549,9 @@ impl Render for Workspace {
                 {
                     v.nes_after_input(&version, w, cx);
                 }
-                // Compare with the painted frame so key repeats continue from mid-flight.
-                if let Some((pane, pos, version, head, mode, row)) = &keyboard_caret
+                // Restarting the animation on every repeat leaves the caret behind the edit position.
+                if !ev.is_held
+                    && let Some((pane, pos, version, head, mode, row)) = &keyboard_caret
                     && *pane == v.session.panes.focus()
                     && let Some(editor) = v.session.tabs.get(v.session.panes.active())
                     && editor.mode() == *mode
