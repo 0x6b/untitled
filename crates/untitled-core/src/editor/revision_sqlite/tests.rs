@@ -259,11 +259,14 @@ fn pending_and_failed_checkpoints_do_not_hide_cursor_changes() -> Result<()> {
     session.add(None)?;
     keys(session.active(), "iabc\x1bgh");
     session.persist(&db)?;
+    let id = document_id(session.active()).unwrap().to_owned();
+    let original = store::checkpoint(&db, &id)?;
     keys(session.active(), "l");
     let moved = session.prepare_sqlite_checkpoint(&db)?;
     keys(session.active(), "h");
     let returned = session.prepare_sqlite_checkpoint(&db)?;
     moved()?;
+    assert_eq!(store::checkpoint(&db, &id)?.state, original.state);
     assert_eq!(Session::restore(&db)?.active().buffer.head(), 1);
     returned()?;
     assert_eq!(Session::restore(&db)?.active().buffer.head(), 0);
@@ -274,6 +277,39 @@ fn pending_and_failed_checkpoints_do_not_hide_cursor_changes() -> Result<()> {
     fs::rename(&backup, &db)?;
     session.persist(&db)?;
     assert_eq!(Session::restore(&db)?.active().buffer.head(), 1);
+    assert_eq!(store::checkpoint(&db, &id)?.updated_at, original.updated_at);
+    Ok(())
+}
+
+#[test]
+fn workspace_positions_follow_tabs_until_the_next_edit() -> Result<()> {
+    let dir = tempdir()?;
+    let db = dir.path().join("session.sqlite");
+    let mut session = Session::restore(&db)?;
+    session.add(None)?;
+    keys(session.active(), "i猫犬鳥\x1bgh");
+    session.add(None)?;
+    keys(session.active(), "iabcdef\x1bgh");
+    session.persist(&db)?;
+    keys(&mut session.tabs[0], "l");
+    select(session.active());
+    session.active().top = 2;
+    session.persist(&db)?;
+    let mut session = Session::restore(&db)?;
+    assert_eq!(session.tabs[0].buffer.head(), 3);
+    assert_eq!(session.active().buffer.spans.ranges, [(2, 1), (4, 5)]);
+    assert_eq!(session.active().buffer.spans.primary, 1);
+    assert_eq!(session.active().top, 2);
+    session.panes.select(0);
+    keys(session.active(), "i雨\x1b");
+    let head = session.active().buffer.head();
+    session.persist(&db)?;
+    let mut session = Session::restore(&db)?;
+    assert_eq!(session.active().buffer.text(), "猫雨犬鳥");
+    assert_eq!(session.active().buffer.head(), head);
+    assert_eq!(session.tabs[1].buffer.spans.primary, 1);
+    keys(session.active(), "u");
+    assert_eq!(session.active().buffer.text(), "猫犬鳥");
     Ok(())
 }
 

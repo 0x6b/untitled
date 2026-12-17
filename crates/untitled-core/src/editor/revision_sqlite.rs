@@ -2,7 +2,7 @@
 
 use std::{
     cell::RefCell,
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     io::{Error, Result},
     mem::{replace, take},
     path::{Path, PathBuf},
@@ -12,6 +12,7 @@ use std::{
     },
 };
 
+use serde::{Deserialize, Serialize};
 use serde_json::from_slice;
 #[cfg(test)]
 use untitled_store::inspection::closed_documents;
@@ -23,14 +24,23 @@ use uuid::Uuid;
 
 use super::{
     Buffer, Editor, HistoryDirection, InputState, InsertState, Mode, Revision, TextVersion,
-    session::{CheckpointKind, CheckpointView, Session},
+    session::{CheckpointKind, CheckpointView, Session, TabPosition},
 };
+
+#[derive(Serialize, Deserialize)]
+struct Workspace {
+    #[serde(flatten)]
+    session: Session<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    positions: BTreeMap<String, TabPosition>,
+}
 
 // Keep the version identity, not the text Arc: retaining the latter would force
 // the next keystroke to copy the entire buffer.
 struct PreparedTab {
     version: TextVersion,
     view: Arc<CheckpointView>,
+    position: TabPosition,
     committed: Arc<AtomicBool>,
 }
 
@@ -202,7 +212,7 @@ pub(super) fn prepare_session(
         .iter()
         .map(|(_, j)| j.document.clone())
         .collect();
-    let workspace = session.with_tabs(tabs);
+    let mut workspace = Workspace { session: session.with_tabs(tabs), positions: BTreeMap::new() };
     let committed = Arc::new(AtomicBool::new(false));
     let documents = documents
         .into_iter()
@@ -221,13 +231,18 @@ pub(super) fn prepare_session(
                 && previous.version == b.text_version
                 && previous.view == state.view
             {
+                // Compare with the position in the document, not the last workspace.
+                // Moving back to that position removes the override automatically.
+                if previous.position != state.position {
+                    workspace.positions.insert(j.document.clone(), state.position);
+                }
                 return None;
             }
-            // Replace even an in-flight snapshot. A cursor can move back to its
-            // last saved position while the intermediate position is being written.
+            // An in-flight document may still fail or be superseded by this save.
             *prepared = (!closed).then(|| PreparedTab {
                 version: b.text_version.clone(),
                 view: state.view.clone(),
+                position: state.position.clone(),
                 committed: committed.clone(),
             });
             let revisions = b
@@ -303,10 +318,14 @@ impl Editor {
         self.buffer.undo = undo;
         self.buffer.redo = path_to(graph, doc.active_tip, doc.current)?;
         // Reopening an archived tab must clear its closed flag even without edits.
-        let prepared = (!doc.closed).then(|| PreparedTab {
-            version: self.buffer.text_version.clone(),
-            view: CheckpointKind::Sqlite.capture(self).view,
-            committed: Arc::new(AtomicBool::new(true)),
+        let prepared = (!doc.closed).then(|| {
+            let state = CheckpointKind::Sqlite.capture(self);
+            PreparedTab {
+                version: self.buffer.text_version.clone(),
+                view: state.view,
+                position: state.position,
+                committed: Arc::new(AtomicBool::new(true)),
+            }
         });
         self.buffer.journal = Some(Journal {
             database: database.to_owned(),
@@ -351,8 +370,15 @@ pub(super) fn reopen_file(path: &Path, mut editor: Editor) -> Result<Editor> {
 }
 
 pub(super) fn load_session(path: &Path) -> Result<Session> {
-    let loaded = load(path, |s: &mut Session<String>| take(&mut s.tabs), restore_editor)?;
-    let mut session = loaded.map_or_else(Session::default, |(s, editors)| s.with_tabs(editors));
+    let loaded = load(path, |w: &mut Workspace| take(&mut w.session.tabs), restore_editor)?;
+    let mut session = loaded.map_or_else(Session::default, |(mut w, mut editors)| {
+        for editor in &mut editors {
+            if let Some(position) = w.positions.remove(document_id(editor).unwrap()) {
+                position.restore(editor);
+            }
+        }
+        w.session.with_tabs(editors)
+    });
     session.sqlite_history = Some(path.to_owned());
     Ok(session)
 }

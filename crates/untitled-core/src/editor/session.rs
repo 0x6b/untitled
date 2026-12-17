@@ -374,19 +374,33 @@ pub(super) struct CheckpointTab {
     text: Arc<String>,
     #[serde(flatten)]
     pub(super) view: Arc<CheckpointView>,
+    #[serde(flatten)]
+    pub(super) position: TabPosition,
+}
+
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+pub(super) struct TabPosition {
+    spans: Spans,
+    head: usize,
+    top: usize,
+}
+
+impl TabPosition {
+    pub(super) fn restore(self, editor: &mut Editor) {
+        editor.buffer.spans = self.spans;
+        editor.buffer.head = self.head;
+        editor.top = self.top;
+    }
 }
 
 #[derive(Default, PartialEq, Serialize)]
 pub(super) struct CheckpointView {
-    spans: Spans,
-    head: usize,
     mode: Mode,
     path: PathBuf,
     scratch_number: usize,
     dirty: bool,
     cmd: String,
     msg: String,
-    top: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     ghosttext_source: Option<GhostTextSource>,
 }
@@ -416,11 +430,11 @@ impl CheckpointKind {
             view.dirty = e.buffer.dirty;
             view.cmd.clone_from(&e.cmd);
             view.msg.clone_from(&e.msg);
-            view.top = e.top;
+            tab.position.top = e.top;
         }
-        view.spans.ranges.clone_from(&e.buffer.spans.ranges);
-        view.spans.primary = e.buffer.spans.primary;
-        view.head = e.buffer.head;
+        tab.position.spans.ranges.clone_from(&e.buffer.spans.ranges);
+        tab.position.spans.primary = e.buffer.spans.primary;
+        tab.position.head = e.buffer.head;
         match self {
             Self::Json => {
                 tab.undo.clone_from(&e.buffer.undo);
