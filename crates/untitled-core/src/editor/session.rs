@@ -159,7 +159,7 @@ pub fn session_path() -> Result<PathBuf> {
     Ok(state_dir()
         .or_else(data_local_dir)
         .ok_or_else(|| Error::other("No user state directory"))?
-        .join("untitled/session-v3.sqlite"))
+        .join("untitled/session.sqlite"))
 }
 #[cfg(feature = "ime")]
 pub(super) fn user_dictionary_path() -> Result<PathBuf> {

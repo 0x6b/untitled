@@ -20,10 +20,10 @@ use std::{
 use jiff::Timestamp;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{from_slice, to_string, to_vec};
-use tempfile::NamedTempFile;
+use tempfile::{NamedTempFile, TempPath};
 use toasty::{
     Db, Executor, Model, models,
-    sql::statement,
+    sql::{query, statement},
 };
 use toasty_driver_sqlite::Sqlite;
 use tokio::runtime::Builder;
@@ -386,11 +386,42 @@ pub fn save<T: Serialize>(
     }
     Ok(())
 }
+
+fn move_legacy_session(path: &Path) -> Result<()> {
+    let old = path.with_file_name("session-v3.sqlite");
+    if !path.ends_with("session.sqlite") || !old.try_exists()? {
+        return Ok(());
+    }
+    // Under the shared editor lock, fold any WAL into the file before moving it.
+    run(async {
+        let mut db = connect(&old).await?;
+        let rows = query("PRAGMA journal_mode=DELETE").exec(&mut db).await.map_err(Error::other)?;
+        let mode: String = schema::scalar(rows).map_err(Error::other)?;
+        if mode != "delete" {
+            return Err(Error::other("Cannot checkpoint session-v3.sqlite"));
+        }
+        Ok(())
+    })?;
+    let mut source = TempPath::try_from_path(old)?;
+    source.disable_cleanup(true); // A failed move must never delete the original.
+    source.persist_noclobber(path).map_err(|err| err.error)
+}
+
 pub fn load<W: DeserializeOwned, T>(
     path: &Path,
     tab_ids: impl FnOnce(&mut W) -> Vec<String>,
     restore: impl Fn(Document, &Graph, &Path) -> Result<T>,
 ) -> Result<Option<(W, Vec<T>)>> {
+    if !path.try_exists()? {
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let mut sidecar = path.as_os_str().to_owned();
+            sidecar.push(suffix);
+            if Path::new(&sidecar).try_exists()? {
+                return Err(Error::other("Found SQLite sidecar without session database"));
+            }
+        }
+        move_legacy_session(path)?;
+    }
     if !path.try_exists()? {
         // Publish only a complete schema. Never replace an existing database.
         let temp = NamedTempFile::new_in(path.parent().unwrap())?.into_temp_path();

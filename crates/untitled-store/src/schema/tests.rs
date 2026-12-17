@@ -58,6 +58,9 @@ fn stores_adopt_unversioned_data_and_refuse_newer_versions() -> Result<()> {
             ),
         };
         assert_eq!(sql(&path, &[insert, "PRAGMA user_version=0", "PRAGMA user_version"])?, 0);
+        if name == "session" {
+            fs::rename(&path, db.with_file_name("session-v3.sqlite"))?;
+        }
         open()?;
         assert_eq!(sql(&path, &["PRAGMA user_version"])?, 1);
         assert_eq!(sql(&path, &[check])?, 1);
@@ -66,5 +69,47 @@ fn stores_adopt_unversioned_data_and_refuse_newer_versions() -> Result<()> {
         assert!(open().unwrap_err().to_string().contains("version 99"));
         assert_eq!(fs::read(&path)?, before);
     }
+    Ok(())
+}
+
+#[test]
+fn legacy_move_recovers_committed_rows_from_wal() -> Result<()> {
+    let dir = tempdir()?;
+    let source = dir.path().join("source.sqlite");
+    let db = dir.path().join("session.sqlite");
+    session(&source)?;
+    run(async {
+        let mut conn = open_database(&source).await?;
+        for sql in [
+            "PRAGMA user_version=0",
+            "PRAGMA journal_mode=WAL",
+            "INSERT INTO workspaces VALUES (0, CAST('null' AS BLOB), 17, 18)",
+        ] {
+            query(sql).exec(&mut conn).await.unwrap();
+        }
+        // Capture a crash before the last connection closes and checkpoints the WAL.
+        for suffix in ["", "-wal"] {
+            fs::copy(
+                dir.path().join(format!("source.sqlite{suffix}")),
+                dir.path().join(format!("session-v3.sqlite{suffix}")),
+            )?;
+        }
+        Ok(())
+    })?;
+    session(&db)?;
+    assert_eq!(sql(&db, &["SELECT updated_at FROM workspaces WHERE id=0"])?, 18);
+    Ok(())
+}
+
+#[test]
+fn unknown_legacy_schema_is_not_moved_or_stamped() -> Result<()> {
+    let dir = tempdir()?;
+    let old = dir.path().join("session-v3.sqlite");
+    let db = dir.path().join("session.sqlite");
+    sql(&old, &["CREATE TABLE unrelated(id INTEGER)", "PRAGMA user_version"])?;
+    let before = fs::read(&old)?;
+    assert!(session(&db).is_err());
+    assert!(!db.exists());
+    assert_eq!(fs::read(&old)?, before);
     Ok(())
 }

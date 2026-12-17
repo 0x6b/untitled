@@ -43,7 +43,7 @@ Either command accepts multiple files. Lines and columns start at 1; columns cou
 
 On Windows, put `untitled.exe` in a permanent folder. From that folder, run `.\untitled.exe --write-file-association-script` to create `register-file-association.cmd`. Review and run the script to add untitled to **Open with** for `.md` files. To make it the default, select untitled in **Settings → Apps → Default apps**.
 
-Run either editor without arguments to resume the shared SQLite session (`session-v3.sqlite`). Quit one before opening the other. The previous `session-v2.json` is left untouched and is not imported. Drafts are saved locally without encryption, separately from your files. After a crash, the most recent keystrokes may be missing.
+Run either editor without arguments to resume the shared SQLite session (`session.sqlite`). Quit one before opening the other. If `session.sqlite` is missing, the editor automatically moves `session-v3.sqlite` to the new name, preserving drafts and edit history. If both exist, it uses `session.sqlite` and leaves the old file alone. It does not import `session-v2.json`. Drafts are saved locally without encryption, separately from your files. After a crash, the most recent keystrokes may be missing.
 
 To edit browser text fields in the desktop editor, see the [GhostText build and setup guide for Chrome and Firefox](docs/ghosttext/README.md).
 

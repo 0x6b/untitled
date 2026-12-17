@@ -178,7 +178,7 @@ async fn trim(tx: &mut dyn Executor, table: &'static str, limit: usize) -> toast
 #[test]
 fn history_is_bounded_and_independent_of_the_session_and_legacy_json() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let session = dir.path().join("session-v3.sqlite");
+    let session = dir.path().join("session.sqlite");
     let legacy = dir.path().join("ime-history-v1.json");
     let json = r#"{"candidates":[["へんかん","返還"]],"boundaries":[]}"#;
     std::fs::write(&legacy, json)?;

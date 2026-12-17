@@ -70,6 +70,29 @@ fn missing_database_is_initialized_but_invalid_database_is_preserved() -> Result
 }
 
 #[test]
+fn legacy_session_moves_once_with_drafts_and_undo_history() -> Result<()> {
+    let dir = tempdir()?;
+    let old = dir.path().join("session-v3.sqlite");
+    let db = dir.path().join("session.sqlite");
+    let mut session = Session::restore(&old)?;
+    session.add(None)?;
+    keys(session.active(), "i原稿\x1bAです\x1b");
+    session.persist(&old)?;
+    drop(session);
+
+    let mut restored = Session::restore(&db)?;
+    assert!(!old.exists());
+    assert_eq!(restored.active().buffer.text.as_str(), "原稿です");
+    keys(restored.active(), "u");
+    assert_eq!(restored.active().buffer.text.as_str(), "原稿");
+    restored.persist(&db)?;
+    fs::write(&old, b"do not replace either file")?;
+    assert_eq!(Session::restore(&db)?.active().buffer.text.as_str(), "原稿");
+    assert_eq!(fs::read(old)?, b"do not replace either file");
+    Ok(())
+}
+
+#[test]
 fn gui_toggles_survive_session_restarts() -> Result<()> {
     let dir = tempdir()?;
     let db = dir.path().join("session.sqlite");
