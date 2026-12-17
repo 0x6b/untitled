@@ -1,6 +1,4 @@
-use super::{
-    Context, DocumentId, Editor, KeyCode, KeyModifiers, Mode, Task, TextVersion, Workspace,
-};
+use super::{Context, DocumentId, Editor, KeyCode, KeyModifiers, Task, TextVersion, Workspace};
 
 #[derive(Clone)]
 struct Phrase {
@@ -26,17 +24,7 @@ struct Lookup {
 
 #[derive(Default)]
 pub(super) struct Prediction {
-    history: Vec<Phrase>,
-    previous: Option<(Anchor, Phrase)>,
     lookup: Option<Lookup>,
-}
-
-fn eligible(e: &Editor) -> bool {
-    e.mode() == Mode::Insert
-        && !e.ghosttext_connected
-        && e.ghosttext_source.is_none()
-        && e.buffer.spans().ranges.len() <= 1
-        && !e.buffer.has_selected_text()
 }
 
 fn context(e: &Editor) -> String {
@@ -51,42 +39,11 @@ impl Prediction {
         self.lookup = None;
     }
 
-    fn remember(&mut self, phrase: Phrase) {
-        if phrase.reading.chars().count() < 3 || phrase.text.chars().count() > 80 {
-            return;
-        }
-        self.history.retain(|p| p.text != phrase.text);
-        self.history.insert(0, phrase);
-        self.history.truncate(256);
-    }
-
-    fn learn(&mut self, before: Anchor, reading: String, e: &Editor) {
-        let Some(text) = e.buffer.text().get(before.2..e.buffer.head()) else { return };
-        if text.is_empty()
-            || text.contains(char::is_control)
-            || reading.contains(|c: char| c.is_ascii())
-        {
-            return;
-        }
-        let mut phrase = Phrase { reading, text: text.into() };
-        self.remember(phrase.clone());
-        if let Some((anchor, prev)) = self.previous.take()
-            && anchor == before
-            && !prev.text.ends_with(['。', '！', '？'])
-            && prev.text.chars().count() + text.chars().count() <= 80
-        {
-            phrase.reading.insert_str(0, &prev.reading);
-            phrase.text.insert_str(0, &prev.text);
-            self.remember(phrase.clone());
-        }
-        self.previous = Some((Anchor::at(e), phrase));
-    }
-
     fn visible(&self, e: &Editor) -> Option<&Phrase> {
         let lookup = self.lookup.as_ref()?;
         let phrase = lookup.choice.as_ref()?;
         let reading = e.japanese_prediction_prefix()?;
-        (eligible(e)
+        (e.can_predict_japanese()
             && e.japanese_active_clause().is_none()
             && lookup.anchor == Anchor::at(e)
             && phrase.reading.starts_with(reading)
@@ -106,8 +63,7 @@ impl Prediction {
 
     fn accept(&mut self, e: &mut Editor) -> bool {
         let Some(phrase) = self.visible(e).cloned() else { return false };
-        e.commit_prediction(&phrase.text);
-        self.remember(phrase);
+        e.commit_prediction(phrase.reading, phrase.text);
         self.cancel_lookup();
         true
     }
@@ -115,7 +71,7 @@ impl Prediction {
     fn update(&mut self, e: &Editor, decisions: bool) -> Option<Vec<Phrase>> {
         let Some(reading) = e
             .japanese_prediction_prefix()
-            .filter(|_| eligible(e) && e.japanese_active_clause().is_none())
+            .filter(|_| e.can_predict_japanese() && e.japanese_active_clause().is_none())
         else {
             self.cancel_lookup();
             return None;
@@ -135,12 +91,10 @@ impl Prediction {
         {
             return None;
         }
-        let candidates: Vec<_> = self
-            .history
-            .iter()
-            .filter(|p| p.reading.starts_with(reading) && p.reading != reading)
-            .take(8)
-            .cloned()
+        let candidates: Vec<_> = e
+            .japanese_predictions()
+            .into_iter()
+            .map(|(reading, text)| Phrase { reading, text })
             .collect();
         let first = candidates.first()?;
         let choice = (!decisions).then(|| first.clone());
@@ -162,15 +116,8 @@ impl Workspace {
         if code == KeyCode::Tab && mods.is_empty() && prediction.accept(e) {
             return true;
         }
-        let before =
-            e.japanese_reading().filter(|_| eligible(e)).map(|r| (Anchor::at(e), r.to_owned()));
         let handled = self.session.japanese_key(code, mods);
         let e = self.session.active();
-        if let Some((anchor, reading)) = before
-            && anchor.1 != *e.buffer.text_version()
-        {
-            prediction.learn(anchor, reading, e);
-        }
         if let Some(candidates) = prediction.update(e, decisions) {
             let lookup = prediction.lookup.as_mut().unwrap();
             let line = context(e);
@@ -200,7 +147,8 @@ impl Workspace {
 
 #[cfg(all(test, feature = "ime"))]
 mod tests {
-    use untitled_core::editor::InputOrigin;
+    use tempfile::{TempDir, tempdir};
+    use untitled_core::editor::{InputOrigin, session::Session};
 
     use super::*;
 
@@ -210,19 +158,79 @@ mod tests {
         }
     }
 
+    fn japanese_session(dir: &TempDir) -> Session {
+        let mut session =
+            Session::open_locked(&dir.path().join("session.sqlite"), vec![], |_| {}).unwrap();
+        session.japanese_key(KeyCode::F(2), KeyModifiers::NONE);
+        session
+    }
+
+    #[test]
+    fn live_clauses_are_candidates_after_enter_and_automatic_commit() {
+        for (suffix, key) in [("", KeyCode::Enter), (",", KeyCode::Char('n'))] {
+            let mut p = Prediction::default();
+            let dir = tempdir().unwrap();
+            let mut session = japanese_session(&dir);
+            for c in "kyouhaiitenkidesu".chars().chain(suffix.chars()) {
+                session.japanese_key(KeyCode::Char(c), KeyModifiers::NONE);
+            }
+            assert!(session.japanese_key(key, KeyModifiers::NONE));
+            let whole = session.active().buffer.text().to_owned();
+            if key != KeyCode::Enter {
+                type_keys(session.active(), "ihongo.");
+                session.japanese_key(KeyCode::Enter, KeyModifiers::NONE);
+            }
+            drop(session);
+            assert!(dir.path().join("ime.sqlite").is_file());
+            assert!(!dir.path().join("ime-history-v1.json").exists());
+            let mut reopened = japanese_session(&dir);
+            type_keys(reopened.active(), "kyo");
+            let saved = reopened.active().japanese_predictions();
+            assert!(saved.iter().any(|(_, text)| text == &whole));
+            if key != KeyCode::Enter {
+                assert_eq!(saved[0].1, format!("{whole}日本語。"));
+                assert_eq!(saved[0].0, "きょうはいいてんきです、にほんご。");
+            }
+            let mut e = Editor::from_text(String::new());
+            e.japanese_key(KeyCode::F(2), KeyModifiers::NONE);
+            type_keys(&mut e, "te");
+            let candidates = p.update(&e, true).unwrap();
+            assert_eq!(candidates.len(), 1);
+            assert_eq!(candidates[0].reading, "てんきです");
+            assert_eq!(candidates[0].text, "天気です");
+            p.cancel_lookup();
+            p.update(&e, false);
+            assert!(p.accept(&mut e));
+            assert_eq!(e.buffer.text(), "天気です");
+        }
+    }
+
+    #[test]
+    fn ghosttext_and_standalone_prompts_do_not_seed_predictions() {
+        let dir = tempdir().unwrap();
+        let mut session = japanese_session(&dir);
+        session.active().ghosttext_connected = true;
+        type_keys(session.active(), "nihongo");
+        session.japanese_key(KeyCode::Enter, KeyModifiers::NONE);
+        session.active().ghosttext_connected = false;
+        type_keys(session.active(), "nihongo");
+        session.active().japanese_key(KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(session.active().buffer.text(), "日本語日本語");
+        let mut reopened = japanese_session(&dir);
+        type_keys(reopened.active(), "ni");
+        assert!(reopened.active().japanese_predictions().is_empty());
+    }
+
     #[test]
     fn joined_commits_preview_without_editing_and_accept_in_one_undo() {
         let mut p = Prediction::default();
-        let mut e = Editor::from_text(String::new());
-        e.japanese_key(KeyCode::F(2), KeyModifiers::NONE);
+        let dir = tempdir().unwrap();
+        let mut session = japanese_session(&dir);
         for word in ["yorosiku", "onegaisimasu."] {
-            type_keys(&mut e, word);
-            let before = Anchor::at(&e);
-            let reading = e.japanese_reading().unwrap().to_owned();
-            e.japanese_key(KeyCode::Enter, KeyModifiers::NONE);
-            p.learn(before, reading, &e);
+            type_keys(session.active(), word);
+            session.japanese_key(KeyCode::Enter, KeyModifiers::NONE);
         }
-        let phrase = e.buffer.text().to_owned();
+        let phrase = session.active().buffer.text().to_owned();
         assert!(phrase.ends_with('。'));
         let mut e = Editor::from_text("後".into());
         e.wrap_cols = 8;
@@ -249,8 +257,10 @@ mod tests {
     #[test]
     fn delayed_choice_requires_matching_live_reading_and_document() {
         let mut p = Prediction::default();
-        p.remember(Phrase { reading: "よろしく".into(), text: "よろしく".into() });
-        p.remember(Phrase { reading: "あした".into(), text: "明日".into() });
+        let dir = tempdir().unwrap();
+        let mut session = japanese_session(&dir);
+        session.active().commit_prediction("よろしく".into(), "よろしく".into());
+        session.active().commit_prediction("あした".into(), "明日".into());
         let mut e = Editor::from_text("古い行\nそれでは、\n続き".into());
         let at = e.buffer.text().find('続').unwrap();
         e.set_external_selection(at..at);
@@ -290,7 +300,8 @@ mod tests {
     #[test]
     fn a_single_n_does_not_send_a_provisional_reading() {
         let mut p = Prediction::default();
-        p.remember(Phrase { reading: "んです".into(), text: "んです".into() });
+        let dir = tempdir().unwrap();
+        japanese_session(&dir).active().commit_prediction("んです".into(), "んです".into());
         let mut e = Editor::from_text(String::new());
         e.japanese_key(KeyCode::F(2), KeyModifiers::NONE);
         type_keys(&mut e, "n");
@@ -302,7 +313,8 @@ mod tests {
     #[test]
     fn local_prediction_keeps_the_suffix_until_the_next_kana() {
         let mut p = Prediction::default();
-        p.remember(Phrase { reading: "よろしく".into(), text: "よろしく".into() });
+        let dir = tempdir().unwrap();
+        japanese_session(&dir).active().commit_prediction("よろしく".into(), "よろしく".into());
         let mut e = Editor::from_text(String::new());
         e.japanese_key(KeyCode::F(2), KeyModifiers::NONE);
         type_keys(&mut e, "yorosi");

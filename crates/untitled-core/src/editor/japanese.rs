@@ -2,7 +2,7 @@ use std::{borrow::Cow, ops::Range};
 
 use crossterm::event::{KeyCode, KeyModifiers};
 #[cfg(feature = "ime")]
-use untitled_ime::JapaneseInput;
+use untitled_ime::{Commit, JapaneseInput, remember_phrases};
 use untitled_layout::{ByteEdit, Layout, RowIndex};
 
 use super::{Editor, Mode, session::Session};
@@ -20,6 +20,14 @@ pub struct InlineDisplay {
     edits: Vec<ByteEdit>,
     pub primary: Range<usize>,
     pub clause: Option<Range<usize>>,
+}
+
+#[cfg(feature = "ime")]
+pub(super) struct PreviousCommit {
+    version: super::TextVersion,
+    head: usize,
+    reading: String,
+    text: String,
 }
 
 impl Session {
@@ -60,7 +68,52 @@ impl Session {
             }
             return true;
         }
-        self.active().japanese_key(key, mods)
+        self.active().handle_japanese_key(key, mods, true)
+    }
+}
+
+#[cfg(feature = "ime")]
+impl Editor {
+    fn insert_japanese(&mut self, commit: Commit, document: bool) {
+        let learn = document && self.can_predict_japanese();
+        let head = self.buffer.head();
+        let version = self.buffer.text_version().clone();
+        self.insert_committed_text(&commit.text);
+        let Some(mut reading) = commit.reading else { return };
+        if !learn || version == *self.buffer.text_version() {
+            return;
+        }
+        let previous = self.previous_commit.take();
+        let buffer = &self.buffer;
+        let Some(text) = buffer.text().get(head..buffer.head()) else { return };
+        if text.is_empty()
+            || text.contains(char::is_control)
+            || reading.contains(|c: char| c.is_ascii())
+        {
+            return;
+        }
+        let mut text = text.to_owned();
+        let mut clauses = commit.clauses;
+        // A one-clause conversion counts as one confirmation, not two.
+        clauses.retain(|(_, spelling)| *spelling != text);
+        clauses.push((reading.clone(), text.clone()));
+        if let Some(prev) = previous
+            && prev.version == version
+            && prev.head == head
+            && !prev.text.ends_with(['。', '！', '？'])
+            && prev.text.chars().count() + text.chars().count() <= 80
+        {
+            reading.insert_str(0, &prev.reading);
+            text.insert_str(0, &prev.text);
+            clauses.push((reading.clone(), text.clone()));
+        }
+        remember_phrases(clauses);
+        self.previous_commit = Some(PreviousCommit {
+            version: buffer.text_version().clone(),
+            head: buffer.head(),
+            reading,
+            text,
+        });
     }
 }
 
@@ -94,6 +147,11 @@ impl InlineDisplay {
 }
 
 impl Editor {
+    pub fn japanese_key(&mut self, key: KeyCode, mods: KeyModifiers) -> bool {
+        // Standalone editors also back chat, sidebar and other non-document inputs.
+        self.handle_japanese_key(key, mods, false)
+    }
+
     pub fn japanese_reading(&self) -> Option<&str> {
         #[cfg(feature = "ime")]
         return self.japanese.as_ref()?.phrase_reading();
@@ -108,14 +166,33 @@ impl Editor {
         None
     }
 
-    pub fn commit_prediction(&mut self, phrase: &str) {
+    pub fn can_predict_japanese(&self) -> bool {
+        self.mode() == Mode::Insert
+            && !self.ghosttext_connected
+            && self.ghosttext_source.is_none()
+            && self.buffer.spans().ranges.len() <= 1
+            && !self.buffer.has_selected_text()
+    }
+
+    pub fn japanese_predictions(&self) -> Vec<(String, String)> {
+        #[cfg(feature = "ime")]
+        if self.can_predict_japanese()
+            && let Some(reading) = self.japanese_reading()
+        {
+            return untitled_ime::predictions(reading);
+        }
+        Vec::new()
+    }
+
+    pub fn commit_prediction(&mut self, reading: String, phrase: String) {
         #[cfg(feature = "ime")]
         {
             self.cancel_japanese();
-            self.insert_committed_text(phrase);
+            self.insert_committed_text(&phrase);
+            remember_phrases([(reading, phrase)]);
         }
         #[cfg(not(feature = "ime"))]
-        let _ = phrase;
+        let _ = (reading, phrase);
     }
 
     pub fn japanese_shift_released(&mut self) -> bool {
@@ -200,7 +277,7 @@ impl Editor {
 
 #[cfg(feature = "ime")]
 impl Editor {
-    pub fn japanese_key(&mut self, key: KeyCode, mods: KeyModifiers) -> bool {
+    fn handle_japanese_key(&mut self, key: KeyCode, mods: KeyModifiers, document: bool) -> bool {
         use untitled_ime::KeyOutcome;
 
         use super::{Mode, Pending};
@@ -228,7 +305,7 @@ impl Editor {
                 if let Some(mut ime) = self.japanese.take()
                     && !ime.registering()
                 {
-                    self.insert_committed_text(&ime.commit().text);
+                    self.insert_japanese(ime.commit(), document);
                 }
             } else {
                 self.japanese.get_or_insert_with(Default::default);
@@ -258,7 +335,7 @@ impl Editor {
             self.msg.clear();
         }
         if let Some(commit) = commit {
-            self.insert_committed_text(&commit.text);
+            self.insert_japanese(commit, document);
         }
         handled
     }
@@ -290,7 +367,7 @@ impl Editor {
 
 #[cfg(not(feature = "ime"))]
 impl Editor {
-    pub fn japanese_key(&mut self, _: KeyCode, _: KeyModifiers) -> bool {
+    fn handle_japanese_key(&mut self, _: KeyCode, _: KeyModifiers, _: bool) -> bool {
         false
     }
 

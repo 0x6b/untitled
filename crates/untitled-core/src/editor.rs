@@ -295,6 +295,9 @@ pub struct Editor {
     #[cfg(feature = "ime")]
     #[serde(skip)]
     japanese: Option<JapaneseInput>,
+    #[cfg(feature = "ime")]
+    #[serde(skip)]
+    previous_commit: Option<japanese::PreviousCommit>,
     pub path: PathBuf,
     #[serde(skip)]
     pub ghosttext_connected: bool,

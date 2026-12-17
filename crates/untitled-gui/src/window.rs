@@ -658,7 +658,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                         if repeat {
                             return true;
                         }
-                        let handled = v.session.japanese_key(KeyCode::F(key), KeyModifiers::NONE);
+                        let handled = v.ime_key(KeyCode::F(key), KeyModifiers::NONE, cx);
                         if handled {
                             v.shift_tap = ShiftTap::Idle;
                             v.changed(cx);
