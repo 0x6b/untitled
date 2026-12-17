@@ -140,7 +140,7 @@ On Linux the file is `$XDG_DATA_HOME/untitled/ime-dictionary.tsv` (`~/.local/sha
 
 ## Desktop chat
 
-Press <kbd>F8</kbd> or run `:ed` (also `:chat`) to open or focus Ed in the right sidebar. Set `OPENAI_API_KEY` before launching the GUI. Ed uses `gpt-5.4` by default; `OPENAI_CHAT_MODEL` overrides it independently of Review. Choose a model that supports function calling.
+Press <kbd>F8</kbd> or run `:ed` (also `:chat`) to open or focus Ed in the right sidebar. Set `OPENAI_API_KEY` before launching the GUI. Ed and Review default to `gpt-6.1-terra` with `low` reasoning effort. `OPENAI_CHAT_MODEL` overrides the model independently of Review. Choose a model that supports function calling. Other models use their own default reasoning effort.
 
 **Ed can send unsaved text from any open tab to OpenAI.** Ed reads tabs as they were when you sent the message. Only the active tab at that point can receive proposals. With multiple selections, Ed can read all selected passages in document order. Each proposed edit must stay within one selected passage. Ed can still read surrounding text, Markdown headings, literal matches, or pages of text by line number. The sidebar shows what Ed read for the latest request.
 
@@ -256,7 +256,7 @@ Each tab keeps its own review, including pending requests, your place and whethe
 | <kbd>Alt</kbd>+<kbd>a</kbd> / <kbd>Alt</kbd>+<kbd>d</kbd> | GUI, Normal or Select, review panel open | Accept the replacement (one <kbd>u</kbd> step), or decline or mark as seen. Only acts on a pending marker under the primary cursor. |
 | <kbd>Space</kbd> <kbd>d</kbd> / `:toggle-review` | GUI | Show or hide the current review without losing your place. |
 
-**Review.** Set `OPENAI_API_KEY` in the GUI process environment. The default model is `gpt-5-mini`; set `OPENAI_MODEL` to choose another Responses API model that supports Structured Outputs. The request starts immediately, with response storage disabled, and leaves the editor usable while waiting. Editing the submitted text before the response arrives discards the result. Afterward, edits, including Undo and Redo, remove only findings they touch; the remaining findings follow the text. Removed findings do not return on Undo. The lower panel is shared with the terminal without stopping its shell.
+**Review.** Set `OPENAI_API_KEY` in the GUI process environment. Review defaults to `gpt-6.1-terra` with `low` reasoning effort. Set `OPENAI_MODEL` to choose another Responses API model that supports Structured Outputs. The request starts immediately, with response storage disabled, and leaves the editor usable while waiting. Editing the submitted text before the response arrives discards the result. Afterward, edits, including Undo and Redo, remove only findings they touch; the remaining findings follow the text. Removed findings do not return on Undo. The lower panel is shared with the terminal without stopping its shell.
 
 **Lint.** The GUI enables the embedded textlint rules by default. Lint checks unsaved text without sending it to OpenAI; it needs no API key, Node.js, or configuration file. Lint and Review share the panel and keys; only findings with a fix can be accepted. The Windows ZIP includes the embedded dependency notices in `docs/licenses/windows-arm64/THIRD_PARTY_NOTICES.txt`. Build with `--no-default-features --features ime` to omit textlint and keep Japanese input.
 
