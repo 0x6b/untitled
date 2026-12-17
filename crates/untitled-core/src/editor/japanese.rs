@@ -65,6 +65,15 @@ impl Session {
 }
 
 impl JapaneseDisplay {
+    /// Keep the caret at the end of the actual preedit, before the virtual suffix.
+    pub fn append_prediction(&mut self, suffix: &str) {
+        let [edit] = self.edits.as_mut_slice() else { return };
+        let at = self.primary.end;
+        self.text.insert_str(at, suffix);
+        edit.new_end += suffix.len();
+        self.index.update(&self.text, &[ByteEdit { old: at..at, new_end: edit.new_end }]);
+    }
+
     pub fn layout(&self) -> Layout<'_> {
         self.index.clone().layout(&self.text, self.cols)
     }
@@ -85,6 +94,30 @@ impl JapaneseDisplay {
 }
 
 impl Editor {
+    pub fn japanese_reading(&self) -> Option<&str> {
+        #[cfg(feature = "ime")]
+        return self.japanese.as_ref()?.phrase_reading();
+        #[cfg(not(feature = "ime"))]
+        None
+    }
+
+    pub fn japanese_prediction_prefix(&self) -> Option<&str> {
+        #[cfg(feature = "ime")]
+        return self.japanese.as_ref()?.prediction_prefix();
+        #[cfg(not(feature = "ime"))]
+        None
+    }
+
+    pub fn commit_prediction(&mut self, phrase: &str) {
+        #[cfg(feature = "ime")]
+        {
+            self.cancel_japanese();
+            self.insert_committed_text(phrase);
+        }
+        #[cfg(not(feature = "ime"))]
+        let _ = phrase;
+    }
+
     pub fn japanese_shift_released(&mut self) -> bool {
         #[cfg(feature = "ime")]
         return self.japanese.as_mut().is_some_and(JapaneseInput::shift_released);

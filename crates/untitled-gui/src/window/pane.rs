@@ -193,12 +193,20 @@ impl Workspace {
         });
         let display_at = |at| labels.display_at(at);
         let ime = focused && e.japanese_enabled();
-        let display = if !ime {
+        let mut display = if !ime {
             None
         } else if compact {
             e.japanese_display_on(&original, &labels.text, &labels.index, display_at)
         } else {
             e.japanese_display(&original)
+        };
+        let prediction = if let Some(display) = &mut display
+            && let Some(suffix) = self.prediction.suffix(e)
+        {
+            display.append_prediction(&suffix);
+            display.primary.end..display.primary.end + suffix.len()
+        } else {
+            0..0
         };
         let cursors: HashMap<_, _> = e
             .buffer
@@ -437,7 +445,9 @@ impl Workspace {
             if let Some(hits) = &mut hits {
                 hits[c.row - top].push((c.col, byte));
             }
-            let run_style = if let Some(local) = local {
+            let run_style = if prediction.contains(&c.at) {
+                None
+            } else if let Some(local) = local {
                 let active = clause.is_none_or(|r| r.contains(&local));
                 Some(if active { "ui.menu.selected" } else { "ui.menu" })
             } else if p == s.panes.focus() && !(moving_block && c.at == primary.start) {
@@ -447,8 +457,9 @@ impl Workspace {
             } else {
                 None
             };
-            let run_style =
-                run_style.or_else(|| (compact && labels.contains(at)).then_some("ui.menu"));
+            let run_style = run_style.or_else(|| {
+                (!composing && compact && labels.contains(at)).then_some("ui.menu")
+            });
             let cursor = if p != s.panes.focus() {
                 None
             } else if display.is_some() && c.at == caret.at {
@@ -522,7 +533,9 @@ impl Workspace {
                     mark.map_or_else(|| SharedString::from(c.glyph.to_owned()), SharedString::from),
                 )
             };
-            if !composing && mark.is_some() {
+            if composing && run_style.is_none() {
+                glyph = glyph.opacity(0.45);
+            } else if !composing && mark.is_some() {
                 glyph = glyph.text_color(rgb(theme["ui.virtual.indent-guide"].fg.unwrap()));
             } else if !composing && let Some(style) = paint.syntax {
                 let style = theme.syntax[style];

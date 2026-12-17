@@ -461,6 +461,33 @@ impl JapaneseInput {
         self.has_preedit().then(|| self.preview())
     }
 
+    pub fn phrase_reading(&self) -> Option<&str> {
+        (self.prefix.is_empty() && !self.literal && !self.registering() && !self.reading.is_empty())
+            .then_some(&self.reading)
+    }
+
+    /// Only completed syllables constrain a prediction. A lone n previews as ん
+    /// but may still become な or にゃ; nn and n' explicitly finish it.
+    pub fn prediction_prefix(&self) -> Option<&str> {
+        let reading = self.phrase_reading()?;
+        let mut stem = reading.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+        let tail = &reading[stem.len()..];
+        if let Some(&first) = tail.as_bytes().first()
+            && !ROMAJI[first as usize].iter().any(|rule| rule.key.starts_with(tail))
+        {
+            return None;
+        }
+        if matches!(tail, "" | "y")
+            && let Some(raw) = self.raw.strip_suffix(tail)
+            && raw.ends_with('n')
+            && !raw.ends_with("nn")
+            && let Some(prefix) = stem.strip_suffix('ん')
+        {
+            stem = prefix;
+        }
+        (!stem.is_empty()).then_some(stem)
+    }
+
     /// Byte range in the preedit, not in the document.
     pub fn active_clause(&self) -> Option<Range<usize>> {
         let conversion = self.conversion.as_ref()?;

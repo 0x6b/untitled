@@ -7,6 +7,7 @@ mod input;
 mod markdown;
 mod motion;
 mod pane;
+mod prediction;
 mod sidebar;
 mod tabs;
 
@@ -457,6 +458,7 @@ struct Workspace {
     ime_caret: Rc<Cell<Option<Bounds<Pixels>>>>,
     clipboard: RichClipboard,
     ghosttext: GhostText,
+    prediction: prediction::Prediction,
     terminal: TerminalPanel,
     project_search: Option<Task<()>>,
     panel_heights: PanelHeights,
@@ -646,6 +648,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                             ime_caret: Rc::default(),
                             clipboard: Default::default(),
                             ghosttext: GhostText::listen(&mut session, w, cx),
+                            prediction: Default::default(),
                             terminal: TerminalPanel::default(),
                             project_search: None,
                             panel_heights,
@@ -1049,7 +1052,7 @@ impl Workspace {
         {
             let (code, mods) = japanese_keystroke(key);
             if (ev.is_held && matches!(code, KeyCode::F(2 | 13 | 14)))
-                || self.session.japanese_key(code, mods)
+                || self.ime_key(code, mods)
             {
                 w.prevent_default();
                 cx.stop_propagation();
