@@ -1,0 +1,293 @@
+use std::{path::MAIN_SEPARATOR, sync::LazyLock};
+
+use pane::candidates;
+use rune::{Color, El, Key, KeyEvent, Mods, TextEdit, col, el, row, text};
+use rune_kit::{
+    ControlSize, FindBar, Keybind, Kit, Placement, Popover, PopupItem, PopupList, TextInput,
+};
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
+use untitled_core::{
+    editor::{Editor, PickerRow, named::command_bindings},
+    theme::Theme,
+};
+use view::{Metrics, TITLE_HEIGHT, caret_color};
+
+use super::*;
+
+pub const TOGGLE_PREVIEW: &str = "toggle-preview";
+pub static COMMANDS: LazyLock<Vec<&str>> =
+    LazyLock::new(|| [GuiCommand::NAMES, &[TOGGLE_PREVIEW]].concat());
+
+// The editor owns input, including Japanese conversion. Rune only renders the snapshot.
+pub fn prompt_edit(
+    ed: &Editor,
+    preedit: &str,
+    width: f32,
+    kit: &Kit,
+    theme: &Theme,
+) -> (TextEdit, El) {
+    let (prompt, end) = ed.prompt_display(preedit);
+    let mut cells = ((width - 24.) / (kit.ty.ui_compact.size * 0.6)).max(1.) as usize;
+    let mut start = end;
+    for (i, g) in prompt[..end].grapheme_indices(true).rev() {
+        let Some(left) = cells.checked_sub(g.width()) else {
+            break;
+        };
+        cells = left;
+        start = i;
+    }
+    let mut edit = TextEdit::new(&prompt[start..]);
+    edit.set_caret(end - start);
+    let mut cursor = el()
+        .size(2., kit.ty.ui_compact.line_px())
+        .fill(caret_color(theme, ed.japanese_enabled()));
+    if !ed.japanese_enabled() {
+        cursor = cursor.ime_cursor();
+    }
+    let caret = row()
+        .a11y_hidden()
+        .child(
+            text(prompt[start..end].to_owned())
+                .font(kit.ty.ui_compact)
+                .color(Color::TRANSPARENT),
+        )
+        .child(cursor);
+    (edit, caret)
+}
+
+pub fn build(
+    ed: &mut Editor,
+    preedit: &str,
+    kit: &Kit,
+    m: Metrics,
+    window: f32,
+    height: f32,
+    layer: &mut Vec<El>,
+) {
+    let search = ed.mode() == Mode::Search;
+    let width = (window - 24.).clamp(1., if search { 320. } else { 520. });
+    let field = if search { width - 180. } else { width };
+    let (edit, caret) = prompt_edit(ed, preedit, field, kit, m.theme);
+    let close = |s: &mut Workspace| {
+        if s.preedit.is_empty() {
+            s.session
+                .get_mut()
+                .active()
+                .key_with_register(K::Esc, &mut s.register);
+        }
+    };
+    let header = if search {
+        let count = match ed.search_count() {
+            Some(0) => "No matches".into(),
+            Some(1) => "1 match".into(),
+            Some(1001..) => "1,000+ matches".into(),
+            Some(n) => format!("{n} matches"),
+            None if ed.cmd.is_empty() => "Find".into(),
+            None => "Invalid regex".into(),
+        };
+        let header = FindBar::new(&edit)
+            .width(None)
+            .control_size(ControlSize::Small)
+            .show_search_icon(false)
+            .matches(None, ed.search_count().unwrap_or(0))
+            .status_text(count)
+            .on_step(|s: &mut Workspace, forward, tx| {
+                let ed = s.session.get_mut().active();
+                if s.preedit.is_empty() && !ed.has_japanese_preedit() {
+                    ed.step_search(forward);
+                    s.changed(tx);
+                }
+            })
+            .on_close(move |s: &mut Workspace, tx| {
+                close(s);
+                s.changed(tx);
+            })
+            .build(kit)
+            .child(caret.absolute(12., 8.));
+        if ed.japanese_active_clause().is_none() {
+            Popover::new("find")
+                .open(true)
+                .content_key("find-bar")
+                .label("Find")
+                .at(window - 8., TITLE_HEIGHT + 6.)
+                .placement(Placement::BottomEnd)
+                .gutter(0.)
+                .padding(0.)
+                .width(width)
+                .focus_return(false)
+                .close_on_escape(false)
+                .on_close(close)
+                .child(header)
+                .build_overlay(kit, layer);
+            return;
+        }
+        header
+    } else {
+        TextInput::new(&edit)
+            .plain()
+            .width(None)
+            .height(m.line + 8.)
+            .build(kit)
+            .child(caret.absolute(8., (m.line + 8. - kit.ty.ui_compact.line_px()) / 2.))
+    };
+    let (key, label) = if ed.mode() == Mode::Files {
+        ("picker", "Picker")
+    } else {
+        ("command-palette", "Command palette")
+    };
+    let converting = ed.japanese_active_clause().is_some();
+    let mut list = if converting {
+        candidates(&ed.conversion_rows(ed.rows), kit, m).0
+    } else {
+        PopupList::<Workspace>::new(key, "").label(label)
+    }
+    .open(true)
+    .anchor_rect([if search { window - 8. } else { window / 2. }, TITLE_HEIGHT, 0., 0.])
+    .placement(if search { Placement::BottomEnd } else { Placement::Bottom })
+    .gutter(6.)
+    .width(width)
+    .header(header)
+    .padding(3.)
+    .max_height((height - m.line - 32.).clamp(m.line, 9. * m.line))
+    .on_close(close);
+    let filtering = !ed.cmd.is_empty();
+    if converting {
+        list.build(kit, layer);
+        return;
+    }
+    if let Some(page) = ed.picker_page() {
+        let mut available = height - m.line - 32.;
+        if !page.preview.is_empty() && available >= 50. {
+            let mut footer = col().w_full().px(10.).py(4.);
+            for line in page.preview {
+                if available < 50. {
+                    break;
+                }
+                footer = footer.child(
+                    text(line)
+                        .h(18.)
+                        .font(kit.ty.ui_compact)
+                        .color(kit.c.text_muted)
+                        .truncate(),
+                );
+                available -= 18.;
+            }
+            list = list.footer(footer).max_height((available - 9.).clamp(22., 176.));
+        }
+        list = list
+            .empty_message(page.status)
+            .active((!page.rows.is_empty()).then_some(page.selected - page.start))
+            .items(page.rows.into_iter().enumerate().map(|(i, entry)| {
+                let id = (page.start + i).to_string();
+                match entry {
+                    PickerRow::File { path, preview } => {
+                        let (dir, name) = path.rsplit_once(MAIN_SEPARATOR).unwrap_or(("", path));
+                        let mut body = row().items_center().gap(8.).child(
+                            text(name.to_owned())
+                                .font(kit.ty.ui)
+                                .color(kit.c.text_base)
+                                .truncate()
+                                .max_w(width * 0.6),
+                        );
+                        for detail in [dir, preview].into_iter().filter(|s| !s.is_empty()) {
+                            body = body.child(
+                                text(detail.to_owned())
+                                    .font(kit.ty.ui_compact)
+                                    .color(kit.c.text_muted)
+                                    .truncate()
+                                    .shrink(),
+                            );
+                        }
+                        PopupItem::new(id, path).label_with(body)
+                    }
+                    PickerRow::Heading { path, title, depth, line } => {
+                        let label = if filtering { path } else { title };
+                        PopupItem::new(id, path)
+                            .label_with(
+                                text(label.to_owned())
+                                    .font(kit.ty.ui)
+                                    .color(kit.c.text_base)
+                                    .pl(if filtering { 0. } else { depth as f32 * 14. })
+                                    .truncate(),
+                            )
+                            .trailing(
+                                text(line.to_string())
+                                    .font(kit.ty.ui_compact)
+                                    .color(kit.c.text_muted),
+                            )
+                    }
+                    PickerRow::Search { path, line, snippet, highlight } => {
+                        let file = path.file_name().unwrap_or_default().to_string_lossy();
+                        let location = format!("{file}:{line}");
+                        let mut body = text(snippet.to_owned())
+                            .font(kit.ty.ui)
+                            .color(kit.c.text_base)
+                            .truncate();
+                        if !highlight.is_empty() {
+                            body = body.spans(vec![
+                                rune::Span::new(highlight.start, highlight.end).bold(),
+                            ]);
+                        }
+                        PopupItem::new(id, format!("{location} {snippet}"))
+                            .label_with(body)
+                            .trailing(
+                                text(location)
+                                    .font(kit.ty.ui_compact)
+                                    .color(kit.c.text_muted)
+                                    .max_w(width * 0.42)
+                                    .truncate(),
+                            )
+                    }
+                }
+                .height(22.)
+            }))
+            .on_choose(|s, id, tx| {
+                if s.preedit.is_empty()
+                    && s.session.get_mut().active().select_picker_row(id.parse().unwrap())
+                {
+                    s.key(&KeyEvent { key: Key::Enter, mods: Mods::NONE }, tx);
+                }
+            });
+    } else {
+        let (names, selected) = ed.palette_candidates(&COMMANDS);
+        let args = ed.cmd.contains(' ');
+        let empty = match ed.cmd.split_once(' ') {
+            Some(("open" | "w", _)) => "Tab to complete path",
+            Some(_) => "Enter to run",
+            None if Builtin::parse(&ed.cmd).is_some() => "Enter to run",
+            None => "No matching commands",
+        };
+        if selected.is_none() {
+            // Filtering must start at the best match, not the previous scroll anchor.
+            list = list.viewport_key(format!("palette-results-{}", ed.cmd));
+        }
+        list = list
+            .active(selected)
+            .empty_message(empty)
+            .items(names.into_iter().map(|name| {
+                let mut item = PopupItem::new(name.to_string(), name.to_string()).height(22.);
+                if !args && width > 280. {
+                    let mut caps = row().gap(4.).items_center();
+                    // Rune uses the shared preview shortcut for its embedded pane.
+                    let keys = match name.as_ref() {
+                        TOGGLE_PREVIEW => command_bindings("open-preview", true),
+                        "open-preview" => Vec::new(),
+                        _ => command_bindings(&name, true),
+                    };
+                    for key in keys.iter().take(if width < 420. { 1 } else { 3 }) {
+                        caps = caps.child(Keybind::new(&[key]).keep_case().build(kit));
+                    }
+                    item = item.trailing(caps);
+                }
+                item
+            }))
+            .on_choose(|s, name, tx| {
+                if s.preedit.is_empty() {
+                    s.session.get_mut().active().choose_completion(name);
+                    s.changed(tx);
+                }
+            });
+    }
+    list.build(kit, layer);
+}
