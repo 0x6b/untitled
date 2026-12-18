@@ -161,7 +161,7 @@ pub(super) fn list_tab(
 impl Editor {
     pub(super) fn insert_markdown_newline(&mut self, doc: Rope, sel: Selection) {
         let text = self.buffer.text.as_str();
-        let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
+        let nl = if self.buffer.has_crlf() { "\r\n" } else { "\n" };
         let mut previous = None;
         let mut toggled = BTreeSet::new();
         let tx = Transaction::change_by_selection(&doc, &sel, |r| {

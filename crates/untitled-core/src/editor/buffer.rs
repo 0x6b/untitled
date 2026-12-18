@@ -63,6 +63,10 @@ impl Buffer {
         &self.text
     }
 
+    pub(super) fn has_crlf(&self) -> bool {
+        *self.has_crlf.get_or_init(|| self.text.contains("\r\n"))
+    }
+
     pub fn snapshot(&self) -> Arc<String> {
         self.text.clone()
     }
@@ -313,6 +317,7 @@ impl Buffer {
         self.origins = self.origins.edited(&ranges, original.len_bytes(), origin);
         self.index.get_mut().update(&self.text, &ranges);
         self.markdown.edit(&original, &doc, &ranges);
+        self.has_crlf.take();
         self.text_version = Default::default();
         self.rope = doc.into();
         let revision = self.undo.back_mut().unwrap();
@@ -363,6 +368,7 @@ impl Buffer {
         }
         self.rope.take();
         self.markdown = Default::default();
+        self.has_crlf.take();
         self.text_version = Default::default();
         self.spans = spans.clone();
         self.origins = origins.clone();

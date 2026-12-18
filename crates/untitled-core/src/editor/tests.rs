@@ -6,6 +6,25 @@ use untitled_layout::ByteEdit;
 use super::*;
 
 #[test]
+fn status_tracks_mixed_line_endings_through_edits_and_history() {
+    let mut e = Editor::from_text("a\nb\n".into());
+    let check = |e: &Editor, ending: &str| {
+        let layout = e.buffer.layout(80);
+        let details = e.status_details(&layout.at(e.buffer.head()), &layout, true);
+        assert_eq!(details.split_whitespace().last(), Some(ending));
+    };
+    check(&e, "LF");
+    assert!(e.apply_review_edits(&[(3..4, "\n", "\r\n")]));
+    check(&e, "CRLF");
+    e.key(K::Char('u'));
+    check(&e, "LF");
+    e.key(K::Char('U'));
+    check(&e, "CRLF");
+    assert!(e.apply_review_edits(&[(3..5, "\r\n", "\n")]));
+    check(&e, "LF");
+}
+
+#[test]
 fn indexed_input_offsets_match_utf16_after_replacement_and_undo() {
     use untitled_layout::{Surrogate, Utf16Range};
 

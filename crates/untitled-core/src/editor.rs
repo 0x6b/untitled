@@ -259,6 +259,8 @@ pub struct Buffer {
     #[serde(skip)]
     rope: OnceCell<Rope>,
     #[serde(skip)]
+    has_crlf: OnceCell<bool>,
+    #[serde(skip)]
     markdown: Markdown,
     #[serde(skip)]
     document_id: DocumentId,
@@ -516,7 +518,7 @@ impl Editor {
         let selections = self.buffer.spans.cursors(cells).count();
         let mut details = format!("{selections} sel  {row}:{column}  {percent}%");
         if full {
-            let ending = if self.buffer.text.contains("\r\n") { "CRLF" } else { "LF" };
+            let ending = if self.buffer.has_crlf() { "CRLF" } else { "LF" };
             use std::fmt::Write as _;
             write!(details, "  {ending}").unwrap();
         }
