@@ -202,7 +202,7 @@ enum InputState {
     Normal(Navigation),
     Select(Navigation),
     Insert(InsertState),
-    Command,
+    Command { palette: bool },
     Picker(Box<Picker>),
     TextPrompt,
     Pattern,
@@ -222,7 +222,7 @@ impl From<Mode> for InputState {
             Mode::Normal => Self::default(),
             Mode::Select => Self::Select(Default::default()),
             Mode::Insert => Self::Insert(Default::default()),
-            Mode::Command => Self::Command,
+            Mode::Command => Self::Command { palette: false },
             // Sidebar filters and chat use the same prompt without a results list.
             Mode::Files => Self::TextPrompt,
             Mode::Pattern => Self::Pattern,
@@ -239,7 +239,7 @@ impl InputState {
             Self::Normal(_) => Mode::Normal,
             Self::Select(_) => Mode::Select,
             Self::Insert(_) => Mode::Insert,
-            Self::Command => Mode::Command,
+            Self::Command { .. } => Mode::Command,
             Self::Picker(_) | Self::TextPrompt => Mode::Files,
             Self::Pattern => Mode::Pattern,
             Self::Keep => Mode::Keep,
@@ -398,6 +398,16 @@ impl Editor {
         }
     }
     pub fn command_line(&self) -> String {
+        let (mut line, at) = self.prompt_display("");
+        line.insert(at, '▏');
+        if self.japanese_enabled() && self.japanese_prompt() {
+            line.insert_str(0, "[あ] ");
+        }
+        line
+    }
+
+    /// Prompt text and the byte offset of its caret, without mode or cursor glyphs.
+    pub fn prompt_display(&self, marked: &str) -> (String, usize) {
         let prefix = match &self.input {
             InputState::Picker(picker) => picker.prefix(),
             InputState::TextPrompt => "Files: ",
@@ -411,11 +421,9 @@ impl Editor {
             _ => ":",
         };
         let (left, right) = self.cmd.split_at(self.prompt_pos());
-        if self.japanese_enabled() && self.japanese_prompt() {
-            let preedit = self.japanese_preedit().unwrap_or_default();
-            return format!("[あ] {prefix}{left}{preedit}▏{right}");
-        }
-        format!("{prefix}{left}▏{right}")
+        let local = self.japanese_preedit();
+        let preedit = local.as_deref().unwrap_or(marked);
+        (format!("{prefix}{left}{preedit}{right}"), prefix.len() + left.len() + preedit.len())
     }
     /// Display-only default for an empty selection regex prompt.
     pub fn regex_placeholder(&self) -> Option<&str> {
@@ -425,8 +433,9 @@ impl Editor {
             && !self.has_japanese_preedit())
         .then_some(self.last_search.as_str())
     }
-    /// Each row carries its label, selection state, and the byte range of its key binding.
-    pub fn menu_rows(&mut self, rows: usize, gui: bool) -> Vec<MenuRow> {
+    pub fn conversion_rows(&self, rows: usize) -> Vec<MenuRow> {
+        #[cfg(not(feature = "ime"))]
+        let _ = rows;
         #[cfg(feature = "ime")]
         if let Some(ime) = &self.japanese
             && ime.active_clause().is_some()
@@ -439,6 +448,13 @@ impl Editor {
                 .into_iter()
                 .map(|(label, selected)| MenuRow::plain(label, selected))
                 .collect();
+        }
+        Vec::new()
+    }
+    /// Each row carries its label, selection state, and the byte range of its key binding.
+    pub fn menu_rows(&mut self, rows: usize, gui: bool) -> Vec<MenuRow> {
+        if self.japanese_active_clause().is_some() {
+            return self.conversion_rows(rows);
         }
         let limit = rows.min(8);
         if let InputState::Picker(picker) = &mut self.input {
@@ -570,7 +586,7 @@ impl Editor {
                 self.navigation_key(k, register, nav, true);
                 return true;
             }
-            InputState::Command
+            InputState::Command { .. }
             | InputState::Picker(_)
             | InputState::TextPrompt
             | InputState::Pattern
