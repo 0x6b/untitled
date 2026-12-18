@@ -1,0 +1,18 @@
+[package]
+name = "untitled-assistant"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+
+[dependencies]
+imara-diff.workspace = true
+serde_json.workspace = true
+unicode-segmentation.workspace = true
+untitled-core.workspace = true
+untitled-openai.workspace = true
+untitled-store.workspace = true
+untitled-tools.workspace = true
+
+[dev-dependencies]
+crossterm.workspace = true
+tempfile.workspace = true

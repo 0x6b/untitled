@@ -60,7 +60,7 @@ use pane::{Caret, Wheel};
 use prediction::Prediction;
 use presentation::MarkdownPresentation;
 use preview::Previews;
-use review::{Review, ReviewDiff};
+use review::{ReviewDiff, ReviewPanel};
 #[cfg(all(target_os = "macos", feature = "ime"))]
 use rune::Key;
 #[cfg(all(target_os = "macos", feature = "ime"))]
@@ -69,6 +69,7 @@ use rune::{App, AppHandle, AppSpec, PointerPress, QuitResponse, Titlebar, Tx};
 use rune_kit::shell::{PaneState, TabDragState};
 use sidebar::Browser;
 use terminal::Terminal;
+use untitled_assistant::review::Review;
 use untitled_core::{
     editor::{
         DocumentId, Mode, Pending,

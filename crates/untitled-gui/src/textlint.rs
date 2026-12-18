@@ -2,8 +2,7 @@ use std::{result, sync::LazyLock, thread::spawn};
 
 use async_channel::{Sender, bounded, unbounded};
 use textlint_v8::{LintMessage, Textlint};
-
-use crate::review::{Finding, Graphemes};
+use untitled_assistant::review::{Finding, Graphemes};
 
 type Result = result::Result<Vec<Finding>, String>;
 type Request = (String, Sender<(String, Result)>);
@@ -82,10 +81,10 @@ fn resolve(text: &str, messages: Vec<LintMessage>) -> Vec<Finding> {
 #[cfg(test)]
 mod tests {
     use crossterm::event::KeyCode;
+    use untitled_assistant::review::{Review, Source};
     use untitled_core::editor::Editor;
 
     use super::*;
-    use crate::review::{Review, Source};
 
     #[test]
     fn partial_graphemes_are_highlighted_but_not_replaced() {

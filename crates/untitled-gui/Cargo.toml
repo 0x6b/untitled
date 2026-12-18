@@ -38,6 +38,7 @@ tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
 tokio-stream.workspace = true
 unicode-segmentation.workspace = true
 unicode-width.workspace = true
+untitled-assistant.workspace = true
 untitled-core.workspace = true
 untitled-ghosttext.workspace = true
 untitled-host.workspace = true

@@ -1,30 +1,14 @@
-use std::{collections::HashMap, sync::mpsc::Receiver};
+use std::collections::HashMap;
 
-use async_channel::Sender;
 use serde_json::Value;
+use untitled_core::editor::{DocumentId, session::Session};
 use untitled_openai::function;
 use untitled_store::chat;
-use untitled_tools::{Action, Target, ToolResult};
-pub(super) use untitled_tools::{Document, Receipt};
+use untitled_tools::{Action, Document, Receipt, Target, ToolResult};
 
-use super::{DocumentId, Editor, Review, Session};
+use crate::review::Review;
 
-pub(super) enum Update {
-    Text(String),
-    Read(&'static str),
-    Apply(Action),
-}
-
-pub(super) fn label(editor: &Editor) -> String {
-    let title = editor.title();
-    if editor.external_selections().next().is_none() {
-        title
-    } else {
-        format!("Selection · {title}")
-    }
-}
-
-fn functions(document: &Document) -> Value {
+pub fn functions(document: &Document) -> Value {
     document
         .tools()
         .into_iter()
@@ -32,38 +16,39 @@ fn functions(document: &Document) -> Value {
         .collect()
 }
 
-pub(super) fn apply(
+/// Return the receipt and the title of the affected tab, which may be in the background.
+pub fn apply(
     action: Action,
     target: &Target,
     session: &mut Session,
     reviews: &mut HashMap<DocumentId, Review>,
     message: (i64, usize),
 ) -> ToolResult<(Receipt, String)> {
-    let mut notice = String::new();
+    let mut title = String::new();
     let receipt = action.apply(target, session, |editor, edits| {
         let id = editor.buffer.document_id().clone();
         if reviews.get(&id).is_some_and(Review::busy) {
             return Err("The writer must finish the current review before another proposal.");
         }
         reviews.insert(id, Review::proposal(&mut editor.buffer, edits, message));
-        notice = format!("Review in {} · Alt+n", editor.title());
+        title = editor.title();
         Ok(())
     })?;
-    let notice = match &receipt {
-        Receipt::Opened(title) => format!("Opened {title}"),
-        Receipt::Created(title) => format!("Created {title}"),
-        Receipt::Proposed(_) => notice,
-    };
-    Ok((receipt, notice))
+    if let Receipt::Opened(name) | Receipt::Created(name) = &receipt {
+        title = name.clone();
+    }
+    Ok((receipt, title))
 }
 
-pub(super) fn run(
-    mut document: Document,
-    messages: Vec<chat::Message>,
-    tx: &Sender<Update>,
-    confirmations: &Receiver<ToolResult<Receipt>>,
-) -> Result<(), String> {
-    let messages: Vec<_> = messages
+pub fn messages(thread: &chat::Thread, review: Option<&Review>) -> Vec<untitled_openai::Message> {
+    let mut messages = thread.messages.clone();
+    if let Some((position, feedback)) = review.and_then(|r| r.feedback_context(thread.id))
+        && let Some(message) = messages.get_mut(position)
+    {
+        message.content.push_str("\n\nWriter's decisions in Review: ");
+        message.content.push_str(&feedback);
+    }
+    messages
         .into_iter()
         .map(|m| untitled_openai::Message {
             role: match m.role {
@@ -72,43 +57,26 @@ pub(super) fn run(
             },
             content: m.content,
         })
-        .collect();
-    untitled_openai::chat(
-        &messages,
-        functions(&document),
-        |name, args| {
-            let source = match name {
-                "read_selection" => "selection",
-                "read_document"
-                    if !args["document_id"].is_null()
-                        && args["document_id"].as_str() != document.current_id() =>
-                {
-                    "other tabs"
-                }
-                "read_document" => "tab text",
-                "get_outline" => "outline",
-                "find" => "matches",
-                "search_conversations" | "read_conversation" => "past chats",
-                "list_documents" | "search_history" | "list_revisions" | "read_revision"
-                | "diff_revisions" | "restore_revision" | "open_document" => "history",
-                _ => "",
-            };
-            if !source.is_empty() {
-                let _ = tx.try_send(Update::Read(source));
-            }
-            document.invoke(name, args, |action| {
-                tx.try_send(Update::Apply(action)).map_err(|_| "Stopped")?;
-                confirmations.recv().map_err(|_| "Stopped")?
-            })
-        },
-        |text| {
-            if text.is_empty() {
-                !tx.is_closed()
-            } else {
-                tx.try_send(Update::Text(text.to_owned())).is_ok()
-            }
-        },
-    )
+        .collect()
+}
+
+pub fn read_source(document: &Document, name: &str, args: &Value) -> Option<&'static str> {
+    Some(match name {
+        "read_selection" => "selection",
+        "read_document"
+            if !args["document_id"].is_null()
+                && args["document_id"].as_str() != document.current_id() =>
+        {
+            "other tabs"
+        }
+        "read_document" => "tab text",
+        "get_outline" => "outline",
+        "find" => "matches",
+        "search_conversations" | "read_conversation" => "past chats",
+        "list_documents" | "search_history" | "list_revisions" | "read_revision"
+        | "diff_revisions" | "restore_revision" | "open_document" => "history",
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
@@ -116,13 +84,9 @@ mod tests {
     use std::path::PathBuf;
 
     use crossterm::event::KeyCode;
-    #[cfg(test)]
-    use serde_json::from_str;
-    use serde_json::json;
-    #[cfg(test)]
+    use serde_json::{from_str, json};
     use tempfile::tempdir;
-    #[cfg(test)]
-    use untitled_core::editor::Mode;
+    use untitled_core::editor::{Editor, Mode};
 
     use super::*;
 
