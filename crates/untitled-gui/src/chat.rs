@@ -265,6 +265,10 @@ impl Sidebar {
 }
 
 impl Chat {
+    pub fn searching(&self) -> bool {
+        self.0.as_ref().is_some_and(|side| matches!(side.screen, Screen::Find(_)))
+    }
+
     pub fn prompt(&self) -> Option<&Editor> {
         let side = self.0.as_ref()?;
         match &side.screen {
@@ -803,7 +807,7 @@ impl Chat {
         let cell = font * (9. / 16.);
         let cols = ((width - 30.) / cell).max(4.) as usize;
         side.cols.set(cols);
-        let finding = matches!(side.screen, Screen::Find(_));
+        let finding = self.searching();
         let rows = ((height / line) as usize).saturating_sub(if finding { 4 } else { 3 }).max(1);
         let viewport = |body: El, cursor: usize, count: usize| {
             let last = count.saturating_sub(rows);
@@ -825,7 +829,8 @@ impl Chat {
             (body, first)
         };
         let mut body = col().w_full().grow(1.).shrink().px(8.).py(4.).clip_soft(0.);
-        let mut bottom = col().w_full();
+        let mut content = col();
+        let mut bottom = None;
         let mut notice =
             if chat.unsaved { "Chat not saved".to_owned() } else { chat.notice.clone() };
         let action = |icon, label: &'static str, key, mods| {
@@ -1083,13 +1088,18 @@ impl Chat {
                 }
                 prompt = prompt.child(line_view);
             }
-            bottom = bottom.px(6.).pb(6.).child(prompt);
+            let field = col().w_full().px(6.);
+            if finding {
+                content = content.child(field.pt(6.).child(prompt));
+            } else {
+                bottom = Some(field.pb(6.).child(prompt));
+            }
         }
-        let mut content = col().child(body);
+        content = content.child(body);
         if !notice.is_empty() {
             content = content.child(label(notice).w_full().px(8.).wrap());
         }
-        panel.body(content.child(bottom)).build(kit).fill(kit.c.layer_01)
+        panel.body(content.children(bottom)).build(kit).fill(kit.c.layer_01)
     }
 }
 
@@ -1144,7 +1154,9 @@ mod tests {
         rt.frame(0.02);
         rt.key(KeyEvent { key: Key::Text("猫".into()), mods: rune::Mods::NONE });
         rt.frame(0.02);
-        assert!(rt.find("hit-0").is_some());
+        let field = rt.find("prompt").unwrap().1;
+        assert!(rt.find("Close search").unwrap().1 < field);
+        assert!(field < rt.find("hit-0").unwrap().1);
         let mut tx = Tx::default();
         let s = &mut rt.state;
         let side = s.chat.0.as_ref().unwrap();
