@@ -126,7 +126,23 @@ fn tab_bar(session: &Session, width: usize, theme: &Theme) -> Result<TabBar> {
     Ok(TabBar { bytes: bar, hits })
 }
 
-fn align_shortcuts(rows: &mut [MenuRow]) {
+struct TerminalRow {
+    label: String,
+    selected: bool,
+    binding: Option<Range<usize>>,
+}
+
+impl From<MenuRow> for TerminalRow {
+    fn from(row: MenuRow) -> Self {
+        let label = match row.digit {
+            Some(digit) => format!("{digit}. {}", row.label),
+            None => row.label.into_owned(),
+        };
+        Self { label, selected: row.selected, binding: None }
+    }
+}
+
+fn align_shortcuts(rows: &mut [TerminalRow]) {
     let width = rows.iter().map(|row| row.label.len()).max().unwrap_or(0);
     for row in rows {
         let keys = command_bindings(&row.label, |cmd| matches!(cmd, PrefixCommand::Workspace(_)));
@@ -134,14 +150,14 @@ fn align_shortcuts(rows: &mut [MenuRow]) {
             let keys = keys.join(" / ");
             let start = width + 2;
             row.binding = Some(start..start + keys.find(" (").unwrap_or(keys.len()));
-            row.label = format!("{:width$}  {keys}", row.label).into();
+            row.label = format!("{:width$}  {keys}", row.label);
         }
     }
 }
 
 #[test]
 fn command_shortcuts_align_and_leave_conditions_unstyled() {
-    let mut rows = ["new", "toggle-task", "toggle-input-origins"].map(|name| MenuRow {
+    let mut rows = ["new", "toggle-task", "toggle-input-origins"].map(|name| TerminalRow {
         label: name.into(), selected: false, binding: None,
     });
     align_shortcuts(&mut rows);
@@ -151,7 +167,7 @@ fn command_shortcuts_align_and_leave_conditions_unstyled() {
     assert_eq!(rows[2].binding, None);
 }
 
-fn hint_rows(help: KeyHelp, rows: usize) -> Vec<MenuRow> {
+fn hint_rows(help: KeyHelp, rows: usize) -> Vec<TerminalRow> {
     help.hints()
         .into_iter()
         .filter(|hint| !matches!(hint.command, Some(PrefixCommand::Gui(_))))
@@ -163,7 +179,7 @@ fn hint_rows(help: KeyHelp, rows: usize) -> Vec<MenuRow> {
                 label.push_str("  ");
             }
             label.push_str(hint.description);
-            MenuRow { label: label.into(), selected: false, binding }
+            TerminalRow { label, selected: false, binding }
         })
         .collect()
 }
@@ -200,14 +216,14 @@ fn draw(
     {
         hint_rows(help, rows)
     } else {
-        let mut lines = ed.menu_rows(rows);
+        let mut lines: Vec<_> = ed.menu_rows(rows).into_iter().map(TerminalRow::from).collect();
         if ed.completing_command() {
             align_shortcuts(&mut lines);
         }
         lines
     };
     let ime = focused && ed.mode() == Mode::Insert && ed.japanese_enabled();
-    let menu_top = if ime { rows } else { rows - lines.len() };
+    let menu_top = if ime { rows } else { rows.saturating_sub(lines.len()) };
     let margin = ed.buffer.gutter(w);
     ed.wrap_cols = w - margin;
     let original = ed.buffer.layout(ed.wrap_cols);
@@ -392,7 +408,7 @@ fn draw(
     if ime {
         let clause = start.row.saturating_sub(top)..(panel_row + 1).saturating_sub(top);
         if w - margin >= 6
-            && let Some((first, lines)) = MenuRow::candidate_panel(lines, clause, rows, 2)
+            && let Some((first, lines)) = untitled_layout::candidate_panel(lines, clause, rows, 2, |row| row.selected)
         {
             let panel_height = lines.len() + 2;
             let width =
@@ -412,7 +428,7 @@ fn draw(
                     let (left, right) = if i == 0 { ('╭', '╮') } else { ('╰', '╯') };
                     queue!(row, Print(format!("{left}{}{right}", "─".repeat(width - 2))))?;
                 } else {
-                    let MenuRow { label, selected, .. } = &lines[i - 1];
+                    let TerminalRow { label, selected, .. } = &lines[i - 1];
                     let style = theme[if *selected { "ui.menu.selected" } else { "ui.menu" }];
                     queue!(
                         row,
@@ -442,7 +458,7 @@ fn draw(
             }
         }
     } else {
-        for (i, MenuRow { label, selected, binding }) in lines.into_iter().enumerate() {
+        for (i, TerminalRow { label, selected, binding }) in lines.into_iter().take(rows).enumerate() {
             let y = menu_top + i;
             gutters[y].clear();
             let row = &mut body[y];

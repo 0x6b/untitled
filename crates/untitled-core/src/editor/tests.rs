@@ -54,18 +54,6 @@ fn indexed_input_offsets_match_utf16_after_replacement_and_undo() {
 }
 
 #[test]
-fn candidate_panel_fits_around_the_whole_clause_and_keeps_selection_visible() {
-    let page = || (1..=4).map(|i| MenuRow::plain(i.to_string(), i == 4)).collect();
-    let panel = |clause, rows, border| MenuRow::candidate_panel(page(), clause, rows, border);
-    assert_eq!(panel(6..8, 12, 0), Some((8, page())));
-    assert_eq!(panel(6..8, 11, 0), Some((2, page())));
-    assert_eq!(panel(6..8, 13, 2), Some((0, page())));
-    assert_eq!(panel(11..12, 12, 2), Some((5, page())));
-    assert_eq!(panel(4..5, 8, 2), Some((0, page().split_off(2))));
-    assert_eq!(panel(2..3, 5, 2), None);
-}
-
-#[test]
 fn key_help_keeps_alternatives_submenus_and_capabilities_separate() {
     let space = Pending::Space.key_help().unwrap().hints();
     let window = space.iter().find(|hint| hint.submenu).unwrap();
@@ -1144,7 +1132,7 @@ fn japanese_shift_space_and_transliteration_use_the_same_preedit() {
     assert!(e.japanese_key(K::Char(' '), M::SHIFT));
     assert!(e.japanese_key(K::Char(' '), M::NONE));
     let rows = e.menu_rows(4);
-    assert_eq!(rows[0], MenuRow::plain("1. 返還", true));
+    assert_eq!(rows[0], MenuRow { label: "返還".into(), selected: true, digit: Some('1') });
     assert!(e.japanese_key(K::Char('1'), M::NONE));
     assert_eq!(e.buffer.text.as_str(), "返還");
 }

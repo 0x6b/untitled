@@ -22,7 +22,6 @@ use std::{
     collections::VecDeque,
     hash::{Hash, Hasher},
     mem::take,
-    ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -66,36 +65,12 @@ use uuid::Uuid;
 pub struct MenuRow {
     pub label: Cow<'static, str>,
     pub selected: bool,
-    pub binding: Option<Range<usize>>,
+    pub digit: Option<char>,
 }
 
 impl MenuRow {
-    /// Place a candidate page around the visible clause without changing the viewport.
-    pub fn candidate_panel(
-        mut page: Vec<Self>,
-        clause: Range<usize>,
-        rows: usize,
-        border: usize,
-    ) -> Option<(usize, Vec<Self>)> {
-        let above = clause.start;
-        let below = rows.saturating_sub(clause.end);
-        let upwards = page.len() + border > below && above > below;
-        let space = if upwards { above } else { below };
-        let len = page.len().min(space.saturating_sub(border));
-        if len == 0 {
-            return None;
-        }
-        // Keep the original page numbers in sync with the IME's digit shortcuts.
-        let selected = page.iter().position(|row| row.selected).unwrap_or(0);
-        let start = (selected + 1).saturating_sub(len);
-        page.truncate(start + len);
-        page.drain(..start);
-        let top = if upwards { above - len - border } else { clause.end };
-        Some((top, page))
-    }
-
     fn plain(label: impl Into<Cow<'static, str>>, selected: bool) -> Self {
-        Self { label: label.into(), selected, binding: None }
+        Self { label: label.into(), selected, digit: None }
     }
 }
 
@@ -541,14 +516,13 @@ impl Editor {
         if let Some(ime) = &self.japanese
             && ime.active_clause().is_some()
         {
-            let mut lines = ime.menu_rows(rows);
+            let mut lines: Vec<_> = ime.menu_rows(rows).into_iter().map(|row| MenuRow {
+                label: row.text.into(), selected: row.selected, digit: row.digit,
+            }).collect();
             if (ime.registering() || self.mode() == Mode::Insert) && !self.msg.is_empty() {
-                lines.insert(0, (self.msg.clone(), false));
+                lines.insert(0, MenuRow::plain(self.msg.clone(), false));
             }
-            return lines
-                .into_iter()
-                .map(|(label, selected)| MenuRow::plain(label, selected))
-                .collect();
+            return lines;
         }
         Vec::new()
     }

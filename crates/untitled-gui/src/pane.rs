@@ -146,19 +146,17 @@ pub fn candidates(items: &[MenuRow], kit: &Kit, m: Metrics) -> (PopupList<Worksp
         .max_height(items.len() as f32 * m.line)
         .items(items.iter().enumerate().map(|(i, item)| {
             // Clipped pages retain their original digit shortcuts. Hints have no digit.
-            let Some((digit, word)) = item
-                .label
-                .split_once(". ")
-                .filter(|(key, _)| matches!(key.as_bytes(), [b'1'..=b'9']))
-            else {
+            let Some(digit) = item.digit else {
                 width = width.max(item.label.width() as f32 * m.font * 0.6 + 20.);
                 return PopupItem::section_header(format!("hint-{i}"), item.label.to_string())
                     .height(m.line);
             };
+            let word = item.label.as_ref();
+            let digit = digit.to_string();
             width = width.max(word.width() as f32 * m.font * 0.6 + 44.);
-            PopupItem::new(digit, word)
+            PopupItem::new(digit.as_str(), word)
                 .height(m.line)
-                .leading(Keybind::new(&[digit]).build(kit))
+                .leading(Keybind::new(&[&digit]).build(kit))
                 .label_with(
                     text(word.to_owned())
                         .font(if item.selected {
@@ -785,7 +783,9 @@ impl Workspace {
                 .map_or(0, |(at, _)| at);
             let end =
                 images.text_top(cells.at(range.start + last).row).saturating_sub(y0) + offset + 1;
-            if let Some((top, items)) = MenuRow::candidate_panel(menu, start..end, rows, 0) {
+            if let Some((top, items)) =
+                untitled_layout::candidate_panel(menu, start..end, rows, 0, |row| row.selected)
+            {
                 let h = items.len() as f32 * line;
                 let mut kit = kit.clone();
                 kit.metrics.popup_row =

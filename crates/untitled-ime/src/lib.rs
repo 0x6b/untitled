@@ -140,6 +140,13 @@ pub enum KeyOutcome {
     Ignored,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct CandidateRow {
+    pub digit: Option<char>,
+    pub text: String,
+    pub selected: bool,
+}
+
 impl JapaneseInput {
     pub fn start_registration(&mut self) -> bool {
         let Some(reading) = self.focused_reading() else { return false };
@@ -699,16 +706,16 @@ impl JapaneseInput {
         }
     }
 
-    pub fn menu_rows(&self, rows: usize) -> Vec<(String, bool)> {
+    pub fn menu_rows(&self, rows: usize) -> Vec<CandidateRow> {
         if let Some(field) = &self.registration {
             let draft = field.input.preedit().unwrap_or_default();
-            let mut lines = vec![(
-                format!("Register {}: {}{draft}▏", self.focused_reading().unwrap(), field.text),
-                false,
-            )];
+            let hint = |text| CandidateRow { digit: None, text, selected: false };
+            let mut lines = vec![hint(format!(
+                "Register {}: {}{draft}▏", self.focused_reading().unwrap(), field.text
+            ))];
             let candidates = field.input.menu_rows(rows.saturating_sub(1));
             if candidates.is_empty() {
-                lines.push(("Enter: confirm / save · Esc: cancel".into(), false));
+                lines.push(hint("Enter: confirm / save · Esc: cancel".into()));
             } else {
                 lines.extend(candidates);
             }
@@ -730,7 +737,11 @@ impl JapaneseInput {
             .enumerate()
             .skip(start)
             .take(limit)
-            .map(|(i, word)| (format!("{}. {word}{suffix}", i - start + 1), i == clause.selected))
+            .map(|(i, word)| CandidateRow {
+                digit: Some(char::from(b'1' + (i - start) as u8)),
+                text: format!("{word}{suffix}"),
+                selected: i == clause.selected,
+            })
             .collect()
     }
 }
@@ -1083,7 +1094,8 @@ mod tests {
         let row = input
             .menu_rows(12)
             .into_iter()
-            .find_map(|(row, _)| row.ends_with(". 遷移").then(|| row.chars().next().unwrap()))
+            .find(|row| row.text == "遷移")
+            .and_then(|row| row.digit)
             .expect("遷移 is a candidate for せんい");
         let KeyOutcome::Handled(Some(selected)) = key(&mut input, K::Char(row)) else { panic!() };
         assert_eq!(selected.text, "状態遷移");
@@ -1135,7 +1147,7 @@ mod tests {
         assert!(!rows.is_empty());
         assert!(
             rows.iter()
-                .all(|(row, _)| !row.contains(|c| c == '　' || wide.contains(c)))
+                .all(|row| !row.text.contains(|c| c == '　' || wide.contains(c)))
         );
         assert!(
             matches!(input.key(K::Enter, KeyModifiers::NONE, 12), KeyOutcome::Handled(Some(s)) if s.text.ends_with("(+1/)"))
@@ -1298,7 +1310,7 @@ mod tests {
             assert_eq!(input.preedit().as_deref(), Some("初期運用」+"));
             input.key(K::Down, KeyModifiers::NONE, 12); // The suffix belongs to the last clause.
             let rows = input.menu_rows(12);
-            assert!(!rows.is_empty() && rows.iter().all(|(row, _)| row.ends_with("」+")));
+            assert!(!rows.is_empty() && rows.iter().all(|row| row.text.ends_with("」+")));
             assert!(
                 matches!(input.key(K::Enter, KeyModifiers::NONE, 12), KeyOutcome::Handled(Some(s)) if s.text == "初期運用」+")
             );
@@ -1422,7 +1434,9 @@ mod tests {
         );
         load_history(&path);
         start(&mut input, "返還");
-        assert_eq!(input.menu_rows(12)[0], ("1. 返還".into(), true));
+        assert_eq!(input.menu_rows(12)[0], CandidateRow {
+            digit: Some('1'), text: "返還".into(), selected: true,
+        });
         key(&mut input, K::Esc);
         key(&mut input, K::Esc);
         for c in "henkanm".chars() {
