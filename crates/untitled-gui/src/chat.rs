@@ -1042,6 +1042,9 @@ impl Chat {
                 );
                 body = body
                     .key(format!("history-{}", chat.thread.id))
+                    .pt(line)
+                    // The last message already reserves its hover footer.
+                    .pb(if messages.is_empty() || side.disclose { line } else { 6. })
                     .gap(6.)
                     .scroll(ScrollSpec { stick_bottom: true });
                 if messages.is_empty() {
