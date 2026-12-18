@@ -11,7 +11,7 @@ use rune::{
     Cx, El, GrowthSpec, ScrollSpec, Span, TextStyle, Tx, col, color::Color, el, icon, row, text,
 };
 use rune_kit::{
-    ControlSize, IconButton, IconButtonVariant, Kit, MissingImage, ScrollBar, SidebarHeader,
+    IconButton, IconButtonVariant, Kit, MissingImage, ScrollBar, SidebarHeader,
     glyphs::{CLOCK, CLOSE, COPY, SEARCH},
     shell,
 };
@@ -673,21 +673,13 @@ fn transcript(messages: &[Message]) -> String {
     value
 }
 
-fn copy_button(kit: &Kit, id: i64, message: Option<(usize, f32)>) -> El {
-    let position = message.map(|(i, _)| i);
-    let button = match message {
-        Some((_, size)) => {
-            IconButton::from_el(icon(&COPY, size).color(kit.c.text_muted)).side(size + 6.)
-        }
-        None => IconButton::new(&COPY).control_size(ControlSize::Small),
-    };
+fn copy_button(kit: &Kit, button: IconButton, id: i64, position: Option<usize>) -> El {
     button
         .label(if position.is_some() {
             "Copy message as Markdown"
         } else {
             "Copy conversation as Markdown"
         })
-        .variant(IconButtonVariant::Ghost)
         .on_press(move |s: &mut Workspace, tx: &mut Tx| {
             let Some(side) = &mut s.chat.0 else { return };
             let thread = &side.active.thread;
@@ -812,7 +804,10 @@ impl Sidebar {
                     .color(kit.c.text_muted),
             );
         }
-        item.child(footer.child(copy_button(kit, chat.thread.id, Some((i, detail.size)))))
+        let copy = IconButton::from_el(icon(&COPY, detail.size).color(kit.c.text_muted))
+            .side(detail.size + 6.)
+            .variant(IconButtonVariant::Ghost);
+        item.child(footer.child(copy_button(kit, copy, chat.thread.id, Some(i))))
     }
 }
 
@@ -877,10 +872,8 @@ impl Chat {
         let mut notice =
             if chat.unsaved { "Chat not saved".to_owned() } else { chat.notice.clone() };
         let action = |icon, label: &'static str, key, mods| {
-            IconButton::new(icon)
+            metrics.panel_button(icon)
                 .label(label)
-                .control_size(ControlSize::Small)
-                .variant(IconButtonVariant::Ghost)
                 .on_press(move |s: &mut Workspace, tx: &mut Tx| {
                     if s.composing() || s.chat.prompt().is_some_and(Editor::has_japanese_preedit) {
                         return;
@@ -1026,7 +1019,8 @@ impl Chat {
                         Mods::CONTROL | Mods::SHIFT,
                     ));
                 if !messages.is_empty() {
-                    actions = actions.child(copy_button(kit, chat.thread.id, None));
+                    let copy = metrics.panel_button(&COPY);
+                    actions = actions.child(copy_button(kit, copy, chat.thread.id, None));
                 }
                 panel = panel.header(
                     SidebarHeader::new(if selection { "Ed · Selection" } else { "Ed" })
