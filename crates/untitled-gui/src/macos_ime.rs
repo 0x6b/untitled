@@ -1,13 +1,9 @@
-use std::{
-    future::ready,
-    ptr::{NonNull, null_mut},
-};
+use std::ptr::{NonNull, null_mut};
 
 use block2::RcBlock;
-use gpui::App;
 use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags};
 
-pub fn install(cx: &App, switch: impl Fn(u8, bool) -> bool + 'static) {
+pub fn install(switch: impl Fn(u8, bool) -> bool + 'static) -> impl Fn() {
     let handler = RcBlock::new(move |event: NonNull<NSEvent>| {
         // AppKit calls local monitors on the main thread with a live event.
         let key = unsafe { event.as_ref() };
@@ -27,13 +23,12 @@ pub fn install(cx: &App, switch: impl Fn(u8, bool) -> bool + 'static) {
         }
     });
     // Intercept before AppKit's text input context can consume the JIS mode keys.
-    if let Some(monitor) = unsafe {
+    let monitor = unsafe {
         NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &handler)
-    } {
-        cx.on_app_quit(move |_| {
-            unsafe { NSEvent::removeMonitor(&monitor) };
-            ready(())
-        })
-        .detach();
+    };
+    move || {
+        if let Some(monitor) = &monitor {
+            unsafe { NSEvent::removeMonitor(monitor) };
+        }
     }
 }

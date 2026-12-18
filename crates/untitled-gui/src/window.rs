@@ -648,7 +648,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
         #[cfg(all(target_os = "macos", feature = "ime"))]
         {
             let app = cx.to_async();
-            macos_ime::install(cx, move |key, repeat| {
+            let remove = macos_ime::install(move |key, repeat| {
                 _window
                     .update(&mut app.clone(), |v, w, cx| {
                         if !w.is_window_active()
@@ -670,6 +670,11 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                     })
                     .unwrap_or(false)
             });
+            cx.on_app_quit(move |_| {
+                remove();
+                ready(())
+            })
+            .detach();
         }
         cx.activate(true);
     });
