@@ -151,7 +151,7 @@ impl Workspace {
     }
 
     pub fn modifiers(&mut self, m: rune::Mods, tx: &mut Tx) {
-        if self.composing() {
+        if self.lightbox.is_some() || self.composing() {
             self.shift_tap = ShiftTap::Idle;
             return;
         }
@@ -185,6 +185,9 @@ impl Workspace {
     }
 
     pub fn ime(&mut self, ev: &Ime, tx: &mut Tx) -> bool {
+        if self.lightbox.is_some() {
+            return true;
+        }
         if self.terminal.get_mut().focused() {
             return self.terminal.get_mut().ime(ev);
         }
@@ -281,6 +284,13 @@ impl Workspace {
     }
 
     pub fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.lightbox.is_some() {
+            if ev.key == Key::Escape {
+                self.lightbox = None;
+                tx.instant();
+            }
+            return true;
+        }
         if self.shift_tap == ShiftTap::Armed {
             self.shift_tap = ShiftTap::Cancelled;
         }

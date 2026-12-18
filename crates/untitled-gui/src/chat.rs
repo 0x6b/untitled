@@ -605,7 +605,7 @@ impl Chat {
                     body = body.child(title("Ask Ed".into()))
                         .child(label("Ask about this draft or select a passage to focus on. You approve edits in Review.".into()).w_full().wrap());
                 }
-                let markdown = MarkdownView::new(kit, Some(font));
+                let markdown = MarkdownView::new(kit, width, Some(font));
                 let mut replies = side.replies.borrow_mut();
                 for (i, m) in messages.iter().enumerate() {
                     let content = m.content.trim_matches(['\r', '\n']);

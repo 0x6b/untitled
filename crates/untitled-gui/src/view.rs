@@ -252,6 +252,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             && !s.terminal.borrow().focused()
             && s.preedit.is_empty()
             && s.editor_menu.is_none()
+            && s.lightbox.is_none()
             && session.active().pending() != Pending::Reload,
     );
     if session.tabs.is_empty() {
@@ -392,7 +393,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     }
     let body = if let Some(panel) = s.panel {
         let side = match panel {
-            Panel::Preview => s.embedded_preview(session.active(), &kit),
+            Panel::Preview => s.embedded_preview(session.active(), &kit, side_width),
             Panel::Ed => s.chat.panel(&kit, side_width, h, m.compact(), &s.preedit),
             Panel::Files => s.browser.panel(s, side_width, m, &kit),
         };
@@ -500,6 +501,9 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 .on_secondary_press(|_: &mut Workspace, _, _| {}),
         );
     }
+    if let Some(lightbox) = &s.lightbox {
+        layer.push(lightbox.overlay(&kit, width, height));
+    }
     col()
         .key("workspace")
         .focusable(true)
@@ -529,7 +533,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         })
         .on_drop_files(Workspace::open_files)
         .on_paste_content(|s: &mut Workspace, content, tx| {
-            if s.composing() {
+            if s.lightbox.is_some() || s.composing() {
                 return;
             }
             let value = content.text();

@@ -190,14 +190,14 @@ pub struct Previews {
 }
 
 impl Workspace {
-    pub fn embedded_preview(&self, editor: &Editor, kit: &Kit) -> El {
+    pub fn embedded_preview(&self, editor: &Editor, kit: &Kit, width: f32) -> El {
         let mut previews = self.previews.borrow_mut();
         let version = editor.buffer.text_version();
         if previews.embedded.as_ref().is_none_or(|(v, _)| v != version) {
             previews.embedded = Some((version.clone(), sections(editor.buffer.text())));
         }
         let (_, blocks) = previews.embedded.as_ref().unwrap();
-        let view = MarkdownView::new(kit, None);
+        let view = MarkdownView::new(kit, width, None);
         let panel = col()
             .key("preview")
             .w_full()

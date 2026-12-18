@@ -1,6 +1,68 @@
-use rune::{El, Family, Icon, TextStyle, col, color::Color, icon, row, text};
-use rune_kit::{Kit, Markdown, MarkdownStyle};
+use rune::{
+    Cursor, El, Family, Icon, Image, SurfaceFit, TextStyle, Tx, col, color::Color, el, icon, row,
+    text,
+};
+use rune_kit::{Kit, Markdown, MarkdownStyle, mermaid};
 use untitled_markdown::{Alert, Section, alert_title};
+
+use crate::Workspace;
+
+#[derive(Clone)]
+pub enum Lightbox {
+    Diagram(String),
+    Picture(Image),
+}
+
+impl Lightbox {
+    fn attach(self, card: El) -> El {
+        card.cursor(Cursor::ZoomIn).on_press(move |s: &mut Workspace, tx: &mut Tx| {
+            s.lightbox = Some(self.clone());
+            tx.instant();
+        })
+    }
+
+    pub fn overlay(&self, kit: &Kit, width: f32, height: f32) -> El {
+        let w = (width - 32.).max(1.);
+        let h = (height - 64.).max(1.);
+        let content = match self {
+            Self::Picture(image) => {
+                el().absolute(16., 32.).size(w, h).pixels_fit(image.pixels(), SurfaceFit::Fit)
+            }
+            Self::Diagram(src) => {
+                let style = MarkdownStyle::from_kit(kit).diagram_min_scale(0.);
+                mermaid::drawing(src, &style, w).map_or_else(
+                    || text(src.clone()),
+                    |drawing| {
+                        let [dw, dh] = drawing.size;
+                        let scale = (w / dw).min(h / dh).min(3.);
+                        drawing
+                            .el
+                            .absolute((width - dw * scale) / 2., (height - dh * scale) / 2.)
+                            .origin(0., 0.)
+                            .scale(scale)
+                    },
+                )
+            }
+        };
+        el().key("lightbox")
+            .absolute(0., 0.)
+            .size(width, height)
+            .fill(kit.c.layer_01)
+            .child(content)
+            .child(text("Esc · Close").absolute(12., 6.).font(kit.ty.ui).color(kit.c.text_base))
+            .child(
+                el().absolute(0., 0.)
+                    .size(width, height)
+                    .cursor(Cursor::ZoomOut)
+                    .on_press(|s: &mut Workspace, tx: &mut Tx| {
+                        s.lightbox = None;
+                        tx.instant();
+                    })
+                    .on_secondary_press(|_: &mut Workspace, _, _| {})
+                    .on_wheel(|_: &mut Workspace, _, _| true),
+            )
+    }
+}
 
 pub struct MarkdownView {
     pub paper: Color,
@@ -12,13 +74,12 @@ pub struct MarkdownView {
 }
 
 impl MarkdownView {
-    pub fn new(kit: &Kit, chat_font: Option<f32>) -> Self {
+    pub fn new(kit: &Kit, width: f32, chat_font: Option<f32>) -> Self {
         let color = |light, dark| Color::srgb(if kit.dark { dark } else { light });
         let compact = chat_font.is_some();
         let gap = if compact { 8. } else { 16. };
         let paper = if compact { kit.c.layer_01 } else { color(0xffffff, 0x0d1117) };
-        let muted_bg =
-            if compact { color(0xe4e7eb, 0x21262d) } else { color(0xf6f8fa, 0x151b23) };
+        let muted_bg = if compact { color(0xe4e7eb, 0x21262d) } else { color(0xf6f8fa, 0x151b23) };
         let (cell_x, cell_y) = if compact { (5., 3.) } else { (13., 6.) };
         let ink = if compact { kit.c.text_base } else { color(0x1f2328, 0xf0f6fc) };
         let muted = color(0x59636e, 0x9198a1);
@@ -30,6 +91,8 @@ impl MarkdownView {
         ));
         // Match assets/preview/github-markdown.min.css and the overrides in preview.html.
         let mut style = MarkdownStyle::from_kit(kit)
+            .diagram_max_width(width - 16.)
+            .diagram_min_scale(0.)
             .body_font(body)
             .text(ink)
             .muted(muted)
@@ -93,7 +156,14 @@ impl MarkdownView {
         let mut panel = panel.gap(gap);
         for (index, block) in blocks.iter().enumerate() {
             let render = |src: &str| {
-                let md = Markdown::new(src).key(format!("block-{index}")).selectable(true);
+                let md = Markdown::new(src)
+                    .key(format!("block-{index}"))
+                    .selectable(true)
+                    .diagram_frame(|card, frame| {
+                        Lightbox::Diagram(frame.source.to_owned()).attach(card)
+                    })
+                    .diagram_frame_key(())
+                    .image_frame(|card, frame| Lightbox::Picture(frame.image.clone()).attach(card));
                 configure(md, index + 1 == blocks.len()).render(&self.style)
             };
             panel = panel.child(match block {

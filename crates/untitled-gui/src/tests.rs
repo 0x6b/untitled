@@ -176,6 +176,33 @@ fn preview_command_completes_and_toggles_the_same_pane_as_space_v() {
 }
 
 #[test]
+fn preview_diagram_captures_input_until_escape_or_click() {
+    let src = "```mermaid\nflowchart TD\nA --> B\n```";
+    let mut rt = editor(src);
+    rt.state.panel = Some(Panel::Preview);
+    rt.frame(0.2);
+    for escape in [true, false] {
+        rt.pointer_down(580., 80.);
+        rt.pointer_up(580., 80.);
+        rt.frame(0.2);
+        assert!(rt.find("lightbox").is_some());
+        rt.key(KeyEvent { key: Key::Text("x".into()), mods: rune::Mods::NONE });
+        if escape {
+            rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
+        } else {
+            rt.pointer_down(50., 40.);
+            rt.pointer_up(50., 40.);
+        }
+        rt.frame(0.2);
+        assert!(rt.find("lightbox").is_none());
+        assert!(rt.find("preview").is_some());
+        let ed = rt.state.session.get_mut().active();
+        assert_eq!(ed.buffer.text(), src);
+        assert_eq!(ed.buffer.head(), 0);
+    }
+}
+
+#[test]
 fn embedded_preview_updates_alerts_when_the_marker_changes() {
     let mut rt = editor("> [!NOTE]\n> Save your work.");
     rt.state.panel = Some(Panel::Preview);
