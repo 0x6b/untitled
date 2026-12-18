@@ -1,0 +1,945 @@
+use std::{collections::HashSet, fmt::Write, iter::once, time::SystemTime};
+
+use inline_images::{HEIGHT, ImageRows, InlineImage};
+use rune::{
+    Cursor, Cx, El, KeyEvent, Mods, Phase, TextStyle, col, color::Color, el, memo, row, text,
+};
+use rune_kit::{Badge, Keybind, Kit, PopupItem, PopupList, PopupRowMetrics, popover::raised};
+use thread::spawn;
+use timing::{caret_remaining, scroll_remaining};
+use unicode_width::UnicodeWidthStr;
+use untitled_core::editor::{Editor, InputOrigin, MenuRow, TextVersion};
+use untitled_host::startup;
+use untitled_layout::whitespace_mark;
+use view::{Metrics, PANEL_BUTTONS, caret_color, wheel_steps};
+
+use super::*;
+
+mod timing;
+
+#[derive(Default)]
+pub struct Caret {
+    painted: Option<Position>,
+    moving: Option<(Position, Instant, bool)>,
+}
+
+struct Position {
+    pane: usize,
+    version: TextVersion,
+    head: usize,
+    mode: Mode,
+    row: usize,
+    x: f32,
+    y: f32,
+}
+
+impl Workspace {
+    pub fn keyboard_motion(&mut self, key: &rune::Key, repeat: bool) {
+        let pane = self.session.get_mut().panes.focus();
+        self.wheel[pane].motion = None;
+        let caret = self.caret.get_mut();
+        let horizontal = matches!(key, rune::Key::Left | rune::Key::Right)
+            || matches!(key, rune::Key::Text(s) if s=="h" || s=="l");
+        caret.moving = caret
+            .painted
+            .take()
+            .filter(|_| !repeat)
+            .map(|pos| (pos, Instant::now(), horizontal));
+    }
+}
+
+static WIDE: &[(char, char)] = include!(concat!(env!("OUT_DIR"), "/wide.rs"));
+
+#[derive(Hash)]
+struct PaintedCell<'a> {
+    col: usize,
+    width: usize,
+    value: &'a str,
+    bold: bool,
+    color: Color,
+    background: Option<Color>,
+    bar: Option<(Color, bool)>,
+    underline: bool,
+    strike: bool,
+}
+
+impl PaintedCell<'_> {
+    fn batchable(&self) -> bool {
+        self.bar.is_none() && !self.underline && !self.strike && grid_glyph(self.value, self.width)
+    }
+}
+
+fn render_row(cells: &[PaintedCell<'_>], m: Metrics) -> El {
+    let end = cells.last().unwrap();
+    let mut row = el().size((end.col + end.width.max(1)) as f32 * m.cell, m.line);
+    for run in cells.chunk_by(|a, b| {
+        a.col + a.width == b.col
+            && a.bold == b.bold
+            && a.color == b.color
+            && a.background == b.background
+            && a.batchable()
+            && b.batchable()
+    }) {
+        let first = &run[0];
+        let last = run.last().unwrap();
+        let width = m.cell * (last.col + last.width.max(1) - first.col) as f32;
+        let mut glyph = el()
+            .size(width, m.line)
+            .center()
+            .absolute(first.col as f32 * m.cell, 0.);
+        if let Some(bg) = first.background {
+            glyph = glyph.fill(bg);
+        }
+        if let Some((bg, insert)) = first.bar {
+            let (w, h) = if insert { (2., m.line) } else { (width, 3.) };
+            glyph = glyph.child(el().size(w, h).fill(bg).absolute(0., m.line - h));
+        }
+        let face = if first.bold { TextStyle::new(m.font, 700.).mono() } else { m.mono() };
+        if first.batchable() {
+            // Rune doubles the tracked monospace advance for wide glyphs.
+            // Warpnine Mono's natural advance is 0.6 em, our grid uses 9/16 em.
+            let face = face.tracking(m.cell - m.font * 0.6).features("'liga' 0, 'kern' 0");
+            let value: String = run.iter().map(|c| c.value).collect();
+            glyph = glyph.child(text(value).nowrap().font(face).color(first.color));
+        } else if !first.value.trim().is_empty() {
+            let mut label = text(first.value.to_owned()).font(face).color(first.color);
+            if first.strike {
+                label = label.strike(0, first.value.len(), None);
+            }
+            if first.underline {
+                glyph =
+                    glyph.child(el().size(width, 1.).absolute(0., m.line - 2.).fill(first.color));
+            }
+            glyph = glyph.child(label);
+        }
+        row = row.child(glyph);
+    }
+    row
+}
+
+fn grid_glyph(value: &str, columns: usize) -> bool {
+    let mut chars = value.chars();
+    matches!((columns, chars.next(), chars.next()),
+        (1, Some(' '..='~'), None) |
+        (2, Some('、'..='〟' | 'ぁ'..='ゖ' | 'ァ'..='ヿ' | '一'..='龯' | '！'..='～'), None))
+}
+
+#[derive(Default)]
+pub struct Wheel {
+    rows: f32,
+    motion: Option<Scroll>,
+}
+
+struct Scroll {
+    version: TextVersion,
+    start: Instant,
+    from: usize,
+    clipped: f32,
+}
+
+pub fn candidates(items: &[MenuRow], kit: &Kit, m: Metrics) -> (PopupList<Workspace>, f32) {
+    let mut width = 0_f32;
+    let list = PopupList::new("ime", "")
+        .label("Conversion candidates")
+        .viewport_key("ime-candidates")
+        .active(items.iter().position(|item| item.selected))
+        .max_height(items.len() as f32 * m.line)
+        .items(items.iter().enumerate().map(|(i, item)| {
+            // Clipped pages retain their original digit shortcuts. Hints have no digit.
+            let Some((digit, word)) = item
+                .label
+                .split_once(". ")
+                .filter(|(key, _)| matches!(key.as_bytes(), [b'1'..=b'9']))
+            else {
+                width = width.max(item.label.width() as f32 * m.font * 0.6 + 20.);
+                return PopupItem::section_header(format!("hint-{i}"), item.label.to_string())
+                    .height(m.line);
+            };
+            width = width.max(word.width() as f32 * m.font * 0.6 + 44.);
+            PopupItem::new(digit, word)
+                .height(m.line)
+                .leading(Keybind::new(&[digit]).build(kit))
+                .label_with(
+                    text(word.to_owned())
+                        .font(if item.selected {
+                            TextStyle::new(m.font, 700.).mono()
+                        } else {
+                            m.mono()
+                        })
+                        .color(kit.c.text_base)
+                        .truncate(),
+                )
+        }))
+        .on_choose(|s: &mut Workspace, digit, tx| {
+            s.key(
+                &KeyEvent {
+                    key: rune::Key::Text(digit.into()),
+                    mods: Mods::NONE,
+                },
+                tx,
+            );
+        });
+    (list, width.ceil())
+}
+
+impl Workspace {
+    pub fn pane(
+        &self,
+        session: &mut Session,
+        cx: &Cx<Self>,
+        kit: &Kit,
+        p: usize,
+        m: Metrics,
+        (width, height): (f32, f32),
+    ) -> (El, Option<El>) {
+        let Metrics { font, cell: cw, line, theme } = m;
+        let focused = session.panes.focus() == p;
+        let editing = focused
+            && !self.chat_focused
+            && !self.browser_focused
+            && !self.terminal.borrow().focused();
+        let suggestion = if editing { self.nes.display(session) } else { None };
+        let tab = session.panes.tabs()[p];
+        let ed = &mut session.tabs[tab];
+        let cols = ((width - 13.) / cw).max(1.) as usize;
+        let rows = (height / line).max(1.) as usize;
+        ed.buffer.configure_layout(WIDE, 2);
+        let margin = ed.buffer.gutter(cols);
+        let left = 13. + margin as f32 * cw;
+        ed.wrap_cols = cols - margin;
+        ed.rows = rows;
+        let prefix = ed
+            .pending()
+            .hint_prefix()
+            .filter(|_| editing && ed.japanese_active_clause().is_none());
+        let mut show_help = None;
+        if let Some(prefix) = prefix {
+            let now = cx.wall_time();
+            let due = self.help_due.get().unwrap_or(now + Duration::from_millis(170));
+            self.help_due.set(Some(due));
+            if now < due {
+                cx.wake_at_wall_time(due);
+            } else {
+                show_help = Some((prefix, ed.menu_rows(usize::MAX, true)));
+            }
+        } else if focused {
+            self.help_due.set(None);
+        }
+        let palette = matches!(ed.mode(), Mode::Command | Mode::Files | Mode::Search);
+        let menu = if editing
+            && prefix.is_none()
+            && !palette
+            && (ed.mode() == Mode::Insert || ed.japanese_active_clause().is_none())
+        {
+            ed.menu_rows(rows, true)
+        } else {
+            Vec::new()
+        };
+        let original = ed.buffer.layout(ed.wrap_cols);
+        let mut labels = self.panes[p].borrow_mut();
+        let labels = &mut *labels;
+        labels.prepare(ed, &original, editing);
+        let compact = !labels.is_empty();
+        let compact_layout = compact.then(|| {
+            labels.index.set_wide_glyphs(WIDE);
+            labels.index.set_wrap_indent(2);
+            labels.index.layout(&labels.text, ed.wrap_cols)
+        });
+        let to_display = |at| labels.display_at(at);
+        let mut display = if let Some(s) = suggestion.or_else(|| {
+            (editing && !self.preedit.is_empty() && ed.mode() == Mode::Insert)
+                .then_some(self.preedit.as_str())
+        }) {
+            Some(if compact {
+                ed.inline_display(&original, &labels.text, &labels.index, to_display, s)
+            } else {
+                ed.suggestion_display(&original, s)
+            })
+        } else if !editing {
+            None
+        } else if compact {
+            ed.japanese_display_on(&original, &labels.text, &labels.index, to_display)
+        } else {
+            ed.japanese_display(&original)
+        };
+        if editing
+            && !self.preedit.is_empty()
+            && let Some(d) = &mut display
+        {
+            d.clause.clone_from(&self.preedit_clause);
+        }
+        let mut prediction = 0..0;
+        if let Some(d) = &mut display
+            && let Some(suffix) = self.prediction.suffix(ed)
+        {
+            d.append_prediction(&suffix);
+            prediction = d.primary.end..d.primary.end + suffix.len();
+        }
+        let overlay = display.as_ref().map(|d| d.layout());
+        let cells = overlay.as_ref().or(compact_layout.as_ref()).unwrap_or(&original);
+        let source = |at| display.as_ref().map_or((at, None), |d| d.source(at));
+        let boundary = |at| labels.source_boundary(source(at).0);
+        let head = original.at(ed.buffer.head());
+        let clause = display.as_ref().and_then(|d| {
+            d.clause
+                .as_ref()
+                .map(|r| d.primary.start + r.start..d.primary.start + r.end)
+        });
+        let caret = cells.at(display.as_ref().map_or_else(
+            || to_display(head.at),
+            |d| {
+                if suggestion.is_some() {
+                    d.primary.start
+                } else {
+                    clause.as_ref().map_or(d.primary.end, |r| r.end)
+                }
+            },
+        ));
+        let reserved = if suggestion.is_some() {
+            cells
+                .at(display.as_ref().unwrap().primary.end)
+                .row
+                .saturating_sub(caret.row)
+        } else {
+            usize::from(caret.row == cells.last_row())
+        }
+        .min(rows - 1);
+        let mut top = cells
+            .at(to_display(original.row_start(ed.top.min(original.last_row()))))
+            .row
+            .min(caret.row)
+            .max((caret.row + 1).saturating_sub(rows - reserved));
+        let mut images = ImageRows::default();
+        let motion = self.wheel[p].motion.as_ref().filter(|scroll| {
+            !cx.is_reduced_motion()
+                && display.is_none()
+                && scroll.version == *ed.buffer.text_version()
+                && scroll.from.abs_diff(top) < rows
+                && scroll.from <= cells.last_row()
+                && scroll.start.elapsed() < Duration::from_millis(125)
+        });
+        if !labels.images.is_empty() && rows > HEIGHT {
+            let from = motion.map_or(top, |s| s.from);
+            for r in top.min(from)..(top.max(from) + rows + 1).min(cells.last_row() + 1) {
+                if r == caret.row && rows - reserved <= HEIGHT {
+                    continue;
+                }
+                let start = cells.row_start(r);
+                let end =
+                    if r == cells.last_row() { cells.text.len() } else { cells.row_start(r + 1) };
+                if let Some((at, target)) = labels.images.at_row(boundary(start), boundary(end)) {
+                    let x = cells.at(to_display(at)).col as f32 * cw;
+                    let state = self.images.borrow_mut().thumbnail(target, &self.handle);
+                    let width =
+                        state.width(line * HEIGHT as f32, cw).min((width - left - x).max(1.));
+                    images.0.push(InlineImage { row: r, left: x, width, state });
+                }
+            }
+        }
+        let heading = |r| {
+            if rows - reserved <= HEIGHT + 1 {
+                return None;
+            }
+            labels.sticky_heading(boundary(cells.row_start(r)))
+        };
+        while top < caret.row
+            && images.text_top(caret.row) - images.row_top(top)
+                + usize::from(heading(top).is_some())
+                >= rows - reserved
+        {
+            top += 1;
+        }
+        ed.top = original.at(boundary(cells.row_start(top))).row;
+        let available = rows - usize::from(heading(top).is_some());
+        ed.rows = images.row_at(images.row_top(top) + available - 1) + 1 - top;
+        let (top, clipped) = if let Some(scroll) = motion {
+            let remaining = scroll_remaining(scroll.start.elapsed());
+            cx.wake_at_wall_time(SystemTime::now() + Duration::from_millis(12));
+            images.scroll_frame(scroll.from, scroll.clipped, top, remaining)
+        } else {
+            (top, 0.)
+        };
+        let sticky = heading(top);
+        let offset = usize::from(sticky.is_some());
+        let y0 = images.row_top(top);
+        let painted = rows + clipped.ceil() as usize;
+        let end = (images.row_at(y0 + painted - offset - 1) + 1).min(cells.last_row() + 1);
+        let last = if end > cells.last_row() {
+            original.text.len()
+        } else {
+            boundary(cells.row_start(end))
+        };
+        let mut colors = self.colors[p].borrow_mut();
+        let spans = colors.visible(self, p, ed, boundary(cells.row_start(top))..last);
+        let mut secondary_lines = HashSet::new();
+        let cursors: HashMap<_, _> = ed
+            .buffer
+            .spans()
+            .cursors(&original)
+            .map(|(c, primary)| {
+                if !primary {
+                    secondary_lines.insert(c.line);
+                }
+                (to_display(c.at), primary)
+            })
+            .collect();
+        let reviews = self.reviews.borrow();
+        let mut mark = reviews
+            .get(ed.buffer.document_id())
+            .filter(|r| r.visible && !self.terminal.borrow().visible())
+            .map(Review::mark_at);
+        let ink = Color::srgb(theme["ui.text"].fg.unwrap());
+        let mut page = col().size(width, height).key(format!("pane-{p}")).clip_soft(0.);
+        let mut hits = vec![Vec::new(); painted];
+        let mut ime_pos = (left, 0.);
+        let mut moving = None;
+        if focused {
+            let mut state = self.caret.borrow_mut();
+            state.painted = None;
+            if editing
+                && motion.is_none()
+                && display.is_none()
+                && ed.mode().status_label().is_some()
+                && !cx.is_reduced_motion()
+            {
+                let mut pos = Position {
+                    pane: p,
+                    version: ed.buffer.text_version().clone(),
+                    head: ed.buffer.head(),
+                    mode: ed.mode(),
+                    row: caret.row,
+                    x: left + cw * caret.col as f32,
+                    y: (images.text_top(caret.row) - y0 + offset) as f32 * line,
+                };
+                if let Some((old, start, horizontal)) = &state.moving
+                    && old.pane == p
+                    && old.version == pos.version
+                    && old.mode == pos.mode
+                    && old.head != pos.head
+                    && (!horizontal || old.row == pos.row)
+                    && (old.x, old.y) != (pos.x, pos.y)
+                    && let t = caret_remaining(start.elapsed())
+                    && t > 0.
+                {
+                    pos.x += (old.x - pos.x) * t;
+                    pos.y += (old.y - pos.y) * t;
+                    moving = Some((pos.x, pos.y));
+                    cx.wake_at_wall_time(SystemTime::now() + Duration::from_millis(10));
+                }
+                state.painted = Some(pos);
+            }
+            if moving.is_none() {
+                state.moving = None;
+            }
+        }
+        let moving_block =
+            moving.is_some() && ed.mode() == Mode::Normal && ed.external_selection().is_empty();
+        let mut overlay_cursor = None;
+        let mut painted_row = Vec::new();
+        let mut visible = cells.cells_from_row(top).take_while(|c| c.row < end).peekable();
+        while let Some(c) = visible.next() {
+            let y = images.text_top(c.row) - y0 + offset;
+            if c.row_start
+                && let Some(image) = images.image(c.row)
+            {
+                let h = HEIGHT as f32 * line;
+                page = page.child(
+                    image
+                        .state
+                        .render(image.width, h, theme)
+                        .absolute(left + image.left, (y as f32 - clipped) * line - h),
+                );
+            }
+            if y >= painted {
+                break;
+            }
+            let x = left + cw * c.col as f32;
+            let (at, local) = source(c.at);
+            let byte = labels.source_at(at);
+            hits[y].push((c.col, byte));
+            let y = (y as f32 - clipped) * line;
+            if focused && c.row_start && (c.line == caret.line || secondary_lines.contains(&c.line))
+            {
+                let style =
+                    if c.line == caret.line { "ui.cursorline" } else { "ui.cursorline.secondary" };
+                page = page.child(
+                    el().size(width, line)
+                        .fill(Color::srgb(theme[style].bg.unwrap()))
+                        .absolute(0., y),
+                );
+            }
+            if c.line_start && margin > 0 {
+                let number = c.number(caret.line).to_string();
+                let style =
+                    theme[if c.line == caret.line { "ui.linenr.selected" } else { "ui.linenr" }];
+                page = page.child(
+                    el().h(line)
+                        .center()
+                        .absolute(left - cw * (number.len() + 1) as f32, y)
+                        .child(text(number).font(m.mono()).color(Color::srgb(style.fg.unwrap()))),
+                );
+            }
+            let cursor = if !focused {
+                None
+            } else if c.at == caret.at {
+                Some(true)
+            } else {
+                cursors
+                    .get(&at)
+                    .copied()
+                    .filter(|primary| local.is_none() && (!primary || display.is_none()))
+            };
+            let i = spans.partition_point(|(range, _)| range.end <= byte);
+            let style = spans
+                .get(i)
+                .filter(|(range, _)| range.contains(&byte))
+                .map(|(_, i)| theme.syntax[*i]);
+            let mut fg = style.and_then(|v| v.fg).map_or(ink, Color::srgb);
+            let mut background = None;
+            let mut bar = None;
+            let predicted = local.is_some() && (suggestion.is_some() || prediction.contains(&c.at));
+            let scope = if predicted {
+                None
+            } else if let Some(local) = local {
+                let active = display
+                    .as_ref()
+                    .and_then(|d| d.clause.as_ref())
+                    .is_none_or(|r| r.contains(&local));
+                Some(if active { "ui.menu.selected" } else { "ui.menu" })
+            } else if focused
+                && !(moving_block && c.at == caret.at)
+                && let Some(primary) =
+                    ed.buffer.highlight_with_carets(byte, ed.mode() != Mode::Insert)
+            {
+                Some(if primary { "ui.selection.primary" } else { "ui.selection" })
+            } else if let Some(active) = mark.as_mut().and_then(|f| f(byte)) {
+                Some(if active { "review.active" } else { "review.mark" })
+            } else if labels.contains(at) {
+                Some("ui.menu")
+            } else {
+                None
+            };
+            if let Some(scope) = scope {
+                if let Some(bg) = theme[scope].bg {
+                    background = Some(Color::srgb(bg));
+                }
+                if let Some(color) = theme[scope].fg {
+                    fg = Color::srgb(color);
+                }
+            } else if session.show_input_origins
+                && let Some(origin) = ed.buffer.input_origin(byte)
+            {
+                let gradient = match origin {
+                    InputOrigin::Paste => Some(("input.origin.paste", "input.origin.paste.end")),
+                    InputOrigin::Review => Some(("input.origin.review", "input.origin.review.end")),
+                    InputOrigin::Typed => None,
+                };
+                if let Some((start, end)) = gradient {
+                    let t = (c.col as f32 / ed.wrap_cols.saturating_sub(1).max(1) as f32).min(1.);
+                    fg = Color::srgb(theme[start].fg.unwrap())
+                        .mix(Color::srgb(theme[end].fg.unwrap()), t);
+                }
+            }
+            if c.at == caret.at {
+                ime_pos = (x, y);
+            }
+            if predicted {
+                fg = ink.alpha(0.5);
+            }
+            if let Some(primary) = cursor {
+                let cursor = theme[if primary { "ui.cursor.primary" } else { "ui.cursor" }];
+                let bg =
+                    if editing && ed.mode() == Mode::Insert && (primary || ed.japanese_enabled()) {
+                        caret_color(theme, ed.japanese_enabled())
+                    } else {
+                        Color::srgb(cursor.bg.unwrap())
+                    };
+                let w = if ed.mode() == Mode::Insert { 2. } else { cw * c.width.max(1) as f32 };
+                let h = if ed.mode() == Mode::Select { 3. } else { line };
+                if primary && let Some((x, y)) = moving {
+                    overlay_cursor =
+                        Some(el().size(w, h).fill(bg.alpha(0.8)).absolute(x, y + line - h));
+                } else if matches!(ed.mode(), Mode::Insert | Mode::Select) {
+                    bar = Some((bg, ed.mode() == Mode::Insert));
+                } else if ed.mode() == Mode::Normal {
+                    background = Some(bg);
+                    fg = Color::srgb(cursor.fg.unwrap());
+                }
+            }
+            let whitespace = whitespace_mark(&c, cells.text);
+            if whitespace.is_some() && cursor.is_none() {
+                fg = Color::srgb(theme["ui.virtual.indent-guide"].fg.unwrap());
+            }
+            painted_row.push(PaintedCell {
+                col: c.col,
+                width: c.width,
+                value: whitespace.unwrap_or(c.glyph),
+                bold: style.is_some_and(|v| v.bold),
+                color: fg,
+                background,
+                bar,
+                underline: style.is_some_and(|v| v.underline)
+                    || clause.as_ref().is_some_and(|r| r.contains(&c.at)),
+                strike: style.is_some_and(|v| v.strikethrough),
+            });
+            if visible.peek().is_none_or(|next| next.row != c.row) {
+                // Keep viewport position, relative line numbers and hit testing outside the memo.
+                let key = format!("text-{p}-{}", c.row);
+                let version = (&painted_row, font.to_bits(), cw.to_bits(), line.to_bits());
+                let content = memo(key, version, || render_row(&painted_row, m));
+                page = page.child(content.absolute(left, y));
+                painted_row.clear();
+            }
+        }
+        if let Some(cursor) = overlay_cursor {
+            page = page.child(cursor);
+        }
+        if display.is_none()
+            && let Some(row) = ed.startup_clock_row(ed.wrap_cols, rows)
+        {
+            let (clock, next) = startup::clock();
+            cx.wake_at_wall_time(SystemTime::now() + next);
+            let mut weather = self.weather.borrow_mut();
+            if matches!(*weather, Weather::Idle) && self.watch.is_some() {
+                *weather = Weather::Fetching(());
+                let handle = self.handle.clone();
+                spawn(move || {
+                    let line = fetch_weather();
+                    handle.update(move |s, _| *s.weather.get_mut() = line.into());
+                });
+            }
+            for (i, label) in once(clock.as_str()).chain(weather.line()).enumerate() {
+                page = page.child(
+                    el().size((width - left).max(0.), line)
+                        .center()
+                        .absolute(left, (row + i) as f32 * line)
+                        .child(text(label.to_owned()).font(m.mono()).color(ink)),
+                );
+            }
+        }
+        if let Some((_, title)) = sticky {
+            page = page.child(
+                row()
+                    .size(width, line)
+                    .absolute(0., 0.)
+                    .pl(left)
+                    .pr(12.)
+                    .items_center()
+                    .fill(Color::srgb(theme["ui.statusline"].bg.unwrap()))
+                    .hover_fill(Color::srgb(theme["ui.cursorline"].bg.unwrap()))
+                    .cursor(Cursor::Pointer)
+                    .child(
+                        text(title.to_owned())
+                            .font(m.mono())
+                            .w_full()
+                            .truncate()
+                            .color(Color::srgb(theme["ui.statusline.details"].fg.unwrap())),
+                    ),
+            );
+        }
+        if editing && ed.mode() == Mode::Insert && !ed.japanese_enabled() {
+            page = page.child(el().size(1., line).absolute(ime_pos.0, ime_pos.1).ime_cursor());
+        }
+        let top_byte = sticky.map(|(byte, _)| byte);
+        let last_hit = (images.text_top(cells.last_row()) - y0 + offset).min(hits.len() - 1);
+        let painted_top = original.at(boundary(cells.row_start(top))).row;
+        let scrolling = motion.is_some();
+        page = page
+            .on_secondary_press(move |s: &mut Workspace, point, tx| {
+                if s.composing() || s.session.get_mut().active().has_japanese_preedit() {
+                    return;
+                }
+                let session = s.session.get_mut();
+                let ed = &session.tabs[tab];
+                if ed.mode().status_label().is_none()
+                    || ed.pending() != Pending::None
+                    || ed.has_japanese_preedit()
+                {
+                    return;
+                }
+                session.panes.focus_on(p);
+                s.focus_editor(tx);
+                s.editor_menu = Some(point);
+                s.changed(tx);
+            })
+            .on_wheel(move |s: &mut Workspace, w, tx| {
+                if w.mods.ctrl || w.dy == 0. || s.composing() {
+                    return false;
+                }
+                let session = s.session.get_mut();
+                let tab = session.panes.tabs()[p];
+                let ed = &mut session.tabs[tab];
+                let wheel = &mut s.wheel[p];
+                let steps = -wheel_steps(&mut wheel.rows, &w, line, true);
+                if steps == 0 {
+                    return true;
+                }
+                let old = ed.top;
+                ed.scroll_rows(steps, 1);
+                if old != ed.top {
+                    wheel.motion = Some(Scroll {
+                        version: ed.buffer.text_version().clone(),
+                        start: Instant::now(),
+                        from: top,
+                        clipped,
+                    });
+                }
+                s.changed(tx);
+                true
+            })
+            .on_drag(move |s: &mut Workspace, d, tx| {
+                if s.composing() {
+                    return;
+                }
+                let inside = (0.0..d.w).contains(&d.x) && (0.0..d.h).contains(&d.y);
+                let y = ((d.y / line + clipped) as usize).min(last_hit);
+                let hit = &hits[y];
+                let heading = top_byte.filter(|_| d.y < line);
+                if d.phase == Phase::Down {
+                    if heading.is_none() && hit.is_empty() {
+                        return;
+                    }
+                    let session = s.session.get_mut();
+                    let resume =
+                        session.panes.focus() != p && session.tabs[tab].has_japanese_preedit();
+                    session.panes.focus_on(p);
+                    s.wheel[p].motion = None;
+                    let caret = s.caret.get_mut();
+                    caret.moving = caret
+                        .painted
+                        .take()
+                        .filter(|_| d.clicks == 1 && heading.is_none())
+                        .map(|pos| (pos, Instant::now(), false));
+                    s.focus_editor(tx);
+                    if resume {
+                        // The first click restores the conversion at its original insertion point.
+                        s.changed(tx);
+                        return;
+                    }
+                }
+                let session = s.session.get_mut();
+                if session.panes.focus() != p || session.panes.active() != tab {
+                    return;
+                }
+                let ed = session.active();
+                if d.phase == Phase::Up {
+                    ed.release_text(inside && !d.cancelled() && heading.is_none());
+                } else if let Some(at) = heading {
+                    if d.phase == Phase::Down && ed.mode().status_label().is_some() {
+                        ed.cancel_japanese();
+                        ed.set_external_selection(at..at);
+                        ed.top = ed.buffer.layout(ed.wrap_cols).at(at).row;
+                    }
+                } else if inside && !hit.is_empty() {
+                    if scrolling {
+                        ed.top = painted_top;
+                    }
+                    let x = ((d.x - left) / cw) as usize;
+                    let i = hit.partition_point(|(col, _)| *col <= x).saturating_sub(1);
+                    let c = ed.buffer.layout(ed.wrap_cols).at(hit[i].1);
+                    let row = c.row.saturating_sub(ed.top);
+                    if d.phase == Phase::Down {
+                        ed.press_text(row, c.col, d.clicks as usize);
+                    } else if ed.drag_text(row, c.col) {
+                        s.caret.get_mut().moving = None;
+                    }
+                }
+                s.changed(tx);
+            });
+        if let Some(range) = clause
+            && !menu.is_empty()
+        {
+            let anchor = cells.at(range.start);
+            let start = images.text_top(anchor.row).saturating_sub(y0) + offset;
+            let last = cells.text[range.clone()]
+                .char_indices()
+                .next_back()
+                .map_or(0, |(at, _)| at);
+            let end =
+                images.text_top(cells.at(range.start + last).row).saturating_sub(y0) + offset + 1;
+            if let Some((top, items)) = MenuRow::candidate_panel(menu, start..end, rows, 0) {
+                let h = items.len() as f32 * line;
+                let mut kit = kit.clone();
+                kit.metrics.popup_row =
+                    Some(PopupRowMetrics { height: line, radius: 3., selected_fill: None });
+                kit.ty.ui_compact = m.mono();
+                let (list, w) = candidates(&items, &kit, m);
+                let list = list.build_list(&kit);
+                let w = w.min(width);
+                let x = (left + cw * anchor.col as f32).min(width - w);
+                page = page.child(
+                    raised(&kit, list.size(w, h), kit.radius.md).absolute(x, top as f32 * line),
+                );
+            }
+        } else {
+            let menu_top = rows.saturating_sub(menu.len());
+            for (i, item) in menu.into_iter().enumerate() {
+                let style = theme[if item.selected { "ui.menu.selected" } else { "ui.menu" }];
+                let mut label = text(item.label.into_owned());
+                if let Some(keys) = item.binding {
+                    label = label.spans(vec![rune::Span::new(keys.start, keys.end).bold()]);
+                }
+                page = page.child(
+                    label
+                        .key(format!("menu-{p}-{i}"))
+                        .font(m.mono())
+                        .color(Color::srgb(style.fg.unwrap()))
+                        .fill(Color::srgb(style.bg.unwrap()))
+                        .size(width, line)
+                        .clip_soft(0.)
+                        .px(12.)
+                        .absolute(0., (menu_top + i) as f32 * line),
+                );
+            }
+        }
+        if p == 1 {
+            let divider = if session.panes.horizontal() {
+                el().size(width, 1.)
+            } else {
+                el().size(1., height)
+            };
+            page = page.child(
+                divider
+                    .fill(Color::srgb(theme["ui.window"].fg.unwrap()))
+                    .absolute(0., 0.),
+            );
+        }
+        if !focused {
+            return (page, None);
+        }
+        let mut help = Vec::new();
+        if let Some((prefix, hints)) = show_help {
+            let (x, y) = ime_pos;
+            page = page.child(el().key("hint-caret").size(1., line).absolute(x, y));
+            help = key_help::overlay(kit, prefix, &hints, width, y.max(height - y - line), p);
+        }
+        // Keep the popover outside the editor's wheel and drag handlers.
+        let page = col().size(width, height).child(page).children(help);
+        let width = cx.window_size().0;
+        let m = m.compact();
+        let cols = ((width - PANEL_BUTTONS) / m.cell) as usize;
+        let style = theme["ui.statusline"];
+        let mut bar = row().key("status-bar").size(width, line).items_center().clip_soft(0.);
+        let overflow = m.overflow_message(ed, width);
+        let mut caret = None;
+        let mut status = if palette {
+            String::new()
+        } else if let Some((label, scope)) = ed.mode().status_label() {
+            bar = bar.pl(5.).child(
+                Badge::new(label.trim())
+                    .colors(
+                        Color::srgb(theme[scope].bg.unwrap()),
+                        Color::srgb(theme[scope].fg.unwrap()),
+                        None,
+                    )
+                    .font(m.mono())
+                    .build(kit)
+                    .h((line - 2.).min(18.)),
+            );
+            if overflow { String::new() } else { ed.msg.clone() }
+        } else {
+            let (line, at) = ed.prompt_display(&self.preedit);
+            caret = editing.then_some(at);
+            line
+        };
+        if ed.disk_conflict {
+            let warning = "Disk changed · draft kept | ";
+            status.insert_str(0, warning);
+            caret = caret.map(|at| at + warning.len());
+        }
+        let prompt = !palette && ed.mode().status_label().is_none();
+        if let Some(at) = caret {
+            let x = status[..at].width() as f32 * m.cell;
+            let mut cursor = el().size(2., line).fill(caret_color(theme, ed.japanese_enabled()));
+            if !ed.japanese_enabled() {
+                cursor = cursor.ime_cursor();
+            }
+            bar = bar.child(cursor.absolute(x.min(width - PANEL_BUTTONS - 2.), 0.));
+        }
+        let mut spans = Vec::new();
+        if editing
+            && self.preedit.is_empty()
+            && let Some(placeholder) = ed.regex_placeholder()
+        {
+            let start = status.len();
+            status.push_str(&placeholder.replace(char::is_control, "�"));
+            spans.push(
+                rune::Span::new(start, status.len())
+                    .color(Color::srgb(theme["ui.statusline.details"].fg.unwrap())),
+            );
+        }
+        let mut details = String::new();
+        if session.nes_enabled {
+            details.push_str("NES ");
+        }
+        if session.show_input_origins
+            && !prompt
+            && let Some(n) = ed.buffer.typed_percent()
+        {
+            write!(details, "T{n}% ").unwrap();
+        }
+        if !prompt
+            && (ed.msg.is_empty() || overflow)
+            && ed.pending() != Pending::Reload
+            && !ed.disk_conflict
+            && cols >= 30
+        {
+            details.push_str(&ed.status_details(&head, &original, cols >= 52));
+        }
+        bar = bar.child(
+            text(status)
+                .spans(spans)
+                .grow(1.)
+                .shrink()
+                .clip_soft(0.)
+                .pl(if prompt { 0. } else { 12. })
+                .font(m.mono())
+                .color(Color::srgb(style.fg.unwrap())),
+        );
+        let ime = if self.chat_focused {
+            self.chat.prompt().map(Editor::japanese_enabled)
+        } else if self.browser_focused {
+            self.browser.editing_filter.as_ref().map(|e| e.japanese_enabled())
+        } else if editing && (ed.mode() == Mode::Insert || palette || prompt) {
+            Some(ed.japanese_enabled())
+        } else {
+            None
+        };
+        if cfg!(feature = "ime")
+            && let Some(japanese) = ime
+        {
+            bar = bar.child(
+                text(if japanese { "あ" } else { "A" })
+                    .key("ime-mode")
+                    .font(m.mono())
+                    .pr(8.)
+                    .color(Color::srgb(style.fg.unwrap())),
+            );
+        }
+        bar = bar.child(
+            text(details)
+                .pr(8.)
+                .font(m.mono())
+                .color(Color::srgb(theme["ui.statusline.details"].fg.unwrap())),
+        );
+        if let Some(url) = self.previews.borrow().url(ed) {
+            bar = bar.child(text("Preview ↗").font(m.mono()).color(ink).on_press(
+                move |_: &mut Workspace| {
+                    let _ = open_external(&url);
+                },
+            ));
+        }
+        if self.ghosttext.can_focus(ed) {
+            bar = bar.child(
+                text("Browser ↗")
+                    .font(m.mono())
+                    .color(ink)
+                    .on_press(move |s: &mut Workspace| s.focus_browser_field(tab)),
+            );
+        }
+        if self.ghosttext.reconnecting(ed) {
+            bar = bar.child(text("Reconnecting…").font(m.mono()).color(ink));
+        }
+        (page, Some(bar))
+    }
+}
