@@ -302,7 +302,7 @@ impl Workspace {
                     scroll.set(Some((pos.offset[1] / height).clamp(0., 1.)));
                 } else if initial && (top != 0 || pos.offset[1] != 0.) {
                     handle.update(move |s, tx| {
-                        if s.panel != Some(crate::Panel::Preview)
+                        if !s.panels.visible(crate::Panel::Preview)
                             || s.session.get_mut().tabs.is_empty()
                         {
                             return;

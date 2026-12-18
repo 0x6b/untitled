@@ -60,23 +60,32 @@ impl Workspace {
     }
 
     pub fn toggle(&mut self, panel: Panel, tx: &mut Tx) {
-        let close = self.panel == Some(panel) && (panel != Panel::Ed || self.chat_focused);
-        self.focus_editor(tx);
-        if close {
-            self.panel = None;
+        let close = self.panels.visible(panel);
+        self.panels.reset();
+        if panel == Panel::Preview {
+            self.panels.preview = !close;
+            self.previews.get_mut().editor_position = None;
             return;
         }
-        self.panel = Some(panel);
-        match panel {
-            Panel::Ed => {
-                self.chat_focused = true;
-                self.chat_open();
+        if close {
+            if panel == Panel::Files {
+                self.panels.files = false;
+                if self.browser_focused {
+                    self.focus_editor(tx);
+                }
+            } else {
+                self.panels.ed = false;
+                if self.chat_focused {
+                    self.focus_editor(tx);
+                }
             }
-            Panel::Files => {
-                self.browser_focused = true;
-                self.open_browser();
-            }
-            Panel::Preview => self.previews.get_mut().editor_position = None,
+            return;
+        }
+        if panel == Panel::Files {
+            self.focus_editor(tx);
+            self.open_browser();
+        } else {
+            self.show_ed(tx);
         }
     }
 
@@ -311,7 +320,9 @@ impl Workspace {
                 && !self.terminal.get_mut().focused()
                 && self.session.get_mut().active().mode() == Mode::Files)
             || ev.is_command('c')
-                && self.panel == Some(Panel::Preview)
+                && self.panels.visible(Panel::Preview)
+                && !self.chat_focused
+                && !self.browser_focused
                 && !self.terminal.get_mut().focused()
         {
             return false;

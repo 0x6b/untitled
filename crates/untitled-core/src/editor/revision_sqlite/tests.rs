@@ -177,6 +177,7 @@ fn panel_sizes_survive_checkpoints_and_session_restarts() -> Result<()> {
     let mut session = Session::restore(&db)?;
     session.add(None)?;
     session.sidebar_width = Some(312.5);
+    session.files_width = Some(218.);
     session.review_height = Some(180.);
     session.prepare_sqlite_checkpoint(&db)?()?;
     let mut session = Session::restore(&db)?;
@@ -185,6 +186,7 @@ fn panel_sizes_survive_checkpoints_and_session_restarts() -> Result<()> {
     session.persist(&db)?;
     let session = Session::restore(&db)?;
     assert_eq!(session.sidebar_width, Some(312.5));
+    assert_eq!(session.files_width, Some(218.));
     assert_eq!(session.review_height, Some(180.));
     assert_eq!(session.terminal_height, Some(256.));
     Ok(())

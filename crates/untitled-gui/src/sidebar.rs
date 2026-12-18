@@ -23,14 +23,16 @@ use rune_kit::{
     Button, ButtonVariant, ControlSize, FileNode, FileTree, IconButton, IconButtonVariant, Kit,
     ScrollBar, SidebarHeader, TextInput, Tree, TreeItem, TreeModel, TreeStyle,
     glyphs::{CLOSE, EYE},
-    shell::Sidebar,
+    shell::{Sidebar, SplitPane},
 };
 #[cfg(test)]
 use tempfile::tempdir;
 #[cfg(test)]
 use untitled_core::theme::Appearance;
 use untitled_core::{
-    editor::{Editor, Mode, is_markdown, session::FileOrder, text_file_prefix},
+    editor::{
+        Editor, Heading, Mode, TextVersion, is_markdown, session::FileOrder, text_file_prefix,
+    },
     theme::highlight_scopes,
 };
 use untitled_host::open_external;
@@ -39,7 +41,7 @@ use untitled_host::open_external;
 use crate::tests::editor;
 #[cfg(test)]
 use crate::tests::repeat_key;
-use crate::{K, Mods, Panel, Workspace, palette::prompt_edit, view::Metrics};
+use crate::{K, Mods, Workspace, palette::prompt_edit, view::Metrics};
 
 struct BrowserEntry {
     path: PathBuf,
@@ -90,6 +92,8 @@ pub struct Browser {
     marked: Option<Range<usize>>,
     expanded: bool,
     preview: RefCell<Option<FilePreview>>,
+    outline: RefCell<Option<(TextVersion, Vec<Heading>)>>,
+    split: Option<f32>,
 }
 
 struct FilePreview {
@@ -434,7 +438,8 @@ impl Workspace {
                 self.chat_focused = false;
                 session.active().cancel_japanese();
                 self.browser = Browser::read(&dir, session.file_browser_order);
-                self.panel = Some(Panel::Files);
+                self.panels.files = true;
+                self.panels.reset();
             }
             Err(err) => session.active().msg = format!("Files: {err}"),
         }
@@ -464,7 +469,7 @@ impl Workspace {
 
     pub fn browser_key(&mut self, key: K, mods: Mods, repeat: bool) -> bool {
         let b = &mut self.browser;
-        if self.panel != Some(Panel::Files) || !self.browser_focused {
+        if !self.panels.files || !self.browser_focused {
             return false;
         }
         if let Some(prompt) = &mut b.editing_filter {
@@ -527,7 +532,8 @@ impl Workspace {
                 K::Esc if b.filter.is_empty() => {
                     b.blur();
                     self.browser_focused = false;
-                    self.panel = None;
+                    self.panels.files = false;
+                    self.panels.reset();
                 }
                 K::Esc => b.filter.clear(),
                 K::Char('/') => {
@@ -602,7 +608,86 @@ impl Browser {
         self.focused && self.replace(value, false)
     }
 
-    pub fn panel(&self, state: &Workspace, width: f32, metrics: Metrics, kit: &Kit) -> El {
+    pub fn panel(
+        &self,
+        state: &Workspace,
+        editor: &mut Editor,
+        width: f32,
+        metrics: Metrics,
+        kit: &Kit,
+    ) -> El {
+        let files = self.files(state, width, metrics, kit);
+        let mut cache = self.outline.borrow_mut();
+        if cache.as_ref().is_none_or(|(v, _)| v != editor.buffer.text_version()) {
+            *cache = Some((editor.buffer.text_version().clone(), editor.buffer.headings()));
+        }
+        let (version, headings) = cache.as_ref().unwrap();
+        if headings.is_empty() {
+            return files;
+        }
+        let current = headings.partition_point(|h| h.offset <= editor.buffer.head());
+        let mut list = col().key("outline").grow(1.).min_h(0.).scroll(ScrollSpec::default());
+        for (i, heading) in headings.iter().enumerate() {
+            let at = heading.offset;
+            let version = version.clone();
+            let mut row = rune::row()
+                .key(format!("heading-{at}"))
+                .h(metrics.line)
+                .items_center()
+                .pl(12. + heading.depth as f32 * 12.)
+                .pr(8.)
+                .child(
+                    text(heading.title.clone())
+                        .font(metrics.compact().mono())
+                        .color(kit.c.text_base)
+                        .truncate(),
+                )
+                .on_press(move |s: &mut Workspace, tx: &mut Tx| {
+                    if s.composing() {
+                        return;
+                    }
+                    let ed = s.session.get_mut().active();
+                    if !ed.mode().is_editing()
+                        || ed.buffer.text_version() != &version
+                        || ed.has_japanese_preedit()
+                    {
+                        return;
+                    }
+                    ed.set_external_selection(at..at);
+                    s.focus_editor(tx);
+                    s.changed(tx);
+                });
+            if i + 1 == current {
+                row = row
+                    .fill(kit.c.layer_03)
+                    .child(el().absolute(0., 0.).size(2., metrics.line).fill(kit.c.border_focus));
+            }
+            list = list.child(row);
+        }
+        let outline = col()
+            .fill(kit.c.layer_01)
+            .child(
+                SidebarHeader::new("Outline")
+                    .build(kit)
+                    .h(metrics.line)
+                    .pt(0.)
+                    .radius(0.)
+                    .fill(kit.c.layer_02),
+            )
+            .child(list.scroll_bar(kit));
+        SplitPane::vertical(self.split.unwrap_or(0.55), files, outline)
+            .key("files-outline")
+            .handle_key("outline-resize")
+            .label("Resize outline")
+            .min_sizes(metrics.line * 2., metrics.line * 2.)
+            .on_change_tx(|s: &mut Workspace, ratio, tx| {
+                s.browser.split = Some(ratio);
+                tx.instant();
+            })
+            .build(kit)
+    }
+
+    fn files(&self, state: &Workspace, width: f32, metrics: Metrics, kit: &Kit) -> El {
         let Metrics { line, font, theme, .. } = metrics;
         let inactive = theme["ui.statusline.inactive"];
         let ink = Color::srgb(inactive.fg.unwrap());

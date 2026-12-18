@@ -9,7 +9,7 @@ use rune_kit::{
     Toast, ToastRegion,
     glyphs::{CLOSE, EYE, FOLDER, PLUS, SPARKLE},
     shell::{
-        PaneState, SplitPane, SplitView, TabItem, TabOrientation, TabOverflow::Scroll, TabStrip,
+        SplitPane, SplitView, TabItem, TabOrientation, TabOverflow::Scroll, TabStrip,
         WindowTitlebar,
     },
 };
@@ -232,7 +232,7 @@ impl Metrics {
                 self.panel_button(icon)
                     .label(label)
                     .help(label)
-                    .pressed(state.panel == Some(panel))
+                    .pressed(state.panels.visible(panel))
                     .on_press(move |s: &mut Workspace, tx: &mut Tx| {
                         if s.composing() {
                             return;
@@ -279,24 +279,10 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let tabs = m.tabs(&session, s, cx, &kit);
     let h = (height - TITLE_HEIGHT - line).max(0.);
     let paper = Color::srgb(theme["ui.background"].bg.unwrap());
-    let side_width = s.panel.map_or(0., |panel| {
-        let mut pane = s.inspector.borrow_mut();
-        // Keep the grip's original pointer position across redraws during a drag.
-        if !pane.is_resizing() {
-            let (default, saved) = match panel {
-                Panel::Preview => (width * 0.48, Some(width * s.preview_ratio)),
-                Panel::Ed => (420., session.sidebar_width),
-                Panel::Files => ((width * 0.28).min(240.), session.sidebar_width),
-            };
-            let max = width * 0.6;
-            *pane = PaneState::new(default)
-                .range(120_f32.min(max), max)
-                .with_width(saved.unwrap_or(default))
-                .auto_collapse(false);
-        }
-        pane.width()
-    });
-    let main = width - side_width;
+    let widths = s.panels.layout(width, &session);
+    let main = widths.editor;
+    let left = widths.files;
+    let center = main + widths.preview;
     let terminal = s.terminal.borrow().visible();
     let mut reviews = s.reviews.borrow_mut();
     let ed = session.active();
@@ -311,7 +297,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let saved = if terminal { session.terminal_height } else { session.review_height };
     let panel_h = saved.unwrap_or(height * 0.4).clamp(min_panel, max_panel);
     let bottom = if terminal {
-        Some(s.terminal.borrow_mut().panel(main, panel_h, cell, line, font))
+        Some(s.terminal.borrow_mut().panel(center, panel_h, cell, line, font))
     } else {
         review.map(|r| {
             let ed = session.active();
@@ -326,7 +312,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let pane_h = if bottom.is_some() { available - panel_h } else { h };
     let panes = session.panes;
     let (mut content, status) = if panes.tabs().len() == 1 {
-        s.pane(&mut session, cx, &kit, 0, m, (0., 0., main, pane_h))
+        s.pane(&mut session, cx, &kit, 0, m, (left, 0., main, pane_h))
     } else {
         let span = ((if stacked { pane_h } else { main }) - DIVIDER).max(0.);
         let min = (if stacked { line * 4. } else { cell * 16. }).min(span / 2.);
@@ -334,9 +320,9 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         let second = span - first;
         let offset = first + DIVIDER;
         let (a, b) = if stacked {
-            ((0., 0., main, first), (0., offset, main, second))
+            ((left, 0., main, first), (left, offset, main, second))
         } else {
-            ((0., 0., first, pane_h), (offset, 0., second, pane_h))
+            ((left, 0., first, pane_h), (left + offset, 0., second, pane_h))
         };
         let (left, bar) = s.pane(&mut session, cx, &kit, 0, m, a);
         let (right, other) = s.pane(&mut session, cx, &kit, 1, m, b);
@@ -361,7 +347,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         (content, bar.or(other))
     };
     let visible = (main * 0.3).round();
-    let overlay = (s.panel == Some(Panel::Files))
+    let overlay = (left > 0.)
         .then(|| s.browser.overlay(main - visible, pane_h, m, &kit))
         .flatten();
     if overlay.is_some() {
@@ -375,6 +361,26 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .child(content)
         .children(overlay);
     s.previews.borrow_mut().sync(&session.tabs);
+    if widths.preview > 0. {
+        let preview = s.embedded_preview(session.active(), &kit, widths.preview);
+        editor = SplitPane::horizontal(main / center, editor, preview)
+            .key("preview-split")
+            .handle_key("preview-resize")
+            .label("Resize preview")
+            .divider_width(0.)
+            .min_sizes(crate::panels::MIN_PREVIEW, crate::panels::MIN_PREVIEW)
+            .on_change_tx(|s: &mut Workspace, ratio, tx| {
+                s.panels.resize(Panel::Preview, 1. - ratio);
+                tx.instant();
+            })
+            .on_double_press_tx(|s: &mut Workspace, tx| {
+                s.panels.resize(Panel::Preview, 0.5);
+                tx.instant();
+            })
+            .build(&kit);
+    } else {
+        s.previews.borrow_mut().editor_position = None;
+    }
     if let Some(bottom) = bottom {
         let resize = move |s: &mut Workspace, size, tx: &mut Tx| {
             let session = s.session.get_mut();
@@ -395,26 +401,41 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .on_double_press_tx(move |s, tx| resize(s, None, tx))
             .build(&kit);
     }
-    let body = if let Some(panel) = s.panel {
-        let side = match panel {
-            Panel::Preview => s.embedded_preview(session.active(), &kit, side_width),
-            Panel::Ed => s.chat.panel(cx, &kit, side_width, h, m.compact(), &s.preedit),
-            Panel::Files => s.browser.panel(s, side_width, m, &kit),
-        };
-        SplitView::new(editor)
+    let body = if left > 0. || widths.ed > 0. {
+        let mut split = SplitView::new(editor)
             .titlebar(false)
             .flat_main(true)
-            .inspector(&s.inspector.borrow(), |s: &mut Workspace| s.inspector.get_mut(), side)
-            .grip_keys("", "sidebar-resize")
-            .on_inspector_width_change_tx(move |s: &mut Workspace, size, tx| {
-                if panel == Panel::Preview {
-                    s.preview_ratio = size / width;
-                } else {
-                    s.session.get_mut().sidebar_width = Some(size);
+            .sidebar_padding(0., 0.)
+            .grip_keys("sidebar-resize", "ed-resize");
+        if left > 0. {
+            let files = s.browser.panel(s, session.active(), left, m, &kit);
+            split = split
+                .sidebar(
+                    &s.panels.left.borrow(),
+                    |s: &mut Workspace| s.panels.left.get_mut(),
+                    files,
+                )
+                .on_sidebar_width_change_tx(|s: &mut Workspace, size, tx| {
+                    s.session.get_mut().files_width = Some(size);
+                    s.panels.resize(Panel::Files, size);
                     s.changed(tx);
-                }
-            })
-            .build(&kit)
+                });
+        }
+        if widths.ed > 0. {
+            let chat = s.chat.panel(cx, &kit, widths.ed, h, m.compact(), &s.preedit);
+            split = split
+                .inspector(
+                    &s.panels.right.borrow(),
+                    |s: &mut Workspace| s.panels.right.get_mut(),
+                    chat,
+                )
+                .on_inspector_width_change_tx(|s: &mut Workspace, size, tx| {
+                    s.session.get_mut().sidebar_width = Some(size);
+                    s.panels.resize(Panel::Ed, size);
+                    s.changed(tx);
+                });
+        }
+        split.build(&kit)
     } else {
         editor
     };
@@ -508,6 +529,12 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     }
     if let Some(lightbox) = &s.lightbox {
         layer.push(lightbox.overlay(&kit, width, height));
+    }
+    if (s.chat_focused && widths.ed == 0.) || (s.browser_focused && left == 0.) {
+        layer.push(el().key("collapsed-focus").on_mount(|s: &mut Workspace, tx| {
+            s.focus_editor(tx);
+            s.changed(tx);
+        }));
     }
     col()
         .key("workspace")
