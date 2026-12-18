@@ -53,9 +53,7 @@ impl Editor {
                 .windows(2)
                 .take_while(|pair| {
                     let end = pair[0].end_byte();
-                    text[end..pair[1].start_byte()]
-                        .find('|')
-                        .is_some_and(|pipe| end + pipe < at)
+                    text[end..pair[1].start_byte()].find('|').is_some_and(|pipe| end + pipe < at)
                 })
                 .count();
             let adjacent = if back { index.checked_sub(1) } else { Some(index + 1) };
@@ -143,7 +141,57 @@ impl Editor {
         self.format_table_rows(0..self.buffer.text.len(), true);
     }
 
-    fn format_table_rows(&mut self, scope: ops::Range<usize>, collapse: bool) {
+    pub fn add_column_right(&mut self, byte: usize) {
+        let Some(scope) = self.table_at(byte) else {
+            self.msg = "No table at cursor".into();
+            return;
+        };
+        let rows = self.table_rows(scope);
+        let text = self.buffer.text.as_str();
+        let selected = rows.partition_point(|(r, _)| r.start <= byte).saturating_sub(1);
+        let row = &rows[selected].0;
+        let pipes = |r: &ops::Range<usize>| {
+            let line = text[r.clone()].trim_end();
+            line.match_indices('|')
+                .filter(move |&(i, _)| i != 0 && !line[..i].ends_with('\\'))
+                .map(move |(i, _)| r.start + i)
+                .collect::<Vec<_>>()
+        };
+        let end = row.start + text[row.clone()].trim_end().len();
+        let column = pipes(row).into_iter().take_while(|&p| p < byte && p + 1 < end).count();
+        let doc = self.buffer.document();
+        let mut target = 0;
+        let mut changes = Vec::new();
+        for (i, (range, divider)) in rows.iter().enumerate() {
+            let separators = pipes(range);
+            let mut insert = String::new();
+            let at = if let Some(&pipe) = separators.get(column) {
+                pipe + 1
+            } else {
+                // A short body row may omit trailing cells and the closing pipe.
+                let end = range.start + text[range.clone()].trim_end().len();
+                let closed = separators.last().is_some_and(|p| p + 1 == end);
+                if !closed {
+                    insert.push_str(" |");
+                }
+                insert.push_str(&"  |".repeat(column + usize::from(closed) - separators.len()));
+                end
+            };
+            let pos = doc.byte_to_char(at);
+            if i == selected {
+                target = insert.len() + 1;
+            }
+            insert.push_str(if *divider { " --- |" } else { "  |" });
+            changes.push((pos, pos, Some(insert.into())));
+        }
+        let pos = changes[selected].0;
+        let tx = Transaction::change(&doc, changes.into_iter());
+        let caret = tx.changes().map_pos(pos, Assoc::Before) + target;
+        let sel = self.buffer.selection(&doc);
+        self.apply(doc, sel, &tx.with_selection(Selection::point(caret)), Placement::Transaction);
+    }
+
+    fn table_rows(&self, scope: ops::Range<usize>) -> Vec<(ops::Range<usize>, bool)> {
         let text = self.buffer.text.as_str();
         // Keep container prefixes and original line endings outside the formatter.
         let mut rows = Vec::new();
@@ -168,6 +216,12 @@ impl Editor {
                 }
             }
         }
+        rows
+    }
+
+    fn format_table_rows(&mut self, scope: ops::Range<usize>, collapse: bool) {
+        let rows = self.table_rows(scope);
+        let text = self.buffer.text.as_str();
         let formatted;
         let mut lines = if collapse {
             None
@@ -236,6 +290,32 @@ fn compact_row(row: &str, divider: bool) -> String {
         start = end + 1;
     }
     output
+}
+
+#[test]
+fn insert_column_in_clicked_table() {
+    let before = "```\na | b\n--- | ---\n```\n\n> ";
+    let text = format!("{before}A | B\r\n> :- | -:\r\n> 猫\\|犬 | 色\r\n");
+    let mut e = Editor::from_text(text.clone());
+    e.add_column_right(text.find('a').unwrap());
+    assert_eq!(e.buffer.text.as_str(), text);
+    e.add_column_right(text.find('犬').unwrap());
+    assert_eq!(
+        e.buffer.text.as_str(),
+        format!("{before}A |  | B\r\n> :- | --- | -:\r\n> 猫\\|犬 |  | 色\r\n")
+    );
+    assert_eq!(&e.buffer.text[e.buffer.head()..], " | 色\r\n");
+    e.key(K::Char('u'));
+    assert_eq!(e.buffer.text.as_str(), text);
+    e.set_external_selection(text.find('色').unwrap()..text.find('色').unwrap());
+    for c in ":add-column-right".chars() {
+        e.key(K::Char(c));
+    }
+    e.key(K::Enter);
+    assert_eq!(
+        e.buffer.text.as_str(),
+        format!("{before}A | B |  |\r\n> :- | -: | --- |\r\n> 猫\\|犬 | 色 |  |\r\n")
+    );
 }
 
 #[test]

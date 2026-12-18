@@ -187,6 +187,9 @@ impl Menu {
             }));
         }
         if table {
+            menu = menu.item(item("Add Column Right", "", move |s, _| {
+                s.session.get_mut().active().add_column_right(at)
+            }));
             for (label, collapse) in [("Format Table", false), ("Collapse Table", true)] {
                 menu = menu.item(item(label, "", move |s, _| {
                     s.session.get_mut().active().format_table_at(at, collapse)

@@ -263,6 +263,7 @@ The browser preview renders common GitHub-style HTML, including `<details>`, `<r
 | **Preview ↗** | GUI status line, tab with a live preview | Reopen the same preview URL. |
 | `:format-with-tables` | GUI or terminal | Like `:fmt`, but also formats Markdown tables. Ordinary formatting and saving leave tables as written. |
 | `:collapse-tables` | GUI or terminal | Compact only Markdown tables without saving. Keep one space on each side of each cell, without padding to match column widths. Keep alignment markers and use one dash per delimiter cell. |
+| `:add-column-right` | Markdown table | Insert an empty column to the right of the current cell. In the GUI, right-click a cell and choose **Add Column Right**. Undo removes the entire new column in one step. |
 | <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> | Insert mode in a Markdown table | Select the next / previous cell's contents, including in header and alignment rows. Type to replace, or press <kbd>←</kbd> / <kbd>→</kbd> to edit from the start / end. Padding and pipes are preserved. Empty cells get a caret; advancing from the last cell adds a body row. Clicking still places a caret. |
 | `:toggle-task` | GUI or terminal | Toggle each Markdown task on the selected lines once. |
 | <kbd>Enter</kbd> | Inside a Markdown task marker, Normal, Select, or Insert mode | Toggle that task in place. |

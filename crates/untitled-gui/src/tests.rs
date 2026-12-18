@@ -92,6 +92,19 @@ fn held_tab_moves_through_markdown_cells() {
     assert_eq!(rt.state.session.get_mut().active().buffer.head(), text.find('色').unwrap());
     repeat_key(&mut rt, PhysicalKeyCode::Tab, Key::Tab);
     assert_eq!(rt.state.session.get_mut().active().buffer.head(), text.find('数').unwrap());
+    rt.key(KeyEvent { key: Key::Tab, mods: rune::Mods { shift: true, ..rune::Mods::NONE } });
+    rt.frame(0.02);
+    assert_eq!(rt.state.session.get_mut().active().buffer.head(), text.find('色').unwrap());
+    let ed = rt.state.session.get_mut().active();
+    ed.add_column_right(text.find('色').unwrap());
+    assert_eq!(ed.buffer.text(), "| 猫 | 色 |  | 数 |\n| --- | --- | --- | --- |\n");
+    for _ in 0..6 {
+        rt.key(KeyEvent { key: Key::Tab, mods: rune::Mods::NONE });
+        rt.frame(0.02);
+    }
+    let ed = rt.state.session.get_mut().active();
+    assert!(ed.buffer.text().ends_with("|  |  |  |  |\n"));
+    assert_eq!(&ed.buffer.text()[ed.buffer.head()..], " |  |  |  |\n");
 }
 
 #[test]
