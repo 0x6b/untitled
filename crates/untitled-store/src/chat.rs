@@ -5,6 +5,7 @@ use std::{
     path::{Path, PathBuf, absolute},
 };
 
+use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::to_string;
 use toasty::{
@@ -41,6 +42,14 @@ pub enum Role {
 pub struct Message {
     pub role: Role,
     pub content: String,
+    /// Unix seconds when the message began. Older conversations have no timestamps.
+    pub created_at: Option<i64>,
+}
+
+impl Message {
+    pub fn new(role: Role, content: impl Into<String>) -> Self {
+        Self { role, content: content.into(), created_at: Some(Timestamp::now().as_second()) }
+    }
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -83,6 +92,7 @@ struct MessageRow {
     position: i64,
     role: Role,
     body: String,
+    created_at: Option<i64>,
 }
 
 impl ThreadRow {
@@ -92,7 +102,7 @@ impl ThreadRow {
             .exec(db)
             .await?
             .into_iter()
-            .map(|m| Message { role: m.role, content: m.body })
+            .map(|m| Message { role: m.role, content: m.body, created_at: m.created_at })
             .collect();
         Ok(Thread {
             id: self.id,
@@ -117,13 +127,17 @@ const CREATE: &[&str] = &[
     "CREATE TABLE messages (
         thread_id INTEGER NOT NULL REFERENCES threads(id), position INTEGER NOT NULL,
         role TEXT NOT NULL CHECK (role IN ('user', 'assistant')), body TEXT NOT NULL,
+        created_at INTEGER,
         PRIMARY KEY (thread_id, position)
     )",
 ];
-const MIGRATIONS: &[&[&str]] = &[&[
-    "SELECT id, document, draft, updated FROM threads LIMIT 0",
-    "SELECT thread_id, position, role, body FROM messages LIMIT 0",
-]];
+const MIGRATIONS: &[&[&str]] = &[
+    &[
+        "SELECT id, document, draft, updated FROM threads LIMIT 0",
+        "SELECT thread_id, position, role, body FROM messages LIMIT 0",
+    ],
+    &["ALTER TABLE messages ADD COLUMN created_at INTEGER"],
+];
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
@@ -288,6 +302,7 @@ impl Store {
                         .position(position as i64)
                         .role(m.role)
                         .body(&m.content)
+                        .created_at(m.created_at)
                         .exec(&mut tx)
                         .await?;
                 }

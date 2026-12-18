@@ -348,16 +348,13 @@ mod tests {
         let mut past = Thread {
             document: session.active().persistent_document_id().map(str::to_owned),
             draft: "雨の下書き".into(),
-            messages: vec![Message {
-                role: Role::Assistant,
-                content: format!("{}雨音", "橋".repeat(8192)),
-            }],
+            messages: vec![Message::new(Role::Assistant, format!("{}雨音", "橋".repeat(8192)))],
             ..Default::default()
         };
         store.save(&mut past).unwrap();
         let mut other = Thread {
             document: Some(other_id),
-            messages: vec![Message { role: Role::User, content: "雨の日".into() }; 10],
+            messages: vec![Message::new(Role::User, "雨の日"); 10],
             ..Default::default()
         };
         store.save(&mut other).unwrap();

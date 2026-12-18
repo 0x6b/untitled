@@ -222,7 +222,7 @@ impl Conversation {
                             } else {
                                 notice.clone()
                             };
-                            self.thread.messages.push(Message { role: Role::Assistant, content });
+                            self.thread.messages.push(Message::new(Role::Assistant, content));
                             request.receipt = true;
                             changed = true;
                         }
@@ -232,9 +232,7 @@ impl Conversation {
                 }
                 Update::Text(text) => {
                     if awaiting_reply {
-                        self.thread
-                            .messages
-                            .push(Message { role: Role::Assistant, content: text });
+                        self.thread.messages.push(Message::new(Role::Assistant, text));
                     } else {
                         let content = &mut self.thread.messages.last_mut().unwrap().content;
                         if request.receipt {
@@ -264,7 +262,7 @@ fn streaming_reply_completes_an_alert_without_formatting_the_prompt() {
         s.file = dir.path().join("session.sqlite");
         s.toggle(Panel::Ed, tx);
         let (chat, store) = s.chat.conversation(0).unwrap();
-        chat.thread.messages.push(Message { role: Role::User, content: "**literal**".into() });
+        chat.thread.messages.push(Message::new(Role::User, "**literal**"));
         chat.persist(store);
         id = chat.thread.id;
         let session = s.session.get_mut();
@@ -320,9 +318,7 @@ fn only_a_proposal_for_the_focused_prompt_returns_to_the_editor() {
         let tx = &mut Tx::default();
         s.toggle(Panel::Ed, tx);
         let (chat, store) = s.chat.conversation(0).unwrap();
-        chat.thread
-            .messages
-            .push(Message { role: Role::User, content: "直して".into() });
+        chat.thread.messages.push(Message::new(Role::User, "直して"));
         chat.persist(store);
         let id = chat.thread.id;
         let session = s.session.get_mut();

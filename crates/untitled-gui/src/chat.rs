@@ -412,7 +412,7 @@ impl Workspace {
             chat.active
                 .thread
                 .messages
-                .push(Message { role: Role::User, content: take(&mut chat.active.thread.draft) });
+                .push(Message::new(Role::User, take(&mut chat.active.thread.draft)));
             chat.prompt.prompt_replace(0..chat.prompt.cmd.len(), "");
             chat.active.persist(&mut chat.store);
         }
@@ -1135,14 +1135,11 @@ mod tests {
             let chat = s.chat.0.as_mut().unwrap();
             chat.store
                 .save(&mut Thread {
-                    messages: vec![Message { role: Role::Assistant, content: "古い猫".into() }],
+                    messages: vec![Message::new(Role::Assistant, "古い猫")],
                     ..Default::default()
                 })
                 .unwrap();
-            chat.active
-                .thread
-                .messages
-                .push(Message { role: Role::User, content: "猫と猫".into() });
+            chat.active.thread.messages.push(Message::new(Role::User, "猫と猫"));
             chat.insert("pending");
             chat.save();
             tx.instant();
@@ -1186,8 +1183,8 @@ mod tests {
             let chat = s.chat.0.as_mut().unwrap();
             chat.disclose = false;
             chat.active.thread.messages = vec![
-                Message { role: Role::User, content: "**猫**".into() },
-                Message { role: Role::Assistant, content: "`犬`\n".into() },
+                Message::new(Role::User, "**猫**"),
+                Message::new(Role::Assistant, "`犬`\n"),
             ];
             chat.insert("unsent");
             chat.save();
@@ -1217,8 +1214,8 @@ mod tests {
             let chat = s.chat.0.as_mut().unwrap();
             chat.disclose = false;
             let messages = &mut chat.active.thread.messages;
-            messages.resize(500, Message { role: Role::Assistant, content: "reply".into() });
-            messages.push(Message { role: Role::User, content: "long line\n".repeat(1000) });
+            messages.resize(500, Message::new(Role::Assistant, "reply"));
+            messages.push(Message::new(Role::User, "long line\n".repeat(1000)));
             tx.instant();
         });
         for _ in 0..5 {
