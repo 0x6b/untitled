@@ -394,7 +394,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let body = if let Some(panel) = s.panel {
         let side = match panel {
             Panel::Preview => s.embedded_preview(session.active(), &kit, side_width),
-            Panel::Ed => s.chat.panel(&kit, side_width, h, m.compact(), &s.preedit),
+            Panel::Ed => s.chat.panel(cx, &kit, side_width, h, m.compact(), &s.preedit),
             Panel::Files => s.browser.panel(s, side_width, m, &kit),
         };
         SplitView::new(editor)

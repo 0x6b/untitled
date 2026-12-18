@@ -3,9 +3,13 @@ use std::{
     collections::HashMap,
     mem::take,
     ops::Range,
+    time::{Duration, SystemTime},
 };
 
-use rune::{El, GrowthSpec, ScrollSpec, Span, TextStyle, Tx, col, color::Color, el, row, text};
+use jiff::{Timestamp, ZonedDateTime};
+use rune::{
+    Cx, El, GrowthSpec, ScrollSpec, Span, TextStyle, Tx, col, color::Color, el, icon, row, text,
+};
 use rune_kit::{
     ControlSize, IconButton, IconButtonVariant, Kit, MissingImage, ScrollBar, SidebarHeader,
     glyphs::{CLOCK, CLOSE, COPY, SEARCH},
@@ -672,14 +676,20 @@ fn transcript(messages: &[Message]) -> String {
     value
 }
 
-fn copy_button(kit: &Kit, id: i64, position: Option<usize>) -> El {
-    IconButton::new(&COPY)
+fn copy_button(kit: &Kit, id: i64, message: Option<(usize, f32)>) -> El {
+    let position = message.map(|(i, _)| i);
+    let button = match message {
+        Some((_, size)) => {
+            IconButton::from_el(icon(&COPY, size).color(kit.c.text_muted)).side(size + 6.)
+        }
+        None => IconButton::new(&COPY).control_size(ControlSize::Small),
+    };
+    button
         .label(if position.is_some() {
             "Copy message as Markdown"
         } else {
             "Copy conversation as Markdown"
         })
-        .control_size(ControlSize::Small)
         .variant(IconButtonVariant::Ghost)
         .on_press(move |s: &mut Workspace, tx: &mut Tx| {
             let Some(side) = &mut s.chat.0 else { return };
@@ -700,14 +710,28 @@ fn copy_button(kit: &Kit, id: i64, position: Option<usize>) -> El {
         .key(position.map_or_else(|| "copy-chat".to_owned(), |i| format!("copy-message-{i}")))
 }
 
+fn message_time(time: &ZonedDateTime, now: &ZonedDateTime) -> String {
+    let age = now.timestamp().as_second() - time.timestamp().as_second();
+    match age {
+        0..60 => "Just now".into(),
+        60..3600 => format!("{} min ago", age / 60),
+        _ if time.date() == now.date() => time.strftime("Today %H:%M").to_string(),
+        _ if now.date().yesterday().is_ok_and(|day| time.date() == day) => {
+            time.strftime("Yesterday %H:%M").to_string()
+        }
+        _ if time.year() == now.year() => time.strftime("%b %-d %H:%M").to_string(),
+        _ => time.strftime("%Y-%m-%d %H:%M").to_string(),
+    }
+}
+
 impl Sidebar {
     fn message(&self, i: usize, kit: &Kit, markdown: &MarkdownView, width: f32, font: f32) -> El {
         let chat = &self.active;
         let messages = &chat.thread.messages;
         let m = &messages[i];
         let content = m.content.trim_matches(['\r', '\n']);
-        let copy = copy_button(kit, chat.thread.id, Some(i));
-        let mut item = col().w_full();
+        let detail = TextStyle::new(font * (10. / 14.), 400.).mono();
+        let mut item = col().w_full().hover_group_pointer();
         if m.role == Role::User {
             let bubble = col()
                 .max_w(width * 0.8)
@@ -747,7 +771,7 @@ impl Sidebar {
             } else {
                 bubble.child(plain(content))
             };
-            item = item.child(row().self_end().child(copy).child(bubble));
+            item = item.child(bubble.self_end());
         } else {
             let streaming = chat.running() && i + 1 == messages.len();
             let mut replies = self.replies.borrow_mut();
@@ -756,10 +780,10 @@ impl Sidebar {
             } else {
                 replies.entry(i).or_insert_with(|| sections(content))
             };
-            let reply = markdown.render(col().grow(1.).shrink(), blocks, |md, last| {
+            let reply = markdown.render(col().w_full(), blocks, |md, last| {
                 md.missing_image(MissingImage::AltText).streaming(streaming && last)
             });
-            item = item.child(row().w_full().child(reply).child(copy));
+            item = item.child(reply);
         }
         if let Some((_, summary)) = self.feedback.as_ref().filter(|(at, _)| *at == i) {
             item = item.child(
@@ -771,18 +795,40 @@ impl Sidebar {
         {
             item = item.child(
                 text(format!("Read: {}", chat.sources.join(", ")))
-                    .font(TextStyle::new(font * (10. / 14.), 400.).mono())
+                    .font(detail)
                     .color(kit.c.text_muted)
                     .w_full()
                     .wrap(),
             );
         }
-        item
+        let mut footer = row().items_center().gap(3.).group_opacity(0., 1.);
+        if m.role == Role::User {
+            footer = footer.self_end();
+        }
+        if let Some(time) = m.created_at.and_then(|t| Timestamp::from_second(t).ok()) {
+            let now = ZonedDateTime::now();
+            let local = time.to_zoned_datetime(now.time_zone().clone());
+            footer = footer.child(
+                text(message_time(&local, &now))
+                    .help(local.strftime("%Y-%m-%d %H:%M:%S").to_string())
+                    .font(detail)
+                    .color(kit.c.text_muted),
+            );
+        }
+        item.child(footer.child(copy_button(kit, chat.thread.id, Some((i, detail.size)))))
     }
 }
 
 impl Chat {
-    pub fn panel(&self, kit: &Kit, width: f32, height: f32, metrics: Metrics, marked: &str) -> El {
+    pub fn panel(
+        &self,
+        cx: &mut Cx<Workspace>,
+        kit: &Kit,
+        width: f32,
+        height: f32,
+        metrics: Metrics,
+        marked: &str,
+    ) -> El {
         let Metrics { theme, font, line, .. } = metrics;
         let chrome = theme["ui.statusline.inactive"];
         let ink = Color::srgb(chrome.fg.unwrap());
@@ -1003,6 +1049,7 @@ impl Chat {
                         .child(label("Ask about this draft or select a passage to focus on. You approve edits in Review.".into()).w_full().wrap());
                 }
                 if !messages.is_empty() {
+                    cx.wake_at_wall_time(SystemTime::now() + Duration::from_secs(60));
                     let markdown = MarkdownView::new(kit, width - 24., Some(font));
                     let kit = kit.clone();
                     body = body.child(
@@ -1174,6 +1221,19 @@ mod tests {
     }
 
     #[test]
+    fn message_times_use_local_calendar_days() {
+        let now = "2027-01-01T01:00:00+09:00[Asia/Tokyo]".parse::<ZonedDateTime>().unwrap();
+        let label = |utc: &str| {
+            let time = utc.parse::<Timestamp>().unwrap().to_zoned_datetime(now.time_zone().clone());
+            message_time(&time, &now)
+        };
+        assert_eq!(label("2026-12-31T15:59:01Z"), "Just now");
+        assert_eq!(label("2026-12-31T15:59:00Z"), "1 min ago");
+        assert_eq!(label("2026-12-31T15:00:00Z"), "Today 00:00");
+        assert_eq!(label("2026-12-31T14:59:59Z"), "Yesterday 23:59");
+    }
+
+    #[test]
     fn copy_buttons_preserve_markdown_and_exclude_the_draft() {
         let dir = tempdir().unwrap();
         let mut rt = tests::editor("abc");
@@ -1182,10 +1242,8 @@ mod tests {
             s.toggle(Panel::Ed, tx);
             let chat = s.chat.0.as_mut().unwrap();
             chat.disclose = false;
-            chat.active.thread.messages = vec![
-                Message::new(Role::User, "**猫**"),
-                Message::new(Role::Assistant, "`犬`\n"),
-            ];
+            chat.active.thread.messages =
+                vec![Message::new(Role::User, "**猫**"), Message::new(Role::Assistant, "`犬`\n")];
             chat.insert("unsent");
             chat.save();
             tx.instant();
