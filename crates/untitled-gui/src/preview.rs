@@ -26,7 +26,7 @@ use image::{ImageFormat, guess_format};
 use reqwest::Client;
 #[cfg(test)]
 use reqwest::Url;
-use rune::{El, ScrollSpec, Tx, col, row};
+use rune::{El, GrowthSpec, ScrollSpec, Tx, col, row};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, ScrollBar, glyphs::COPY};
 use serde_json::to_string;
 #[cfg(test)]
@@ -189,6 +189,24 @@ pub struct Previews {
     tabs: HashMap<DocumentId, Preview>,
 }
 
+#[test]
+fn long_preview_windows_sections_and_table_rows() {
+    for (source, first, last) in [
+        ("## Topic\n\nText\n\n".repeat(250), "section-0", "section-499"),
+        (format!("| h |\n|---|\n{}", "| cell |\n".repeat(500)), "row-0", "row-499"),
+    ] {
+        let mut rt = crate::tests::editor(&source);
+        rt.update(|s, tx| s.toggle(crate::Panel::Preview, tx));
+        for _ in 0..5 { rt.frame(0.02); }
+        assert!(rt.find(first).is_some(), "{first}");
+        assert!(rt.find(last).is_none(), "{last}");
+        rt.update(|_, tx| tx.scroll_to_bottom_instant("preview"));
+        for _ in 0..10 { rt.frame(0.02); }
+        assert!(rt.find(last).is_some(), "{last}");
+        assert!(rt.find(first).is_none(), "{first}");
+    }
+}
+
 fn with_copy(card: El, source: &str, kit: &Kit) -> El {
     let code = source.to_owned();
     let copy = IconButton::new(&COPY)
@@ -219,7 +237,7 @@ impl Workspace {
         }
         let (_, blocks) = previews.embedded.as_ref().unwrap();
         let view = MarkdownView::new(kit, width, None);
-        let mut panel = col()
+        let panel = col()
             .key("preview")
             .w_full()
             .h_full()
@@ -227,10 +245,17 @@ impl Workspace {
             .px(8.)
             .py(8.)
             .scroll(ScrollSpec { stick_bottom: false });
-        for (i, block) in blocks.iter().enumerate() {
-            panel = panel.child(self.preview_section(editor, kit, &view, i, block));
-        }
-        panel.gap(16.).scroll_bar(kit)
+        let kit_for_row = kit.clone();
+        let sections = col().key("sections").w_full().gap(16.).growth(GrowthSpec::default())
+            .virtual_rows(blocks.len(), 56., |_: &Workspace, i| format!("section-{i}").into(),
+                move |s, i| {
+                    let session = s.session.borrow();
+                    let editor = &session.tabs[session.panes.active()];
+                    let cache = s.previews.borrow();
+                    let (_, blocks) = cache.embedded.as_ref().unwrap();
+                    s.preview_section(editor, &kit_for_row, &view, i, &blocks[i])
+                });
+        panel.child(sections).scroll_bar(kit)
     }
 
     fn preview_section(
@@ -242,7 +267,7 @@ impl Workspace {
         block: &LocatedSection,
     ) -> El {
         view.render(
-            col().w_full().key(format!("section-{i}")),
+            col().w_full(),
             std::slice::from_ref(&block.section),
             |md, _| {
                 let version = editor.buffer.text_version().clone();
