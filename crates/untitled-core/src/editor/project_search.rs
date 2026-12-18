@@ -24,6 +24,8 @@ pub(super) struct SearchResult {
     pub path: Arc<Path>,
     pub position: Position,
     pub label: String,
+    pub snippet_start: usize,
+    pub highlight: std::ops::Range<usize>,
 }
 
 impl Search {
@@ -75,7 +77,7 @@ impl Search {
         let before = self.results.len();
         for _ in 0..128 {
             match job.try_recv() {
-                Ok(Hit { path, line, column, snippet }) => {
+                Ok(Hit { path, line, column, snippet, highlight }) => {
                     if self.results.last().is_none_or(|last| !Arc::ptr_eq(&last.path, &path)) {
                         *relative = path
                             .strip_prefix(&self.root)
@@ -83,10 +85,15 @@ impl Search {
                             .to_string_lossy()
                             .replace(char::is_control, "�");
                     }
+                    let mut label = format!("{relative}:{}:{}  ·  ", line + 1, column + 1);
+                    let snippet_start = label.len();
+                    label.push_str(&snippet);
                     self.results.push(SearchResult {
                         path,
                         position: Position::new(line, column),
-                        label: format!("{relative}:{}:{}  ·  {snippet}", line + 1, column + 1),
+                        label,
+                        snippet_start,
+                        highlight,
                     });
                 }
                 Err(TryRecvError::Empty) => break,

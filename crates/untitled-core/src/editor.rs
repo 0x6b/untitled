@@ -49,7 +49,7 @@ use helix_core::Rope;
 use japanese::PreviousCommit;
 use named::{Builtin, PrefixCommand, completion_label};
 use picker::Picker;
-pub use picker::text_file_prefix;
+pub use picker::{PickerPage, PickerRow, text_file_prefix};
 use regex_cursor::engines::meta::Regex;
 use revision_sqlite::Journal;
 use serde::{Deserialize, Serialize, Serializer};
