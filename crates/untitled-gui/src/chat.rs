@@ -74,7 +74,6 @@ struct Sidebar {
     has_selection: bool,
     focused: bool,
     feedback: Option<(usize, String)>,
-    disclose: bool,
 }
 
 impl Sidebar {
@@ -338,7 +337,6 @@ impl Workspace {
                 has_selection: false,
                 focused: true,
                 feedback: None,
-                disclose: true,
             };
             chat.resume(thread.unwrap_or_else(|| Thread { document, ..Default::default() }));
             self.chat.0 = Some(chat);
@@ -423,7 +421,6 @@ impl Workspace {
         if chat.active.unsaved || !chat.active.awaiting_reply() {
             return;
         }
-        chat.disclose = false;
         let session = self.session.get_mut();
         let review = self.reviews.get_mut().get(session.active().buffer.document_id());
         chat.active.start(session, &self.file, review, self.handle.clone());
@@ -1044,13 +1041,8 @@ impl Chat {
                     .key(format!("history-{}", chat.thread.id))
                     .pt(line)
                     // The last message already reserves its hover footer.
-                    .pb(if messages.is_empty() || side.disclose { line } else { 6. })
-                    .gap(6.)
+                    .pb(6.)
                     .scroll(ScrollSpec { stick_bottom: true });
-                if messages.is_empty() {
-                    body = body.child(title("Ask Ed".into()))
-                        .child(label("Ask about this draft or select a passage to focus on. You approve edits in Review.".into()).w_full().wrap());
-                }
                 if !messages.is_empty() {
                     cx.wake_at_wall_time(SystemTime::now() + Duration::from_secs(60));
                     let markdown = MarkdownView::new(kit, width - 24., Some(font));
@@ -1075,9 +1067,6 @@ impl Chat {
                             ),
                     );
                 }
-                if side.disclose {
-                    body = body.child(text("Ed can send unsaved text from all tabs, saved versions, closed drafts, GhostText and past chats to OpenAI.").font(kit.ty.ui).color(kit.c.text_muted).w_full().wrap());
-                }
                 body = body.scroll_bar(kit);
             }
         }
@@ -1095,7 +1084,7 @@ impl Chat {
             // Keep the core prompt's grapheme cursor, conversion menu and IME anchor.
             let mut prompt = col()
                 .key("prompt")
-                .label(if finding { "Search chats" } else { "Ask Ed" })
+                .label(if finding { "Search chats" } else { "Message Ed" })
                 .w_full()
                 .px(8.)
                 .py(5.)
@@ -1117,7 +1106,7 @@ impl Chat {
                     let hint = if finding {
                         "Search messages and drafts…"
                     } else if !chat.running() {
-                        "Ask Ed…  Ctrl+Enter to send"
+                        "Ctrl+Enter to send"
                     } else if chat.awaiting_reply() {
                         "Thinking…  Ctrl+C to stop"
                     } else {
@@ -1244,7 +1233,6 @@ mod tests {
             s.file = dir.path().join("session.sqlite");
             s.toggle(Panel::Ed, tx);
             let chat = s.chat.0.as_mut().unwrap();
-            chat.disclose = false;
             chat.active.thread.messages =
                 vec![Message::new(Role::User, "**猫**"), Message::new(Role::Assistant, "`犬`\n")];
             chat.insert("unsent");
@@ -1273,7 +1261,6 @@ mod tests {
             s.file = dir.path().join("session.sqlite");
             s.toggle(Panel::Ed, tx);
             let chat = s.chat.0.as_mut().unwrap();
-            chat.disclose = false;
             let messages = &mut chat.active.thread.messages;
             messages.resize(500, Message::new(Role::Assistant, "reply"));
             messages.push(Message::new(Role::User, "long line\n".repeat(1000)));
