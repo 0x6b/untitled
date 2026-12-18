@@ -459,6 +459,74 @@ fn preedit_blocks_navigation_and_empty_commit_preserves_the_selection() {
     assert_eq!(ed.external_selection(), 1..3);
 }
 
+#[cfg(test)]
+fn right_click(rt: &mut Runtime<Workspace>, x: f32, y: f32) {
+    rt.button_down(x, y, PointerButton::Secondary);
+    rt.frame(0.02);
+    rt.button_up(x, y, PointerButton::Secondary);
+    rt.frame(0.2);
+}
+
+#[cfg(test)]
+fn choose(rt: &mut Runtime<Workspace>, key: &str) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+    rt.pointer_down(x, y);
+    rt.frame(0.02);
+    rt.pointer_up(x, y);
+    rt.frame(0.2);
+}
+
+#[test]
+fn context_menu_quotes_the_selection_and_targets_the_clicked_task() {
+    let dir = tempdir().unwrap();
+    let mut rt = editor("京都の朝\n\n- [ ] Walk");
+    rt.state.file = dir.path().join("session.sqlite");
+    rt.state.session.get_mut().active().set_external_selection(0..12);
+    rt.frame(0.02);
+    right_click(&mut rt, 72., TITLE_HEIGHT + 11.);
+    choose(&mut rt, "Quote in Ed");
+    assert_eq!(rt.state.chat.prompt().unwrap().cmd, "> 京都の朝\n");
+    right_click(&mut rt, 79., TITLE_HEIGHT + 55.);
+    assert!(rt.find("Quote in Ed").is_none());
+    choose(&mut rt, "Toggle Task");
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), "京都の朝\n\n- [x] Walk");
+    let y = TITLE_HEIGHT + 55.;
+    rt.pointer_down(79., y);
+    rt.pointer_up(79., y);
+    rt.frame(0.2);
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), "京都の朝\n\n- [ ] Walk");
+    rt.pointer_down(79., y);
+    rt.pointer_move(125., y);
+    rt.pointer_up(125., y);
+    rt.frame(0.2);
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), "京都の朝\n\n- [ ] Walk");
+}
+
+#[test]
+fn tab_context_menu_splits_a_background_tab_and_confirms_dirty_closes() {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("session.sqlite");
+    let mut session = Session::restore(&file).unwrap();
+    session.new_scratch();
+    session.new_scratch();
+    session.active().replace(0, 0, "unsaved");
+    let mut rt = app(session, file, None)
+        .headless_runtime((760., 420.), Env { system_dark: false, scale: 1. });
+    rt.frame(0.02);
+    let (x, y) = rt.find("t-0").unwrap();
+    right_click(&mut rt, x, y);
+    assert!(rt.find("Copy File Path").is_none());
+    choose(&mut rt, "Split Right");
+    assert_eq!(rt.state.session.get_mut().panes.tabs(), &[1, 0]);
+    right_click(&mut rt, x, y);
+    choose(&mut rt, "Close Others");
+    assert!(matches!(rt.state.editor_menu, Some(context::Menu::ConfirmClose(_))));
+    rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
+    rt.frame(0.2);
+    assert!(rt.state.editor_menu.is_none());
+    assert_eq!(rt.state.session.get_mut().tabs[1].buffer.text(), "unsaved");
+}
+
 #[test]
 fn precise_wheels_accumulate_separately_for_tabs_and_zoom() {
     let dir = tempdir().unwrap();

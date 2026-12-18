@@ -391,6 +391,7 @@ impl Workspace {
         let ink = Color::srgb(theme["ui.text"].fg.unwrap());
         let mut page = col().size(width, height).key(format!("pane-{p}")).clip_soft(0.);
         let mut hits = vec![Vec::new(); painted];
+        let mut thumbnails = Vec::new();
         let mut ime_pos = (left, 0.);
         let mut moving = None;
         if focused {
@@ -443,6 +444,12 @@ impl Workspace {
                 && let Some(image) = images.image(c.row)
             {
                 let h = HEIGHT as f32 * line;
+                let at = cells.at_col(c.row, (image.left / cw).round() as usize).at;
+                thumbnails.push((
+                    y,
+                    image.left..image.left + image.width,
+                    labels.source_at(source(at).0),
+                ));
                 page = page.child(
                     image
                         .state
@@ -644,6 +651,8 @@ impl Workspace {
         let last_hit = (images.text_top(cells.last_row()) - y0 + offset).min(hits.len() - 1);
         let painted_top = original.at(boundary(cells.row_start(top))).row;
         let scrolling = motion.is_some();
+        let hits = std::rc::Rc::new(hits);
+        let menu_hits = hits.clone();
         page = page
             .on_secondary_press(move |s: &mut Workspace, point, tx| {
                 if s.composing() || s.session.get_mut().active().has_japanese_preedit() {
@@ -657,9 +666,32 @@ impl Workspace {
                 {
                     return;
                 }
+                let stacked = session.panes.horizontal();
+                let x = point.x - left - if stacked { 0. } else { p as f32 * width };
+                let y = point.y - TITLE_HEIGHT - if stacked { p as f32 * height } else { 0. };
+                let row = ((y / line + clipped) as usize).min(last_hit);
+                let hit = &menu_hits[row];
+                let col = (x / cw) as usize;
+                let index = hit.partition_point(|(c, _)| *c <= col).saturating_sub(1);
+                let at = top_byte
+                    .filter(|_| y < line)
+                    .or_else(|| {
+                        thumbnails
+                            .iter()
+                            .find(|(bottom, span, _)| {
+                                row < *bottom && row + HEIGHT >= *bottom && span.contains(&x)
+                            })
+                            .map(|(_, _, at)| *at)
+                    })
+                    .or_else(|| hit.get(index).map(|&(_, byte)| byte));
+                let Some(at) = at else { return };
                 session.panes.focus_on(p);
+                let ed = session.active();
+                if !ed.external_selections().any(|range| range.contains(&at)) {
+                    ed.set_external_selection(at..at);
+                }
+                s.editor_menu = Some(context::Menu::editor(point, ed, at));
                 s.focus_editor(tx);
-                s.editor_menu = Some(point);
                 s.changed(tx);
             })
             .on_wheel(move |s: &mut Workspace, w, tx| {

@@ -2,6 +2,7 @@
 
 mod chat;
 mod colors;
+mod context;
 mod ed;
 mod ghosttext;
 mod inline_images;
@@ -98,7 +99,7 @@ struct Workspace {
     handle: AppHandle<Self>,
     register: Vec<String>,
     clipboard: RichClipboard,
-    editor_menu: Option<PointerPress>,
+    editor_menu: Option<context::Menu>,
     panel: Option<Panel>,
     inspector: RefCell<PaneState>,
     preview_ratio: f32,
@@ -197,6 +198,11 @@ impl Workspace {
         }
         session.active().check_image_label();
         let ed = session.active();
+        if let Some(context::Menu::Editor { version, .. }) = &self.editor_menu
+            && ed.buffer.text_version() != version
+        {
+            self.editor_menu = None;
+        }
         if cfg!(feature = "ime")
             && self.editor_menu.is_none()
             && ed.pending() != Pending::Reload

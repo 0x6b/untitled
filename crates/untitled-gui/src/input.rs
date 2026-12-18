@@ -86,7 +86,7 @@ impl Workspace {
         session.zoom_steps = session.zoom_steps.saturating_add(steps).clamp(-5, 14);
     }
 
-    fn gui(&mut self, command: GuiCommand, tx: &mut Tx) {
+    pub(super) fn gui(&mut self, command: GuiCommand, tx: &mut Tx) {
         use GuiCommand::*;
         let session = self.session.get_mut();
         match command {
@@ -522,7 +522,7 @@ impl Workspace {
         self.finish(outcome, tx);
     }
 
-    fn finish(&mut self, outcome: Outcome, tx: &mut Tx) {
+    pub(super) fn finish(&mut self, outcome: Outcome, tx: &mut Tx) {
         match outcome {
             Outcome::Close(last) => {
                 let index = self.session.get_mut().panes.active();
