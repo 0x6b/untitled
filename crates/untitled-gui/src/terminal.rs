@@ -9,7 +9,6 @@ use std::{
 };
 
 use async_channel::{Receiver, bounded};
-use gpui::{Div, Keystroke, div, prelude::*, px, rgb};
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use rio_vt::{
     ansi::CursorShape,
@@ -23,10 +22,19 @@ use rio_vt::{
     event::{EventListener, RioEvent, WindowId},
     performer::handler::Processor,
 };
+#[cfg(test)]
+use rune::Key;
+#[cfg(test)]
+use rune::KeyEvent;
+#[cfg(test)]
+use rune::WheelEvent;
+use rune::{AppHandle, Color, El, Ime, ImePurpose, TextStyle, Tx, el, text};
 #[cfg(windows)]
 use untitled_core::wsl::directory_args;
 
-use crate::ipc::Endpoint;
+#[cfg(test)]
+use super::tests::editor;
+use crate::{K, Mods, Workspace, ipc::Endpoint};
 
 #[derive(Clone)]
 struct Input(Sender<Vec<u8>>);
@@ -38,19 +46,168 @@ impl EventListener for Input {
     }
 }
 
+#[derive(Default)]
 pub struct Terminal {
+    shell: Option<Shell>,
+    visible: bool,
+    focused: bool,
+    preedit: String,
+}
+
+impl Workspace {
+    pub fn toggle_terminal(&mut self) {
+        let terminal = self.terminal.get_mut();
+        let session = self.session.get_mut();
+        let result = (|| -> Result<()> {
+            if let Some(shell) = &mut terminal.shell
+                && !shell.has_exited()?
+            {
+                terminal.visible = !terminal.visible;
+            } else {
+                terminal.shell = Some(Shell::open(
+                    &session.active().working_dir()?,
+                    self.endpoint.as_ref(),
+                    self.handle.clone(),
+                )?);
+                terminal.visible = true;
+            }
+            terminal.focused = terminal.visible;
+            terminal.preedit.clear();
+            if terminal.focused {
+                self.browser_focused = false;
+                self.chat_focused = false;
+                self.browser.blur();
+                session.active().cancel_japanese();
+            }
+            Ok(())
+        })();
+        if let Err(err) = result {
+            session.active().msg = format!("Terminal: {err}");
+        }
+    }
+
+    pub fn terminal_key(&mut self, key: K, mods: Mods) -> bool {
+        let terminal = self.terminal.get_mut();
+        if !terminal.focused {
+            return false;
+        }
+        if !terminal.preedit.is_empty() {
+            return true;
+        }
+        let mut buf = [0; 4];
+        let s = match key {
+            K::Enter => "\r",
+            K::Esc => "\x1b",
+            K::Tab => "\t",
+            K::BackTab => "\x1b[Z",
+            K::Backspace => "\x7f",
+            K::Delete => "\x1b[3~",
+            K::Left => "\x1b[D",
+            K::Right => "\x1b[C",
+            K::Up => "\x1b[A",
+            K::Down => "\x1b[B",
+            K::Home => "\x1b[H",
+            K::End => "\x1b[F",
+            K::PageUp => "\x1b[5~",
+            K::PageDown => "\x1b[6~",
+            K::Char(c) if mods.contains(Mods::CONTROL) && c.is_ascii_alphabetic() => {
+                char::from(c as u8 & 31).encode_utf8(&mut buf)
+            }
+            K::Char(c) if !mods.contains(Mods::CONTROL) => {
+                if mods.contains(Mods::ALT) {
+                    terminal.write("\x1b");
+                }
+                c.encode_utf8(&mut buf)
+            }
+            _ => return true,
+        };
+        terminal.write(s);
+        true
+    }
+}
+
+#[test]
+fn terminal_preedit_keeps_focus_across_tab_and_shortcut_input() {
+    let mut rt = editor("abc");
+    rt.state.session.get_mut().new_scratch();
+    rt.state.terminal.get_mut().focused = true;
+    rt.ime(Ime::Preedit("東京".into(), None, Default::default()));
+    rt.frame(0.02);
+    assert!(rt.state.composing());
+    assert_eq!(rt.state.session.get_mut().panes.active(), 1);
+    let (x, y) = rt.find("t-0").unwrap();
+    rt.wheel_event(WheelEvent::new(0., 22.).at(x, y));
+    rt.frame(0.02);
+    assert!(rt.state.composing());
+    rt.key(KeyEvent { key: Key::Function(12), mods: rune::Mods::NONE });
+    rt.frame(0.02);
+    assert_eq!(rt.state.session.get_mut().panes.active(), 1);
+    assert_eq!(rt.state.terminal.get_mut().preedit, "東京");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    assert!(!rt.state.composing());
+    assert_eq!(rt.state.session.get_mut().panes.active(), 1);
+    assert!(rt.state.terminal.get_mut().focused());
+    assert!(rt.state.session.get_mut().active().buffer.text().is_empty());
+}
+
+impl Terminal {
+    pub fn composing(&self) -> bool {
+        !self.preedit.is_empty()
+    }
+
+    pub fn visible(&self) -> bool {
+        self.visible
+    }
+    pub fn focused(&self) -> bool {
+        self.focused
+    }
+    pub fn blur(&mut self) {
+        self.focused = false;
+        self.preedit.clear();
+    }
+    pub fn write(&self, text: &str) {
+        if let Some(shell) = &self.shell {
+            let _ = shell.input.0.send(text.as_bytes().to_vec());
+        }
+    }
+    pub fn ime(&mut self, ev: &Ime) -> bool {
+        if !self.focused {
+            return false;
+        }
+        match ev {
+            Ime::Preedit(s, ..) => self.preedit.clone_from(s),
+            Ime::Commit(s) => {
+                self.preedit.clear();
+                self.write(s);
+            }
+            Ime::Disabled => self.preedit.clear(),
+            _ => return false,
+        }
+        true
+    }
+    pub fn panel(&mut self, width: f32, height: f32, cw: f32, line: f32, font: f32) -> El {
+        let Some(shell) = self.shell.as_mut() else {
+            return el();
+        };
+        shell.panel(width, height, cw, line, font, self.focused.then_some(&self.preedit))
+    }
+}
+
+struct Shell {
     master: Box<dyn MasterPty + Send>,
     child: Box<dyn Child + Send + Sync>,
     grid: Crosswords<Input>,
     palette: List,
     parser: Processor,
     input: Input,
-    pub preedit: String,
-    pub ended: bool,
+    output: Receiver<Vec<u8>>,
+    ended: bool,
 }
 
-impl Terminal {
-    pub fn open(dir: &Path, endpoint: &Endpoint) -> Result<(Self, Receiver<Vec<u8>>)> {
+impl Shell {
+    fn open(dir: &Path, endpoint: Option<&Endpoint>, handle: AppHandle<Workspace>) -> Result<Self> {
         #[cfg(windows)]
         let mut cmd = {
             let mut cmd = CommandBuilder::new("wsl.exe");
@@ -65,7 +222,9 @@ impl Terminal {
         };
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
-        endpoint.configure(&mut cmd)?;
+        if let Some(endpoint) = endpoint {
+            endpoint.configure(&mut cmd)?;
+        }
         let size = PtySize { cols: 80, rows: 8, ..Default::default() };
         let pair = native_pty_system().openpty(size).map_err(Error::other)?;
         let mut reader = pair.master.try_clone_reader().map_err(Error::other)?;
@@ -73,19 +232,43 @@ impl Terminal {
         let child = pair.slave.spawn_command(cmd).map_err(Error::other)?;
         let (tx, rx) = bounded(8);
         spawn(move || {
+            // The bounded queue belongs to the shell, so a delayed wake after
+            // F12 restarts cannot feed the new grid any old output.
+            let wake = || {
+                handle.update_if(|s, tx| {
+                    let terminal = s.terminal.get_mut();
+                    if let Some(shell) = &mut terminal.shell {
+                        if shell.ended || (shell.output.is_empty() && !shell.output.is_closed()) {
+                            return false;
+                        }
+                        tx.instant();
+                        for _ in 0..8 {
+                            let Ok(bytes) = shell.output.try_recv() else {
+                                break;
+                            };
+                            shell.parser.advance(&mut shell.grid, &bytes);
+                        }
+                        shell.ended = shell.output.is_closed() && shell.output.is_empty();
+                    }
+                    terminal.visible
+                });
+            };
             let mut buf = [0; 8192];
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
                         if tx.send_blocking(buf[..n].to_vec()).is_err() {
-                            break;
+                            return;
                         }
+                        wake();
                     }
                     Err(e) if e.kind() == ErrorKind::Interrupted => continue,
                     Err(_) => break,
                 }
             }
+            drop(tx);
+            wake();
         });
         let (input, keys) = channel::<Vec<u8>>();
         spawn(move || {
@@ -104,54 +287,23 @@ impl Terminal {
             0,
             0,
         );
-        Ok((
-            Self {
-                master: pair.master,
-                child,
-                grid,
-                palette: List::from(&Colors::default()),
-                input,
-                parser: Processor::default(),
-                preedit: String::new(),
-                ended: false,
-            },
-            rx,
-        ))
+        Ok(Self {
+            master: pair.master,
+            child,
+            grid,
+            palette: List::from(&Colors::default()),
+            input,
+            parser: Processor::default(),
+            output: rx,
+            ended: false,
+        })
     }
 
-    pub fn output(&mut self, bytes: &[u8]) {
-        self.parser.advance(&mut self.grid, bytes);
-    }
-    pub fn has_exited(&mut self) -> Result<bool> {
+    fn has_exited(&mut self) -> Result<bool> {
         // The PTY output pipe can remain open after the shell exits.
         Ok(self.ended || self.child.try_wait()?.is_some())
     }
-    pub fn write(&self, text: &str) {
-        let _ = self.input.0.send(text.as_bytes().to_vec());
-    }
-    pub fn key(&self, key: &Keystroke) -> bool {
-        let s = match key.key.as_str() {
-            "enter" => "\r",
-            "escape" => "\x1b",
-            "tab" => "\t",
-            "backspace" => "\x7f",
-            "delete" => "\x1b[3~",
-            "left" => "\x1b[D",
-            "right" => "\x1b[C",
-            "up" => "\x1b[A",
-            "down" => "\x1b[B",
-            "home" => "\x1b[H",
-            "end" => "\x1b[F",
-            k if key.modifiers.control && k.len() == 1 && k.as_bytes()[0].is_ascii_alphabetic() => {
-                let _ = self.input.0.send(vec![k.as_bytes()[0] & 31]);
-                return true;
-            }
-            _ => return false,
-        };
-        self.write(s);
-        true
-    }
-    pub fn cursor(&self) -> (usize, usize) {
+    fn cursor(&self) -> (usize, usize) {
         let pos = self.grid.cursor().pos;
         (pos.col.0, pos.row.0.max(0) as usize)
     }
@@ -165,7 +317,15 @@ impl Terminal {
         };
         u32::from_be_bytes([0, color.r, color.g, color.b])
     }
-    pub fn panel(&mut self, width: f32, height: f32, cw: f32, lh: f32, focused: bool) -> Div {
+    fn panel(
+        &mut self,
+        width: f32,
+        height: f32,
+        cw: f32,
+        lh: f32,
+        font: f32,
+        preedit: Option<&String>,
+    ) -> El {
         let cols = ((width - 16.) / cw).max(2.) as u16;
         let rows = (height / lh - 1.).max(1.) as u16;
         if (cols as usize, rows as usize) != (self.grid.columns(), self.grid.screen_lines())
@@ -176,8 +336,34 @@ impl Terminal {
         {
             self.grid.resize(CrosswordsSize::new(cols.into(), rows.into()));
         }
-        let mut body = div().relative().flex_1().overflow_hidden();
         let background = self.color(AnsiColor::Named(NamedColor::Background));
+        let mono = TextStyle::new(font, 400.).mono();
+        let mut body = el()
+            .key("terminal")
+            .size(width, height)
+            .fill(Color::srgb(background))
+            .clip_soft(0.)
+            .on_press(|s: &mut Workspace, tx: &mut Tx| {
+                if s.composing() {
+                    return;
+                }
+                tx.blur();
+                s.browser_focused = false;
+                s.chat_focused = false;
+                s.browser.blur();
+                s.terminal.get_mut().focused = true;
+                s.session.get_mut().active().cancel_japanese();
+            })
+            .child(
+                text(if self.ended {
+                    "Terminal exited · F12 to restart"
+                } else {
+                    "Terminal · F12 to hide"
+                })
+                .font(mono)
+                .color(Color::srgb(0xa2b1c3))
+                .absolute(8., (lh - font) / 2.),
+            );
         for (r, row) in self.grid.visible_rows().iter().enumerate() {
             for c in 0..self.grid.columns() {
                 let cell = row[Column(c)];
@@ -202,49 +388,44 @@ impl Terminal {
                 {
                     text.extend(&extra.zerowidth);
                 }
+                let w = if cell.wide() == Wide::Wide { 2. * cw } else { cw };
+                let mut glyph = el().size(w, lh).center();
+                if bg != background {
+                    glyph = glyph.fill(Color::srgb(bg));
+                }
+                if !blank {
+                    glyph = glyph.child(rune::text(text).font(mono).color(Color::srgb(fg)));
+                }
+                body = body.child(glyph.absolute(8. + c as f32 * cw, (r + 1) as f32 * lh));
+            }
+        }
+        if let Some(preedit) = preedit
+            && self.grid.cursor().content != CursorShape::Hidden
+        {
+            let (x, y) = self.cursor();
+            let (x, y) = (8. + x as f32 * cw, (y + 1) as f32 * lh);
+            let white = Color::srgb(0xffffff);
+            body = body.child(
+                el().size(2., lh)
+                    .fill(white)
+                    .absolute(x, y)
+                    .ime_cursor()
+                    .ime_purpose(ImePurpose::Terminal),
+            );
+            if !preedit.is_empty() {
                 body = body.child(
-                    div()
-                        .absolute()
-                        .left(px(c as f32 * cw))
-                        .top(px(r as f32 * lh))
-                        .w(px(if cell.wide() == Wide::Wide { 2. * cw } else { cw }))
-                        .h(px(lh))
-                        .when(bg != background, |d| d.bg(rgb(bg)))
-                        .text_color(rgb(fg))
-                        .child(text),
+                    text(preedit.clone())
+                        .font(mono)
+                        .color(white)
+                        .fill(Color::srgb(background))
+                        .absolute(x + 2., y),
                 );
             }
         }
-        if focused && self.grid.cursor().content != CursorShape::Hidden {
-            let (x, y) = self.cursor();
-            body = body.child(
-                div()
-                    .absolute()
-                    .left(px(x as f32 * cw))
-                    .top(px(y as f32 * lh))
-                    .h(px(lh))
-                    .border_l_2()
-                    .border_color(rgb(0xffffff))
-                    .child(self.preedit.clone()),
-            );
-        }
-        div()
-            .h(px(height))
-            .flex_none()
-            .px(px(8.))
-            .flex()
-            .flex_col()
-            .bg(rgb(background))
-            .text_color(rgb(0xe3e5ea))
-            .child(div().h(px(lh)).text_color(rgb(0xa2b1c3)).child(if self.ended {
-                "Terminal exited · F12 to restart"
-            } else {
-                "Terminal · F12 to hide"
-            }))
-            .child(body)
+        body
     }
 }
-impl Drop for Terminal {
+impl Drop for Shell {
     fn drop(&mut self) {
         if !matches!(self.child.try_wait(), Ok(Some(_))) {
             let _ = self.child.kill();

@@ -1,24 +1,289 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
+mod chat;
+mod colors;
+mod ed;
+mod ghosttext;
 mod inline_images;
+mod input;
 mod ipc;
+mod key_help;
 #[cfg(all(target_os = "macos", feature = "ime"))]
 mod macos_ime;
+#[cfg(all(target_os = "macos", feature = "ime"))]
+thread_local! {
+    // AppKit needs a synchronous answer before Rune can dispatch the key.
+    static CAPTURE_JIS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+mod nes;
+mod palette;
+mod pane;
+mod prediction;
 mod presentation;
 mod preview;
 mod review;
+mod sidebar;
 mod terminal;
 #[cfg(feature = "textlint")]
 mod textlint;
-mod window;
-#[cfg(windows)]
-mod windows_ime;
-use std::{io::Result, path::PathBuf};
+mod view;
 
+#[cfg(all(windows, target_arch = "aarch64"))]
+use std::env::set_var;
+#[cfg(all(windows, target_arch = "aarch64"))]
+use std::env::var_os;
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    io,
+    io::{Error, ErrorKind, Result},
+    ops::Range,
+    path::PathBuf,
+    thread,
+    thread::{sleep, spawn},
+    time::{Duration, Instant, SystemTime},
+};
+
+use chat::Chat;
 use clap::Parser;
-use ipc::open;
-use untitled_host::runtime_log::LogOptions;
-use window::run;
+use colors::Colors;
+use crossterm::event::{KeyCode as K, KeyModifiers as Mods};
+use ghosttext::GhostText;
+use inline_images::Images;
+use input::ShiftTap;
+use ipc::{Endpoint, forward, open};
+#[cfg(all(target_os = "macos", feature = "ime"))]
+use macos_ime::install;
+use nes::Nes;
+use pane::{Caret, Wheel};
+use prediction::Prediction;
+use presentation::MarkdownPresentation;
+use preview::Previews;
+use review::{Review, ReviewDiff};
+#[cfg(all(target_os = "macos", feature = "ime"))]
+use rune::Key;
+#[cfg(all(target_os = "macos", feature = "ime"))]
+use rune::KeyEvent;
+use rune::{App, AppHandle, AppSpec, PointerPress, QuitResponse, Titlebar, Tx};
+use rune_kit::shell::{PaneState, TabDragState};
+use sidebar::Browser;
+use terminal::Terminal;
+use untitled_core::{
+    editor::{
+        DocumentId, Mode, Pending,
+        named::{Builtin, ClipboardRequest, GuiCommand, Outcome, PrefixCommand},
+        session::{CheckpointSchedule, LastTab, Session, session_path},
+    },
+    watch::{refresh, sync},
+};
+use untitled_host::{
+    clipboard::RichClipboard,
+    open_external,
+    runtime_log::{LogOptions, debug, failure},
+    startup::{Weather, fetch_weather},
+    watch::DiskWatch,
+};
+use view::TITLE_HEIGHT;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Panel {
+    Preview,
+    Ed,
+    Files,
+}
+
+struct Workspace {
+    session: RefCell<Session>,
+    file: PathBuf,
+    handle: AppHandle<Self>,
+    register: Vec<String>,
+    clipboard: RichClipboard,
+    editor_menu: Option<PointerPress>,
+    panel: Option<Panel>,
+    inspector: RefCell<PaneState>,
+    preview_ratio: f32,
+    chat: Chat,
+    chat_focused: bool,
+    browser_focused: bool,
+    reviews: RefCell<HashMap<DocumentId, Review>>,
+    review_diff: ReviewDiff,
+    terminal: RefCell<Terminal>,
+    browser: Browser,
+    ghosttext: GhostText,
+    nes: Nes,
+    prediction: Prediction,
+    images: RefCell<Images>,
+    previews: RefCell<Previews>,
+    panes: [RefCell<MarkdownPresentation>; 2],
+    colors: [RefCell<Colors>; 2],
+    wheel: [Wheel; 2],
+    caret: RefCell<Caret>,
+    help_due: std::cell::Cell<Option<SystemTime>>,
+    zoom_scroll: f32,
+    tab_scroll: f32,
+    tab_drag: TabDragState,
+    endpoint: Option<Endpoint>,
+    watch: Option<DiskWatch>,
+    deferred_disk: Option<PathBuf>,
+    schedule: CheckpointSchedule,
+    saving: bool,
+    searching: bool,
+    preedit: String,
+    preedit_clause: Option<Range<usize>>,
+    shift_tap: ShiftTap,
+    title: Option<PathBuf>,
+    weather: RefCell<Weather<()>>,
+}
+
+impl Workspace {
+    fn open_files(&mut self, paths: &[PathBuf], tx: &mut Tx) {
+        if self.composing() {
+            return;
+        }
+        let mut opened = false;
+        for path in paths.iter().filter(|path| path.is_file()) {
+            match self.session.get_mut().open_argument(path.clone()) {
+                Ok(()) => opened = true,
+                Err(e) => {
+                    self.session.get_mut().active().msg =
+                        format!("Cannot open {}: {e}", path.display());
+                }
+            }
+        }
+        if opened {
+            self.focus_editor(tx);
+            self.handle.focus();
+        }
+        self.changed(tx);
+    }
+
+    fn ready(&mut self, tx: &mut Tx) {
+        let handle = self.handle.clone();
+        self.watch = Some(DiskWatch::new(move |paths| {
+            let mut paths: HashSet<_> = paths.into_iter().collect();
+            handle.update_if(move |s, tx| {
+                let session = s.session.get_mut();
+                if !s.preedit.is_empty()
+                    && !s.chat_focused
+                    && !session.tabs.is_empty()
+                    && let Some(path) = paths.take(&session.active().path)
+                {
+                    s.deferred_disk = Some(path);
+                }
+                let changed = refresh(&mut session.tabs, &paths, failure);
+                if changed {
+                    s.changed(tx);
+                }
+                changed
+            });
+        }));
+        self.start_ghosttext();
+        self.changed(tx);
+    }
+
+    fn changed(&mut self, tx: &mut Tx) {
+        tx.instant();
+        if self.panel == Some(Panel::Files) {
+            self.browser.sync(tx);
+        }
+        let session = self.session.get_mut();
+        if session.tabs.is_empty() {
+            return;
+        }
+        if self.preedit.is_empty()
+            && let Some(path) = self.deferred_disk.take()
+        {
+            refresh(&mut session.tabs, &[path].into(), failure);
+        }
+        session.active().check_image_label();
+        let ed = session.active();
+        if cfg!(feature = "ime")
+            && self.editor_menu.is_none()
+            && ed.pending() != Pending::Reload
+            && !self.terminal.get_mut().focused()
+        {
+            tx.focus("workspace", false);
+        }
+        if let Some(review) = self.reviews.get_mut().get_mut(ed.buffer.document_id())
+            && review.visible
+        {
+            review.follow_cursor(ed.buffer.head());
+            self.review_diff.sync(review);
+        }
+        tx.scroll_into_view(format!("t-{}", session.panes.active()));
+        if let Some(title) = session.active().changed_window_title(&mut self.title) {
+            tx.set_title(title);
+        }
+        if let Some(watch) = &mut self.watch {
+            watch.track(session.tabs.iter().filter_map(|e| e.path.parent()));
+        }
+        if session.project_search_running() && !self.searching {
+            self.searching = true;
+            let handle = self.handle.clone();
+            spawn(move || {
+                sleep(Duration::from_millis(25));
+                handle.update(|s, tx| {
+                    s.searching = false;
+                    s.session.get_mut().poll_project_search();
+                    s.changed(tx);
+                });
+            });
+        }
+        self.chat_follow();
+        self.sync_ghosttext();
+        self.update_suggestions();
+        if !self.file.as_os_str().is_empty() {
+            self.schedule.schedule(Instant::now());
+            self.save_later();
+        }
+    }
+
+    fn save_later(&mut self) {
+        if self.saving || !self.schedule.is_pending() {
+            return;
+        }
+        self.saving = true;
+        let handle = self.handle.clone();
+        spawn(move || {
+            sleep(CheckpointSchedule::INTERVAL);
+            handle.update_if(|s, _| {
+                s.schedule.clear();
+                let save = s.session.get_mut().prepare_sqlite_checkpoint(&s.file);
+                let handle = s.handle.clone();
+                spawn(move || {
+                    let result = save.and_then(|write| write());
+                    handle.update_if(move |s, _| {
+                        s.saving = false;
+                        s.save_later();
+                        if let Err(e) = result {
+                            s.session.get_mut().active().msg = format!("Session not saved: {e}");
+                            return true;
+                        }
+                        false
+                    });
+                });
+                false
+            });
+        });
+    }
+
+    fn quit(&mut self, _: &mut Tx) -> QuitResponse {
+        if !self.chat_flush() {
+            self.session.get_mut().active().msg = "Chat not saved".into();
+            return QuitResponse::Defer;
+        }
+        let session = self.session.get_mut();
+        for ed in &mut session.tabs {
+            ed.finish_image_label(false);
+        }
+        if let Err(e) = session.persist(&self.file) {
+            session.active().msg = e.to_string();
+            return QuitResponse::Defer;
+        }
+        self.nes.shutdown();
+        QuitResponse::Quit
+    }
+}
 
 #[derive(Parser)]
 #[command(name = env!("CARGO_BIN_NAME"), version)]
@@ -47,7 +312,14 @@ fn attach_console() {
         AttachConsole(u32::MAX);
     }
 }
+
 fn main() -> Result<()> {
+    // Partial presents can leave stale panel fills and gaps behind live conversion text.
+    #[cfg(all(windows, target_arch = "aarch64"))]
+    if var_os("RUNE_WHOLE_FRAMES").is_none() {
+        // SAFETY: Windows supports process environment updates even with other threads.
+        unsafe { set_var("RUNE_WHOLE_FRAMES", "1") };
+    }
     let args = Args::try_parse().unwrap_or_else(|err| {
         #[cfg(windows)]
         attach_console();
@@ -69,5 +341,148 @@ fn main() -> Result<()> {
         attach_console();
         return args.log.run("untitled.open_tab", || open(&path));
     }
-    args.log.run("untitled.started", || run(args.paths))
+    args.log.run("untitled.started", || {
+        let (file, _lock) = match Session::lock() {
+            Err(e) if e.kind() == ErrorKind::WouldBlock && !args.paths.is_empty() => {
+                return forward(&session_path()?.with_file_name("gui.endpoint"), &args.paths);
+            }
+            result => result?,
+        };
+        let (endpoint, requests) = Endpoint::create()?;
+        let _registration = endpoint.publish(&file.with_file_name("gui.endpoint"))?;
+        let session = Session::open_locked(&file, args.paths, debug)?;
+        let app = app(session, file, Some(endpoint));
+        let handle = app.handle();
+        spawn(move || {
+            while let Ok(request) = requests.recv_blocking() {
+                handle.update(move |s, tx| {
+                    let result = if s.composing() {
+                        Err(Error::other("Finish IME composition before opening a file"))
+                    } else {
+                        s.session.get_mut().open_argument(request.path)
+                    };
+                    if result.is_ok() {
+                        s.focus_editor(tx);
+                        s.handle.focus();
+                        s.changed(tx);
+                    }
+                    let _ = request.reply.send(result);
+                });
+            }
+        });
+        #[cfg(all(target_os = "macos", feature = "ime"))]
+        let remove = {
+            let handle = app.handle();
+            install(move |key, repeat| {
+                if !CAPTURE_JIS.get() {
+                    return false;
+                }
+                if !repeat {
+                    handle.update(move |s, tx| {
+                        if !s.terminal.get_mut().focused() && !s.session.get_mut().tabs.is_empty() {
+                            s.key(
+                                &KeyEvent { key: Key::Function(key), mods: rune::Mods::NONE },
+                                tx,
+                            );
+                        }
+                    });
+                }
+                true
+            })
+        };
+        app.run();
+        #[cfg(all(target_os = "macos", feature = "ime"))]
+        remove();
+        Ok(())
+    })
 }
+
+fn app(session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<Workspace> {
+    let mut spec = AppSpec::new("Untitled", (760., 420.), || unreachable!(), view::view);
+    spec.min_size = Some((360., 200.));
+    spec.fonts = &[
+        include_bytes!("../../../assets/fonts/WarpnineMono-Regular.ttf"),
+        include_bytes!("../../../assets/fonts/WarpnineMono-Bold.ttf"),
+        #[cfg(not(target_os = "macos"))]
+        include_bytes!("../../../assets/fonts/NotoColorEmoji.ttf"),
+    ];
+    spec.families = ("Warpnine Mono", "Warpnine Mono");
+    let app = App::new(spec)
+        .titlebar(Titlebar::new(TITLE_HEIGHT).own_frame(true).controls(!cfg!(target_os = "linux")));
+    let handle = app.handle();
+    let ready = handle.clone();
+    app.args(Vec::new())
+        .init(move || Workspace {
+            session: RefCell::new(session),
+            file,
+            handle,
+            endpoint,
+            register: Vec::new(),
+            clipboard: Default::default(),
+            editor_menu: None,
+            panel: None,
+            inspector: Default::default(),
+            preview_ratio: 0.48,
+            chat: Default::default(),
+            chat_focused: false,
+            browser_focused: false,
+            reviews: Default::default(),
+            review_diff: Default::default(),
+            terminal: Default::default(),
+            browser: Default::default(),
+            ghosttext: Default::default(),
+            nes: Default::default(),
+            prediction: Default::default(),
+            images: Default::default(),
+            previews: Default::default(),
+            panes: Default::default(),
+            colors: Default::default(),
+            wheel: Default::default(),
+            caret: Default::default(),
+            help_due: Default::default(),
+            zoom_scroll: 0.,
+            tab_scroll: 0.,
+            tab_drag: Default::default(),
+            watch: None,
+            deferred_disk: None,
+            schedule: Default::default(),
+            saving: false,
+            searching: false,
+            preedit: String::new(),
+            preedit_clause: None,
+            shift_tap: ShiftTap::Idle,
+            title: None,
+            weather: RefCell::new(Weather::Idle),
+        })
+        .on_ready(move |_| ready.update(Workspace::ready))
+        .on_open_files(Workspace::open_files)
+        .on_key_capture(Workspace::key)
+        .on_ime(Workspace::ime)
+        .on_modifiers(Workspace::modifiers)
+        .on_focus(|s, active, tx| {
+            s.shift_tap = ShiftTap::Idle;
+            if !active {
+                s.editor_menu = None;
+            }
+            s.suggestion_focus(active);
+            let session = s.session.get_mut();
+            let composing = (!s.preedit.is_empty() && !s.chat_focused && !session.tabs.is_empty())
+                .then(|| session.panes.active());
+            if let Some(i) = composing {
+                s.deferred_disk = Some(session.tabs[i].path.clone());
+            }
+            let tabs = session
+                .tabs
+                .iter_mut()
+                .enumerate()
+                .filter_map(|(i, ed)| (Some(i) != composing).then_some(ed));
+            let result = sync(tabs, !active && s.preedit.is_empty(), failure);
+            if result.changed || result.failed {
+                s.changed(tx);
+            }
+        })
+        .on_quit_request(Workspace::quit)
+}
+
+#[cfg(test)]
+mod tests;
