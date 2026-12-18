@@ -119,6 +119,28 @@ fn legacy_session_moves_once_with_drafts_and_undo_history() -> Result<()> {
 }
 
 #[test]
+fn undo_reload_restores_the_draft_after_restart() -> Result<()> {
+    let dir = tempdir()?;
+    let db = dir.path().join("session.sqlite");
+    let path = dir.path().join("note.md");
+    fs::write(&path, "本文")?;
+    let mut session = Session::restore(&db)?;
+    session.add(Some(path.clone()))?;
+    session.active().apply_format("下書きの本文");
+    assert!(session.active().buffer.dirty);
+    session.active().reload_from_disk();
+    session.persist(&db)?;
+
+    let mut restored = Session::restore(&db)?;
+    assert_eq!(restored.active().buffer.text.as_str(), "本文");
+    restored.active().key(K::Char('u'));
+    assert_eq!(restored.active().buffer.text.as_str(), "下書きの本文");
+    assert!(restored.active().buffer.dirty);
+    assert_eq!(fs::read_to_string(path)?, "本文");
+    Ok(())
+}
+
+#[test]
 fn gui_toggles_survive_session_restarts() -> Result<()> {
     let dir = tempdir()?;
     let db = dir.path().join("session.sqlite");
