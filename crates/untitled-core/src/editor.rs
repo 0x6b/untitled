@@ -6,6 +6,7 @@ mod completion;
 pub mod context;
 mod japanese;
 mod link;
+pub mod markdown;
 pub mod named;
 pub mod panes;
 use panes::{Axis, Panes};

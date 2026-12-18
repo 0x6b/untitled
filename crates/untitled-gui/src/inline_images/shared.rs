@@ -71,7 +71,7 @@ fn same_second_pastes_keep_both_png_files_beside_the_document() -> io::Result<()
         let link = editor.buffer.text();
         assert_eq!(link, format!("![](./images/{stamp}{suffix}.png)"));
         let mut view = MarkdownPresentation::default();
-        view.update(&path, editor.buffer.text_version(), link, &[]);
+        view.prepare(&editor, &editor.buffer.layout(80), false);
         let Some((_, ImageSource::Local(file))) = view.images.at_row(0, link.len()) else {
             panic!("expected an inline thumbnail");
         };
@@ -166,18 +166,20 @@ fn image_links_keep_local_paths_and_accept_only_https_remote_sources() {
         `![code](https://example.org/image.png)`";
     let dir = current_dir().unwrap();
     let mut view = MarkdownPresentation::default();
-    let version = TextVersion::default();
-    view.update(&dir.join("note.md"), &version, text, &[]);
-    assert!(view.text.starts_with("[remote]\n[local]"));
+    let mut editor = Editor::from_text(text.into());
+    editor.path = dir.join("note.md");
+    view.prepare(&editor, &editor.buffer.layout(80), false);
+    assert!(view.map.text.starts_with("[remote]\n[local]"));
     let mut images = view.images.links.iter();
     assert!(matches!(images.next(), Some((0, ImageSource::Remote(url)))
         if url.as_str() == "https://example.org/image?id=2"));
     assert!(matches!(images.next(), Some((at, ImageSource::Local(path)))
         if *at == text.find("![local]").unwrap() && *path == dir.join("assets/map key.png")));
     assert!(images.next().is_none());
-    view.update(Path::new("note.md"), &version, text, &[]);
+    editor.path = "note.md".into();
+    view.prepare(&editor, &editor.buffer.layout(80), false);
     assert!(view.images.is_empty());
-    assert!(!view.is_empty());
+    assert!(!view.map.is_empty());
 }
 
 pub struct Thumbnail;
@@ -202,9 +204,6 @@ use std::env::current_dir;
 
 #[cfg(test)]
 use tempfile::tempdir;
-#[cfg(test)]
-use untitled_core::editor::TextVersion;
-
 #[cfg(test)]
 use crate::presentation::MarkdownPresentation;
 
