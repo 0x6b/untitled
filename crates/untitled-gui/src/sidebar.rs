@@ -1,0 +1,820 @@
+#[cfg(test)]
+use std::fs::create_dir;
+#[cfg(test)]
+use std::fs::remove_file;
+#[cfg(test)]
+use std::fs::write;
+use std::{
+    cell::{OnceCell, RefCell},
+    cmp::Reverse,
+    fs::{File, metadata, read_dir},
+    io::{Read, Result},
+    mem::take,
+    ops::Range,
+    path::{Path, PathBuf},
+};
+
+#[cfg(test)]
+use rune::PhysicalKeyCode;
+#[cfg(test)]
+use rune::Runtime;
+use rune::{Color, El, Ime, ScrollSpec, Span, TextStyle, Tx, col, el, text};
+use rune_kit::{
+    Button, ButtonVariant, ControlSize, FileNode, FileTree, IconButton, IconButtonVariant, Kit,
+    ScrollBar, SidebarHeader, TextInput, Tree, TreeItem, TreeModel, TreeStyle,
+    glyphs::{CLOSE, EYE},
+    shell::Sidebar,
+};
+#[cfg(test)]
+use tempfile::tempdir;
+#[cfg(test)]
+use untitled_core::theme::Appearance;
+use untitled_core::{
+    editor::{Editor, Mode, is_markdown, session::FileOrder, text_file_prefix},
+    theme::highlight_scopes,
+};
+use untitled_host::open_external;
+
+#[cfg(test)]
+use crate::tests::editor;
+#[cfg(test)]
+use crate::tests::repeat_key;
+use crate::{K, Mods, Panel, Workspace, palette::prompt_edit, view::Metrics};
+
+struct BrowserEntry {
+    path: PathBuf,
+    directory: bool,
+    open: bool,
+    text: OnceCell<bool>,
+    folded_name: OnceCell<Box<str>>,
+}
+
+impl BrowserEntry {
+    fn matches_name(&self, query: &str) -> bool {
+        query.is_empty()
+            || self
+                .folded_name
+                .get_or_init(|| {
+                    self.path
+                        .file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .to_lowercase()
+                        .into_boxed_str()
+                })
+                .contains(query)
+    }
+
+    fn readable(&self) -> bool {
+        self.directory
+            || *self.text.get_or_init(|| {
+                File::open(&self.path)
+                    .ok()
+                    .is_some_and(|mut file| text_file_prefix(&mut file).is_some())
+            })
+    }
+}
+
+#[derive(Default)]
+pub struct Browser {
+    dir: PathBuf,
+    entries: Vec<BrowserEntry>,
+    tree: TreeModel<FileNode<usize>>,
+    error: Option<String>,
+    order: FileOrder,
+    focused: bool,
+    applied: String,
+    reveal: bool,
+    filter: String,
+    pub(super) editing_filter: Option<Box<Editor>>,
+    marked: Option<Range<usize>>,
+    expanded: bool,
+    preview: RefCell<Option<FilePreview>>,
+}
+
+struct FilePreview {
+    path: PathBuf,
+    text: String,
+    spans: Vec<(Range<usize>, usize)>,
+}
+
+impl FilePreview {
+    fn read(path: PathBuf) -> Self {
+        let bytes = File::open(&path).ok().and_then(|mut file| {
+            let mut bytes = text_file_prefix(&mut file)?;
+            if bytes.len() == 512 {
+                file.take(8192 - 512).read_to_end(&mut bytes).ok()?;
+            }
+            Some(bytes)
+        });
+        let mut spans = Vec::new();
+        let text = match bytes.as_deref() {
+            None => "Preview unavailable".into(),
+            Some([]) => "Empty file".into(),
+            Some(bytes) => {
+                let text = String::from_utf8_lossy(bytes)
+                    .replace("\r\n", "\n")
+                    .replace(|c: char| c != '\n' && c.is_control(), " ");
+                if is_markdown(&path) {
+                    spans = highlight_scopes(&text, 0..text.len());
+                }
+                text
+            }
+        };
+        Self { path, text, spans }
+    }
+}
+
+#[test]
+fn preview_highlights_only_markdown_at_displayed_byte_offsets() {
+    let dir = tempdir().unwrap();
+    for name in ["notes.md", "notes.MARKDOWN", "notes.txt"] {
+        let path = dir.path().join(name);
+        write(&path, "日本語\r\n\r\n`code`").unwrap();
+        let preview = FilePreview::read(path);
+        assert_eq!(preview.text, "日本語\n\n`code`");
+        if name == "notes.txt" {
+            assert!(preview.spans.is_empty());
+        } else {
+            let theme = Appearance::Light.theme(false);
+            let at = preview.text.find("code").unwrap();
+            let (_, scope) = preview.spans.iter().find(|(r, _)| r.contains(&at)).unwrap();
+            assert_eq!(theme.syntax[*scope].fg, theme["markup.raw"].fg);
+        }
+    }
+}
+
+impl Browser {
+    pub fn composing(&self) -> bool {
+        self.marked.is_some()
+    }
+
+    fn read(dir: &Path, order: FileOrder) -> Self {
+        let mut browser = Self {
+            dir: dir.to_owned(),
+            focused: true,
+            order,
+            ..Self::default()
+        };
+        browser.toggle_folder(dir);
+        browser
+    }
+
+    fn toggle_folder(&mut self, dir: &Path) {
+        self.error = None;
+        let mut folder = self.entries.iter_mut().find(|entry| entry.path == dir);
+        if let Some(entry) = folder.as_mut()
+            && entry.open
+        {
+            entry.open = false;
+            self.entries.retain(|e| e.path == dir || !e.path.starts_with(dir));
+        } else {
+            let entries = match read_dir(dir) {
+                Ok(entries) => entries,
+                Err(err) => {
+                    self.error = Some(format!("Cannot read folder: {err}"));
+                    if dir != self.dir {
+                        self.tree.set_expanded(&self.id(dir), false);
+                    }
+                    return;
+                }
+            };
+            if let Some(entry) = folder {
+                entry.open = true;
+            }
+            self.entries.extend(
+                entries
+                    .filter_map(Result::ok)
+                    .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+                    .filter_map(|entry| {
+                        let path = entry.path();
+                        let kind = entry.file_type().ok()?;
+                        let directory = kind.is_dir() || kind.is_symlink() && path.is_dir();
+                        (directory || kind.is_file() || kind.is_symlink() && path.is_file())
+                            .then_some(BrowserEntry {
+                                path,
+                                directory,
+                                open: false,
+                                text: OnceCell::new(),
+                                folded_name: OnceCell::new(),
+                            })
+                    }),
+            );
+        }
+        self.sort(self.order);
+    }
+
+    fn sort(&mut self, order: FileOrder) {
+        self.order = order;
+        let entries = &mut self.entries;
+        entries.sort_unstable_by(|a, b| {
+            b.directory.cmp(&a.directory).then_with(|| a.path.cmp(&b.path))
+        });
+        if !matches!(order, FileOrder::Name) {
+            // Keep directories and equal or unavailable timestamps in name order.
+            let first_file = entries.partition_point(|entry| entry.directory);
+            entries[first_file..].sort_by_cached_key(|entry| {
+                Reverse(metadata(&entry.path).ok().and_then(|metadata| match order {
+                    FileOrder::Modified => metadata.modified().ok(),
+                    FileOrder::Created => metadata.created().ok(),
+                    FileOrder::Name => None,
+                }))
+            });
+        }
+        self.tree = FileTree::new()
+            .key("files-tree")
+            .compact_folders(false)
+            .build_entries(
+                self.entries
+                    .iter()
+                    .enumerate()
+                    .map(|(i, entry)| (self.id(&entry.path), (!entry.directory).then_some(i))),
+            );
+        for (i, entry) in self.entries.iter().enumerate() {
+            let key = self.id(&entry.path);
+            let node = self.tree.get_mut(&key).unwrap();
+            node.name = file_name(&entry.path);
+            if entry.directory {
+                node.name.push('/');
+                node.data = Some(i);
+            }
+        }
+        if self.dir.parent().is_some() {
+            self.tree.insert(
+                None,
+                "..",
+                FileNode {
+                    name: "../".into(),
+                    path: "..".into(),
+                    dir: true,
+                    data: None,
+                },
+            );
+        }
+        self.tree.sort_by(|a, b| match order {
+            FileOrder::Name => a.data.is_some().cmp(&b.data.is_some()),
+            _ => a.data.cmp(&b.data),
+        });
+        self.apply_filter();
+        self.select_first();
+    }
+
+    // FileTree uses slash-separated UTF-8 ids. Keep native paths for I/O.
+    fn id(&self, path: &Path) -> String {
+        path.strip_prefix(&self.dir)
+            .unwrap()
+            .iter()
+            .map(|part| format!("{part:?}"))
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
+    fn apply_filter(&mut self) {
+        self.applied = self.query().to_owned();
+        let query = self.applied.to_lowercase();
+        self.tree.filter(|node| match node.data {
+            None => query.is_empty(),
+            Some(i) => {
+                let entry = &self.entries[i];
+                entry.text.get() != Some(&false) && entry.matches_name(&query)
+            }
+        });
+        // Rune expands all filtered branches, including folders not loaded yet.
+        for entry in self.entries.iter().take_while(|e| e.directory) {
+            self.tree.set_expanded(&self.id(&entry.path), entry.open);
+        }
+    }
+
+    fn select_first(&mut self) {
+        let first = (0..self.tree.visible_len()).find(|&i| {
+            let (node, row) = self.tree.row(i).unwrap();
+            self.tree.is_match(row.id) && self.readable(node)
+        });
+        if let Some(i) = first {
+            let id = self.tree.visible_id(i).unwrap().to_owned();
+            self.tree.select(&id);
+        }
+        self.reveal = true;
+    }
+
+    pub fn sync(&mut self, tx: &mut Tx) {
+        if self.applied != self.query() {
+            self.apply_filter();
+            self.select_first();
+        }
+        if take(&mut self.reveal)
+            && let Some(id) = self.tree.cursor()
+        {
+            tx.scroll_into_view_in("files-tree", id);
+        }
+    }
+
+    fn query(&self) -> &str {
+        self.editing_filter
+            .as_ref()
+            .map_or(&self.filter, |prompt| &prompt.cmd)
+    }
+
+    fn readable(&self, node: &FileNode<usize>) -> bool {
+        node.data.is_none_or(|i| self.entries[i].readable())
+    }
+
+    fn selected(&self) -> Option<(bool, &Path)> {
+        let node = self.tree.get(self.tree.cursor()?)?;
+        match node.data {
+            Some(i) => Some((node.dir, &self.entries[i].path)),
+            None => Some((true, self.dir.parent()?)),
+        }
+    }
+
+    fn selected_folder(&self) -> Option<&Path> {
+        let (directory, path) = self.selected()?;
+        if directory { Some(path) } else { path.parent() }
+    }
+
+    fn step(&mut self, delta: isize) {
+        let Some(mut index) = self.tree.cursor().and_then(|id| self.tree.visible_row(id)) else {
+            return;
+        };
+        while let Some(next) = index.checked_add_signed(delta) {
+            let Some((node, row)) = self.tree.row(next) else {
+                break;
+            };
+            if self.readable(node) {
+                let id = row.id.to_owned();
+                self.tree.select(&id);
+                break;
+            }
+            index = next;
+        }
+        self.reveal = true;
+    }
+}
+
+#[test]
+fn held_files_actions_only_repeat_as_filter_text() {
+    use rune::{Key, KeyEvent};
+    let mut rt = editor("");
+    let press = |rt: &mut Runtime<Workspace>, key| {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.02);
+    };
+    press(&mut rt, Key::Function(9));
+    press(&mut rt, Key::Text("p".into()));
+    repeat_key(&mut rt, PhysicalKeyCode::KeyP, Key::Text("p".into()));
+    assert!(rt.state.browser.expanded);
+    press(&mut rt, Key::Text("p".into()));
+    let initial = rt.state.browser.order;
+    press(&mut rt, Key::Text("s".into()));
+    let sorted = rt.state.browser.order;
+    assert_ne!(initial, sorted);
+    repeat_key(&mut rt, PhysicalKeyCode::KeyS, Key::Text("s".into()));
+    assert_eq!(rt.state.browser.order, sorted);
+    press(&mut rt, Key::Text("/".into()));
+    for (code, c) in [(PhysicalKeyCode::KeyP, "p"), (PhysicalKeyCode::KeyS, "s")] {
+        press(&mut rt, Key::Text(c.into()));
+        repeat_key(&mut rt, code, Key::Text(c.into()));
+    }
+    assert_eq!(rt.state.browser.query(), "ppss");
+}
+
+#[test]
+fn browser_expands_only_open_folders_and_refreshes_on_reopen() {
+    let dir = tempdir().unwrap();
+    let folder = dir.path().join("原稿");
+    create_dir(&folder).unwrap();
+    let file = folder.join("猫.md");
+    write(&file, "猫").unwrap();
+    let mut b = Browser::read(dir.path(), FileOrder::Name);
+    assert_eq!(b.entries.len(), 1);
+    b.step(1);
+    assert_eq!(b.selected_folder(), Some(folder.as_path()));
+    b.toggle_folder(&folder);
+    assert_eq!(b.tree.row(2).unwrap().1.depth, 1);
+    b.sort(FileOrder::Created);
+    b.filter = "猫".into();
+    b.sync(&mut Tx::default());
+    assert_eq!(b.selected(), Some((false, file.as_path())));
+    assert_eq!(b.selected_folder(), Some(folder.as_path()));
+    b.toggle_folder(&folder);
+    remove_file(file).unwrap();
+    b.toggle_folder(&folder);
+    assert!(b.selected().is_none());
+    assert!(b.selected_folder().is_none());
+}
+
+#[test]
+fn browser_filters_names_before_inspecting_files() {
+    let dir = tempdir().unwrap();
+    let note = dir.path().join("Ａ猫.md");
+    let other = dir.path().join("B.md");
+    write(&note, "猫").unwrap();
+    write(&other, "\0").unwrap();
+    let mut browser = Browser::read(dir.path(), FileOrder::Name);
+    assert_eq!(browser.selected(), Some((true, dir.path().parent().unwrap())));
+    browser.filter = "ａ猫".into();
+    browser.sync(&mut Tx::default());
+    assert_eq!(browser.selected(), Some((false, note.as_path())));
+    assert_eq!(browser.tree.visible_len(), 1);
+    write(&other, "now text").unwrap();
+    browser.sort(FileOrder::Modified);
+    browser.filter = "b".into();
+    browser.sync(&mut Tx::default());
+    assert_eq!(browser.selected(), Some((false, other.as_path())));
+    assert_eq!(browser.tree.visible_len(), 1);
+}
+
+impl Workspace {
+    pub fn open_browser(&mut self) {
+        let session = self.session.get_mut();
+        match session.active().working_dir() {
+            Ok(dir) => {
+                self.terminal.get_mut().blur();
+                self.browser_focused = true;
+                self.chat_focused = false;
+                session.active().cancel_japanese();
+                self.browser = Browser::read(&dir, session.file_browser_order);
+                self.panel = Some(Panel::Files);
+            }
+            Err(err) => session.active().msg = format!("Files: {err}"),
+        }
+    }
+
+    fn open_browser_entry(&mut self, path: &Path, directory: bool) {
+        let session = self.session.get_mut();
+        if directory && path.starts_with(&self.browser.dir) {
+            let b = &mut self.browser;
+            b.toggle_folder(path);
+            let id = b.id(path);
+            if b.tree.visible_row(&id).is_some() {
+                b.tree.select(&id);
+            }
+        } else if directory {
+            self.browser = Browser::read(path, session.file_browser_order);
+        } else {
+            match session.add(Some(path.to_owned())) {
+                Ok(()) => {
+                    self.browser_focused = false;
+                    self.browser.blur();
+                }
+                Err(err) => session.active().msg = format!("Cannot open {}: {err}", path.display()),
+            }
+        }
+    }
+
+    pub fn browser_key(&mut self, key: K, mods: Mods, repeat: bool) -> bool {
+        let b = &mut self.browser;
+        if self.panel != Some(Panel::Files) || !self.browser_focused {
+            return false;
+        }
+        if let Some(prompt) = &mut b.editing_filter {
+            if b.marked.is_some() {
+                return true;
+            }
+            if !prompt.japanese_key(key, mods) {
+                match (key, mods) {
+                    (K::Esc, Mods::NONE) | (K::Char('c'), Mods::CONTROL) => b.editing_filter = None,
+                    (K::Enter, Mods::NONE) => b.filter = b.editing_filter.take().unwrap().cmd,
+                    _ if prompt.prompt_key(key, mods) => (),
+                    (K::Char(c), Mods::NONE | Mods::SHIFT) if !c.is_control() => {
+                        let pos = prompt.prompt_pos();
+                        prompt.prompt_replace(pos..pos, c.encode_utf8(&mut [0; 4]));
+                    }
+                    _ => return true,
+                }
+            }
+        } else if !mods.intersects(Mods::CONTROL | Mods::ALT | Mods::SUPER) {
+            match key {
+                K::Char('j') | K::Down => b.step(1),
+                K::Char('k') | K::Up => b.step(-1),
+                K::Char('h' | 'l') | K::Left | K::Right | K::Enter => {
+                    let entry = if matches!(key, K::Char('h') | K::Left) {
+                        let folder = b.tree.cursor().and_then(|id| {
+                            let folder = if b.tree.is_branch(id) && b.tree.is_expanded(id) {
+                                id
+                            } else {
+                                b.tree.parent(id)?
+                            };
+                            Some(b.entries[b.tree.get(folder)?.data?].path.as_path())
+                        });
+                        folder.or_else(|| b.dir.parent()).map(|p| (true, p))
+                    } else {
+                        b.selected()
+                    };
+                    if let Some((directory, path)) = entry {
+                        let path = path.to_owned();
+                        self.open_browser_entry(&path, directory);
+                    }
+                    return true;
+                }
+                K::Char('o') if !repeat => {
+                    if let Some(folder) = b.selected_folder()
+                        && let Err(err) = open_external(folder)
+                    {
+                        self.session.get_mut().active().msg = format!("Files: {err}");
+                    }
+                }
+                K::Char('p') if !repeat => b.expanded = !b.expanded,
+                K::Char('s') if !repeat => {
+                    b.sort(match b.order {
+                        FileOrder::Name => FileOrder::Modified,
+                        FileOrder::Modified => FileOrder::Created,
+                        FileOrder::Created => FileOrder::Name,
+                    });
+                    self.session.get_mut().file_browser_order = b.order;
+                }
+                K::Esc if b.expanded => b.expanded = false,
+                K::Esc if b.filter.is_empty() => {
+                    b.blur();
+                    self.browser_focused = false;
+                    self.panel = None;
+                }
+                K::Esc => b.filter.clear(),
+                K::Char('/') => {
+                    let mut prompt = Box::<Editor>::default();
+                    prompt.set_mode(Mode::Files);
+                    prompt.rows = 12;
+                    prompt.cmd.clone_from(&b.filter);
+                    b.editing_filter = Some(prompt);
+                }
+                _ => return true,
+            }
+        }
+        true
+    }
+}
+
+#[test]
+fn filter_ime_replaces_only_the_marked_text() {
+    let mut prompt = Box::<Editor>::default();
+    prompt.set_mode(Mode::Files);
+    prompt.cmd = "猫.md".into();
+    prompt.prompt_replace("猫".len().."猫".len(), "");
+    let mut browser = Browser {
+        focused: true,
+        editing_filter: Some(prompt),
+        ..Browser::default()
+    };
+    assert!(browser.ime(&Ime::Preedit("い".into(), None, vec![])));
+    assert!(browser.ime(&Ime::Preedit("いぬ".into(), None, vec![])));
+    assert_eq!(browser.query(), "猫いぬ.md");
+    assert!(browser.ime(&Ime::Commit("犬\n".into())));
+    assert_eq!(browser.query(), "猫犬.md");
+    assert!(browser.marked.is_none());
+}
+
+impl Browser {
+    pub fn blur(&mut self) {
+        self.focused = false;
+        self.expanded = false;
+        self.preview.get_mut().take();
+        if self.marked.is_some() {
+            self.replace("", false);
+        }
+    }
+
+    fn replace(&mut self, value: &str, mark: bool) -> bool {
+        let Some(prompt) = &mut self.editing_filter else {
+            return false;
+        };
+        let pos = prompt.prompt_pos();
+        let range = self.marked.take().unwrap_or(pos..pos);
+        let value = value.replace(char::is_control, "");
+        let start = range.start;
+        prompt.prompt_replace(range, &value);
+        self.marked = (mark && !value.is_empty()).then_some(start..start + value.len());
+        true
+    }
+
+    pub fn ime(&mut self, ev: &Ime) -> bool {
+        if !self.focused {
+            return false;
+        }
+        match ev {
+            Ime::Preedit(s, ..) => self.replace(s, true),
+            Ime::Commit(s) => self.paste(s),
+            Ime::Disabled if self.marked.is_some() => self.replace("", false),
+            _ => false,
+        }
+    }
+
+    pub fn paste(&mut self, value: &str) -> bool {
+        self.focused && self.replace(value, false)
+    }
+
+    pub fn panel(&self, state: &Workspace, width: f32, metrics: Metrics, kit: &Kit) -> El {
+        let Metrics { line, font, theme, .. } = metrics;
+        let inactive = theme["ui.statusline.inactive"];
+        let ink = Color::srgb(inactive.fg.unwrap());
+        let mono = TextStyle::new(font, 400.).mono();
+        let label = |name: String, color: Color| {
+            el().size(width, line)
+                .clip_soft(0.)
+                .child(text(name).font(mono).color(color).absolute(12., (line - font) / 2.))
+        };
+        let focus = |s: &mut Workspace, tx: &mut Tx| {
+            if s.composing() {
+                return;
+            }
+            tx.blur();
+            tx.instant();
+            s.terminal.get_mut().blur();
+            s.browser_focused = true;
+            s.chat_focused = false;
+            s.session.get_mut().active().cancel_japanese();
+            s.browser.focused = true;
+        };
+        let mut panel = col().key("file-browser").clip_soft(0.).on_press(focus);
+        let eye = IconButton::new(&EYE)
+            .label("Preview (p)")
+            .help("Preview (p)")
+            .control_size(ControlSize::Small)
+            .variant(IconButtonVariant::Ghost)
+            .pressed(self.expanded)
+            .on_press(move |s: &mut Workspace, tx: &mut Tx| {
+                focus(s, tx);
+                s.browser.expanded = !s.browser.expanded;
+            })
+            .build(kit);
+        let sort = Button::new(format!("{:?}", self.order))
+            .variant(ButtonVariant::Ghost)
+            .control_size(ControlSize::Small)
+            .on_press(move |s: &mut Workspace, tx: &mut Tx| {
+                focus(s, tx);
+                if s.browser.editing_filter.is_none() {
+                    s.browser_key(K::Char('s'), Mods::NONE, false);
+                    s.changed(tx);
+                }
+            })
+            .build(kit)
+            .key("file-sort")
+            .help("Sort by (s)");
+        let header = SidebarHeader::new("Files")
+            .action(rune::row().items_center().child(sort).child(eye))
+            .build(kit)
+            .h(line)
+            .pt(0.)
+            .radius(0.)
+            .fill(kit.c.layer_02);
+        if let Some(prompt) = self.editing_filter.as_ref().filter(|_| self.focused) {
+            let (edit, caret) = prompt_edit(prompt, "", width, kit, theme);
+            let field = TextInput::new(&edit)
+                .plain()
+                .width(Some(width))
+                .height(line)
+                .build(kit);
+            panel = panel.child(
+                field
+                    .key("file-filter")
+                    .child(caret.absolute(8., (line - kit.ty.ui_compact.line_px()) / 2.)),
+            );
+        } else if !self.query().is_empty() {
+            panel = panel.child(label(format!("/{}", self.query()), ink));
+        }
+        let mut style =
+            TreeStyle::from_kit(kit).label(metrics.mono(), kit.c.text_base, kit.c.text_base);
+        style.row_height = line;
+        let tree = Tree::new(
+            |s: &Workspace| &s.browser.tree,
+            |s: &mut Workspace| &mut s.browser.tree,
+            FileNode::label,
+        )
+        .name("Files")
+        .style(style)
+        .scroll_bar(true)
+        .row(|node, row| TreeItem::new(&node.name).icon(node.icon(row.expanded == Some(true))))
+        .row_el(|s, node, _, row| {
+            if s.browser.readable(node) {
+                return row;
+            }
+            // Filter once per batch of binaries discovered by Rune's virtual rows.
+            let id = node.path.clone();
+            el().on_mount(move |s: &mut Workspace, tx| {
+                let b = &mut s.browser;
+                if b.tree.is_match(&id) {
+                    b.apply_filter();
+                    tx.instant();
+                }
+            })
+        })
+        .on_select(move |s, _, tx| {
+            if s.composing() {
+                return;
+            }
+            focus(s, tx);
+            if let Some((directory, path)) = s.browser.selected()
+                && (directory || !s.browser.expanded)
+            {
+                let path = path.to_owned();
+                s.open_browser_entry(&path, directory);
+            }
+            s.changed(tx);
+        })
+        .build(state, kit)
+        .grow(1.)
+        .min_h(0.);
+        panel = panel.child(tree);
+        if let Some(err) = &self.error {
+            panel = panel.child(label(err.clone(), ink));
+        }
+        Sidebar::new()
+            .inset(0.)
+            .header_padding(0., 0.)
+            .header(header)
+            .body(panel)
+            .build(kit)
+            .fill(kit.c.layer_01)
+    }
+
+    pub fn overlay(&self, width: f32, height: f32, metrics: Metrics, kit: &Kit) -> Option<El> {
+        let Metrics { line, font, theme, .. } = metrics;
+        let mut preview = self.preview.borrow_mut();
+        if !self.expanded {
+            *preview = None;
+            return None;
+        }
+        let path = self
+            .selected()
+            .and_then(|(directory, path)| (!directory).then(|| path.to_owned()));
+        if preview.as_ref().map(|p| &p.path) != path.as_ref() {
+            *preview = path.map(FilePreview::read);
+        }
+        let inactive = theme["ui.statusline.inactive"];
+        let ink = Color::srgb(inactive.fg.unwrap());
+        let mono = TextStyle::new(font, 400.).mono();
+        let (title, body) = if let Some(file) = preview.as_ref() {
+            let spans = file
+                .spans
+                .iter()
+                .map(|(range, scope)| {
+                    let style = theme.syntax[*scope];
+                    let color = style.fg.map_or(ink, Color::srgb);
+                    let mut span = Span::new(range.start, range.end).color(color);
+                    if style.bold {
+                        span = span.bold();
+                    }
+                    if style.underline {
+                        span = span.underline(color);
+                    }
+                    span
+                })
+                .collect::<Vec<_>>();
+            (
+                file_name(&file.path),
+                text(file.text.clone())
+                    .spans(spans)
+                    .selectable(true)
+                    .w_full()
+                    .wrap()
+                    .font(mono)
+                    .color(ink),
+            )
+        } else {
+            ("Preview".into(), text("Select a file").font(kit.ty.ui).color(ink))
+        };
+        let close = IconButton::new(&CLOSE)
+            .label("Close preview")
+            .control_size(ControlSize::Small)
+            .variant(IconButtonVariant::Ghost)
+            .on_press(|s: &mut Workspace| s.browser.expanded = false)
+            .build(kit)
+            .key("close-preview");
+        let border = kit.c.border_muted;
+        Some(
+            col()
+                .key("file-overlay")
+                .size(width, height)
+                .fill(Color::srgb(inactive.bg.unwrap()))
+                .clip_soft(0.)
+                .child(
+                    SidebarHeader::new(title)
+                        .action(close)
+                        .build(kit)
+                        .h(line)
+                        .pt(0.)
+                        .radius(0.)
+                        .fill(kit.c.layer_02),
+                )
+                .child(
+                    col()
+                        .key(format!("file-preview-{}", self.tree.cursor().unwrap_or_default()))
+                        .w_full()
+                        .grow(1.)
+                        .shrink()
+                        .px(12.)
+                        .py(6.)
+                        .scroll(ScrollSpec::default())
+                        .child(body)
+                        .scroll_bar(kit),
+                )
+                .child(el().size(1., height).fill(border).absolute(0., 0.)),
+        )
+    }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap()
+        .to_string_lossy()
+        .replace(char::is_control, "�")
+}
