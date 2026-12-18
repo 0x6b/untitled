@@ -20,7 +20,7 @@ use untitled_core::{
     theme::{Theme, highlight_scopes},
 };
 use untitled_layout::RowIndex;
-use untitled_markdown::{Section, sections};
+use untitled_markdown::{Section, reply_sections};
 use untitled_store::chat::{Message, Role, SearchHit, Store, Thread, ThreadSummary, path};
 
 use crate::{
@@ -765,9 +765,9 @@ impl Sidebar {
             let streaming = chat.running() && i + 1 == messages.len();
             let mut replies = self.replies.borrow_mut();
             let blocks = if streaming {
-                &sections(content)
+                &reply_sections(content)
             } else {
-                replies.entry(i).or_insert_with(|| sections(content))
+                replies.entry(i).or_insert_with(|| reply_sections(content))
             };
             let reply = markdown.render(col().w_full(), blocks, |md, last| {
                 md.missing_image(MissingImage::AltText).streaming(streaming && last)

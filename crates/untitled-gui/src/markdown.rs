@@ -3,6 +3,7 @@ use rune::{
     icon, row, text,
 };
 use rune_kit::{Kit, Markdown, MarkdownStyle, mermaid};
+use unicode_width::UnicodeWidthStr;
 use untitled_markdown::{Alert, Section, alert_title};
 
 use crate::Workspace;
@@ -66,6 +67,10 @@ impl Lightbox {
 
 pub struct MarkdownView {
     pub paper: Color,
+    width: f32,
+    accent: Color,
+    ink: Color,
+    muted: Color,
     style: MarkdownStyle,
     muted_bg: Color,
     border: Color,
@@ -141,7 +146,61 @@ impl MarkdownView {
                 )
                 .heading_margin(level, gap * 1.5, gap);
         }
-        Self { paper, style, muted_bg, border, dark: kit.dark, compact }
+        Self {
+            paper,
+            width,
+            accent: kit.c.info.fg,
+            ink,
+            muted,
+            style,
+            muted_bg,
+            border,
+            dark: kit.dark,
+            compact,
+        }
+    }
+
+    fn comparison(&self, choices: &[(String, String)]) -> El {
+        let body = self.style.body_text_style();
+        let heading = TextStyle { weight: 600., ..body };
+        let column = (self.width - 16.) / 2.;
+        // Budget one line for the heading and two for the body at half width.
+        let fits = |s: &str| s.width() as f32 * body.size / 2.;
+        let horizontal = choices.len() == 2
+            && column >= 12. * body.size
+            && choices.iter().all(|(h, s)| fits(h) + 28. <= column && fits(s) <= column * 2.);
+        let layout = if horizontal { row().gap(16.) } else { col().gap(12.) };
+        layout.w_full().children(choices.iter().zip('A'..='Z').map(|((title, content), letter)| {
+            let badge = row()
+                .items_center()
+                .justify_center()
+                .w(body.line_height)
+                .h(body.line_height)
+                .radius(4.)
+                .fill(self.accent.alpha(0.09))
+                .child(
+                    text(letter.to_string())
+                        .font(TextStyle::new(body.size * 0.85, 600.))
+                        .color(self.accent),
+                );
+            let header = row().w_full().items_center().gap(7.).child(badge).child(
+                text(title.clone())
+                    .font(heading)
+                    .color(self.muted)
+                    .shrink()
+                    .wrap_anywhere()
+                    .selectable(true),
+            );
+            let option = col().gap(4.).child(header).child(
+                text(content.clone())
+                    .font(body)
+                    .color(self.ink)
+                    .w_full()
+                    .wrap_anywhere()
+                    .selectable(true),
+            );
+            if horizontal { option.w(column) } else { option.w_full() }
+        }))
     }
 
     pub fn render(
@@ -169,6 +228,28 @@ impl MarkdownView {
             };
             panel = panel.child(match block {
                 Section::Markdown(src) => render(src),
+                Section::Compare(choices) => self.comparison(choices),
+                Section::Callout(label, src) => {
+                    let mut inner = col().grow(1.).shrink().gap(4.);
+                    if let Some(label) = label {
+                        inner = inner.child(
+                            text(label.clone())
+                                .font(TextStyle { weight: 600., ..body })
+                                .color(self.accent)
+                                .wrap_anywhere()
+                                .selectable(true),
+                        );
+                    }
+                    row()
+                        .role("note")
+                        .w_full()
+                        .padding(10.)
+                        .gap(10.)
+                        .radius(6.)
+                        .fill(self.accent.alpha(0.08))
+                        .child(el().w(3.).h_full().radius(1.5).fill(self.accent))
+                        .child(inner.child(render(src)))
+                }
                 Section::Table(src) => {
                     let table =
                         configure(Markdown::new(src).selectable(true), index + 1 == blocks.len());
