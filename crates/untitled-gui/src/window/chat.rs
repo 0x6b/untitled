@@ -217,6 +217,7 @@ impl Chat {
         session: &mut Session,
         review: Option<&Review>,
         db: &Path,
+        w: &Window,
         cx: &mut Context<Workspace>,
     ) {
         if self.active.request.is_some() {
@@ -238,6 +239,7 @@ impl Chat {
         let messages = self.context(review);
         let id = self.active.thread.id;
         let message = (id, messages.len());
+        let document_id = session.active().buffer.document_id().clone();
         self.active.target = ed::label(session.active());
         self.active.sources.clear();
         self.show_disclosure = false;
@@ -247,16 +249,17 @@ impl Chat {
         let worker = cx
             .background_executor()
             .spawn(async move { run(document, messages, &tx, &confirmations) });
-        self.active.request = Some(cx.spawn(async move |view, cx| {
+        self.active.request = Some(cx.spawn_in(w, async move |view, cx| {
             let mut receipt = false;
             while let Ok(first) = rx.recv().await {
                 cx.background_executor().timer(Duration::from_millis(40)).await;
                 if view
-                    .update(cx, |v, cx| {
+                    .update_in(cx, |v, w, cx| {
                         let panel = v.sidebar.chat.as_mut().unwrap();
                         let chat = panel.background.get_mut(&id).unwrap_or(&mut panel.active);
                         let mut chunk = String::new();
                         let mut applied = false;
+                        let mut proposed = false;
                         for update in once(first).chain(from_fn(|| rx.try_recv().ok())) {
                             match update {
                                 Update::Text(text) => {
@@ -276,10 +279,11 @@ impl Chat {
                                     );
                                     let _ = confirm.send(result.map(|(value, notice)| {
                                         applied = true;
+                                        proposed = matches!(value, ed::Receipt::Proposed(_));
                                         // Keep a reply for feedback even if streaming stops after
                                         // the action.
                                         if chat.awaiting_reply() && chunk.is_empty() {
-                                            chunk = if matches!(value, ed::Receipt::Proposed(_)) {
+                                            chunk = if proposed {
                                                 "Sent suggestions to Review.".into()
                                             } else {
                                                 notice.clone()
@@ -298,26 +302,31 @@ impl Chat {
                                 }
                             }
                         }
-                        if chunk.is_empty() {
-                            if applied {
-                                v.changed(cx);
-                            } else {
-                                cx.notify();
+                        if !chunk.is_empty() {
+                            if chat.awaiting_reply() {
+                                chat.thread.messages.push(Message {
+                                    role: Role::Assistant,
+                                    content: String::new(),
+                                });
                             }
-                            return;
-                        }
-                        if chat.awaiting_reply() {
-                            chat.thread
-                                .messages
-                                .push(Message { role: Role::Assistant, content: String::new() });
-                        }
-                        chat.thread.messages.last_mut().unwrap().content.push_str(&chunk);
-                        chat.persist(&mut panel.store);
-                        if panel.active.thread.id == id {
-                            panel.message_spans.truncate(panel.active.thread.messages.len() - 1);
-                            if panel.composing() {
-                                panel.scroll.scroll_to_bottom();
+                            chat.thread.messages.last_mut().unwrap().content.push_str(&chunk);
+                            chat.persist(&mut panel.store);
+                            if panel.active.thread.id == id {
+                                panel.message_spans.truncate(panel.active.thread.messages.len() - 1);
+                                if panel.composing() {
+                                    panel.scroll.scroll_to_bottom();
+                                }
                             }
+                        }
+                        if proposed
+                            && panel.active.thread.id == id
+                            && panel.composing()
+                            && panel.marked.is_none()
+                            && panel.prompt.japanese_preedit().is_none()
+                            && v.chat_focused(w)
+                            && v.session.active().buffer.document_id() == &document_id
+                        {
+                            v.handle.focus(w);
                         }
                         if applied {
                             v.changed(cx);
@@ -486,7 +495,7 @@ impl Workspace {
                         if !ev.is_held {
                             let review =
                                 self.reviews.get(self.session.active().buffer.document_id());
-                            chat.send(&mut self.session, review, &self.file, cx);
+                            chat.send(&mut self.session, review, &self.file, w, cx);
                         }
                     }
                     ("enter", M::NONE | M::SHIFT) => chat.insert("\n"),

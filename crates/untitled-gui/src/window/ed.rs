@@ -46,7 +46,7 @@ pub(super) fn apply(
             return Err("The writer must finish the current review before another proposal.");
         }
         reviews.insert(id, Review::proposal(&mut editor.buffer, edits, message));
-        notice = format!("Review in {} · Esc then Alt+n", editor.title());
+        notice = format!("Review in {} · Alt+n", editor.title());
         Ok(())
     })?;
     let notice = match &receipt {
