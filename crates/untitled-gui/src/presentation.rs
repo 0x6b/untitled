@@ -15,6 +15,7 @@ pub struct MarkdownPresentation {
     version: Option<TextVersion>,
     path: PathBuf,
     insert_lines: Vec<usize>,
+    has_inline_links: bool,
     pub images: ImageLinks,
     pub text: String,
     pub index: RowIndex,
@@ -49,10 +50,13 @@ impl MarkdownPresentation {
             *self = Self::default();
             return;
         }
-        if self.path == path && self.version.as_ref() == Some(version) && self.insert_lines == lines
+        if self.path == path
+            && self.version.as_ref() == Some(version)
+            && (!self.has_inline_links || self.insert_lines == lines)
         {
             return;
         }
+        self.has_inline_links = false;
         self.insert_lines.clear();
         self.insert_lines.extend_from_slice(lines);
         path.clone_into(&mut self.path);
@@ -109,6 +113,8 @@ impl MarkdownPresentation {
                 }
                 _ => continue,
             };
+            // Moving the insert cursor can collapse a currently expanded link.
+            self.has_inline_links = true;
             if expanded || source.start < copied || text[source.clone()].contains('\n') {
                 continue;
             }
