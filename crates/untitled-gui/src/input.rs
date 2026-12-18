@@ -4,7 +4,6 @@ use arboard::Clipboard;
 use crossterm::event::ModifierKeyCode;
 use inline_images::paste;
 use io::Error;
-use palette::{COMMANDS, TOGGLE_PREVIEW};
 use rune::{Clause, Ime, Key, KeyEvent, PhysicalKeyCode};
 use untitled_core::editor::InputOrigin;
 
@@ -92,7 +91,8 @@ impl Workspace {
         match command {
             Chat => self.toggle(Panel::Ed, tx),
             ToggleFiles => self.toggle(Panel::Files, tx),
-            Preview => {
+            TogglePreview => self.toggle(Panel::Preview, tx),
+            OpenPreview => {
                 let ed = session.active();
                 if let Err(e) = self.previews.get_mut().open(ed).and_then(open_external) {
                     ed.msg = format!("Preview: {e}");
@@ -423,9 +423,6 @@ impl Workspace {
             return self.gui(cmd, tx);
         }
         let session = self.session.get_mut();
-        if let Some(outcome) = binding.and_then(|command| session.workspace_shortcut(command)) {
-            return self.finish(outcome, tx);
-        }
         let ed = session.active();
         if mods == Mods::ALT
             && matches!(key, K::Char('a' | 'd'))
@@ -454,22 +451,16 @@ impl Workspace {
             ed.toggle_preview();
             return;
         }
-        if ed.modified_key(key, mods) {
-            return;
-        }
-        if !mods.is_empty() {
-            if let K::Char(c) = key {
-                if mods == Mods::CONTROL {
-                    ed.control(c);
-                } else if mods.contains(Mods::ALT)
-                    && matches!(ed.mode(), Mode::Normal | Mode::Select)
-                {
-                    ed.alt(if mods.contains(Mods::SHIFT) && c == 'k' { 'K' } else { c });
-                }
+        if mods.is_empty() && ed.mode() == Mode::Command {
+            if ed.palette_key(key, GuiCommand::NAMES) {
+                return;
             }
-            return;
+            if key == K::Enter && let Some(cmd) = GuiCommand::lookup(ed.cmd.trim()) {
+                ed.finish_command();
+                return self.gui(cmd, tx);
+            }
         }
-        let mut clipboard = |request| match request {
+        let clipboard = |request| match request {
             ClipboardRequest::Write(s) => {
                 copy(&mut self.clipboard, s, tx);
                 Ok(String::new())
@@ -479,51 +470,19 @@ impl Workspace {
                 Clipboard::new().and_then(|mut c| c.get_text()).map_err(Error::other)
             }
         };
-        let shortcut = Builtin::space_shortcut(ed.pending(), key);
-        let bound = PrefixCommand::bound(ed.pending(), key);
-        if shortcut.is_none() && ed.space_key(key, &mut clipboard) {
-            match bound {
-                Some(Gui(GuiCommand::Preview)) => self.toggle(Panel::Preview, tx),
-                Some(Gui(cmd)) => self.gui(cmd, tx),
-                _ => (),
-            }
-            return;
-        }
-        if let Some(Gui(cmd)) = bound {
-            ed.set_mode(ed.mode());
-            return self.gui(cmd, tx);
-        }
-        if let Some(outcome) = session.goto_tab(key) {
+        if let Some(outcome) = session.editor_key(key, mods, &mut self.register, clipboard) {
             return self.finish(outcome, tx);
         }
         let pane = session.panes.focus();
         let ed = session.active();
-        if ed.palette_key(key, &COMMANDS) {
-            return;
+        if !self.panes[pane].get_mut().map.move_cursor(ed, key) {
+            ed.key_with_register(key, &mut self.register);
         }
-        let outcome = if let Some(cmd) = shortcut {
-            session.builtin(cmd, "")
-        } else if key == K::Enter && ed.mode() == Mode::Command {
-            if ed.cmd.trim() == TOGGLE_PREVIEW {
-                ed.finish_command();
-                return self.toggle(Panel::Preview, tx);
-            }
-            if let Some(cmd) = GuiCommand::lookup(ed.cmd.trim()) {
-                ed.finish_command();
-                return self.gui(cmd, tx);
-            }
-            session.submit_command(&mut self.register, clipboard)
-        } else {
-            if !self.panes[pane].get_mut().map.move_cursor(ed, key) {
-                ed.key_with_register(key, &mut self.register);
-            }
-            return;
-        };
-        self.finish(outcome, tx);
     }
 
     pub(super) fn finish(&mut self, outcome: Outcome, tx: &mut Tx) {
         match outcome {
+            Outcome::Gui(cmd) => self.gui(cmd, tx),
             Outcome::Close(last) => {
                 let index = self.session.get_mut().panes.active();
                 self.close(index, last, tx);

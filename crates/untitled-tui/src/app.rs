@@ -103,7 +103,7 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
             }
         };
         match input.handle(event, &mut session, frame, &mut out, &mut checkpoint) {
-            Action::None | Action::Command(Outcome::Done) => (),
+            Action::None | Action::Command(Outcome::Done | Outcome::Gui(_)) => (),
             Action::Command(Outcome::OpenExternal(target)) => {
                 if let Err(err) = open_external(target) {
                     session.active().msg = err.to_string();
