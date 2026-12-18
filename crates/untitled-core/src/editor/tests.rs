@@ -100,7 +100,7 @@ fn key_help_tracks_nested_match_prefixes_and_unbound_instructions() {
 }
 
 #[test]
-fn command_completion_aligns_shortcuts_with_the_longest_visible_name() {
+fn command_completion_returns_unformatted_visible_names() {
     let mut e = Editor { input: Mode::Command.into(), ..Default::default() };
     e.apply_candidates(
         0,
@@ -109,18 +109,15 @@ fn command_completion_aligns_shortcuts_with_the_longest_visible_name() {
             .into(),
         false,
     );
-    let rows = e.menu_rows(3, true);
-    assert_eq!(rows[0].label, "open-preview          Space v");
-    assert_eq!(rows[1].label, "toggle-task           Enter (inside task marker)");
-    assert_eq!(&rows[0].label[rows[0].binding.clone().unwrap()], "Space v");
-    assert_eq!(&rows[1].label[rows[1].binding.clone().unwrap()], "Enter");
-    assert_eq!(rows[0].binding.as_ref().unwrap().start, rows[1].binding.as_ref().unwrap().start);
+    assert!(e.completing_command());
+    let rows = e.menu_rows(3);
+    assert_eq!(rows[0].label, "open-preview");
+    assert_eq!(rows[1].label, "toggle-task");
     assert_eq!(rows[2], MenuRow::plain("toggle-input-origins", false));
 }
 
 #[test]
 fn command_completion_shows_shortcuts_for_the_active_frontend() {
-    let mut e = Editor { input: Mode::Command.into(), ..Default::default() };
     let mac = cfg!(target_os = "macos");
     for (name, gui, expected) in [
         ("new", true, if mac { "Space n / Cmd-t" } else { "Space n / Ctrl-t" }),
@@ -142,9 +139,8 @@ fn command_completion_shows_shortcuts_for_the_active_frontend() {
         ("paste-as-markdown", true, "Space p"),
         ("paste-as-markdown", false, "Space p"),
     ] {
-        e.apply_candidates(0, vec![name.into()], false);
-        let row = e.menu_rows(1, gui).pop().unwrap();
-        assert_eq!(&row.label[row.binding.unwrap()], expected, "{name}");
+        let keys = named::command_bindings(name, |cmd| gui || matches!(cmd, PrefixCommand::Workspace(_)));
+        assert_eq!(keys.join(" / "), expected, "{name}");
     }
 }
 
@@ -697,7 +693,7 @@ fn japanese_regex_prompt_commits_at_the_prompt_cursor_before_selecting_matches()
         assert!(e.japanese_key(K::Char(c), KeyModifiers::NONE));
     }
     assert!(e.japanese_key(K::Char(' '), KeyModifiers::NONE));
-    assert!(!e.menu_rows(10, false).is_empty());
+    assert!(!e.menu_rows(10).is_empty());
     assert_eq!(e.command_line(), "[あ] select: 日本語▏[!?]");
     assert_eq!(e.cmd, "[!?]");
     assert!(e.japanese_key(K::Enter, KeyModifiers::NONE));
@@ -760,15 +756,15 @@ fn picker_filters_committed_japanese_and_preserves_results_with_ime_on() {
     assert!(e.mode() == Mode::Files);
     let mods = KeyModifiers::NONE;
     assert!(e.japanese_key(K::F(14), mods));
-    assert!(e.menu_rows(10, true).iter().any(|row| row.label.contains("English")));
+    assert!(e.menu_rows(10).iter().any(|row| row.label.contains("English")));
     for c in "nihongo".chars() {
         assert!(e.japanese_key(K::Char(c), mods));
     }
     assert!(e.japanese_key(K::Char(' '), mods));
-    assert!(!e.menu_rows(10, true).iter().any(|row| row.label.contains("English")));
+    assert!(!e.menu_rows(10).iter().any(|row| row.label.contains("English")));
     assert!(e.japanese_key(K::Enter, mods));
     assert_eq!(e.cmd, "日本語");
-    let rows = e.menu_rows(10, true);
+    let rows = e.menu_rows(10);
     assert_eq!(rows.len(), 1);
     assert!(rows[0].label.contains("日本語"));
     assert!(!e.japanese_key(K::Enter, mods));
@@ -976,7 +972,7 @@ fn japanese_candidate_commit_is_one_undo_step_across_carets() {
     assert!(e.japanese_key(K::Char(' '), KeyModifiers::NONE)); // wrap forward
     assert!(e.japanese_key(K::Char(' '), KeyModifiers::NONE));
     assert!(
-        e.menu_rows(6, false)
+        e.menu_rows(6)
             .iter()
             .any(|row| row.selected && row.label.ends_with("返還"))
     );
@@ -1040,7 +1036,7 @@ fn japanese_cancellation_never_changes_or_checkpoints_the_document() {
     assert_eq!(e.japanese_preedit().as_deref(), Some("学校"));
     assert!(key(&mut e, K::Esc));
     assert_eq!(e.japanese_preedit().as_deref(), Some("がっこう"));
-    assert!(e.menu_rows(5, false).is_empty());
+    assert!(e.menu_rows(5).is_empty());
     assert!(key(&mut e, K::Backspace));
     assert_eq!(e.japanese_preedit().as_deref(), Some("がっこ"));
     assert_eq!(serde_json::to_string(&e).unwrap(), plain);
@@ -1115,7 +1111,7 @@ fn japanese_live_preview_and_english_space_commit_the_displayed_text() {
             assert!(e.japanese_key(K::Char(c), M::NONE));
         }
         assert_eq!(e.japanese_preedit().as_deref(), Some(preview));
-        assert!(e.menu_rows(12, false).is_empty());
+        assert!(e.menu_rows(12).is_empty());
         assert_eq!(e.buffer.text.as_str(), before);
         assert!(e.japanese_key(confirm, M::NONE));
         assert_eq!(e.buffer.text.as_str(), expected);
@@ -1147,7 +1143,7 @@ fn japanese_shift_space_and_transliteration_use_the_same_preedit() {
     assert_eq!(e.japanese_preedit().as_deref(), Some("Henkan"));
     assert!(e.japanese_key(K::Char(' '), M::SHIFT));
     assert!(e.japanese_key(K::Char(' '), M::NONE));
-    let rows = e.menu_rows(4, false);
+    let rows = e.menu_rows(4);
     assert_eq!(rows[0], MenuRow::plain("1. 返還", true));
     assert!(e.japanese_key(K::Char('1'), M::NONE));
     assert_eq!(e.buffer.text.as_str(), "返還");
@@ -1170,7 +1166,7 @@ fn japanese_symbol_sequences_and_explicit_language_switches() {
         }
         assert!(e.japanese_key(K::F(14), M::NONE)); // already in Japanese; preserve preedit
         assert_eq!(e.japanese_preedit().as_deref(), Some(symbol));
-        assert!(e.menu_rows(12, false).is_empty());
+        assert!(e.menu_rows(12).is_empty());
         assert!(e.japanese_key(K::Enter, M::NONE));
     }
     for c in "nihongo".chars() {
@@ -1199,8 +1195,8 @@ fn japanese_punctuation_opens_candidates_and_fullwidth_input_stays_halfwidth() {
             assert!(e.japanese_key(K::Char(c), M::NONE));
         }
         assert_eq!(e.japanese_preedit().unwrap(), format!("変換{suffix}"));
-        assert!(e.menu_rows(12, false).iter().all(|row| row.label.ends_with(suffix)));
-        assert!(!e.menu_rows(12, false).is_empty());
+        assert!(e.menu_rows(12).iter().all(|row| row.label.ends_with(suffix)));
+        assert!(!e.menu_rows(12).is_empty());
         assert!(e.japanese_key(K::Esc, M::NONE));
         assert!(e.japanese_key(K::Esc, M::NONE));
     }
@@ -1268,7 +1264,7 @@ fn japanese_clause_focus_resize_and_cancel_leave_the_buffer_untouched() {
         (
             e.japanese_preedit().map(Cow::into_owned),
             e.japanese_active_clause(),
-            e.menu_rows(12, false),
+            e.menu_rows(12),
         )
     };
     let before = snapshot(&mut e);

@@ -24,7 +24,8 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 use untitled_core::{
     editor::{
-        Editor, KeyHelp, MenuRow, Mode, Pending, TextVersion, is_json, named::PrefixCommand,
+        Editor, KeyHelp, MenuRow, Mode, Pending, TextVersion, is_json,
+        named::{PrefixCommand, command_bindings},
         panes::Panes, session::Session,
     },
     theme::{HighlightCache, Theme},
@@ -125,6 +126,31 @@ fn tab_bar(session: &Session, width: usize, theme: &Theme) -> Result<TabBar> {
     Ok(TabBar { bytes: bar, hits })
 }
 
+fn align_shortcuts(rows: &mut [MenuRow]) {
+    let width = rows.iter().map(|row| row.label.len()).max().unwrap_or(0);
+    for row in rows {
+        let keys = command_bindings(&row.label, |cmd| matches!(cmd, PrefixCommand::Workspace(_)));
+        if !keys.is_empty() {
+            let keys = keys.join(" / ");
+            let start = width + 2;
+            row.binding = Some(start..start + keys.find(" (").unwrap_or(keys.len()));
+            row.label = format!("{:width$}  {keys}", row.label).into();
+        }
+    }
+}
+
+#[test]
+fn command_shortcuts_align_and_leave_conditions_unstyled() {
+    let mut rows = ["new", "toggle-task", "toggle-input-origins"].map(|name| MenuRow {
+        label: name.into(), selected: false, binding: None,
+    });
+    align_shortcuts(&mut rows);
+    assert_eq!(rows[0].label, "new                   Space n");
+    assert_eq!(rows[1].label, "toggle-task           Enter (inside task marker)");
+    assert_eq!(&rows[1].label[rows[1].binding.clone().unwrap()], "Enter");
+    assert_eq!(rows[2].binding, None);
+}
+
 fn hint_rows(help: KeyHelp, rows: usize) -> Vec<MenuRow> {
     help.hints()
         .into_iter()
@@ -174,7 +200,11 @@ fn draw(
     {
         hint_rows(help, rows)
     } else {
-        ed.menu_rows(rows, false)
+        let mut lines = ed.menu_rows(rows);
+        if ed.completing_command() {
+            align_shortcuts(&mut lines);
+        }
+        lines
     };
     let ime = focused && ed.mode() == Mode::Insert && ed.japanese_enabled();
     let menu_top = if ime { rows } else { rows - lines.len() };

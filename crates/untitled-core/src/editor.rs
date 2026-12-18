@@ -48,7 +48,7 @@ use crossterm::event::{KeyCode as K, KeyModifiers};
 use helix_core::Rope;
 #[cfg(feature = "ime")]
 use japanese::PreviousCommit;
-use named::{Builtin, PrefixCommand, completion_label};
+use named::{Builtin, PrefixCommand};
 use picker::Picker;
 pub use picker::{PickerPage, PickerRow, text_file_prefix};
 use regex_cursor::engines::meta::Regex;
@@ -552,8 +552,11 @@ impl Editor {
         }
         Vec::new()
     }
-    /// Each row carries its label, selection state, and the byte range of its key binding.
-    pub fn menu_rows(&mut self, rows: usize, gui: bool) -> Vec<MenuRow> {
+    pub fn completing_command(&self) -> bool {
+        self.completion.as_ref().is_some_and(|menu| menu.start == 0)
+            && self.japanese_active_clause().is_none()
+    }
+    pub fn menu_rows(&mut self, rows: usize) -> Vec<MenuRow> {
         if self.japanese_active_clause().is_some() {
             return self.conversion_rows(rows);
         }
@@ -565,24 +568,9 @@ impl Editor {
             Pending::Match(MatchKey::Find(_, _)) => "Type the character to find",
             Pending::Replace => "Type the replacement character",
             _ => {
-                if self.completion.as_ref().is_some_and(|menu| menu.start != 0) {
-                    return self
-                        .candidates(limit)
-                        .map(|(name, sel)| MenuRow::plain(name.to_owned(), sel))
-                        .collect();
-                }
-                let width = self.candidates(limit).map(|(name, _)| name.len()).max().unwrap_or(0);
                 return self
                     .candidates(limit)
-                    .map(|(name, selected)| {
-                        let label = completion_label(name, width, gui);
-                        let start = width + 2;
-                        let binding = label
-                            .get(start..)
-                            .filter(|s| !s.is_empty())
-                            .map(|suffix| start..start + suffix.find(" (").unwrap_or(suffix.len()));
-                        MenuRow { label: label.into(), selected, binding }
-                    })
+                    .map(|(name, selected)| MenuRow::plain(name.to_owned(), selected))
                     .collect();
             }
         };

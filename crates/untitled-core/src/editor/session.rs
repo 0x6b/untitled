@@ -1262,10 +1262,10 @@ fn project_search_updates_for_literal_queries_and_visits_live_text() -> Result<(
         sleep(time::Duration::from_millis(10));
     }
     assert!(!s.project_search_running());
-    assert_eq!(s.active().menu_rows(1, false), [MenuRow::plain("first.md:1:1  ·  [猫]", true)]);
+    assert_eq!(s.active().menu_rows(1), [MenuRow::plain("first.md:1:1  ·  [猫]", true)]);
     assert!(s.active().picker_nav(K::End));
     assert_eq!(
-        s.active().menu_rows(1, false),
+        s.active().menu_rows(1),
         [MenuRow::plain("notes.md:2:3  ·  e\u{301}犬[猫]", true)]
     );
     assert_eq!(s.workspace_picker_key(K::Enter), Some(Outcome::Done));

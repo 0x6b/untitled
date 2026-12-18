@@ -231,7 +231,7 @@ impl Workspace {
             && !palette
             && (ed.mode() == Mode::Insert || ed.japanese_active_clause().is_none())
         {
-            ed.menu_rows(rows, true)
+            ed.menu_rows(rows)
         } else {
             Vec::new()
         };
@@ -803,12 +803,8 @@ impl Workspace {
             let menu_top = rows.saturating_sub(menu.len());
             for (i, item) in menu.into_iter().enumerate() {
                 let style = theme[if item.selected { "ui.menu.selected" } else { "ui.menu" }];
-                let mut label = text(item.label.into_owned());
-                if let Some(keys) = item.binding {
-                    label = label.spans(vec![rune::Span::new(keys.start, keys.end).bold()]);
-                }
                 page = page.child(
-                    label
+                    text(item.label.into_owned())
                         .key(format!("menu-{p}-{i}"))
                         .font(m.mono())
                         .color(Color::srgb(style.fg.unwrap()))

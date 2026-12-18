@@ -425,13 +425,13 @@ fn picker_label(name: &str, text: &str) -> (String, usize) {
 
 #[test]
 fn toc_scrolls_one_heading_at_a_time_and_marks_hidden_rows() {
-    for gui in [false, true] {
+    for height in [8, 12] {
         let text = (1..=20).map(|i| format!("# Chapter {i}\n")).collect::<String>();
         let mut e = Editor::default();
         e.buffer.text = text.clone().into();
         e.start_toc();
         let check = |e: &mut Editor, first, last, selected| {
-            let rows = e.menu_rows(12, gui);
+            let rows = e.menu_rows(height);
             assert_eq!(rows.len(), 8);
             assert_eq!(rows[0].label, first);
             assert_eq!(rows[7].label, last);
@@ -452,14 +452,14 @@ fn toc_scrolls_one_heading_at_a_time_and_marks_hidden_rows() {
         check(&mut e, "↑ Chapter 3", "↓ Chapter 10", 0);
         e.key(K::Up);
         check(&mut e, "↑ Chapter 2", "↓ Chapter 9", 0);
-        assert_eq!(e.menu_rows(1, gui), [MenuRow::plain("↕ Chapter 2", true)]);
+        assert_eq!(e.menu_rows(1), [MenuRow::plain("↕ Chapter 2", true)]);
         e.key(K::End);
         check(&mut e, "↑ Chapter 13", "  Chapter 20", 7);
         e.key(K::Down);
         check(&mut e, "  Chapter 1", "↓ Chapter 8", 0);
         e.key(K::Up);
         e.clipboard_paste("20".into());
-        assert_eq!(e.menu_rows(8, gui), [MenuRow::plain("Chapter 20", true)]);
+        assert_eq!(e.menu_rows(8), [MenuRow::plain("Chapter 20", true)]);
         e.key(K::Enter);
         assert_eq!(e.buffer.head, text.find("# Chapter 20").unwrap());
     }
@@ -502,7 +502,7 @@ fn toc_filters_the_draft_and_jumps_to_the_selected_duplicate() {
     e.apply_format(&revised);
     e.apply_format(&format!("# 前書き\n\n{revised}"));
     e.start_toc();
-    let rows = e.menu_rows(8, false);
+    let rows = e.menu_rows(8);
     assert_eq!(rows[0].label, "前書き");
     assert_eq!(rows[1].label, "概要");
 }
@@ -564,11 +564,11 @@ fn file_picker_checks_offscreen_paths_when_they_first_match() -> Result<()> {
     }
     let mut e = Editor { path: root.join("draft"), ..Default::default() };
     e.start_picker(false)?;
-    assert_eq!(e.menu_rows(1, false), [MenuRow::plain("b  ·  first", true)]);
+    assert_eq!(e.menu_rows(1), [MenuRow::plain("b  ·  first", true)]);
     write(root.join("c"), "now text")?;
     e.clipboard_paste("c".into());
     assert_eq!(e.picked_path(), Some(root.join("c")));
-    assert_eq!(e.menu_rows(1, false), [MenuRow::plain("c  ·  now text", true)]);
+    assert_eq!(e.menu_rows(1), [MenuRow::plain("c  ·  now text", true)]);
     e.key(K::Backspace);
     e.key(K::BackTab);
     assert_eq!(e.picked_path(), Some(root.join("d")));
