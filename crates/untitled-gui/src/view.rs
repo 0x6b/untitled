@@ -26,6 +26,17 @@ const DIVIDER: f32 = 1.;
 pub const PANEL_BUTTONS: f32 = 68.;
 pub const TITLE_HEIGHT: f32 = if cfg!(target_os = "macos") { 34. } else { 28. };
 
+const MIN_ZOOM: i8 = -5;
+const MAX_ZOOM: i8 = 14;
+
+impl Workspace {
+    pub(super) fn zoom(&mut self, steps: isize) {
+        let zoom = &mut self.session.get_mut().zoom_steps;
+        *zoom = isize::from(*zoom).saturating_add(steps)
+            .clamp(isize::from(MIN_ZOOM), isize::from(MAX_ZOOM)) as i8;
+    }
+}
+
 pub fn caret_color(theme: &Theme, japanese: bool) -> Color {
     Color::srgb(
         theme[if japanese { "ui.menu.selected" } else { "ui.cursor.primary" }]
@@ -253,7 +264,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let dark = session.appearance == Appearance::Dark
         || session.appearance == Appearance::System && cx.env().system_dark;
     let theme = session.appearance.theme(dark);
-    let font = session.font_size();
+    let font = 16. + 2. * f32::from(session.zoom_steps.clamp(MIN_ZOOM, MAX_ZOOM));
     let line = (font * (26. / 19.) * scale).round() / scale;
     let cell = font * (9. / 16.);
     let m = Metrics { font, line, cell, theme };
@@ -524,7 +535,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             }
             let steps = wheel_steps(&mut s.zoom_scroll, &w, line, false);
             if steps != 0 {
-                s.zoom(steps.clamp(-19, 19) as i8);
+                s.zoom(steps);
                 s.changed(tx);
             }
             true
