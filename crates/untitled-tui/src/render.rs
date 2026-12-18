@@ -24,7 +24,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 use untitled_core::{
     editor::{
-        CursorStatus, Editor, KeyHelp, MenuRow, Mode, Pending, TextVersion, is_json,
+        CursorStatus, Editor, KeyHelp, MenuRow, Mode, Pending, PickerPage, PickerRow, TextVersion, is_json,
         named::{PrefixCommand, command_bindings},
         panes::Panes, session::Session,
     },
@@ -142,6 +142,51 @@ impl From<MenuRow> for TerminalRow {
     }
 }
 
+fn picker_rows(page: PickerPage<'_>, height: usize) -> Vec<TerminalRow> {
+    let mut lines: Vec<_> = page.preview.into_iter().take(height.saturating_sub(8))
+        .map(|label| TerminalRow { label, selected: false, binding: None }).collect();
+    let len = page.rows.len();
+    if len == 0 {
+        lines.push(TerminalRow { label: page.status.into(), selected: false, binding: None });
+    }
+    for (i, row) in page.rows.into_iter().enumerate() {
+        let index = page.start + i;
+        let label = match row {
+            PickerRow::File { path, preview: "" } => path.to_owned(),
+            PickerRow::File { path, preview } => format!("{path}  ·  {preview}"),
+            PickerRow::Heading { path, .. } if page.count > len => {
+                let marker = match (i == 0 && index > 0, i + 1 == len && index + 1 < page.count) {
+                    (true, true) => '↕',
+                    (true, false) => '↑',
+                    (false, true) => '↓',
+                    (false, false) => ' ',
+                };
+                format!("{marker} {path}")
+            }
+            PickerRow::Heading { path, .. } => path.to_owned(),
+            PickerRow::Search { path, line, column, snippet, .. } => {
+                let path = path.to_string_lossy().replace(char::is_control, "�");
+                format!("{path}:{line}:{column}  ·  {snippet}")
+            }
+        };
+        lines.push(TerminalRow { label, selected: index == page.selected, binding: None });
+    }
+    lines
+}
+
+#[test]
+fn heading_markers_indicate_hidden_rows() {
+    for (start, marker) in [(0, "↓"), (1, "↕"), (2, "↑")] {
+        let page = PickerPage {
+            rows: vec![PickerRow::Heading { path: "章", title: "章", depth: 1, line: 2 }],
+            preview: vec![], selected: start, start, count: 3, status: "",
+        };
+        let rows = picker_rows(page, 1);
+        assert_eq!(rows[0].label, format!("{marker} 章"));
+        assert!(rows[0].selected);
+    }
+}
+
 fn align_shortcuts(rows: &mut [TerminalRow]) {
     let width = rows.iter().map(|row| row.label.len()).max().unwrap_or(0);
     for row in rows {
@@ -215,6 +260,8 @@ fn draw(
         && ed.japanese_active_clause().is_none()
     {
         hint_rows(help, rows)
+    } else if let Some(page) = ed.picker_page() {
+        picker_rows(page, rows)
     } else {
         let mut lines: Vec<_> = ed.menu_rows(rows).into_iter().map(TerminalRow::from).collect();
         if ed.completing_command() {

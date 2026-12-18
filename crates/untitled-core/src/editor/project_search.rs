@@ -5,27 +5,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use helix_core::Position;
 use untitled_search::{Hit, Job};
 
 enum State {
     Idle(&'static str),
     Pending { due: Instant, query: String },
-    Running { job: Job, relative: String },
+    Running(Job),
 }
 
 pub(super) struct Search {
-    root: PathBuf,
+    pub root: PathBuf,
     state: State,
-    pub results: Vec<SearchResult>,
-}
-
-pub(super) struct SearchResult {
-    pub path: Arc<Path>,
-    pub position: Position,
-    pub label: String,
-    pub snippet_start: usize,
-    pub highlight: std::ops::Range<usize>,
+    pub results: Vec<Hit>,
 }
 
 impl Search {
@@ -69,33 +60,15 @@ impl Search {
                 self.state = State::Idle("Could not start search");
                 return true;
             };
-            self.state = State::Running { job, relative: String::new() };
+            self.state = State::Running(job);
         }
-        let State::Running { job, relative } = &mut self.state else {
+        let State::Running(job) = &mut self.state else {
             return false;
         };
         let before = self.results.len();
         for _ in 0..128 {
             match job.try_recv() {
-                Ok(Hit { path, line, column, snippet, highlight }) => {
-                    if self.results.last().is_none_or(|last| !Arc::ptr_eq(&last.path, &path)) {
-                        *relative = path
-                            .strip_prefix(&self.root)
-                            .unwrap_or(&path)
-                            .to_string_lossy()
-                            .replace(char::is_control, "�");
-                    }
-                    let mut label = format!("{relative}:{}:{}  ·  ", line + 1, column + 1);
-                    let snippet_start = label.len();
-                    label.push_str(&snippet);
-                    self.results.push(SearchResult {
-                        path,
-                        position: Position::new(line, column),
-                        label,
-                        snippet_start,
-                        highlight,
-                    });
-                }
+                Ok(hit) => self.results.push(hit),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     self.state = State::Idle("No matching lines");

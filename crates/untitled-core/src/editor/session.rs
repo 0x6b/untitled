@@ -1262,12 +1262,12 @@ fn project_search_updates_for_literal_queries_and_visits_live_text() -> Result<(
         sleep(time::Duration::from_millis(10));
     }
     assert!(!s.project_search_running());
-    assert_eq!(s.active().menu_rows(1), [MenuRow::plain("first.md:1:1  ·  [猫]", true)]);
+    s.active().rows = 1;
+    assert!(matches!(s.active().picker_page().unwrap().rows.as_slice(),
+        [PickerRow::Search { path, line: 1, column: 1, snippet: "[猫]", .. }] if path.ends_with("first.md")));
     assert!(s.active().picker_nav(K::End));
-    assert_eq!(
-        s.active().menu_rows(1),
-        [MenuRow::plain("notes.md:2:3  ·  e\u{301}犬[猫]", true)]
-    );
+    assert!(matches!(s.active().picker_page().unwrap().rows.as_slice(),
+        [PickerRow::Search { path, line: 2, column: 3, snippet: "e\u{301}犬[猫]", .. }] if path.ends_with("notes.md")));
     assert_eq!(s.workspace_picker_key(K::Enter), Some(Outcome::Done));
     assert_eq!(s.tabs.len(), 2);
     let active = s.active();

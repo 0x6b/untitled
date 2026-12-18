@@ -528,9 +528,6 @@ impl Editor {
             return self.conversion_rows(rows);
         }
         let limit = rows.min(8);
-        if let InputState::Picker(picker) = &mut self.input {
-            return picker.menu_rows(rows, limit);
-        }
         let prompt = match self.pending() {
             Pending::Match(MatchKey::Find(_, _)) => "Type the character to find",
             Pending::Replace => "Type the replacement character",

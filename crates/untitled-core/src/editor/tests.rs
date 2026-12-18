@@ -739,17 +739,17 @@ fn picker_filters_committed_japanese_and_preserves_results_with_ime_on() {
     assert!(e.mode() == Mode::Files);
     let mods = KeyModifiers::NONE;
     assert!(e.japanese_key(K::F(14), mods));
-    assert!(e.menu_rows(10).iter().any(|row| row.label.contains("English")));
+    e.rows = 10;
+    assert!(matches!(e.picker_page().unwrap().rows[1], PickerRow::Heading { title: "English", .. }));
     for c in "nihongo".chars() {
         assert!(e.japanese_key(K::Char(c), mods));
     }
     assert!(e.japanese_key(K::Char(' '), mods));
-    assert!(!e.menu_rows(10).iter().any(|row| row.label.contains("English")));
+    assert!(e.picker_page().is_none());
     assert!(e.japanese_key(K::Enter, mods));
     assert_eq!(e.cmd, "日本語");
-    let rows = e.menu_rows(10);
-    assert_eq!(rows.len(), 1);
-    assert!(rows[0].label.contains("日本語"));
+    let rows = e.picker_page().unwrap().rows;
+    assert!(matches!(rows.as_slice(), [PickerRow::Heading { title: "日本語", .. }]));
     assert!(!e.japanese_key(K::Enter, mods));
     e.key(K::Enter);
     assert!(e.mode() == Mode::Normal);

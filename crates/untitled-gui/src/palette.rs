@@ -217,7 +217,7 @@ pub fn build(
                                     .color(kit.c.text_muted),
                             )
                     }
-                    PickerRow::Search { path, line, snippet, highlight } => {
+                    PickerRow::Search { path, line, snippet, highlight, .. } => {
                         let file = path.file_name().unwrap_or_default().to_string_lossy();
                         let location = format!("{file}:{line}");
                         let mut body = text(snippet.to_owned())
