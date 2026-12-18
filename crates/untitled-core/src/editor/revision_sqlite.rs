@@ -317,7 +317,8 @@ pub(super) fn decode_editor(state: &[u8]) -> Result<Editor> {
     }
     let StoredEditor { baseline_is_text, mut editor } = from_slice(state)?;
     if baseline_is_text {
-        if editor.buffer.baseline.is_some() || editor.path.as_os_str().is_empty() {
+        // A disconnected GhostText tab can share its browser baseline without a file path.
+        if editor.buffer.baseline.is_some() {
             return Err(invalid_graph());
         }
         editor.buffer.baseline = Some(editor.buffer.text.clone());

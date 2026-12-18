@@ -775,6 +775,36 @@ fn archive_visits_branches_and_opens_by_identity() -> Result<()> {
 }
 
 #[test]
+fn disconnected_ghosttext_restores_shared_baseline_and_undo() -> Result<()> {
+    let dir = tempdir()?;
+    let db = dir.path().join("session.sqlite");
+    let mut s = Session::restore(&db)?;
+    s.add(None)?;
+    let e = s.active();
+    e.ghosttext_connected = true;
+    e.ghosttext_source = Some(GhostTextSource {
+        host: Some("browser.example".into()),
+        page_url: None,
+        field_id: None,
+    });
+    e.accept_disk_text("旧案".into());
+    e.accept_disk_text("新案".into());
+    e.ghosttext_connected = false;
+    s.persist(&db)?;
+
+    let mut restored = Session::restore(&db)?;
+    let e = restored.active();
+    assert!(e.path.as_os_str().is_empty());
+    assert_eq!(e.buffer.text.as_str(), "新案");
+    assert!(Arc::ptr_eq(e.buffer.baseline.as_ref().unwrap(), &e.buffer.text));
+    keys(e, "u");
+    assert_eq!(e.buffer.text.as_str(), "旧案");
+    keys(e, "U");
+    assert_eq!(e.buffer.text.as_str(), "新案");
+    Ok(())
+}
+
+#[test]
 fn closed_ghosttext_replays_the_saved_head_as_a_detached_scratch() -> Result<()> {
     let dir = tempdir()?;
     let db = dir.path().join("session.sqlite");
