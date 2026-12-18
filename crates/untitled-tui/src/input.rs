@@ -127,7 +127,7 @@ impl Input {
                     continue;
                 }
                 let Some(&tab) = session.panes.tabs().get(p) else { continue };
-                if session.tabs[tab].mode().status_label().is_none() {
+                if !session.tabs[tab].mode().is_editing() {
                     break;
                 }
                 if m.kind == MouseEventKind::Down(MouseButton::Left) && p != session.panes.focus() {

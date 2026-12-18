@@ -319,7 +319,7 @@ impl Editor {
     pub fn press_text(&mut self, row: usize, col: usize, clicks: usize) {
         self.cancel_japanese();
         self.mouse_anchor = None;
-        if self.mode().status_label().is_none() {
+        if !self.mode().is_editing() {
             return;
         }
         let doc = self.buffer.document();
@@ -370,7 +370,7 @@ impl Editor {
         }
     }
     pub fn scroll_rows(&mut self, delta: isize, eof_padding: usize) {
-        if self.mode().status_label().is_none() || delta == 0 {
+        if !self.mode().is_editing() || delta == 0 {
             return;
         }
         let doc = self.buffer.document();

@@ -24,7 +24,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 use untitled_core::{
     editor::{
-        Editor, KeyHelp, MenuRow, Mode, Pending, TextVersion, is_json,
+        CursorStatus, Editor, KeyHelp, MenuRow, Mode, Pending, TextVersion, is_json,
         named::{PrefixCommand, command_bindings},
         panes::Panes, session::Session,
     },
@@ -493,7 +493,7 @@ fn draw(
     if let Some(out) = body.get_mut(rows) {
         let mut status = if ed.pending() == Pending::Reload {
             "Reload and discard edits? [y/N]".into()
-        } else if ed.mode().status_label().is_none() {
+        } else if !ed.mode().is_editing() {
             ed.command_line()
         } else {
             let marker = if ed.disk_conflict { " [disk!]" } else { "" };
@@ -513,11 +513,21 @@ fn draw(
         )?;
         let mut used = 0;
         let mut details_start = None;
-        if let Some((label, style)) = ed.mode().status_label() {
+        let badge = match ed.mode() {
+            Mode::Normal => Some((" NOR ", "ui.statusline.normal")),
+            Mode::Insert => Some((" INS ", "ui.statusline.insert")),
+            Mode::Select => Some((" SEL ", "ui.statusline.select")),
+            _ => None,
+        };
+        if let Some((label, style)) = badge {
             let style = theme[style];
             used = label.len().min(w);
             if ed.msg.is_empty() && ed.pending() != Pending::Reload {
-                let details = ed.status_details(head, &original, w >= 52);
+                let CursorStatus { selections, row, column, percent } = ed.cursor_status(head, &original);
+                let mut details = format!("{selections} sel  {row}:{column}  {percent}%");
+                if w >= 52 {
+                    details.push_str(if ed.buffer.has_crlf() { "  CRLF" } else { "  LF" });
+                }
                 if let Some(padding) = w.checked_sub(used + status.width() + details.width()) {
                     status.push_str(&" ".repeat(padding));
                     details_start = Some(status.len());
@@ -558,7 +568,7 @@ fn draw(
         }
     }
     queue!(update, SetAttribute(Attribute::Reset))?;
-    if caret.row - top < menu_top && ed.mode().status_label().is_some() {
+    if caret.row - top < menu_top && ed.mode().is_editing() {
         queue!(
             update,
             at((caret.col + margin) as u16, (caret.row - top) as u16),

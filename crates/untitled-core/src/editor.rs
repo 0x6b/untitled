@@ -89,23 +89,16 @@ pub enum Mode {
     Shell(bool), // insert output instead of piping the selection
 }
 impl Mode {
-    pub fn status_label(self) -> Option<(&'static str, &'static str)> {
-        let (label, scope) = match self {
-            Self::Normal => (" NOR ", "ui.statusline.normal"),
-            Self::Insert => (" INS ", "ui.statusline.insert"),
-            Self::Select => (" SEL ", "ui.statusline.select"),
-            Self::Command
-            | Self::Files
-            | Self::Pattern
-            | Self::Keep
-            | Self::Remove
-            | Self::Search
-            | Self::Shell(_) => {
-                return None;
-            }
-        };
-        Some((label, scope))
+    pub fn is_editing(self) -> bool {
+        matches!(self, Self::Normal | Self::Insert | Self::Select)
     }
+}
+
+pub struct CursorStatus {
+    pub selections: usize,
+    pub row: usize,
+    pub column: usize,
+    pub percent: usize,
 }
 
 #[derive(Default, Copy, Clone, PartialEq)]
@@ -550,18 +543,14 @@ impl Editor {
         };
         std::iter::once(MenuRow::plain(prompt, false)).take(rows).collect()
     }
-    pub fn status_details(&self, head: &Cell<'_>, cells: &Layout<'_>, full: bool) -> String {
+    pub fn cursor_status(&self, head: &Cell<'_>, cells: &Layout<'_>) -> CursorStatus {
         let row = head.line + 1;
-        let column = head.grapheme + 1;
-        let percent = row * 100 / (cells.last_line() + 1);
-        let selections = self.buffer.spans.cursors(cells).count();
-        let mut details = format!("{selections} sel  {row}:{column}  {percent}%");
-        if full {
-            let ending = if self.buffer.has_crlf() { "CRLF" } else { "LF" };
-            use std::fmt::Write as _;
-            write!(details, "  {ending}").unwrap();
+        CursorStatus {
+            selections: self.buffer.spans.cursors(cells).count(),
+            row,
+            column: head.grapheme + 1,
+            percent: row * 100 / (cells.last_line() + 1),
         }
-        details
     }
     #[cfg(test)]
     fn key(&mut self, k: K) -> bool {

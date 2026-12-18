@@ -34,7 +34,7 @@ pub(super) fn decode_clipboard(bytes: &[u8]) -> io::Result<DynamicImage> {
 }
 
 pub(super) fn paste_image(editor: &mut Editor, read: impl FnOnce() -> io::Result<DynamicImage>) {
-    if editor.mode().status_label().is_none() || editor.japanese_active_clause().is_some() {
+    if !editor.mode().is_editing() || editor.japanese_active_clause().is_some() {
         return;
     }
     if !editor.path.is_absolute() || !is_markdown(&editor.path) {

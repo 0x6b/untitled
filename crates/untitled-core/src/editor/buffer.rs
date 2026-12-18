@@ -63,7 +63,7 @@ impl Buffer {
         &self.text
     }
 
-    pub(super) fn has_crlf(&self) -> bool {
+    pub fn has_crlf(&self) -> bool {
         *self.has_crlf.get_or_init(|| self.text.contains("\r\n"))
     }
 
