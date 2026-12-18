@@ -1,21 +1,81 @@
 mod shared;
 
-use std::{collections::HashMap, io::Error, mem::take};
+use std::{collections::HashMap, io::Error, mem::take, path::Path, sync::Arc};
 
 use arboard::Clipboard;
 use image::{Pixel, RgbaImage};
 use rune::{
-    AppHandle, El, Pixels, SurfaceFit,
+    AppHandle, ClipboardContent, ClipboardImage, El, Pixels, SurfaceFit,
     clipboard::{clipboard_available_formats, clipboard_read_format},
     color::Color,
     el, text,
 };
 pub use shared::*;
-use shared::{IMAGE_RUNTIME, decode_clipboard, paste_image};
+use shared::{IMAGE_RUNTIME, decode_clipboard, image_source, paste_image};
 use tokio::sync::Semaphore;
 use untitled_core::{editor::Editor, theme::Theme};
 
-use crate::Workspace;
+use crate::{DocumentId, Workspace};
+
+impl Workspace {
+    pub fn copy_image(&mut self, address: &str) {
+        let ed = self.session.get_mut().active();
+        let dir = ed.path.parent().unwrap_or(Path::new(""));
+        let Some(source) = image_source(dir, address)
+            .filter(|s| matches!(s, ImageSource::Remote(_)) || dir.is_absolute())
+        else {
+            ed.msg = "Copy image: expected a relative PNG path or HTTPS URL".into();
+            return;
+        };
+        let Some(runtime) = IMAGE_RUNTIME.as_ref() else {
+            ed.msg = "Cannot load image".into();
+            return;
+        };
+        ed.msg = "Copying image…".into();
+        let token = Arc::new(());
+        self.images.get_mut().copying = Some((token.clone(), ed.buffer.document_id().clone()));
+        let handle = self.handle.clone();
+        runtime.spawn_blocking(move || {
+            let result = runtime.block_on(source.original()).and_then(|image| {
+                // Use straight alpha, not Rune's premultiplied display pixels.
+                let rgba = image.into_rgba8();
+                ClipboardImage::from_rgba(rgba.width(), rgba.height(), &rgba)
+                    .ok_or(ThumbnailError::Code("EFBIG"))
+            });
+            handle.update(move |s, tx| {
+                let pending = &mut s.images.get_mut().copying;
+                let Some((_, id)) = pending.take_if(|(last, _)| Arc::ptr_eq(last, &token)) else {
+                    return;
+                };
+                let Some(ed) =
+                    s.session.get_mut().tabs.iter_mut().find(|e| e.buffer.document_id() == &id)
+                else {
+                    return;
+                };
+                match result {
+                    Err(e) => ed.msg = format!("Copy image: {e}"),
+                    Ok(image) => tx.copy_rich_then(
+                        ClipboardContent::default().with_image(image),
+                        move |s: &mut Workspace, result, _| {
+                            if let Some(ed) = s
+                                .session
+                                .get_mut()
+                                .tabs
+                                .iter_mut()
+                                .find(|e| e.buffer.document_id() == &id)
+                            {
+                                ed.msg = match result {
+                                    Ok(()) => "Image copied".into(),
+                                    Err(e) => format!("Copy image: {e}"),
+                                };
+                            }
+                        },
+                    ),
+                }
+            });
+        });
+    }
+}
 
 pub fn paste_png(editor: &mut Editor, bytes: &[u8]) {
     paste_image(editor, || decode_clipboard(bytes));
@@ -60,6 +120,7 @@ type ReadyImage = Pixels;
 #[derive(Default)]
 pub struct Images {
     cache: HashMap<ImageSource, (bool, ThumbnailState)>,
+    copying: Option<(Arc<()>, DocumentId)>,
 }
 
 impl Images {

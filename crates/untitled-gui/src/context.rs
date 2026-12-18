@@ -161,20 +161,23 @@ impl Menu {
     ) -> rune_kit::Menu {
         if let Some((address, image)) = link {
             let address = address.clone();
-            menu = menu
-                .item(item(
-                    if *image { "Open Image" } else { "Open Link" },
-                    "Space o",
-                    move |s, tx| match s.session.get_mut().open_link_at(at) {
-                        Ok(result) => s.finish(result, tx),
-                        Err(err) => s.session.get_mut().active().msg = err.to_string(),
-                    },
-                ))
-                .item(item(
-                    if *image { "Copy Image Path" } else { "Copy Link Address" },
-                    "",
-                    move |_, tx| tx.copy(address.clone()),
-                ));
+            menu = menu.item(item(
+                if *image { "Open Image" } else { "Open Link" },
+                "Space o",
+                move |s, tx| match s.session.get_mut().open_link_at(at) {
+                    Ok(result) => s.finish(result, tx),
+                    Err(err) => s.session.get_mut().active().msg = err.to_string(),
+                },
+            ));
+            if *image {
+                let source = address.clone();
+                menu = menu.item(item("Copy Image", "", move |s, _| s.copy_image(&source)));
+            }
+            menu = menu.item(item(
+                if *image { "Copy Image Path" } else { "Copy Link Address" },
+                "",
+                move |_, tx| tx.copy(address.clone()),
+            ));
         }
         if task {
             menu = menu.item(item("Toggle Task", "", move |s, _| {

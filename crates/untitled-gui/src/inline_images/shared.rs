@@ -92,8 +92,12 @@ fn local_thumbnails_bound_both_file_and_decoded_size() -> io::Result<()> {
             .unwrap()
             .block_on(Thumbnail::load_source(ImageSource::Local(path.clone())))
     };
-    DynamicImage::new_rgba8(1024, 128).save(&path).unwrap();
+    let mut original = RgbaImage::new(1024, 128);
+    original.put_pixel(777, 99, image::Rgba([13, 42, 200, 128]));
+    original.save(&path).unwrap();
     assert!(matches!(load(), Ok(rgba) if rgba.dimensions() == (512, 64)));
+    let full = IMAGE_RUNTIME.as_ref().unwrap().block_on(ImageSource::Local(path.clone()).original());
+    assert!(matches!(full, Ok(image) if image.to_rgba8() == original));
     DynamicImage::new_rgba8(4097, 1).save(&path).unwrap();
     assert!(matches!(load(), Err(Code("EFBIG"))));
     File::create(&path)?.set_len(MAX_BYTES as u64 + 1)?;
@@ -134,7 +138,7 @@ impl ImageLinks {
     }
 }
 
-fn image_source(dir: &Path, dest: &str) -> Option<ImageSource> {
+pub(super) fn image_source(dir: &Path, dest: &str) -> Option<ImageSource> {
     if let Ok(mut url) = Url::parse(dest)
         && remote_allowed(&url)
     {
@@ -206,7 +210,13 @@ use crate::presentation::MarkdownPresentation;
 
 impl Thumbnail {
     pub(super) async fn load_source(source: ImageSource) -> Result<RgbaImage, ThumbnailError> {
-        let (bytes, format) = match source {
+        Ok(source.original().await?.thumbnail(512, 256).into_rgba8())
+    }
+}
+
+impl ImageSource {
+    pub(super) async fn original(self) -> Result<DynamicImage, ThumbnailError> {
+        let (bytes, format) = match self {
             ImageSource::Local(path) => (read_local(path)?, image::ImageFormat::Png),
             ImageSource::Remote(url) => {
                 let bytes = IMAGE_RUNTIME
@@ -308,8 +318,8 @@ pub(crate) fn read_local(path: PathBuf) -> Result<Vec<u8>, ThumbnailError> {
     if bytes.len() > MAX_BYTES { Err(Code("EFBIG")) } else { Ok(bytes) }
 }
 
-impl Thumbnail {
-    fn decode(bytes: Vec<u8>, format: image::ImageFormat) -> Result<RgbaImage, ThumbnailError> {
+impl ImageSource {
+    fn decode(bytes: Vec<u8>, format: image::ImageFormat) -> Result<DynamicImage, ThumbnailError> {
         let (width, height) = ImageReader::with_format(Cursor::new(&bytes), format)
             .into_dimensions()
             .map_err(|_| Code("EINVAL"))?;
@@ -322,12 +332,7 @@ impl Thumbnail {
         limits.max_image_height = Some(4096);
         limits.max_alloc = Some(128 * 1024 * 1024);
         reader.limits(limits);
-        let rgba = reader
-            .decode()
-            .map_err(|_| Code("EINVAL"))?
-            .thumbnail(512, 256)
-            .into_rgba8();
-        Ok(rgba)
+        reader.decode().map_err(|_| Code("EINVAL"))
     }
 }
 
