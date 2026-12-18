@@ -197,7 +197,11 @@ Try selecting a paragraph and asking “Shorten this in Review.” If you’re s
 
 Once you accept or decline every change in Ed’s proposal, the sidebar shows the totals under the reply. Until another review replaces it in that tab, each message in that tab and conversation sends Ed the totals, the original and proposed text of each change, and your decision. This takes no separate API request. Editing a marked passage by hand invalidates that suggestion and suppresses the feedback.
 
-Drafts and messages use the editor's Markdown syntax colors. While you read a message, the counter at the bottom shows its position in the conversation (for example, `2/5`). If a reply is still streaming, you read a snapshot. Return to the draft and press <kbd>Tab</kbd> again to see the latest text.
+Click the copy button beside your message or Ed's reply to copy its original Markdown. The header button copies the conversation with `## You` and `## Ed` headings, excluding the unsent draft.
+
+Click the search icon or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> (<kbd>Cmd</kbd>+<kbd>F</kbd> on macOS) to search this chat. Press <kbd>Tab</kbd> to switch between this chat and all saved chats, including drafts. From the conversation list, press <kbd>/</kbd> to search all chats directly. Search matches literal, case-sensitive text. Use the arrow keys and <kbd>Enter</kbd> or click a result. In a message, <kbd>n</kbd> / <kbd>N</kbd> move between matches and <kbd>Esc</kbd> returns to the results.
+
+Drafts and the message reader use the editor's Markdown syntax colors. While you read a message, the counter at the bottom shows its position in the conversation (for example, `2/5`). If a reply is still streaming, you read a snapshot. Return to the draft and press <kbd>Tab</kbd> again to see the latest text.
 
 | Key | Action |
 | --- | --- |
@@ -259,6 +263,8 @@ With a single cursor, paste starts Insert mode inside `[]`. Type alt text and pr
 ## Markdown preview and editing
 
 In the desktop sidebar preview, click a task checkbox to edit the original Markdown. Undo it in the editor with <kbd>u</kbd>. Click a link to follow it, or right-click to copy its address. The copy button beside a code block copies the code without the fences.
+
+Scrolling either pane moves the other to the corresponding section. Within a section, the preview estimates the position from the fraction of its height scrolled. Images and wrapped text can shift the alignment.
 
 The browser preview renders common GitHub-style HTML, including `<details>`, `<ruby>`, and `<kbd>`. For saved documents, it loads PNG, JPEG, WebP, and GIF images up to 16 MiB from relative paths within the document’s directory, such as `![](./images/photo.png)`. It blocks remote images and videos, hides HTML comments outside code, and strips unsupported attributes. Copying formatted HTML still escapes raw HTML from the document.
 
