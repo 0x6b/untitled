@@ -58,6 +58,13 @@ pub struct ThreadSummary {
     pub has_draft: bool,
 }
 
+pub struct SearchHit {
+    pub thread: i64,
+    /// None for an unsent draft.
+    pub position: Option<usize>,
+    pub preview: String,
+}
+
 #[derive(Model)]
 #[table = "threads"]
 struct ThreadRow {
@@ -204,6 +211,34 @@ impl Store {
                 )
             })
             .map_err(Error::other)
+    }
+
+    /// Sidebar-only search. Unlike assistant tools this includes drafts and all documents.
+    pub fn find(&self, needle: &str) -> Result<Vec<SearchHit>> {
+        if needle.is_empty() {
+            return Ok(Vec::new());
+        }
+        let query = sql::query(
+            "WITH hits AS (
+                SELECT thread_id, position, substr(body, instr(body, ?1), 80) AS preview
+                FROM messages WHERE instr(body, ?1) > 0
+                UNION ALL
+                SELECT id, -1, substr(draft, instr(draft, ?1), 80)
+                FROM threads WHERE instr(draft, ?1) > 0
+            ) SELECT thread_id, position, preview FROM hits JOIN threads ON id = thread_id
+              ORDER BY updated DESC, position",
+        )
+        .bind(needle);
+        self.runtime
+            .block_on(query.exec(&mut self.db.clone()))
+            .map_err(Error::other)?
+            .into_iter()
+            .map(|row| {
+                let (thread, position, preview) =
+                    <(i64, i64, String)>::load(row).map_err(Error::other)?;
+                Ok(SearchHit { thread, position: position.try_into().ok(), preview })
+            })
+            .collect()
     }
 
     pub fn save(&mut self, thread: &mut Thread) -> Result<()> {

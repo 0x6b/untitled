@@ -43,6 +43,23 @@ fn searching_never_creates_a_database_and_treats_wildcards_literally() -> Result
 }
 
 #[test]
+fn sidebar_finds_literal_text_in_replies_and_unsent_drafts() -> Result<()> {
+    let dir = tempdir()?;
+    let store = Store::open(&dir.path().join("chat.sqlite"))?;
+    store.execute("INSERT INTO threads VALUES (1, 'doc', '', 1), (2, NULL, '草稿%_雨', 2)")?;
+    store.execute(
+        "INSERT INTO messages VALUES (1, 0, 'user', '雨'), (1, 1, 'assistant', '明日%_雨です')",
+    )?;
+    let hits = store.find("%_雨")?;
+    assert_eq!(hits.len(), 2);
+    assert_eq!((hits[0].thread, hits[0].position), (2, None));
+    assert_eq!((hits[1].thread, hits[1].position), (1, Some(1)));
+    assert_eq!(hits[1].preview, "%_雨です");
+    assert!(store.find("")?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn resumes_stream_and_draft_in_save_order() -> Result<()> {
     let dir = tempdir().unwrap();
     let path = dir.path().join("chat.sqlite");
