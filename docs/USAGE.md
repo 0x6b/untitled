@@ -17,6 +17,8 @@ For a key-by-key comparison with Helix, see [Helix keymap support](KEYMAP.md).
 
 ## Editor commands
 
+In Normal or Select mode, press <kbd>:</kbd> or <kbd>;</kbd> to open command mode. Each command starts with Japanese conversion off. Use <kbd>\</kbd> to collapse the selection.
+
 In either frontend, pressing a prefix such as <kbd>Space</kbd>, <kbd>Ctrl</kbd>+<kbd>w</kbd>, <kbd>m</kbd>, <kbd>g</kbd>, or <kbd>z</kbd> shows the available next keys above the focused pane's status line. Press the next key directly, or <kbd>Esc</kbd> to cancel. Pickers and command or path completions use the same area; only selectable candidates are highlighted.
 
 Press <kbd>Tab</kbd> to show command or path completions. Command names match by prefix, substring, or fuzzy match, in that order. Command completions show shortcuts for the editor you're using (terminal or desktop). In an open candidate list, <kbd>Down</kbd> or <kbd>Tab</kbd> selects the next entry; <kbd>Up</kbd> or <kbd>Shift</kbd>+<kbd>Tab</kbd> selects the previous one. Both directions wrap.
@@ -255,6 +257,8 @@ On desktop, paste a screenshot with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd
 With a single cursor, paste starts Insert mode inside `[]`. Type alt text and press <kbd>Enter</kbd> or <kbd>Tab</kbd> to move past the link, or <kbd>Esc</kbd> to return to Normal mode. Leaving the brackets also finishes the label. The editor appends the initial label to the filename, for example `2026-12-13_14-32-05-港の灯台.png`. It uses up to 64 characters, replacing spaces and punctuation other than <kbd>-</kbd> and `_` with hyphens. Leave the label empty to keep the timestamp alone. Later edits to the alt text never rename the file.
 
 ## Markdown preview and editing
+
+In the desktop sidebar preview, click a task checkbox to edit the original Markdown. Undo it in the editor with <kbd>u</kbd>. Click a link to follow it, or right-click to copy its address. The copy button beside a code block copies the code without the fences.
 
 The browser preview renders common GitHub-style HTML, including `<details>`, `<ruby>`, and `<kbd>`. For saved documents, it loads PNG, JPEG, WebP, and GIF images up to 16 MiB from relative paths within the document’s directory, such as `![](./images/photo.png)`. It blocks remote images and videos, hides HTML comments outside code, and strips unsupported attributes. Copying formatted HTML still escapes raw HTML from the document.
 

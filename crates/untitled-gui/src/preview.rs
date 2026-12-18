@@ -26,8 +26,8 @@ use image::{ImageFormat, guess_format};
 use reqwest::Client;
 #[cfg(test)]
 use reqwest::Url;
-use rune::{El, ScrollSpec, col};
-use rune_kit::{Kit, ScrollBar};
+use rune::{El, ScrollSpec, Tx, col, row};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, ScrollBar, glyphs::COPY};
 use serde_json::to_string;
 #[cfg(test)]
 use tempfile::tempdir;
@@ -40,7 +40,7 @@ use tokio::{
 };
 use tokio_stream::{StreamExt, wrappers::WatchStream};
 use untitled_core::editor::{DocumentId, Editor, TextVersion};
-use untitled_markdown::{HtmlTarget, Section, sections};
+use untitled_markdown::{HtmlTarget, LocatedSection, located_sections};
 use uuid::Uuid;
 
 use crate::{Workspace, inline_images::read_local, markdown::MarkdownView};
@@ -184,21 +184,42 @@ struct Preview {
 
 #[derive(Default)]
 pub struct Previews {
-    embedded: Option<(TextVersion, Vec<Section>)>,
+    embedded: Option<(TextVersion, Vec<LocatedSection>)>,
     server: Option<Server>,
     tabs: HashMap<DocumentId, Preview>,
 }
 
+fn with_copy(card: El, source: &str, kit: &Kit) -> El {
+    let code = source.to_owned();
+    let copy = IconButton::new(&COPY)
+        .label("Copy code")
+        .variant(IconButtonVariant::Ghost)
+        .control_size(ControlSize::Small)
+        .on_press(move |_: &mut Workspace, tx: &mut Tx| tx.copy(code.clone()))
+        .build(kit);
+    row().w_full().child(col().grow(1.).min_w(0.).child(card)).child(copy)
+}
+
 impl Workspace {
+    pub fn open_preview_link(&mut self, url: &str, tx: &mut Tx) {
+        if self.composing() {
+            return;
+        }
+        match self.session.get_mut().open_destination(url) {
+            Ok(outcome) => self.finish(outcome, tx),
+            Err(err) => self.session.get_mut().active().msg = err.to_string(),
+        }
+    }
+
     pub fn embedded_preview(&self, editor: &Editor, kit: &Kit, width: f32) -> El {
         let mut previews = self.previews.borrow_mut();
         let version = editor.buffer.text_version();
         if previews.embedded.as_ref().is_none_or(|(v, _)| v != version) {
-            previews.embedded = Some((version.clone(), sections(editor.buffer.text())));
+            previews.embedded = Some((version.clone(), located_sections(editor.buffer.text())));
         }
         let (_, blocks) = previews.embedded.as_ref().unwrap();
         let view = MarkdownView::new(kit, width, None);
-        let panel = col()
+        let mut panel = col()
             .key("preview")
             .w_full()
             .h_full()
@@ -206,15 +227,60 @@ impl Workspace {
             .px(8.)
             .py(8.)
             .scroll(ScrollSpec { stick_bottom: false });
-        view.render(panel, blocks, |md, _| md.images(self.preview_images(editor))).scroll_bar(kit)
+        for (i, block) in blocks.iter().enumerate() {
+            panel = panel.child(self.preview_section(editor, kit, &view, i, block));
+        }
+        panel.gap(16.).scroll_bar(kit)
+    }
+
+    fn preview_section(
+        &self,
+        editor: &Editor,
+        kit: &Kit,
+        view: &MarkdownView,
+        i: usize,
+        block: &LocatedSection,
+    ) -> El {
+        view.render(
+            col().w_full().key(format!("section-{i}")),
+            std::slice::from_ref(&block.section),
+            |md, _| {
+                let version = editor.buffer.text_version().clone();
+                let code = kit.clone();
+                let diff = kit.clone();
+                md.images(self.preview_images(editor))
+                    .code_frame(move |card, frame| with_copy(card, frame.source, &code))
+                    .diff_frame(move |card, frame| with_copy(card, frame.source, &diff))
+                    .on_link_tx(|s: &mut Workspace, url, tx| {
+                        s.open_preview_link(url, tx);
+                        s.changed(tx);
+                    })
+                    .on_link_secondary(|s: &mut Workspace, url, point, tx| {
+                        s.editor_menu = Some(crate::context::Menu::PreviewLink(point, url.into()));
+                        s.changed(tx);
+                    })
+                    .on_task_tx(move |s: &mut Workspace, _, offset, _, tx| {
+                        if s.composing() {
+                            return;
+                        }
+                        let ed = s.session.get_mut().active();
+                        if ed.buffer.text_version() == &version
+                            && let Some((cached, blocks)) = &s.previews.get_mut().embedded
+                            && cached == &version
+                            && let Some(at) = blocks[i].source_byte(offset)
+                        {
+                            ed.toggle_task_at(at + 1);
+                            s.changed(tx);
+                        }
+                    })
+            },
+        )
     }
 }
 
 impl Previews {
     pub fn url(&self, editor: &Editor) -> Option<String> {
-        self.tabs
-            .get(editor.buffer.document_id())
-            .map(|preview| preview.url.clone())
+        self.tabs.get(editor.buffer.document_id()).map(|preview| preview.url.clone())
     }
     pub fn open(&mut self, editor: &Editor) -> Result<String> {
         if let Some(url) = self.url(editor) {
@@ -310,10 +376,7 @@ fn preview_serves_only_local_images_for_live_documents() -> Result<()> {
     let src = "./images/猫%201.png";
     let page = get("");
     assert!(
-        page.headers()["content-security-policy"]
-            .to_str()
-            .unwrap()
-            .contains("img-src 'self';")
+        page.headers()["content-security-policy"].to_str().unwrap().contains("img-src 'self';")
     );
     assert_eq!(get(src).status(), StatusCode::NOT_FOUND);
 

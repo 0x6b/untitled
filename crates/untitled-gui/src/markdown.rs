@@ -169,7 +169,8 @@ impl MarkdownView {
             panel = panel.child(match block {
                 Section::Markdown(src) => render(src),
                 Section::Table(src) => {
-                    let table = Markdown::new(src).selectable(true);
+                    let table =
+                        configure(Markdown::new(src).selectable(true), index + 1 == blocks.len());
                     if let Some(plan) = table.table_plan(0, &self.style) {
                         let mut rows = col().child(plan.render_header());
                         for i in 0..plan.body_row_count() {

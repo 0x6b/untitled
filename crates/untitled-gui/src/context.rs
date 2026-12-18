@@ -1,13 +1,12 @@
 use rune::{El, el, row};
 use rune_kit::{Button, ControlSize, Dialog, Kit, MenuItem, PopupRowMetrics, context_menu};
-use untitled_core::editor::{
-    action::Action, context::EditContext, named::WorkspaceCommand,
-};
+use untitled_core::editor::{action::Action, context::EditContext, named::WorkspaceCommand};
 
 use super::*;
 
 pub enum Menu {
     Editor(PointerPress, EditContext),
+    PreviewLink(PointerPress, String),
     Tab(PointerPress, usize),
     ConfirmClose(HashSet<DocumentId>),
 }
@@ -65,6 +64,14 @@ impl Menu {
                 return;
             }
             Self::Tab(point, i) => Self::tab_menu(session, point, i),
+            Self::PreviewLink(point, ref address) => {
+                let url = address.clone();
+                let copy = address.clone();
+                context_menu("preview-link", el(), Some(point))
+                    .label("Link")
+                    .item(item("Open Link", "", move |s, tx| s.open_preview_link(&url, tx)))
+                    .item(item("Copy Link Address", "", move |_, tx| tx.copy(copy.clone())))
+            }
             Self::Editor(point, ref target) => {
                 let menu = context_menu("editor-context", el(), Some(point)).label("Editor");
                 Self::editing_items(Self::markdown_items(menu, target), target.selected)

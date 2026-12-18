@@ -29,8 +29,29 @@ pub enum Section {
     Alert(Alert, String),
 }
 
-// Only split out top-level blocks that need their own frame in the native renderer.
 pub fn sections(markdown: &str) -> Vec<Section> {
+    located_sections(markdown).into_iter().map(|s| s.section).collect()
+}
+
+pub struct LocatedSection {
+    pub section: Section,
+    start: usize,
+    end: usize,
+    // Alert bodies omit the label and each line's quote prefix.
+    lines: Vec<(usize, usize)>,
+}
+
+impl LocatedSection {
+    pub fn source_byte(&self, offset: usize) -> Option<usize> {
+        let n = self.lines.partition_point(|&(local, _)| local <= offset);
+        let (local, original) = if n == 0 { (0, self.start) } else { self.lines[n - 1] };
+        let byte = original + (offset - local);
+        (byte < self.end).then_some(byte)
+    }
+}
+
+// Only split out top-level blocks that need their own frame in the native renderer.
+pub fn located_sections(markdown: &str) -> Vec<LocatedSection> {
     let mut events = parser(markdown).into_offset_iter();
     let mut references = Vec::new();
     let mut result = Vec::new();
@@ -58,6 +79,7 @@ pub fn sections(markdown: &str) -> Vec<Section> {
             _ => continue,
         };
         let source = &markdown[range.clone()];
+        let mut lines = Vec::new();
         let section = match tag {
             Tag::Heading { level: level @ (HeadingLevel::H1 | HeadingLevel::H2), .. } => {
                 Section::Heading(level as u8, source.to_owned())
@@ -65,11 +87,19 @@ pub fn sections(markdown: &str) -> Vec<Section> {
             Tag::Table(_) => Section::Table(source.to_owned()),
             Tag::BlockQuote(Some(kind)) => {
                 let mut body = String::new();
-                for line in source.lines().skip(1) {
+                let mut original = range.start;
+                for (i, raw) in source.split_inclusive('\n').enumerate() {
+                    original += raw.len();
+                    if i == 0 {
+                        continue;
+                    }
+                    let line = raw.trim_end_matches(['\r', '\n']);
+                    let end = original - (raw.len() - line.len());
                     let line = match line.trim_start().strip_prefix('>') {
                         Some(rest) => rest.strip_prefix(' ').unwrap_or(rest),
                         None => line,
                     };
+                    lines.push((body.len(), end - line.len()));
                     body.push_str(line);
                     body.push('\n');
                 }
@@ -79,19 +109,29 @@ pub fn sections(markdown: &str) -> Vec<Section> {
         };
         let before = &markdown[start..range.start];
         if !before.trim().is_empty() {
-            result.push((range.start, Section::Markdown(before.to_owned())));
+            result.push(LocatedSection {
+                start,
+                end: range.start,
+                section: Section::Markdown(before.to_owned()),
+                lines: vec![],
+            });
         }
-        result.push((range.end, section));
+        result.push(LocatedSection { start: range.start, end: range.end, section, lines });
         start = range.end;
     }
     if !markdown[start..].trim().is_empty() {
-        result.push((markdown.len(), Section::Markdown(markdown[start..].to_owned())));
+        result.push(LocatedSection {
+            start,
+            end: markdown.len(),
+            section: Section::Markdown(markdown[start..].to_owned()),
+            lines: vec![],
+        });
     }
     // Carry only definitions used by this section across renderer boundaries.
     let mut references = references.into_iter().peekable();
     let mut seen = std::collections::HashSet::new();
     let mut previous = 0;
-    for (end, section) in &mut result {
+    for LocatedSection { end, section, .. } in &mut result {
         seen.clear();
         while let Some((_, def)) = references.next_if(|(at, _)| *at < *end) {
             if (previous..*end).contains(&def.start) || !seen.insert(def.start) {
@@ -106,7 +146,17 @@ pub fn sections(markdown: &str) -> Vec<Section> {
         }
         previous = *end;
     }
-    result.into_iter().map(|(_, section)| section).collect()
+    result
+}
+
+#[test]
+fn tasks_map_back_through_quoted_lines_and_section_boundaries() {
+    let source = "# 猫\r\n\r\n> [!NOTE]\r\n> - [ ] a\r\n>   - [x] b\r\n\r\n- [ ] c";
+    let blocks = located_sections(source);
+    let Section::Alert(_, body) = &blocks[1].section else { panic!() };
+    assert_eq!(blocks[1].source_byte(body.find("[x]").unwrap()), source.find("[x]"));
+    let Section::Markdown(rest) = &blocks[2].section else { panic!() };
+    assert_eq!(blocks[2].source_byte(rest.find('[').unwrap()), source.rfind('['));
 }
 
 #[test]

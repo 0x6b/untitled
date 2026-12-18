@@ -129,7 +129,7 @@ Normal mode is the default mode when you launch helix. You can return to it from
 | <kbd>Alt</kbd>+<kbd>&#95;</kbd> | Merge consecutive selections | `merge-consecutive-selections` | × |
 | <kbd>&amp;</kbd> | Align selection in columns | `align-selections` | ○ |
 | <kbd>&#95;</kbd> | Trim whitespace from the selection | `trim-selections` | ○ |
-| <kbd>;</kbd> | Collapse selection onto a single cursor | `collapse-selection` | ○ |
+| <kbd>;</kbd> | Collapse selection onto a single cursor | `collapse-selection` | × Use <kbd>\</kbd>. In untitled, <kbd>;</kbd> opens command mode. |
 | <kbd>Alt</kbd>+<kbd>;</kbd> | Flip selection cursor and anchor | `flip-selections` | ○ |
 | <kbd>Alt</kbd>+<kbd>:</kbd> | Ensures the selection is in forward direction | `ensure-selections-forward` | × |
 | <kbd>,</kbd> | Keep only the primary selection | `keep-primary-selection` | ○ |
