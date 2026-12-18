@@ -7,16 +7,8 @@ jobs:
       RUSTY_V8_ARCHIVE_SHA256: 638bf3e29e8d223cebb1cbb4825aa9538e627cb11bc375c5bfb551978ba4be08
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Locate the Windows SDK shader compiler
-        shell: pwsh
-        run: |
-          $fxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\fxc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
-          if (!$fxc) { throw 'Install the Windows SDK with fxc.exe' }
-          "GPUI_FXC_PATH=$($fxc.FullName)" >> $env:GITHUB_ENV
       - run: rustup toolchain install stable-aarch64-pc-windows-msvc --profile minimal --component llvm-tools
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          env-vars: GPUI_FXC_PATH
       - run: cargo +stable-aarch64-pc-windows-msvc test --locked --workspace --exclude untitled-tui
       - name: Build distribution executable
         shell: pwsh
