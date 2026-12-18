@@ -2,7 +2,7 @@ use std::{collections::HashMap, mem::take, ops::Range};
 
 use tree_sitter::{InputEdit, Node, Point, Tree};
 
-use super::{
+use super::highlight::{
     CHUNK, MarkdownTree, highlight_file_scopes, highlight_window, parse_markdown, restart, scopes,
 };
 
