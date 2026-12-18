@@ -46,6 +46,8 @@ Run a supported named editor action from Normal mode by typing <kbd>:</kbd> foll
 
 <kbd>Space</kbd> <kbd>f</kbd> and <kbd>Space</kbd> <kbd>F</kbd> list files that look like UTF-8 text in the first 512 bytes, regardless of extension. They look for the preview line in the first 8 KiB. Use `:open` to bypass the filter.
 
+In the desktop file picker, <kbd>Ctrl</kbd>+<kbd>s</kbd> opens the selection below the current pane and <kbd>Ctrl</kbd>+<kbd>v</kbd> opens it to the right. <kbd>Ctrl</kbd>+<kbd>p</kbd> or <kbd>Ctrl</kbd>+<kbd>t</kbd> toggles the preview. Plain <kbd>p</kbd> filters the file list.
+
 <kbd>Space</kbd> <kbd>/</kbd> searches project files from the same root as <kbd>Space</kbd> <kbd>f</kbd> and respects ignore files. The query is literal and smart-case. Use <kbd>↑</kbd>/<kbd>↓</kbd> to select a result and <kbd>Enter</kbd> to jump to it.
 
 ## Tabs
@@ -210,7 +212,7 @@ Ed saves messages and drafts unencrypted in `chat.sqlite` next to the session da
 
 ## Desktop file browser
 
-Press <kbd>F9</kbd> or run `:toggle-file-browser` to show or hide the right sidebar. It starts in the active file's folder, or the working directory for an unnamed draft. Unlike the <kbd>Space</kbd> <kbd>f</kbd> picker, it browses one folder at a time. It hides names starting with `.` and lists files that look like UTF-8 text in the first 512 bytes.
+Press <kbd>F9</kbd> or run `:toggle-file-browser` to show or hide the right sidebar. The tree starts in the active file's folder, or the working directory for an unnamed draft. It hides names starting with `.` and lists files that look like UTF-8 text in the first 512 bytes.
 
 | Key or gesture | Action |
 |---|---|
@@ -235,7 +237,7 @@ In the desktop editor, supported inline links and images appear as `[label]` in 
 
 Once a heading scrolls out of view, its title stays at the top of the pane on a single dimmed line. The number of `#` marks shows its level. Click it to return to the heading. Only the most recent heading appears, even in nested sections.
 
-An image on its own line in a file-backed Markdown buffer, such as `![Diagram](assets/map.png)`, gets a two-line grayscale thumbnail above its source line. Local images must be PNGs at paths relative to the document. The editor fetches HTTPS images in the background as they come into view and supports PNG, JPEG, and WebP. Loading and failure messages reserve the same two lines as the thumbnail. Use <kbd>Space</kbd> <kbd>v</kbd> for the separate live preview in your web browser.
+An image on its own line in a file-backed Markdown buffer, such as `![Diagram](assets/map.png)`, gets a two-line grayscale thumbnail above its source line. Local images must be PNGs at paths relative to the document. The editor fetches HTTPS images in the background as they come into view and supports PNG, JPEG, and WebP. Loading and failure messages reserve the same two lines as the thumbnail. Use <kbd>Space</kbd> <kbd>v</kbd> for the live preview in the editor.
 
 ## Markdown paste
 
@@ -253,7 +255,8 @@ The browser preview renders common GitHub-style HTML, including `<details>`, `<r
 
 | Key or command | Where | Action |
 |---|---|---|
-| <kbd>Space</kbd> <kbd>v</kbd> (Normal or Select) / `:open-preview` | GUI | Open a live Markdown preview of this tab in the default browser, including unsaved edits. Closing the editor tab ends its preview. |
+| <kbd>Space</kbd> <kbd>v</kbd> (Normal or Select) / `:toggle-preview` | GUI | Toggle the live Markdown preview in the right sidebar. |
+| `:open-preview` | GUI | Open a live Markdown preview of this tab in the default browser, including unsaved edits. Closing the editor tab ends its preview. |
 | **Preview ↗** | GUI status line, tab with a live preview | Reopen the same preview URL. |
 | `:format-with-tables` | GUI or terminal | Like `:fmt`, but also formats Markdown tables. Ordinary formatting and saving leave tables as written. |
 | `:collapse-tables` | GUI or terminal | Compact only Markdown tables without saving. Keep one space on each side of each cell, without padding to match column widths. Keep alignment markers and use one dash per delimiter cell. |

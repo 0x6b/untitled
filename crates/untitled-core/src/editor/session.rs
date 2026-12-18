@@ -529,7 +529,7 @@ impl Session {
         Ok(())
     }
     // Capture only durable fields. Text and undo bodies share immutable Arcs;
-    // GPUI handles, the picker and the display index never leave the UI thread.
+    // The picker and the display index never leave the UI thread.
     pub fn stage_checkpoint(
         &self,
         path: PathBuf,

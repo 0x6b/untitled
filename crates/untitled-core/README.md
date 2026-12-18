@@ -1,6 +1,6 @@
 # untitled-core
 
-The shared Rust library handles editing, layout, syntax highlighting, Markdown formatting, and session recovery for both frontends. It has no executable or GPUI dependency.
+The shared Rust library handles editing, layout, syntax highlighting, Markdown formatting, and session recovery for both frontends. It has no executable or GUI dependency.
 
 Both frontends depend directly on `untitled-core` and `untitled-host`. Neither library depends on the other. The core decides which links to open externally and how to handle disk conflicts. The host launches external targets, watches directories, writes diagnostics, copies rich text and fetches weather. The frontends run checkpoint tasks on their own executors.
 
