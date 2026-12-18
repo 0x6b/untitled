@@ -12,7 +12,10 @@ use toasty::sql::query;
 use super::scalar;
 #[cfg(test)]
 use crate::suggestions::record;
-use crate::{chat, ime, load, open_database, run};
+use crate::{
+    chat, ime, load,
+    session::{open_database, run},
+};
 
 fn sql(path: &Path, statements: &[&str]) -> Result<i64> {
     run(async {

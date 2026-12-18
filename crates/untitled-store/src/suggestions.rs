@@ -21,7 +21,7 @@ use toasty::{
 };
 use toasty_driver_sqlite::Sqlite;
 
-use super::{run, schema::migrate_wal};
+use super::{schema::migrate_wal, session::run};
 
 pub enum Event {
     Request(Value),

@@ -18,8 +18,8 @@ use tokio::runtime::{Builder, Runtime};
 use url::Url;
 
 use super::{
-    run,
     schema::{migrate_wal, scalar},
+    session::run,
 };
 
 #[cfg(test)]
