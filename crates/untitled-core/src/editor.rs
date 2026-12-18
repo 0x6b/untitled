@@ -151,6 +151,28 @@ pub enum Pending {
     Reload,
 }
 
+impl Pending {
+    /// Canonical key sequence for the current next-key hints.
+    pub fn hint_prefix(self) -> Option<&'static str> {
+        use helix_core::{movement::Direction, textobject::TextObject};
+        Some(match self {
+            Self::Space => "Space",
+            Self::Window => "Ctrl-w",
+            Self::Goto => "g",
+            Self::View => "z",
+            Self::Match(MatchKey::Menu) => "m",
+            Self::Match(MatchKey::Object(TextObject::Inside)) => "m i",
+            Self::Match(MatchKey::Object(TextObject::Around)) => "m a",
+            Self::Match(MatchKey::Add) => "m s",
+            Self::Match(MatchKey::Delete) => "m d",
+            Self::Match(MatchKey::Replace | MatchKey::With(_)) => "m r",
+            Self::Match(MatchKey::Paragraph(Direction::Forward)) => "]",
+            Self::Match(MatchKey::Paragraph(Direction::Backward)) => "[",
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Default, Copy, Clone)]
 pub(crate) struct Navigation {
     pub count: usize,

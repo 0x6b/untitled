@@ -1330,10 +1330,16 @@ fn command_completion_ranks_prefix_then_substring_then_fuzzy() {
     for c in ":review".chars() {
         e.key(K::Char(c));
     }
+    let (names, selected) = e.palette_candidates(GuiCommand::NAMES);
+    assert_eq!(&names[..3], &["review", "open-preview", "toggle-review"]);
+    assert_eq!(selected, Some(0));
     assert!(e.completion_key(K::Tab, GuiCommand::NAMES));
     assert_eq!(e.cmd, "review");
     assert!(e.completion_key(K::Down, GuiCommand::NAMES));
     assert_eq!(e.cmd, "open-preview");
+    let (names, selected) = e.palette_candidates(GuiCommand::NAMES);
+    assert_eq!(names[0], "review");
+    assert_eq!(selected, Some(1));
     assert!(e.completion_key(K::Down, GuiCommand::NAMES));
     assert_eq!(e.cmd, "toggle-review");
 
@@ -1402,6 +1408,9 @@ fn path_completion_keeps_directory_and_cycles_unicode_names() -> Result<()> {
         assert_eq!(e.candidates(8).find(|(_, selected)| *selected), Some(("猫 b.md", true)));
         e.key(K::BackTab);
         assert_eq!(e.cmd, format!("{prefix}猫 a.md"));
+        e.choose_completion("猫 b.md");
+        assert_eq!(e.cmd, format!("{prefix}猫 b.md"));
+        assert!(e.palette_candidates(&[]).0.is_empty());
         e.key(K::Right);
         e.cmd = format!("{prefix}猫b");
         e.key(K::Tab);

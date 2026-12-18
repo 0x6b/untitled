@@ -39,29 +39,64 @@ impl Editor {
         self.start_completion(extra, step == Step::Previous);
         true
     }
+    fn command_matches(&self, extra: &[&'static str]) -> Vec<Cow<'static, str>> {
+        let atom = fuzzy(&self.cmd);
+        let mut matcher = Matcher::new(Config::DEFAULT);
+        let mut buf = Vec::new();
+        let mut hits: Vec<_> = names()
+            .chain(extra.iter().copied())
+            .filter_map(|name| {
+                let (rank, score) = if name.starts_with(&self.cmd) {
+                    (0, 0)
+                } else if name.contains(&self.cmd) {
+                    (1, 0)
+                } else {
+                    (2, atom.score(Utf32Str::new(name, &mut buf), &mut matcher)?)
+                };
+                Some((rank, Reverse(score), name))
+            })
+            .collect();
+        hits.sort_unstable();
+        hits.into_iter().map(|(_, _, name)| Cow::Borrowed(name)).collect()
+    }
+
+    /// Preview names without changing the prompt. Once Tab starts a completion,
+    /// keep its original matches even as the selected name replaces the query.
+    pub fn palette_candidates(&self, extra: &[&'static str]) -> (Vec<Cow<'_, str>>, Option<usize>) {
+        if let Some(menu) = &self.completion {
+            (menu.names.iter().map(|s| Cow::Borrowed(s.as_ref())).collect(), menu.selected)
+        } else if self.cmd.contains(' ') {
+            (Vec::new(), None)
+        } else {
+            let names = self.command_matches(extra);
+            let selected = names.first().is_some_and(|name| *name == self.cmd).then_some(0);
+            (names, selected)
+        }
+    }
+
+    /// Arrows select a row immediately; Tab may fill only the shared prefix.
+    pub fn palette_key(&mut self, key: K, extra: &[&'static str]) -> bool {
+        if self.mode() == Mode::Command && matches!(key, K::Up | K::Down)
+            && self.completion.is_none() && !self.cmd.contains(' ')
+        {
+            let names = self.command_matches(extra);
+            if names.is_empty() {
+                return true;
+            }
+            let selected = (names[0] == self.cmd).then_some(0);
+            self.completion = Some(Completion { start: 0, selected, names });
+        }
+        self.completion_key(key, extra)
+    }
+
+    pub fn choose_completion(&mut self, name: &str) {
+        let start = self.completion.as_ref().map_or(0, |menu| menu.start);
+        self.prompt_replace(start..self.cmd.len(), name);
+    }
+
     fn start_completion(&mut self, extra: &[&'static str], backward: bool) {
-        let fuzzy = |query| {
-            Atom::new(query, CaseMatching::Smart, Normalization::Smart, AtomKind::Fuzzy, false)
-        };
         if !self.cmd.contains(' ') {
-            let atom = fuzzy(&self.cmd);
-            let mut matcher = Matcher::new(Config::DEFAULT);
-            let mut buf = Vec::new();
-            let mut hits: Vec<_> = names()
-                .chain(extra.iter().copied())
-                .filter_map(|name| {
-                    let (rank, score) = if name.starts_with(&self.cmd) {
-                        (0, 0)
-                    } else if name.contains(&self.cmd) {
-                        (1, 0)
-                    } else {
-                        (2, atom.score(Utf32Str::new(name, &mut buf), &mut matcher)?)
-                    };
-                    Some((rank, Reverse(score), name))
-                })
-                .collect();
-            hits.sort_unstable();
-            let names = hits.into_iter().map(|(_, _, name)| Cow::Borrowed(name)).collect();
+            let names = self.command_matches(extra);
             self.apply_candidates(0, names, backward);
             return;
         }
@@ -143,4 +178,8 @@ impl Editor {
                 .map(|(i, name)| (name.as_ref(), Some(i) == menu.selected))
         })
     }
+}
+
+fn fuzzy(query: &str) -> Atom {
+    Atom::new(query, CaseMatching::Smart, Normalization::Smart, AtomKind::Fuzzy, false)
 }
