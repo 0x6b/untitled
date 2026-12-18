@@ -14,11 +14,11 @@ pub enum Axis {
     Vertical,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "SavedPanes", into = "SavedPanes")]
 pub enum Panes {
     Single(usize),
-    Split { tabs: [usize; 2], focus: Side, axis: Axis },
+    Split { tabs: [usize; 2], focus: Side, axis: Axis, ratio: f32 },
 }
 
 impl Default for Panes {
@@ -63,11 +63,30 @@ impl Panes {
         matches!(self, Self::Split { axis: Axis::Horizontal, .. })
     }
 
+    /// Share of the split occupied by the first pane. Never persisted.
+    pub fn ratio(self) -> f32 {
+        match self {
+            Self::Single(_) => 1.,
+            Self::Split { ratio, .. } => ratio,
+        }
+    }
+
+    pub fn resize(&mut self, first: f32) {
+        if let Self::Split { ratio, .. } = self {
+            *ratio = first.clamp(0.05, 0.95);
+        }
+    }
+
+    pub(super) fn resize_focused(&mut self, delta: f32) {
+        self.resize(self.ratio() + if self.focus() == 0 { delta } else { -delta });
+    }
+
     pub(super) fn split_to(&mut self, target: usize, axis: Axis) {
         *self = Self::Split {
             tabs: [self.active(), target],
             focus: Side::Second,
             axis,
+            ratio: 0.5,
         };
     }
 
@@ -102,7 +121,7 @@ impl TryFrom<SavedPanes> for Panes {
             _ => return Err("Invalid session; original preserved"),
         };
         let axis = if saved.horizontal { Axis::Horizontal } else { Axis::Vertical };
-        Ok(Self::Split { tabs: saved.panes, focus, axis })
+        Ok(Self::Split { tabs: saved.panes, focus, axis, ratio: 0.5 })
     }
 }
 
@@ -126,6 +145,12 @@ fn legacy_focus_requires_a_visible_pane() {
     assert!(from_str::<Panes>(r#"{"panes":[0,1],"focus":1,"split":false}"#).is_err());
     let mut panes: Panes = from_str(r#"{"panes":[2,1],"focus":1,"split":true}"#).unwrap();
     assert!(!panes.horizontal());
+    assert_eq!(panes.ratio(), 0.5);
+    panes.resize_focused(0.1);
+    assert_eq!(panes.ratio(), 0.4);
+    let saved = serde_json::to_string(&panes).unwrap();
+    assert!(!saved.contains("ratio"));
+    assert_eq!(from_str::<Panes>(&saved).unwrap().ratio(), 0.5);
     panes.closed(0, 2);
     assert_eq!(panes.tabs(), [1, 0]);
     panes.closed(1, 1);

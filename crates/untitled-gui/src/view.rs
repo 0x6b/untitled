@@ -311,15 +311,41 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     drop(reviews);
     let pane_h = if bottom.is_some() { available - panel_h } else { h };
     let panes = session.panes;
-    let mut status = None;
-    let mut content = if stacked { col() } else { row() }.key("panes").size(main, pane_h);
-    for p in 0..panes.tabs().len() {
-        let w = if stacked { main } else { main / panes.tabs().len() as f32 };
-        let (page, bar) =
-            s.pane(&mut session, cx, &kit, p, m, (w, if stacked { pane_h / 2. } else { pane_h }));
-        content = content.child(page);
-        status = status.or(bar);
-    }
+    let (mut content, status) = if panes.tabs().len() == 1 {
+        s.pane(&mut session, cx, &kit, 0, m, (0., 0., main, pane_h))
+    } else {
+        let span = ((if stacked { pane_h } else { main }) - DIVIDER).max(0.);
+        let min = (if stacked { line * 4. } else { cell * 16. }).min(span / 2.);
+        let first = (span * panes.ratio()).clamp(min, span - min);
+        let second = span - first;
+        let offset = first + DIVIDER;
+        let (a, b) = if stacked {
+            ((0., 0., main, first), (0., offset, main, second))
+        } else {
+            ((0., 0., first, pane_h), (offset, 0., second, pane_h))
+        };
+        let (left, bar) = s.pane(&mut session, cx, &kit, 0, m, a);
+        let (right, other) = s.pane(&mut session, cx, &kit, 1, m, b);
+        let split = if stacked { SplitPane::vertical } else { SplitPane::horizontal };
+        let content = split(first / span.max(1.), left, right)
+            .key("panes")
+            .handle_key("editor-resize")
+            .divider_width(DIVIDER)
+            .divider_color(Color::srgb(theme["ui.window"].fg.unwrap()))
+            .hover_color(kit.c.border_focus)
+            .min_sizes(min, min)
+            .on_change_tx(|s: &mut Workspace, ratio, tx| {
+                s.session.get_mut().panes.resize(ratio);
+                tx.instant();
+            })
+            .on_double_press_tx(|s: &mut Workspace, tx| {
+                s.session.get_mut().panes.resize(0.5);
+                tx.instant();
+            })
+            .build(&kit)
+            .size(main, pane_h);
+        (content, bar.or(other))
+    };
     s.images.borrow_mut().finish_frame();
     let visible = (main * 0.3).round();
     let overlay = (s.panel == Some(Panel::Files))

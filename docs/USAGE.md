@@ -37,6 +37,8 @@ Run a supported named editor action from Normal mode by typing <kbd>:</kbd> foll
 | <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> / <kbd>→</kbd> | Path argument to `:open` or `:w` | Complete the last path component. Prefix matches appear first, followed by other fuzzy matches. Cycle forward / backward, or accept with <kbd>→</kbd>. |
 | `:q` / `:q!` / `:wq` | GUI or terminal | Close / discard unsaved changes and close / save and close. |
 | `:vsplit` / `:hsplit` | GUI or terminal | Split the current buffer vertically / horizontally. |
+| <kbd>Ctrl</kbd>+<kbd>w</kbd> then <kbd>+</kbd>, <kbd>-</kbd> or <kbd>=</kbd> | GUI or terminal | Grow or shrink the focused pane by five percentage points, or equalize both panes. You can also use `:grow-pane`, `:shrink-pane` and `:equalize-panes`. New and restored splits start at 50:50. |
+| Drag / double-click the editor divider | GUI | Resize the panes / restore equal sizes. |
 | `:only` | GUI or terminal | Keep only the current pane. |
 | `:qa` / `:qa!` | GUI or terminal | Both save the shared session and quit. Unsaved tabs are restored on the next launch. Neither quits if the session cannot be saved. |
 

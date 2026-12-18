@@ -190,7 +190,7 @@ impl Workspace {
         kit: &Kit,
         p: usize,
         m: Metrics,
-        (width, height): (f32, f32),
+        (origin_x, origin_y, width, height): (f32, f32, f32, f32),
     ) -> (El, Option<El>) {
         let Metrics { font, cell: cw, line, theme } = m;
         let focused = session.panes.focus() == p;
@@ -666,9 +666,8 @@ impl Workspace {
                 {
                     return;
                 }
-                let stacked = session.panes.horizontal();
-                let x = point.x - left - if stacked { 0. } else { p as f32 * width };
-                let y = point.y - TITLE_HEIGHT - if stacked { p as f32 * height } else { 0. };
+                let x = point.x - left - origin_x;
+                let y = point.y - TITLE_HEIGHT - origin_y;
                 let row = ((y / line + clipped) as usize).min(last_hit);
                 let hit = &menu_hits[row];
                 let col = (x / cw) as usize;
@@ -823,18 +822,6 @@ impl Workspace {
                         .absolute(0., (menu_top + i) as f32 * line),
                 );
             }
-        }
-        if p == 1 {
-            let divider = if session.panes.horizontal() {
-                el().size(width, 1.)
-            } else {
-                el().size(1., height)
-            };
-            page = page.child(
-                divider
-                    .fill(Color::srgb(theme["ui.window"].fg.unwrap()))
-                    .absolute(0., 0.),
-            );
         }
         if !focused {
             return (page, None);

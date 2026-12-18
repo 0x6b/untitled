@@ -598,7 +598,9 @@ impl Session {
         if nav.pending == Pending::Window {
             nav.pending = Pending::None;
             e.msg.clear();
-            if matches!(mods, KeyModifiers::NONE | KeyModifiers::CONTROL) {
+            if matches!(mods, KeyModifiers::NONE | KeyModifiers::CONTROL)
+                || (mods == KeyModifiers::SHIFT && key == K::Char('+'))
+            {
                 match PrefixCommand::bound(Pending::Window, key) {
                     Some(PrefixCommand::Workspace(command)) => {
                         return Some(self.run_workspace(command));
