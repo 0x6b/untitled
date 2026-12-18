@@ -16,3 +16,4 @@ untitled-tools.workspace = true
 [dev-dependencies]
 crossterm.workspace = true
 tempfile.workspace = true
+untitled-core = { workspace = true, features = ["ime"] }

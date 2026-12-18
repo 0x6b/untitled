@@ -8,6 +8,7 @@ use rune_kit::{Badge, Keybind, Kit, PopupItem, PopupList, PopupRowMetrics, popov
 use thread::spawn;
 use timing::{caret_remaining, scroll_remaining};
 use unicode_width::UnicodeWidthStr;
+use untitled_assistant::prediction::Suggestion;
 use untitled_core::editor::{CursorStatus, Editor, InputOrigin, MenuRow, TextVersion};
 use untitled_host::startup;
 use untitled_layout::whitespace_mark;
@@ -280,9 +281,13 @@ impl Workspace {
         }
         let mut prediction = 0..0;
         if let Some(d) = &mut display
-            && let Some(suffix) = self.prediction.suffix(ed)
+            && let Some(suggestion) = self.prediction.suggestion(ed)
         {
-            d.append_prediction(&suffix);
+            let suffix = match suggestion {
+                Suggestion::Append(rest) => rest,
+                Suggestion::Replace(phrase) => &format!(" → {phrase}"),
+            };
+            d.append_prediction(suffix);
             prediction = d.primary.end..d.primary.end + suffix.len();
         }
         let overlay = display.as_ref().map(|d| d.layout());
