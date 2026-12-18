@@ -432,16 +432,18 @@ impl Editor {
                 Ok(text) => self.clipboard_paste(text),
                 Err(e) => self.msg = format!("Clipboard: {e}"),
             },
-            Copy => {
-                let doc = self.buffer.document();
-                let separator = auto_detect_line_ending(&doc).map_or("\n", |e| e.as_str());
-                let sel = self.buffer.selection(&doc);
-                let text = sel.fragments(doc.slice(..)).collect::<Vec<_>>().join(separator);
-                self.msg = match clipboard(ClipboardRequest::Write(text)) {
-                    Ok(_) => format!("Sent {} selection(s) to clipboard", sel.len()),
-                    Err(e) => format!("Clipboard error: {e}"),
-                };
-            }
+            Copy => self.copy_selections(|text| clipboard(ClipboardRequest::Write(text)).map(drop)),
         }
+    }
+
+    pub fn copy_selections(&mut self, copy: impl FnOnce(String) -> Result<()>) {
+        let doc = self.buffer.document();
+        let separator = auto_detect_line_ending(&doc).map_or("\n", |e| e.as_str());
+        let sel = self.buffer.selection(&doc);
+        let text = sel.fragments(doc.slice(..)).collect::<Vec<_>>().join(separator);
+        self.msg = match copy(text) {
+            Ok(()) => format!("Sent {} selection(s) to clipboard", sel.len()),
+            Err(e) => format!("Clipboard error: {e}"),
+        };
     }
 }
