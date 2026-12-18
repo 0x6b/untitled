@@ -137,21 +137,32 @@ struct Scroll {
     clipped: f32,
 }
 
+fn menu_label(item: &MenuRow) -> String {
+    match item {
+        MenuRow::Registration { reading, text, preedit } => format!("Register {reading}: {text}{preedit}▏"),
+        MenuRow::RegistrationHelp => "Enter: confirm / save · Esc: cancel".into(),
+        MenuRow::Notice(text) | MenuRow::Completion { name: text, .. } | MenuRow::Candidate { text, .. } => text.clone(),
+        MenuRow::FindCharacter => "Type the character to find".into(),
+        MenuRow::ReplaceCharacter => "Type the replacement character".into(),
+    }
+}
+
 pub fn candidates(items: &[MenuRow], kit: &Kit, m: Metrics) -> (PopupList<Workspace>, f32) {
     let mut width = 0_f32;
     let list = PopupList::new("ime", "")
         .label("Conversion candidates")
         .viewport_key("ime-candidates")
-        .active(items.iter().position(|item| item.selected))
+        .active(items.iter().position(MenuRow::selected))
         .max_height(items.len() as f32 * m.line)
         .items(items.iter().enumerate().map(|(i, item)| {
             // Clipped pages retain their original digit shortcuts. Hints have no digit.
-            let Some(digit) = item.digit else {
-                width = width.max(item.label.width() as f32 * m.font * 0.6 + 20.);
-                return PopupItem::section_header(format!("hint-{i}"), item.label.to_string())
+            let MenuRow::Candidate { digit, text: word, selected } = item else {
+                let label = menu_label(item);
+                width = width.max(label.width() as f32 * m.font * 0.6 + 20.);
+                return PopupItem::section_header(format!("hint-{i}"), label)
                     .height(m.line);
             };
-            let word = item.label.as_ref();
+            let word = word.as_str();
             let digit = digit.to_string();
             width = width.max(word.width() as f32 * m.font * 0.6 + 44.);
             PopupItem::new(digit.as_str(), word)
@@ -159,7 +170,7 @@ pub fn candidates(items: &[MenuRow], kit: &Kit, m: Metrics) -> (PopupList<Worksp
                 .leading(Keybind::new(&[&digit]).build(kit))
                 .label_with(
                     text(word.to_owned())
-                        .font(if item.selected {
+                        .font(if *selected {
                             TextStyle::new(m.font, 700.).mono()
                         } else {
                             m.mono()
@@ -785,7 +796,7 @@ impl Workspace {
             let end =
                 images.text_top(cells.at(range.start + last).row).saturating_sub(y0) + offset + 1;
             if let Some((top, items)) =
-                untitled_layout::candidate_panel(menu, start..end, rows, 0, |row| row.selected)
+                untitled_layout::candidate_panel(menu, start..end, rows, 0, MenuRow::selected)
             {
                 let h = items.len() as f32 * line;
                 let mut kit = kit.clone();
@@ -803,9 +814,9 @@ impl Workspace {
         } else {
             let menu_top = rows.saturating_sub(menu.len());
             for (i, item) in menu.into_iter().enumerate() {
-                let style = theme[if item.selected { "ui.menu.selected" } else { "ui.menu" }];
+                let style = theme[if item.selected() { "ui.menu.selected" } else { "ui.menu" }];
                 page = page.child(
-                    text(item.label.into_owned())
+                    text(menu_label(&item))
                         .key(format!("menu-{p}-{i}"))
                         .font(m.mono())
                         .color(Color::srgb(style.fg.unwrap()))

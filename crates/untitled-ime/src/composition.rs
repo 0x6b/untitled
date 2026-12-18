@@ -135,9 +135,15 @@ pub enum KeyOutcome {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct CandidateRow {
-    pub digit: Option<char>,
+    pub digit: char,
     pub text: String,
     pub selected: bool,
+}
+
+pub struct RegistrationDraft<'a> {
+    pub reading: &'a str,
+    pub text: &'a str,
+    pub preedit: Option<Cow<'a, str>>,
 }
 
 impl JapaneseInput {
@@ -699,20 +705,18 @@ impl JapaneseInput {
         }
     }
 
+    pub fn registration_draft(&self) -> Option<RegistrationDraft<'_>> {
+        let field = self.registration.as_ref()?;
+        Some(RegistrationDraft {
+            reading: self.focused_reading()?,
+            text: &field.text,
+            preedit: field.input.preedit(),
+        })
+    }
+
     pub fn menu_rows(&self, rows: usize) -> Vec<CandidateRow> {
         if let Some(field) = &self.registration {
-            let draft = field.input.preedit().unwrap_or_default();
-            let hint = |text| CandidateRow { digit: None, text, selected: false };
-            let mut lines = vec![hint(format!(
-                "Register {}: {}{draft}▏", self.focused_reading().unwrap(), field.text
-            ))];
-            let candidates = field.input.menu_rows(rows.saturating_sub(1));
-            if candidates.is_empty() {
-                lines.push(hint("Enter: confirm / save · Esc: cancel".into()));
-            } else {
-                lines.extend(candidates);
-            }
-            return lines;
+            return field.input.menu_rows(rows.saturating_sub(1));
         }
         let Some(conversion) = &self.conversion else {
             return Vec::new();
@@ -731,7 +735,7 @@ impl JapaneseInput {
             .skip(start)
             .take(limit)
             .map(|(i, word)| CandidateRow {
-                digit: Some(char::from(b'1' + (i - start) as u8)),
+                digit: char::from(b'1' + (i - start) as u8),
                 text: format!("{word}{suffix}"),
                 selected: i == clause.selected,
             })
@@ -1089,7 +1093,7 @@ mod tests {
             .menu_rows(12)
             .into_iter()
             .find(|row| row.text == "遷移")
-            .and_then(|row| row.digit)
+            .map(|row| row.digit)
             .expect("遷移 is a candidate for せんい");
         let KeyOutcome::Handled(Some(selected)) = key(&mut input, K::Char(row)) else { panic!() };
         assert_eq!(selected.text, "状態遷移");
@@ -1225,6 +1229,9 @@ mod tests {
         assert!(start > 0);
         assert!(input.start_registration());
         assert_eq!(input.paste_registration("独自語"), Some(true));
+        let draft = input.registration_draft().unwrap();
+        assert_eq!((draft.reading, draft.text, draft.preedit), ("ん", "独自語", None));
+        assert!(input.menu_rows(12).is_empty());
         assert_eq!(input.registration_entry(), Some(("ん", "独自語")));
         assert_eq!(input.preedit().as_deref(), Some(before.as_str()));
         input.finish_registration();
@@ -1429,7 +1436,7 @@ mod tests {
         load_history(&path);
         start(&mut input, "返還");
         assert_eq!(input.menu_rows(12)[0], CandidateRow {
-            digit: Some('1'), text: "返還".into(), selected: true,
+            digit: '1', text: "返還".into(), selected: true,
         });
         key(&mut input, K::Esc);
         key(&mut input, K::Esc);

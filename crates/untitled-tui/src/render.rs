@@ -134,11 +134,16 @@ struct TerminalRow {
 
 impl From<MenuRow> for TerminalRow {
     fn from(row: MenuRow) -> Self {
-        let label = match row.digit {
-            Some(digit) => format!("{digit}. {}", row.label),
-            None => row.label.into_owned(),
+        let selected = row.selected();
+        let label = match row {
+            MenuRow::Candidate { digit, text, .. } => format!("{digit}. {text}"),
+            MenuRow::Registration { reading, text, preedit } => format!("Register {reading}: {text}{preedit}▏"),
+            MenuRow::RegistrationHelp => "Enter: confirm / save · Esc: cancel".into(),
+            MenuRow::Notice(text) | MenuRow::Completion { name: text, .. } => text,
+            MenuRow::FindCharacter => "Type the character to find".into(),
+            MenuRow::ReplaceCharacter => "Type the replacement character".into(),
         };
-        Self { label, selected: row.selected, binding: None }
+        Self { label, selected, binding: None }
     }
 }
 
