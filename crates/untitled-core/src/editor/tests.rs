@@ -66,6 +66,40 @@ fn candidate_panel_fits_around_the_whole_clause_and_keeps_selection_visible() {
 }
 
 #[test]
+fn key_help_keeps_alternatives_submenus_and_capabilities_separate() {
+    let space = Pending::Space.key_help().unwrap().hints();
+    let window = space.iter().find(|hint| hint.submenu).unwrap();
+    assert_eq!(window.keys, ["w"]);
+    assert_eq!(window.command, Some(PrefixCommand::WindowMenu));
+    assert!(space.iter().any(|hint| matches!(hint.command, Some(PrefixCommand::Gui(_)))));
+    let window = Pending::Window.key_help().unwrap();
+    assert_eq!(window.prefix, ["Ctrl-w"]);
+    assert!(window.hints().iter().any(|hint| hint.keys == ["+"]));
+    assert_eq!(Pending::View.key_help().unwrap().hints()[0].keys, ["z", "c"]);
+    let goto = Pending::Goto.key_help().unwrap().hints();
+    assert_eq!(goto.last().unwrap().keys, ["."]);
+    assert!(goto.iter().all(|hint| !hint.keys.is_empty() && !hint.submenu));
+}
+
+#[test]
+fn key_help_tracks_nested_match_prefixes_and_unbound_instructions() {
+    let mut e = Editor::from_text("(word)".into());
+    e.key(K::Char('m'));
+    let menu = e.pending().key_help().unwrap();
+    assert!(menu.hints().iter().all(|hint| hint.submenu && !hint.keys.is_empty()));
+    e.key(K::Char('i'));
+    let inside = e.pending().key_help().unwrap();
+    assert_eq!(inside.prefix, ["m", "i"]);
+    assert_eq!(inside.title, "Select inside");
+    assert_eq!(inside.hints().last().unwrap().keys, ["<char>"]);
+    let replace = Pending::Match(MatchKey::With('(')).key_help().unwrap();
+    assert_eq!(replace.prefix, ["m", "r"]);
+    let hints = replace.hints();
+    assert!(hints[0].keys.is_empty());
+    assert_eq!(hints[0].description, "Type the new surround character");
+}
+
+#[test]
 fn command_completion_aligns_shortcuts_with_the_longest_visible_name() {
     let mut e = Editor { input: Mode::Command.into(), ..Default::default() };
     e.apply_candidates(

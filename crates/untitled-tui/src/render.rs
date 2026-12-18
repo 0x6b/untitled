@@ -24,7 +24,8 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 use untitled_core::{
     editor::{
-        Editor, MenuRow, Mode, Pending, TextVersion, is_json, panes::Panes, session::Session,
+        Editor, KeyHelp, MenuRow, Mode, Pending, TextVersion, is_json, named::PrefixCommand,
+        panes::Panes, session::Session,
     },
     theme::{HighlightCache, Theme},
 };
@@ -123,6 +124,35 @@ fn tab_bar(session: &Session, width: usize, theme: &Theme) -> Result<TabBar> {
     queue!(bar, SetAttribute(Attribute::Reset))?;
     Ok(TabBar { bytes: bar, hits })
 }
+
+fn hint_rows(help: KeyHelp, rows: usize) -> Vec<MenuRow> {
+    help.hints()
+        .into_iter()
+        .filter(|hint| !matches!(hint.command, Some(PrefixCommand::Gui(_))))
+        .take(rows)
+        .map(|hint| {
+            let mut label = hint.keys.join(", ");
+            let binding = (!label.is_empty()).then_some(0..label.len());
+            if binding.is_some() {
+                label.push_str("  ");
+            }
+            label.push_str(hint.description);
+            MenuRow { label: label.into(), selected: false, binding }
+        })
+        .collect()
+}
+
+#[test]
+fn key_help_filters_gui_commands_and_emphasizes_all_alternatives() {
+    let space = hint_rows(Pending::Space.key_help().unwrap(), usize::MAX);
+    assert!(space.iter().any(|row| row.label == "w  Window commands"));
+    assert!(!space.iter().any(|row| row.label == "v  Preview"));
+    let view = hint_rows(Pending::View.key_help().unwrap(), 1);
+    assert_eq!(view[0].label, "z, c  Center cursor line");
+    assert_eq!(view[0].binding, Some(0..4));
+    assert!(hint_rows(Pending::Goto.key_help().unwrap(), 0).is_empty());
+}
+
 fn draw(
     ed: &mut Editor,
     terminal_out: &mut impl Write,
@@ -137,7 +167,15 @@ fn draw(
     let w = usize::from(w.max(1));
     let rows = usize::from(h.saturating_sub(1));
     ed.rows = rows;
-    let lines = if focused { ed.menu_rows(rows, false) } else { Vec::new() };
+    let lines = if !focused {
+        Vec::new()
+    } else if let Some(help) = ed.pending().key_help()
+        && ed.japanese_active_clause().is_none()
+    {
+        hint_rows(help, rows)
+    } else {
+        ed.menu_rows(rows, false)
+    };
     let ime = focused && ed.mode() == Mode::Insert && ed.japanese_enabled();
     let menu_top = if ime { rows } else { rows - lines.len() };
     let margin = ed.buffer.gutter(w);

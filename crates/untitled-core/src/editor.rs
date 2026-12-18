@@ -96,12 +96,6 @@ impl MenuRow {
     fn plain(label: impl Into<Cow<'static, str>>, selected: bool) -> Self {
         Self { label: label.into(), selected, binding: None }
     }
-
-    fn hint(label: impl Into<Cow<'static, str>>) -> Self {
-        let label = label.into();
-        let binding = label.find("  ").map(|end| 0..end);
-        Self { label, selected: false, binding }
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
@@ -151,25 +145,131 @@ pub enum Pending {
     Reload,
 }
 
+#[derive(Clone, Copy)]
+pub struct KeyHelp {
+    pub prefix: &'static [&'static str],
+    pub title: &'static str,
+    pending: Pending,
+}
+
+pub struct KeyHint {
+    /// Alternative next keys. Empty for an instruction without a binding.
+    pub keys: Vec<String>,
+    pub description: &'static str,
+    pub submenu: bool,
+    pub command: Option<PrefixCommand>,
+}
+
 impl Pending {
-    /// Canonical key sequence for the current next-key hints.
-    pub fn hint_prefix(self) -> Option<&'static str> {
+    pub fn key_help(self) -> Option<KeyHelp> {
         use helix_core::{movement::Direction, textobject::TextObject};
-        Some(match self {
-            Self::Space => "Space",
-            Self::Window => "Ctrl-w",
-            Self::Goto => "g",
-            Self::View => "z",
-            Self::Match(MatchKey::Menu) => "m",
-            Self::Match(MatchKey::Object(TextObject::Inside)) => "m i",
-            Self::Match(MatchKey::Object(TextObject::Around)) => "m a",
-            Self::Match(MatchKey::Add) => "m s",
-            Self::Match(MatchKey::Delete) => "m d",
-            Self::Match(MatchKey::Replace | MatchKey::With(_)) => "m r",
-            Self::Match(MatchKey::Paragraph(Direction::Forward)) => "]",
-            Self::Match(MatchKey::Paragraph(Direction::Backward)) => "[",
+        let (prefix, title): (&[&str], _) = match self {
+            Self::Space => (&["Space"], "Commands"),
+            Self::Window => (&["Ctrl-w"], "Window"),
+            Self::Goto => (&["g"], "Go to"),
+            Self::View => (&["z"], "View"),
+            Self::Match(MatchKey::Menu) => (&["m"], "Match"),
+            Self::Match(MatchKey::Object(TextObject::Inside)) => (&["m", "i"], "Select inside"),
+            Self::Match(MatchKey::Object(TextObject::Around)) => (&["m", "a"], "Select around"),
+            Self::Match(MatchKey::Add) => (&["m", "s"], "Add surround"),
+            Self::Match(MatchKey::Delete) => (&["m", "d"], "Delete surround"),
+            Self::Match(MatchKey::Replace | MatchKey::With(_)) => (&["m", "r"], "Replace surround"),
+            Self::Match(MatchKey::Paragraph(Direction::Forward)) => (&["]"], "Paragraph"),
+            Self::Match(MatchKey::Paragraph(Direction::Backward)) => (&["["], "Paragraph"),
             _ => return None,
-        })
+        };
+        Some(KeyHelp { prefix, title, pending: self })
+    }
+}
+
+impl KeyHelp {
+    pub fn hints(self) -> Vec<KeyHint> {
+        use action::Action::*;
+        use helix_core::movement::Direction;
+
+        let instruction = |description| {
+            vec![KeyHint { keys: Vec::new(), description, submenu: false, command: None }]
+        };
+        let actions: &[(Action, &str)] = match self.pending {
+            Pending::Goto => &[
+                (GotoFileStart, "File start or numbered line"),
+                (GotoLine, "Numbered line"),
+                (GotoLastLine, "File end"),
+                (GotoLineStart, "Line start"),
+                (GotoLineEnd, "Line end"),
+                (GotoFirstNonwhitespace, "First nonblank"),
+                (GotoColumn, "Column"),
+                (MoveLineDown, "Line down"),
+                (MoveLineUp, "Line up"),
+                (GotoWindowTop, "Screen top"),
+                (GotoWindowCenter, "Screen center"),
+                (GotoWindowBottom, "Screen bottom"),
+            ],
+            Pending::View => &[(AlignViewCenter, "Center cursor line")],
+            Pending::Match(MatchKey::Menu) => &[
+                (SelectTextobjectInner, "Select inside"),
+                (SelectTextobjectAround, "Select around"),
+                (SurroundAdd, "Add surround"),
+                (SurroundDelete, "Delete surround"),
+                (SurroundReplace, "Replace surround"),
+            ],
+            Pending::Match(MatchKey::Paragraph(Direction::Forward)) => {
+                &[(GotoNextParagraph, "Paragraph")]
+            }
+            Pending::Match(MatchKey::Paragraph(Direction::Backward)) => {
+                &[(GotoPrevParagraph, "Paragraph")]
+            }
+            Pending::Match(MatchKey::Object(_)) => {
+                return [
+                    ("w", "Word"),
+                    ("W", "WORD"),
+                    ("p", "Paragraph"),
+                    ("m", "Closest surround"),
+                    ("<char>", "Explicit surround"),
+                ]
+                .into_iter()
+                .map(|(key, description)| KeyHint {
+                    keys: vec![key.to_owned()],
+                    description,
+                    submenu: false,
+                    command: None,
+                })
+                .collect();
+            }
+            Pending::Match(MatchKey::Add) => return instruction("Type the surround character"),
+            Pending::Match(MatchKey::Delete | MatchKey::Replace) => {
+                return instruction("Type the existing surround (m for closest)");
+            }
+            Pending::Match(MatchKey::With(_)) => {
+                return instruction("Type the new surround character");
+            }
+            _ => &[],
+        };
+        let hint = |(action, description): (Action, &'static str)| {
+            let keys = action
+                .bindings()
+                .iter()
+                .filter_map(|b| match (self.pending, b) {
+                    (Pending::Goto, Binding::Goto(k))
+                    | (Pending::View, Binding::View(k))
+                    | (Pending::Match(MatchKey::Menu), Binding::Match(k))
+                    | (Pending::Match(MatchKey::Paragraph(Direction::Forward)), Binding::Next(k))
+                    | (Pending::Match(MatchKey::Paragraph(Direction::Backward)), Binding::Prev(k)) => {
+                        Some(k.to_string())
+                    }
+                    _ => None,
+                })
+                .collect();
+            let submenu = self.pending == Pending::Match(MatchKey::Menu);
+            KeyHint { keys, description, submenu, command: None }
+        };
+        actions
+            .iter()
+            .copied()
+            .map(hint)
+            .chain(PrefixCommand::hints(self.pending))
+            .chain((self.pending == Pending::Goto).then(|| hint((GotoLastModification, "Last edit"))))
+            .collect()
     }
 }
 
@@ -460,73 +560,9 @@ impl Editor {
         if let InputState::Picker(picker) = &mut self.input {
             return picker.menu_rows(rows, limit);
         }
-        let hints: &[&str] = match self.pending() {
-            prefix @ (Pending::Space | Pending::Window | Pending::Goto | Pending::View) => {
-                use action::Action::*;
-                let actions: &[(Action, &str)] = match prefix {
-                    Pending::Goto => &[
-                        (GotoFileStart, "File start or numbered line"),
-                        (GotoLine, "Numbered line"),
-                        (GotoLastLine, "File end"),
-                        (GotoLineStart, "Line start"),
-                        (GotoLineEnd, "Line end"),
-                        (GotoFirstNonwhitespace, "First nonblank"),
-                        (GotoColumn, "Column"),
-                        (MoveLineDown, "Line down"),
-                        (MoveLineUp, "Line up"),
-                        (GotoWindowTop, "Screen top"),
-                        (GotoWindowCenter, "Screen center"),
-                        (GotoWindowBottom, "Screen bottom"),
-                    ],
-                    Pending::View => &[(AlignViewCenter, "Center cursor line")],
-                    _ => &[],
-                };
-                let hint = |(action, desc): &(Action, &str)| {
-                    let keys = action
-                        .bindings()
-                        .iter()
-                        .filter_map(|b| match (prefix, b) {
-                            (Pending::Goto, Binding::Goto(k))
-                            | (Pending::View, Binding::View(k)) => Some(k.to_string()),
-                            _ => None,
-                        })
-                        .collect::<Vec<_>>();
-                    format!("{}  {desc}", keys.join(", "))
-                };
-                return actions
-                    .iter()
-                    .map(hint)
-                    .chain(PrefixCommand::hints(prefix, gui))
-                    .chain(
-                        (prefix == Pending::Goto)
-                            .then(|| hint(&(GotoLastModification, "Last edit"))),
-                    )
-                    .take(rows)
-                    .map(MenuRow::hint)
-                    .collect();
-            }
-            Pending::Match(MatchKey::Menu) => &[
-                "i  Select inside",
-                "a  Select around",
-                "s  Add surround",
-                "d  Delete surround",
-                "r  Replace surround",
-            ],
-            Pending::Match(MatchKey::Object(_)) => &[
-                "w  Word",
-                "W  WORD",
-                "p  Paragraph",
-                "m  Closest surround",
-                "<char>  Explicit surround",
-            ],
-            Pending::Match(MatchKey::Add) => &["Type the surround character"],
-            Pending::Match(MatchKey::Delete | MatchKey::Replace) => {
-                &["Type the existing surround (m for closest)"]
-            }
-            Pending::Match(MatchKey::With(_)) => &["Type the new surround character"],
-            Pending::Match(MatchKey::Paragraph(_)) => &["p  Paragraph"],
-            Pending::Match(MatchKey::Find(_, _)) => &["Type the character to find"],
-            Pending::Replace => &["Type the replacement character"],
+        let prompt = match self.pending() {
+            Pending::Match(MatchKey::Find(_, _)) => "Type the character to find",
+            Pending::Replace => "Type the replacement character",
             _ => {
                 if self.completion.as_ref().is_some_and(|menu| menu.start != 0) {
                     return self
@@ -549,7 +585,7 @@ impl Editor {
                     .collect();
             }
         };
-        hints.iter().copied().take(rows).map(MenuRow::hint).collect()
+        std::iter::once(MenuRow::plain(prompt, false)).take(rows).collect()
     }
     pub fn status_details(&self, head: &Cell<'_>, cells: &Layout<'_>, full: bool) -> String {
         let row = head.line + 1;

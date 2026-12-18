@@ -210,7 +210,7 @@ impl Workspace {
         ed.rows = rows;
         let prefix = ed
             .pending()
-            .hint_prefix()
+            .key_help()
             .filter(|_| editing && ed.japanese_active_clause().is_none());
         let mut show_help = None;
         if let Some(prefix) = prefix {
@@ -220,7 +220,7 @@ impl Workspace {
             if now < due {
                 cx.wake_at_wall_time(due);
             } else {
-                show_help = Some((prefix, ed.menu_rows(usize::MAX, true)));
+                show_help = Some(prefix);
             }
         } else if focused {
             self.help_due.set(None);
@@ -827,10 +827,10 @@ impl Workspace {
             return (page, None);
         }
         let mut help = Vec::new();
-        if let Some((prefix, hints)) = show_help {
+        if let Some(prefix) = show_help {
             let (x, y) = ime_pos;
             page = page.child(el().key("hint-caret").size(1., line).absolute(x, y));
-            help = key_help::overlay(kit, prefix, &hints, width, y.max(height - y - line), p);
+            help = key_help::overlay(kit, prefix, width, y.max(height - y - line), p);
         }
         // Keep the popover outside the editor's wheel and drag handlers.
         let page = col().size(width, height).child(page).children(help);

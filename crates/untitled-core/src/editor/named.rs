@@ -173,11 +173,13 @@ impl PrefixCommand {
         let K::Char(key) = key else { return None };
         Self::bindings(prefix).iter().find(|b| b.0 == key).map(|b| b.1)
     }
-    pub(super) fn hints(prefix: Pending, gui: bool) -> impl Iterator<Item = String> {
-        Self::bindings(prefix)
-            .iter()
-            .filter(move |(_, command, _)| gui || !matches!(command, Self::Gui(_)))
-            .map(|(key, _, hint)| format!("{key}  {hint}"))
+    pub(super) fn hints(prefix: Pending) -> impl Iterator<Item = KeyHint> {
+        Self::bindings(prefix).iter().map(|&(key, command, description)| KeyHint {
+            keys: vec![key.to_string()],
+            description,
+            submenu: command == Self::WindowMenu,
+            command: Some(command),
+        })
     }
 }
 
