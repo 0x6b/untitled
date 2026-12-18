@@ -118,46 +118,91 @@ impl Editor {
     }
 }
 
+fn table_events(text: &str) -> impl Iterator<Item = (Event<'_>, ops::Range<usize>)> {
+    let options = Options::ENABLE_TABLES
+        | Options::ENABLE_FOOTNOTES
+        | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
+        | Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS;
+    Parser::new_ext(text, options).into_offset_iter()
+}
+
 impl Editor {
+    pub fn table_at(&self, byte: usize) -> Option<ops::Range<usize>> {
+        table_events(&self.buffer.text).find_map(|(event, range)| {
+            (matches!(event, Event::Start(Tag::Table(_))) && range.contains(&byte)).then_some(range)
+        })
+    }
+
+    pub fn format_table_at(&mut self, byte: usize, collapse: bool) {
+        if let Some(range) = self.table_at(byte) {
+            self.format_table_rows(range, collapse);
+        }
+    }
+
     pub(crate) fn collapse_tables(&mut self) {
+        self.format_table_rows(0..self.buffer.text.len(), true);
+    }
+
+    fn format_table_rows(&mut self, scope: ops::Range<usize>, collapse: bool) {
         let text = self.buffer.text.as_str();
-        let options = Options::ENABLE_TABLES
-            | Options::ENABLE_FOOTNOTES
-            | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
-            | Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS;
-        let mut output = String::new();
-        let mut copied = 0;
-        let mut replace = |start: usize, row: &str, divider: bool| {
-            let compact = compact_row(row, divider);
-            if compact != row {
-                output.push_str(&text[copied..start]);
-                output.push_str(&compact);
-                copied = start + row.len();
+        // Keep container prefixes and original line endings outside the formatter.
+        let mut rows = Vec::new();
+        for (event, range) in table_events(text) {
+            if !scope.contains(&range.start) {
+                continue;
             }
-        };
-        for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
             let header = matches!(event, Event::Start(Tag::TableHead));
             if !header && !matches!(event, Event::Start(Tag::TableRow)) {
                 continue;
             }
             let line = text[range.clone()].trim_end_matches(['\r', '\n']);
             let row = line.trim_start_matches([' ', '\t']);
-            replace(range.start + (line.len() - row.len()), row, false);
+            let end = range.start + line.len();
+            rows.push((end - row.len()..end, false));
             if header {
                 // The parser omits the delimiter row from its events. Preserve its container
                 // prefix.
                 let line = text[range.end..].split(['\r', '\n']).next().unwrap();
                 if let Some(start) = line.find(['|', ':', '-']) {
-                    replace(range.end + start, &line[start..], true);
+                    rows.push((range.end + start..range.end + line.len(), true));
                 }
             }
         }
+        let formatted;
+        let mut lines = if collapse {
+            None
+        } else {
+            let table = rows.iter().map(|(r, _)| &text[r.clone()]).collect::<Vec<_>>().join("\n");
+            formatted = match markdown(&table, true) {
+                Ok(Some(output)) if output.lines().count() == rows.len() => output,
+                Ok(_) => return,
+                Err(e) => {
+                    self.msg = e.to_string();
+                    return;
+                }
+            };
+            Some(formatted.lines())
+        };
+        let mut output = String::new();
+        let mut copied = 0;
+        for (range, divider) in rows {
+            let row = &text[range.clone()];
+            let replacement = match &mut lines {
+                Some(lines) => Cow::Borrowed(lines.next().unwrap()),
+                None => Cow::Owned(compact_row(row, divider)),
+            };
+            if replacement != row {
+                output.push_str(&text[copied..range.start]);
+                output.push_str(&replacement);
+                copied = range.end;
+            }
+        }
         if copied == 0 {
-            self.msg = "No tables to collapse".into();
+            self.msg = if collapse { "No tables to collapse" } else { "Already formatted" }.into();
         } else {
             output.push_str(&text[copied..]);
             self.apply_format(&output);
-            self.msg = "Collapsed tables".into();
+            self.msg = if collapse { "Collapsed tables" } else { "Formatted table" }.into();
         }
     }
 }
@@ -191,4 +236,29 @@ fn compact_row(row: &str, divider: bool) -> String {
         start = end + 1;
     }
     output
+}
+
+#[test]
+fn clicked_table_format_preserves_other_blocks_and_is_undoable() {
+    let before = "日本語Rust\n\nA | B\n--- | ---\n\n> ";
+    let table = "Name | N\r\n> --- | ---:\r\n> 猫  | 42\r\n";
+    let after = "\n```\nx | y\n--- | ---\n```";
+    let text = format!("{before}{table}{after}");
+    let mut e = Editor::from_text(text.clone());
+    let at = text.find('猫').unwrap();
+    assert_eq!(&text[e.table_at(at).unwrap()], table);
+    assert!(e.table_at(text.find("x |").unwrap()).is_none());
+    e.format_table_at(at, true);
+    assert_eq!(
+        e.buffer.text.as_str(),
+        format!("{before}| Name | N |\r\n> | - | -: |\r\n> | 猫 | 42 |\r\n{after}")
+    );
+    e.key(K::Char('u'));
+    assert_eq!(e.buffer.text.as_str(), text);
+    e.format_table_at(at, false);
+    assert!(e.buffer.text.starts_with(&format!("{before}| Name")));
+    assert!(e.buffer.text.contains("\r\n> | 猫"));
+    assert!(e.buffer.text.ends_with(after));
+    e.key(K::Char('u'));
+    assert_eq!(e.buffer.text.as_str(), text);
 }

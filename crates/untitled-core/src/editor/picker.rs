@@ -780,7 +780,7 @@ impl Editor {
         self.show_picker(Picker::files(root.to_owned(), self.mode())?);
         Ok(())
     }
-    fn project_root<'a>(&'a self, current: &'a Path) -> &'a Path {
+    pub fn project_root<'a>(&'a self, current: &'a Path) -> &'a Path {
         let base = self.path.parent().filter(|p| p.is_absolute()).unwrap_or(current);
         base.ancestors().find(|p| p.join(".git").exists()).unwrap_or(base)
     }

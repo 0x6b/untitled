@@ -54,21 +54,6 @@ pub(super) fn paste_destination(
     Some(if url.contains(['(', ')']) { format!("<{url}>") } else { url.to_owned() })
 }
 
-fn target_at(text: &str, byte: usize) -> Option<String> {
-    Parser::new(text)
-        .into_offset_iter()
-        .filter_map(|(event, range)| match event {
-            Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. })
-                if range.contains(&byte) =>
-            {
-                Some((range.len(), dest_url.into_string()))
-            }
-            _ => None,
-        })
-        .min_by_key(|(len, _)| *len)
-        .map(|(_, url)| url)
-}
-
 fn heading_at(text: &str, fragment: &str) -> Option<usize> {
     let mut heading = None;
     let mut title = String::new();
@@ -174,6 +159,20 @@ fn parse_target(raw: &str, source: &Path) -> Result<Target> {
 }
 
 impl Editor {
+    /// Return the innermost destination before path resolution, and whether it's an image.
+    pub fn link_at(&self, byte: usize) -> Option<(String, bool)> {
+        Parser::new(&self.buffer.text)
+            .into_offset_iter()
+            .filter(|(_, range)| range.contains(&byte))
+            .filter_map(|(event, range)| match event {
+                Event::Start(Tag::Link { dest_url, .. }) => Some((range.len(), dest_url, false)),
+                Event::Start(Tag::Image { dest_url, .. }) => Some((range.len(), dest_url, true)),
+                _ => None,
+            })
+            .min_by_key(|(len, ..)| *len)
+            .map(|(_, url, image)| (url.into_string(), image))
+    }
+
     fn jump_to_fragment(&mut self, fragment: &str) -> Result<()> {
         let text = &self.buffer.text;
         let byte = if fragment.is_empty() {
@@ -192,8 +191,14 @@ impl Editor {
 
 impl Session {
     pub(super) fn open_link(&mut self) -> Result<Outcome> {
+        let byte = self.active().buffer.head;
+        self.open_link_at(byte)
+    }
+
+    pub fn open_link_at(&mut self, byte: usize) -> Result<Outcome> {
         let active = self.active();
-        let raw = target_at(&active.buffer.text, active.buffer.head)
+        let (raw, _) = active
+            .link_at(byte)
             .ok_or_else(|| Error::new(ErrorKind::NotFound, "No link under cursor"))?;
         match parse_target(&raw, &active.path)? {
             Target::Here(fragment) => active.jump_to_fragment(&fragment).map(|()| Outcome::Done),
@@ -226,11 +231,14 @@ fn link_target_routing_distinguishes_attachments_from_text_and_urls() -> Result<
     let dir = tempdir()?;
     let source = dir.path().join("source.md");
     let text = "![Diagram][ref]\n\n`[not](bad.md)`\n\n[ref]: assets/diagram%20v2.svg";
-    let raw = target_at(text, 4).unwrap();
+    let e = Editor::from_text(text.into());
+    let (raw, image) = e.link_at(4).unwrap();
+    assert!(image);
+    assert_eq!(raw, "assets/diagram%20v2.svg");
     assert!(
         matches!(parse_target(&raw, &source)?, Target::Attachment(path) if path == dir.path().join("assets/diagram v2.svg"))
     );
-    assert_eq!(target_at(text, text.find("not").unwrap()), None);
+    assert_eq!(e.link_at(text.find("not").unwrap()), None);
     assert!(matches!(parse_target("https://example.com/story.md", &source)?, Target::External(_)));
     assert!(parse_target("javascript:alert(1)", &source).is_err());
     Ok(())
