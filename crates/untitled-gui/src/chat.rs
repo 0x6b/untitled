@@ -5,8 +5,11 @@ use std::{
     ops::Range,
 };
 
-use rune::{El, ScrollSpec, Span, TextStyle, Tx, col, color::Color, el, row, text};
-use rune_kit::{Kit, MissingImage, ScrollBar, SidebarHeader, shell};
+use rune::{El, GrowthSpec, ScrollSpec, Span, TextStyle, Tx, col, color::Color, el, row, text};
+use rune_kit::{
+    ControlSize, IconButton, IconButtonVariant, Kit, MissingImage, ScrollBar, SidebarHeader,
+    glyphs::COPY, shell,
+};
 use untitled_core::{
     editor::{Editor, Mode},
     theme::{Theme, highlight_scopes},
@@ -64,10 +67,8 @@ impl Sidebar {
         if self.active.running() {
             self.background.insert(self.active.thread.id, take(&mut self.active));
         }
-        self.active = self
-            .background
-            .remove(&thread.id)
-            .unwrap_or_else(|| Conversation::resume(thread));
+        self.active =
+            self.background.remove(&thread.id).unwrap_or_else(|| Conversation::resume(thread));
         self.screen = Screen::Compose;
         self.feedback = None;
         self.prompt = Editor::default();
@@ -105,10 +106,12 @@ impl Sidebar {
         };
         let Ok(thread) = thread else { return false };
         self.document = doc.map(str::to_owned);
-        self.resume(thread.unwrap_or_else(|| Thread {
-            document: self.document.clone(),
-            ..Default::default()
-        }));
+        self.resume(
+            thread.unwrap_or_else(|| Thread {
+                document: self.document.clone(),
+                ..Default::default()
+            }),
+        );
         true
     }
 
@@ -169,17 +172,11 @@ impl Sidebar {
 
 impl Chat {
     pub fn prompt(&self) -> Option<&Editor> {
-        self.0
-            .as_ref()
-            .filter(|c| matches!(c.screen, Screen::Compose))
-            .map(|c| &c.prompt)
+        self.0.as_ref().filter(|c| matches!(c.screen, Screen::Compose)).map(|c| &c.prompt)
     }
 
     pub fn prompt_mut(&mut self) -> Option<&mut Editor> {
-        self.0
-            .as_mut()
-            .filter(|c| matches!(c.screen, Screen::Compose))
-            .map(|c| &mut c.prompt)
+        self.0.as_mut().filter(|c| matches!(c.screen, Screen::Compose)).map(|c| &mut c.prompt)
     }
 
     pub fn can_leave_prompt(&self, id: i64) -> bool {
@@ -289,10 +286,10 @@ impl Workspace {
             return;
         }
         if !chat.prompt.cmd.trim().is_empty() {
-            chat.active.thread.messages.push(Message {
-                role: Role::User,
-                content: take(&mut chat.active.thread.draft),
-            });
+            chat.active
+                .thread
+                .messages
+                .push(Message { role: Role::User, content: take(&mut chat.active.thread.draft) });
             chat.prompt.prompt_replace(0..chat.prompt.cmd.len(), "");
             chat.active.persist(&mut chat.store);
         }
@@ -479,6 +476,116 @@ fn styled(
         .spans(spans)
 }
 
+fn transcript(messages: &[Message]) -> String {
+    let mut value = String::new();
+    for message in messages {
+        if !value.is_empty() {
+            value.push_str("\n\n");
+        }
+        value.push_str(match message.role {
+            Role::User => "## You\n\n",
+            Role::Assistant => "## Ed\n\n",
+        });
+        value.push_str(&message.content);
+    }
+    value
+}
+
+fn copy_button(kit: &Kit, id: i64, position: Option<usize>) -> El {
+    IconButton::new(&COPY)
+        .label(if position.is_some() {
+            "Copy message as Markdown"
+        } else {
+            "Copy conversation as Markdown"
+        })
+        .control_size(ControlSize::Small)
+        .variant(IconButtonVariant::Ghost)
+        .on_press(move |s: &mut Workspace, tx: &mut Tx| {
+            let Some(side) = &mut s.chat.0 else { return };
+            let thread = &side.active.thread;
+            if thread.id != id {
+                return;
+            }
+            let value = match position {
+                Some(i) => thread.messages[i].content.clone(),
+                None => transcript(&thread.messages),
+            };
+            s.register = vec![value.clone()];
+            tx.copy(value);
+            side.active.notice = "Copied Markdown".into();
+            tx.instant();
+        })
+        .build(kit)
+        .key(position.map_or_else(|| "copy-chat".to_owned(), |i| format!("copy-message-{i}")))
+}
+
+impl Sidebar {
+    fn message(&self, i: usize, kit: &Kit, markdown: &MarkdownView, width: f32, font: f32) -> El {
+        let chat = &self.active;
+        let messages = &chat.thread.messages;
+        let m = &messages[i];
+        let content = m.content.trim_matches(['\r', '\n']);
+        let copy = copy_button(kit, chat.thread.id, Some(i));
+        let mut item = col().w_full();
+        if m.role == Role::User {
+            let bubble = col()
+                .max_w(width * 0.8)
+                .px(9.)
+                .py(4.)
+                .radius(10.)
+                .fill(kit.c.layer_01.mix(kit.c.layer_03, 0.4));
+            let style = kit.ty.ui;
+            let ink = kit.c.text_base;
+            let plain = move |s: &str| {
+                text(s.to_owned()).font(style).color(ink).wrap_anywhere().selectable(true)
+            };
+            let bubble = if content.len() > 4096 {
+                let lines: Vec<_> = content.lines().map(str::to_owned).collect();
+                bubble.w(width * 0.8).child(
+                    col().key("lines").w_full().growth(GrowthSpec::default()).virtual_rows(
+                        lines.len(),
+                        font * 1.4,
+                        |_: &Workspace, line| line.to_string().into(),
+                        move |_: &Workspace, line| plain(&lines[line]).w_full().min_h(font * 1.4),
+                    ),
+                )
+            } else {
+                bubble.child(plain(content))
+            };
+            item = item.child(row().self_end().child(copy).child(bubble));
+        } else {
+            let streaming = chat.running() && i + 1 == messages.len();
+            let mut replies = self.replies.borrow_mut();
+            let blocks = if streaming {
+                &sections(content)
+            } else {
+                replies.entry(i).or_insert_with(|| sections(content))
+            };
+            let reply = markdown.render(col().grow(1.).shrink(), blocks, |md, last| {
+                md.missing_image(MissingImage::AltText).streaming(streaming && last)
+            });
+            item = item.child(row().w_full().child(reply).child(copy));
+        }
+        if let Some((_, summary)) = self.feedback.as_ref().filter(|(at, _)| *at == i) {
+            item = item.child(
+                text(summary.clone()).font(kit.ty.ui).color(kit.c.text_base).w_full().wrap(),
+            );
+        }
+        if i + (if chat.awaiting_reply() { 1 } else { 2 }) == messages.len()
+            && !chat.sources.is_empty()
+        {
+            item = item.child(
+                text(format!("Read: {}", chat.sources.join(", ")))
+                    .font(TextStyle::new(font * (10. / 14.), 400.).mono())
+                    .color(kit.c.text_muted)
+                    .w_full()
+                    .wrap(),
+            );
+        }
+        item
+    }
+}
+
 impl Chat {
     pub fn panel(&self, kit: &Kit, width: f32, height: f32, metrics: Metrics, marked: &str) -> El {
         let Metrics { theme, font, line, .. } = metrics;
@@ -508,10 +615,8 @@ impl Chat {
         let rows = ((height / line) as usize).saturating_sub(3).max(1);
         let viewport = |body: El, cursor: usize, count: usize| {
             let last = count.saturating_sub(rows);
-            let first = side
-                .scroll_top
-                .unwrap_or_else(|| cursor.saturating_sub(rows / 2))
-                .min(last);
+            let first =
+                side.scroll_top.unwrap_or_else(|| cursor.saturating_sub(rows / 2)).min(last);
             let body = body.on_wheel(move |s: &mut Workspace, w, tx| {
                 if w.mods.ctrl || w.dy == 0. || s.composing() {
                     return false;
@@ -588,9 +693,15 @@ impl Chat {
                 notice = format!("{}/{}  {notice}", position + 1, messages.len());
             }
             Screen::Compose => {
-                let selection = if chat.running() { chat.sent_selection } else { side.has_selection };
+                let selection =
+                    if chat.running() { chat.sent_selection } else { side.has_selection };
+                let mut actions = row();
+                if !messages.is_empty() {
+                    actions = actions.child(copy_button(kit, chat.thread.id, None));
+                }
                 panel = panel.header(
                     SidebarHeader::new(if selection { "Ed · Selection" } else { "Ed" })
+                        .action(actions)
                         .build(kit)
                         .h(line)
                         .pt(0.)
@@ -599,57 +710,34 @@ impl Chat {
                 );
                 body = body
                     .key(format!("history-{}", chat.thread.id))
-                    .gap(10.)
+                    .gap(6.)
                     .scroll(ScrollSpec { stick_bottom: true });
                 if messages.is_empty() {
                     body = body.child(title("Ask Ed".into()))
                         .child(label("Ask about this draft or select a passage to focus on. You approve edits in Review.".into()).w_full().wrap());
                 }
-                let markdown = MarkdownView::new(kit, width, Some(font));
-                let mut replies = side.replies.borrow_mut();
-                for (i, m) in messages.iter().enumerate() {
-                    let content = m.content.trim_matches(['\r', '\n']);
-                    body = body.child(if m.role == Role::User {
+                if !messages.is_empty() {
+                    let markdown = MarkdownView::new(kit, width - 24., Some(font));
+                    let kit = kit.clone();
+                    body = body.child(
                         col()
-                            .key(format!("request-{i}"))
-                            .self_end()
-                            .max_w(width * 0.8)
-                            .px(10.)
-                            .py(6.)
-                            .radius(12.)
-                            .fill(kit.c.layer_01.mix(kit.c.layer_03, 0.4))
-                            .child(
-                                text(content.to_owned())
-                                    .font(kit.ty.ui)
-                                    .color(kit.c.text_base)
-                                    .wrap_anywhere()
-                                    .selectable(true),
-                            )
-                    } else {
-                        let streaming = chat.running() && i + 1 == messages.len();
-                        let blocks = if streaming {
-                            &sections(content)
-                        } else {
-                            replies.entry(i).or_insert_with(|| sections(content))
-                        };
-                        let reply = col().key(format!("reply-{i}")).w_full();
-                        markdown.render(reply, blocks, |md, last| {
-                            md.missing_image(MissingImage::AltText).streaming(streaming && last)
-                        })
-                    });
-                    if let Some((_, summary)) = side.feedback.as_ref().filter(|(at, _)| *at == i) {
-                        body = body.child(title(summary.clone()));
-                    }
-                    if i + (if chat.awaiting_reply() { 1 } else { 2 }) == messages.len()
-                        && !chat.sources.is_empty()
-                    {
-                        body = body.child(
-                            label(format!("Read: {}", chat.sources.join(", ")))
-                                .font(TextStyle::new(font * (10. / 14.), 400.).mono())
-                                .w_full()
-                                .wrap(),
-                        );
-                    }
+                            .key("messages")
+                            .w_full()
+                            .gap(6.)
+                            .growth(GrowthSpec::default())
+                            .virtual_rows(
+                                messages.len(),
+                                line * 4.,
+                                |_: &Workspace, i| format!("message-{i}").into(),
+                                move |s: &Workspace, i| {
+                                    s.chat
+                                        .0
+                                        .as_ref()
+                                        .unwrap()
+                                        .message(i, &kit, &markdown, width, font)
+                                },
+                            ),
+                    );
                 }
                 if side.disclose {
                     body = body.child(text("Ed can send unsaved text from all tabs, saved versions, closed drafts, GhostText and past chats to OpenAI.").font(kit.ty.ui).color(kit.c.text_muted).w_full().wrap());
@@ -742,6 +830,62 @@ mod tests {
     use crate::tests;
 
     #[test]
+    fn copy_buttons_preserve_markdown_and_exclude_the_draft() {
+        let dir = tempdir().unwrap();
+        let mut rt = tests::editor("abc");
+        rt.update(|s, tx| {
+            s.file = dir.path().join("session.sqlite");
+            s.toggle(Panel::Ed, tx);
+            let chat = s.chat.0.as_mut().unwrap();
+            chat.disclose = false;
+            chat.active.thread.messages = vec![
+                Message { role: Role::User, content: "**猫**".into() },
+                Message { role: Role::Assistant, content: "`犬`\n".into() },
+            ];
+            chat.insert("unsent");
+            chat.save();
+            tx.instant();
+        });
+        for (key, expected) in [
+            ("copy-message-0", "**猫**"),
+            ("copy-message-1", "`犬`\n"),
+            ("copy-chat", "## You\n\n**猫**\n\n## Ed\n\n`犬`\n"),
+        ] {
+            rt.frame(0.02);
+            let (x, y) = rt.find(key).unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.02);
+            assert_eq!(rt.state.register, [expected]);
+        }
+    }
+
+    #[test]
+    fn long_history_builds_only_the_window_around_the_latest_messages() {
+        let dir = tempdir().unwrap();
+        let mut rt = tests::editor("abc");
+        rt.update(|s, tx| {
+            s.file = dir.path().join("session.sqlite");
+            s.toggle(Panel::Ed, tx);
+            let chat = s.chat.0.as_mut().unwrap();
+            chat.disclose = false;
+            let messages = &mut chat.active.thread.messages;
+            messages.resize(500, Message { role: Role::Assistant, content: "reply".into() });
+            messages.push(Message { role: Role::User, content: "long line\n".repeat(1000) });
+            tx.instant();
+        });
+        for _ in 0..5 {
+            rt.frame(0.02);
+        }
+        assert!(rt.find("copy-message-500").is_some());
+        assert!(rt.find("copy-message-0").is_none());
+        assert!(rt.state.chat.0.as_ref().unwrap().replies.borrow().len() < 100);
+        assert!(
+            rt.elements().iter().filter(|e| e.text.as_deref() == Some("long line")).count() < 100
+        );
+    }
+
+    #[test]
     fn reader_wheel_preserves_selection_until_keyboard_navigation() {
         let dir = tempdir().unwrap();
         let mut rt = tests::editor("abc");
@@ -789,10 +933,7 @@ mod tests {
         chat.quote(s.session.get_mut().active());
         chat.save();
         let first = chat.active.thread.id;
-        chat.resume(Thread {
-            document: chat.document.clone(),
-            ..Default::default()
-        });
+        chat.resume(Thread { document: chat.document.clone(), ..Default::default() });
         chat.insert("second");
         chat.save();
         assert!(!s.chat.can_leave_prompt(first));
