@@ -645,7 +645,7 @@ impl Chat {
                     {
                         body = body.child(
                             label(format!("Read: {}", chat.sources.join(", ")))
-                                .font(metrics.compact().mono())
+                                .font(TextStyle::new(font * (10. / 14.), 400.).mono())
                                 .w_full()
                                 .wrap(),
                         );
