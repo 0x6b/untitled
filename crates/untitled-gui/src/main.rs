@@ -11,6 +11,7 @@ mod ipc;
 mod key_help;
 #[cfg(all(target_os = "macos", feature = "ime"))]
 mod macos_ime;
+mod markdown;
 #[cfg(all(target_os = "macos", feature = "ime"))]
 thread_local! {
     // AppKit needs a synchronous answer before Rune can dispatch the key.

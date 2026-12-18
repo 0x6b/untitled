@@ -176,6 +176,20 @@ fn preview_command_completes_and_toggles_the_same_pane_as_space_v() {
 }
 
 #[test]
+fn embedded_preview_updates_alerts_when_the_marker_changes() {
+    let mut rt = editor("> [!NOTE]\n> Save your work.");
+    rt.state.panel = Some(Panel::Preview);
+    rt.frame(0.2);
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Note")));
+    rt.state.session.get_mut().active().set_external_selection(4..8);
+    rt.key(KeyEvent { key: Key::Text("WARNING".into()), mods: rune::Mods::NONE });
+    rt.frame(0.2);
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), "> [!WARNING]\n> Save your work.");
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Warning")));
+    assert!(!rt.elements().iter().any(|e| e.text.as_deref() == Some("Note")));
+}
+
+#[test]
 fn space_v_toggles_the_embedded_preview_from_the_editor() {
     let mut rt = editor("# 見出し");
     rt.state.session.get_mut().active().set_mode(Mode::Normal);

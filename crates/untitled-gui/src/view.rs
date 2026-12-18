@@ -3,12 +3,10 @@ use std::f32::consts::FRAC_PI_4;
 use inline_images::paste_png;
 use palette::build;
 use pane::candidates;
-use rune::{
-    Cx, El, ScrollSpec, SurfaceFit, TextStyle, WheelEvent, col, color::Color, el, row,
-};
+use rune::{Cx, El, SurfaceFit, TextStyle, WheelEvent, col, color::Color, el, row};
 use rune_kit::{
-    Button, ControlSize, Dialog, IconButton, IconButtonVariant, KeybindMetrics, Kit, Markdown,
-    Placement, ScrollBar, Toast, ToastRegion,
+    Button, ControlSize, Dialog, IconButton, IconButtonVariant, KeybindMetrics, Kit, Placement,
+    Toast, ToastRegion,
     glyphs::{CLOSE, EYE, FOLDER, PLUS, SPARKLE},
     shell::{
         PaneState, SplitPane, SplitView, TabItem, TabOrientation, TabOverflow::Scroll, TabStrip,
@@ -394,19 +392,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     }
     let body = if let Some(panel) = s.panel {
         let side = match panel {
-            Panel::Preview => col()
-                .key("preview")
-                .w_full()
-                .h_full()
-                .px(8.)
-                .scroll(ScrollSpec { stick_bottom: false })
-                .child(
-                    Markdown::new(session.active().buffer.text())
-                        .images(s.preview_images(session.active()))
-                        .selectable(true)
-                        .build(&kit),
-                )
-                .scroll_bar(&kit),
+            Panel::Preview => s.embedded_preview(session.active(), &kit),
             Panel::Ed => s.chat.panel(&kit, side_width, h, m.compact(), &s.preedit),
             Panel::Files => s.browser.panel(s, side_width, m, &kit),
         };

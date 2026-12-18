@@ -1,17 +1,24 @@
-use std::{cell::Cell, collections::HashMap, mem::take, ops::Range};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    mem::take,
+    ops::Range,
+};
 
 use rune::{El, ScrollSpec, Span, TextStyle, Tx, col, color::Color, el, row, text};
-use rune_kit::{Kit, Markdown, MarkdownStyle, ScrollBar, SidebarHeader, shell};
+use rune_kit::{Kit, MissingImage, ScrollBar, SidebarHeader, shell};
 use untitled_core::{
     editor::{Editor, Mode},
     theme::{Theme, highlight_scopes},
 };
 use untitled_layout::RowIndex;
+use untitled_markdown::{Section, sections};
 use untitled_store::chat::{Message, Role, Store, Thread, ThreadSummary, path};
 
 use crate::{
     K, Mods, Panel, Workspace,
     ed::{self, Conversation},
+    markdown::MarkdownView,
     view::{Metrics, caret_color, wheel_steps},
 };
 
@@ -36,6 +43,7 @@ enum Screen {
 struct Sidebar {
     store: Store,
     active: Conversation,
+    replies: RefCell<HashMap<usize, Vec<Section>>>,
     background: HashMap<i64, Conversation>,
     document: Option<String>,
     selected: HashMap<String, i64>,
@@ -52,6 +60,7 @@ struct Sidebar {
 
 impl Sidebar {
     fn resume(&mut self, thread: Thread) {
+        self.replies.get_mut().clear();
         if self.active.running() {
             self.background.insert(self.active.thread.id, take(&mut self.active));
         }
@@ -208,6 +217,7 @@ impl Workspace {
             let mut chat = Sidebar {
                 store,
                 active: Conversation::default(),
+                replies: RefCell::default(),
                 background: HashMap::new(),
                 document: document.clone(),
                 selected: HashMap::new(),
@@ -595,10 +605,8 @@ impl Chat {
                     body = body.child(title("Ask Ed".into()))
                         .child(label("Ask about this draft or select a passage to focus on. You approve edits in Review.".into()).w_full().wrap());
                 }
-                let markdown = MarkdownStyle::from_kit(kit)
-                    .text(ink)
-                    .body_font(TextStyle::new(font, 400.))
-                    .code_block_font(TextStyle::new(font, 400.).mono());
+                let markdown = MarkdownView::new(kit, Some(font));
+                let mut replies = side.replies.borrow_mut();
                 for (i, m) in messages.iter().enumerate() {
                     let content = m.content.trim_matches(['\r', '\n']);
                     body = body.child(if m.role == Role::User {
@@ -618,11 +626,16 @@ impl Chat {
                                     .selectable(true),
                             )
                     } else {
-                        Markdown::new(content)
-                            .key(format!("reply-{i}"))
-                            .selectable(true)
-                            .streaming(chat.running() && i + 1 == messages.len())
-                            .render(&markdown)
+                        let streaming = chat.running() && i + 1 == messages.len();
+                        let blocks = if streaming {
+                            &sections(content)
+                        } else {
+                            replies.entry(i).or_insert_with(|| sections(content))
+                        };
+                        let reply = col().key(format!("reply-{i}")).w_full();
+                        markdown.render(reply, blocks, |md, last| {
+                            md.missing_image(MissingImage::AltText).streaming(streaming && last)
+                        })
                     });
                     if let Some((_, summary)) = side.feedback.as_ref().filter(|(at, _)| *at == i) {
                         body = body.child(title(summary.clone()));

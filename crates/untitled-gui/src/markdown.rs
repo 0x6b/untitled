@@ -1,0 +1,193 @@
+use rune::{El, Family, Icon, TextStyle, col, color::Color, icon, row, text};
+use rune_kit::{Kit, Markdown, MarkdownStyle};
+use untitled_markdown::{Alert, Section, alert_title};
+
+pub struct MarkdownView {
+    pub paper: Color,
+    style: MarkdownStyle,
+    muted_bg: Color,
+    border: Color,
+    dark: bool,
+    compact: bool,
+}
+
+impl MarkdownView {
+    pub fn new(kit: &Kit, chat_font: Option<f32>) -> Self {
+        let color = |light, dark| Color::srgb(if kit.dark { dark } else { light });
+        let compact = chat_font.is_some();
+        let gap = if compact { 8. } else { 16. };
+        let paper = if compact { kit.c.layer_01 } else { color(0xffffff, 0x0d1117) };
+        let muted_bg =
+            if compact { color(0xe4e7eb, 0x21262d) } else { color(0xf6f8fa, 0x151b23) };
+        let (cell_x, cell_y) = if compact { (5., 3.) } else { (13., 6.) };
+        let ink = if compact { kit.c.text_base } else { color(0x1f2328, 0xf0f6fc) };
+        let muted = color(0x59636e, 0x9198a1);
+        let border = color(0xd1d9e0, 0x3d444d);
+        let link = color(0x0969da, 0x4493f8);
+        let size = chat_font.unwrap_or(16.);
+        let body = TextStyle::new(size, 400.).lh(size * if compact { 1.4 } else { 1.5 }).family(Family::Named(
+            "-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, Noto Sans, DejaVu Sans",
+        ));
+        // Match assets/preview/github-markdown.min.css and the overrides in preview.html.
+        let mut style = MarkdownStyle::from_kit(kit)
+            .body_font(body)
+            .text(ink)
+            .muted(muted)
+            .link(link)
+            .link_underline(link)
+            .strong_weight(600.)
+            .paragraph_margin(0., gap)
+            .image_margin(0., gap)
+            .list_margin(0., gap)
+            .quote(border, 4., gap, muted)
+            .quote_margin(0., gap)
+            .rule(border)
+            .rule_margin(gap * 1.5, gap * 1.5)
+            .table(border, paper)
+            .table_font(body)
+            .table_column_rules(Some(border))
+            .table_header_text(ink)
+            .table_header_weight(600.)
+            .table_cell_padding(cell_x, cell_y)
+            .table_radius(0.)
+            .table_margin(0., gap)
+            .inline_code_bg(Color::srgba(if kit.dark { 0x656c7633 } else { 0x818b981f }))
+            .inline_code_text(ink)
+            .inline_code_font(0.85, 400.)
+            .inline_code_pad(5.)
+            .shortcut_keycaps(false)
+            .code_block(muted_bg, Color::TRANSPARENT)
+            .code_block_text(ink)
+            .code_block_font(TextStyle {
+                size: chat_font.unwrap_or(13.),
+                line_height: if compact { body.line_height } else { 20. },
+                ..kit.ty.mono
+            })
+            .code_block_padding(gap, gap)
+            .code_margin(0., gap);
+        let headings = if compact {
+            [size + 3., size + 2., size + 1., size, size, size]
+        } else {
+            [32., 24., 20., 16., 14., 13.6]
+        };
+        for (level, size) in (1..=6).zip(headings) {
+            style = style
+                .heading_font(
+                    level,
+                    TextStyle { size, line_height: size * 1.25, weight: 600., ..body },
+                )
+                .heading_margin(level, gap * 1.5, gap);
+        }
+        Self { paper, style, muted_bg, border, dark: kit.dark, compact }
+    }
+
+    pub fn render(
+        &self,
+        panel: El,
+        blocks: &[Section],
+        configure: impl Fn(Markdown, bool) -> Markdown,
+    ) -> El {
+        let color = |light, dark| Color::srgb(if self.dark { dark } else { light });
+        let body = self.style.body_text_style();
+        let gap = if self.compact { 8. } else { 16. };
+        let mut panel = panel.gap(gap);
+        for (index, block) in blocks.iter().enumerate() {
+            let render = |src: &str| {
+                let md = Markdown::new(src).key(format!("block-{index}")).selectable(true);
+                configure(md, index + 1 == blocks.len()).render(&self.style)
+            };
+            panel = panel.child(match block {
+                Section::Markdown(src) => render(src),
+                Section::Table(src) => {
+                    let table = Markdown::new(src).selectable(true);
+                    if let Some(plan) = table.table_plan(0, &self.style) {
+                        let mut rows = col().child(plan.render_header());
+                        for i in 0..plan.body_row_count() {
+                            let row = plan.render_body_row(i);
+                            rows =
+                                rows.child(if i % 2 == 1 { row.fill(self.muted_bg) } else { row });
+                        }
+                        plan.wrap_rows(rows).key(format!("block-{index}"))
+                    } else {
+                        render(src)
+                    }
+                }
+                Section::Heading(_, src) if self.compact => render(src),
+                Section::Heading(level, src) => col()
+                    .w_full()
+                    .pt(if index == 0 { 0. } else { 8. })
+                    .pb(if *level == 1 { 11. } else { 8. })
+                    .border_sides([0., 0., 1., 0.], self.border.alpha(0.7))
+                    .child(render(src)),
+                Section::Alert(kind, src) => {
+                    let (glyph, fg, rule) = match kind {
+                        Alert::Note => {
+                            (&NOTE, color(0x0969da, 0x4493f8), color(0x0969da, 0x1f6feb))
+                        }
+                        Alert::Tip => (&TIP, color(0x1a7f37, 0x3fb950), color(0x1a7f37, 0x238636)),
+                        Alert::Important => {
+                            (&IMPORTANT, color(0x8250df, 0xab7df8), color(0x8250df, 0x8957e5))
+                        }
+                        Alert::Warning => {
+                            (&WARNING, color(0x9a6700, 0xd29922), color(0x9a6700, 0x9e6a03))
+                        }
+                        Alert::Caution => {
+                            (&CAUTION, color(0xd1242f, 0xf85149), color(0xcf222e, 0xda3633))
+                        }
+                    };
+                    let title = row()
+                        .gap(8.)
+                        .items_center()
+                        .h(body.size)
+                        .child(icon(glyph, body.size).color(fg))
+                        .child(text(alert_title(*kind)).color(fg).font(TextStyle {
+                            weight: 500.,
+                            line_height: body.size,
+                            ..body
+                        }));
+                    let banner = col()
+                        .w_full()
+                        .pl(gap + 4.)
+                        .pr(gap)
+                        .py(gap / 2.)
+                        .gap(gap)
+                        .border_sides([0., 0., 0., 4.], rule)
+                        .child(title);
+                    if src.trim().is_empty() { banner } else { banner.child(render(src)) }
+                }
+            });
+        }
+        panel
+    }
+}
+
+// Primer Octicons, as in preview.html. See assets/preview/LICENSE-octicons.
+macro_rules! glyph {
+    ($name:ident, $path:literal) => {
+        static $name: Icon = Icon {
+            name: concat!("markdown-", stringify!($name)),
+            view: 16.,
+            body: concat!(r#"<path fill="currentColor" fill-rule="evenodd" d=""#, $path, r#""/>"#),
+        };
+    };
+}
+glyph!(
+    NOTE,
+    "M0 8a8 8 0 1 0 16 0a8 8 0 1 0 -16 0M1.5 8a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0 -13 0M7 5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0M6.5 7H9v3.5h1V12H6v-1.5h1.25v-2H6.5Z"
+);
+glyph!(
+    TIP,
+    "M5 11C5 9 2.5 8 2.5 5.5a5.5 5.5 0 0 1 11 0C13.5 8 11 9 11 11H9.5C9.5 8.5 12 8 12 5.5a4 4 0 0 0 -8 0C4 8 6.5 8.5 6.5 11ZM5 12h6v1.5H5ZM6 14.5h4V16H6Z"
+);
+glyph!(
+    IMPORTANT,
+    "M2 0H14Q16 0 16 2V11Q16 13 14 13H8L4 16H3V13H2Q0 13 0 11V2Q0 0 2 0ZM1.5 1.5H14.5V11.5H7.5L4.5 13.75V11.5H1.5ZM7.2 3h1.6v4H7.2ZM7 9a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"
+);
+glyph!(
+    WARNING,
+    "M6.5 1Q8 -1 9.5 1L16 13Q16.5 15 14 15H2Q-.5 15 0 13ZM8 1.5L1.6 13.5H14.4ZM7.2 5h1.6v4H7.2ZM7 11a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"
+);
+glyph!(
+    CAUTION,
+    "M5 0H11L16 5V11L11 16H5L0 11V5ZM5.6 1.5H10.4L14.5 5.6V10.4L10.4 14.5H5.6L1.5 10.4V5.6ZM7.2 4h1.6v5H7.2ZM7 11a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"
+);
