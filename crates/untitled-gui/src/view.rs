@@ -1,0 +1,574 @@
+use std::f32::consts::FRAC_PI_4;
+
+use inline_images::{paste, paste_png};
+use palette::build;
+use pane::candidates;
+use rune::{
+    Cx, El, PointerPress, ScrollSpec, SurfaceFit, TextStyle, WheelEvent, col, color::Color, el, row,
+};
+use rune_kit::{
+    Button, ControlSize, Dialog, IconButton, IconButtonVariant, KeybindMetrics, Kit, Markdown,
+    Placement, ScrollBar, Toast, ToastRegion,
+    glyphs::{CLOSE, EYE, FOLDER, PLUS, SPARKLE},
+    shell::{
+        PaneState, SplitPane, SplitView, TabItem, TabOrientation, TabOverflow::Scroll, TabStrip,
+        WindowTitlebar,
+    },
+};
+use untitled_core::{
+    editor::Editor,
+    theme::{Appearance, Theme},
+};
+
+use super::*;
+use crate::input::copy;
+
+const DIVIDER: f32 = 1.;
+pub const PANEL_BUTTONS: f32 = 68.;
+pub const TITLE_HEIGHT: f32 = if cfg!(target_os = "macos") { 34. } else { 28. };
+
+pub fn caret_color(theme: &Theme, japanese: bool) -> Color {
+    Color::srgb(
+        theme[if japanese { "ui.menu.selected" } else { "ui.cursor.primary" }]
+            .bg
+            .unwrap(),
+    )
+}
+
+pub fn wheel_steps(remainder: &mut f32, event: &WheelEvent, line: f32, rows: bool) -> isize {
+    *remainder += if event.precise {
+        event.dy / line
+    } else if rows {
+        event.ticks.map_or(event.dy / line, |ticks| ticks * 3.)
+    } else {
+        event.dy.signum()
+    };
+    let steps = *remainder as isize;
+    *remainder -= steps as f32;
+    steps
+}
+
+#[derive(Clone, Copy)]
+pub struct Metrics {
+    pub font: f32,
+    pub cell: f32,
+    pub line: f32,
+    pub theme: &'static Theme,
+}
+
+impl Metrics {
+    pub fn mono(self) -> TextStyle {
+        TextStyle::new(self.font, 400.).mono()
+    }
+    pub fn compact(self) -> Self {
+        Self {
+            font: self.font * 0.875,
+            cell: self.cell * 0.875,
+            ..self
+        }
+    }
+    pub fn overflow_message(self, ed: &Editor, width: f32) -> bool {
+        use unicode_width::UnicodeWidthStr;
+        ed.mode().status_label().is_some()
+            && ed.pending() == Pending::None
+            && !ed.has_japanese_preedit()
+            && !ed.msg.is_empty()
+            && (ed.msg.contains('\n')
+                || (ed.msg.width() + 18) as f32 * self.cell > width - PANEL_BUTTONS)
+    }
+    fn tabs(self, session: &Session, state: &Workspace, cx: &mut Cx<Workspace>, kit: &Kit) -> El {
+        let plus = IconButton::new(&PLUS)
+            .label("New tab")
+            .variant(IconButtonVariant::Ghost)
+            .control_size(ControlSize::Small)
+            .on_press(|s: &mut Workspace, tx: &mut Tx| {
+                if !s.composing() {
+                    s.focus_editor(tx);
+                    s.session.get_mut().new_scratch();
+                    s.changed(tx);
+                }
+            })
+            .build(kit)
+            .key("new");
+        let items = session.tabs.iter().enumerate().map(|(i, ed)| {
+            let mut title = ed.title();
+            if ed.buffer.is_dirty() {
+                title.push_str(" •");
+            }
+            if ed.disk_conflict {
+                title.push_str(" [disk!]");
+            }
+            let avatar = if ed.ghosttext_source.is_some() && !ed.ghosttext_connected {
+                title.drain(..title.len() - title.trim_start_matches('👻').len());
+                el().size(16., 16.)
+                    .child(rune::text("👻").font(self.mono()).dim(0.5))
+                    .child(
+                        el().size(17., 1.5)
+                            .absolute(0., 7.)
+                            .fill(Color::srgb(self.theme["ui.text"].fg.unwrap()))
+                            .rotate(-FRAC_PI_4),
+                    )
+            } else if let Some(icon) = state.ghosttext.favicon(ed) {
+                title.drain(..title.len() - title.trim_start_matches('👻').len());
+                el().size(16., 16.).pixels_fit(icon.pixels(), SurfaceFit::Fit)
+            } else {
+                el()
+            };
+            let ghost = ed.ghosttext_source.is_some();
+            TabItem::new(i.to_string(), title)
+                .avatar(avatar)
+                .decorate(move |mut slot, _| {
+                    // Rune reserves an avatar slot even for text-only tabs.
+                    slot.children.retain(|child| child.key_ref() != Some("separator"));
+                    if !ghost
+                        && let Some(pill) =
+                            slot.children.iter_mut().find(|child| child.key_ref() == Some("pill"))
+                    {
+                        pill.children.retain(|child| child.key_ref() != Some("avatar"));
+                    }
+                    slot
+                })
+        });
+        let active = session.panes.active().to_string();
+        let tabs = TabStrip::new("tabs", TabOrientation::Horizontal)
+            .tabs(items)
+            .active(Some(&active))
+            .overflow(Scroll { fade_width: 12. })
+            .viewport_width(cx.layout_size("tabs").map(|size| size[0]))
+            .row_height(26.)
+            .close_icon(&CLOSE)
+            .trailing_action(plus)
+            .drag_state(&state.tab_drag, |s: &mut Workspace| &mut s.tab_drag)
+            .on_select(|s: &mut Workspace, id, tx| {
+                if !s.composing() {
+                    s.focus_editor(tx);
+                    s.session.get_mut().panes.select(id.parse().unwrap());
+                    s.changed(tx);
+                }
+            })
+            .on_close(|s: &mut Workspace, id, tx| {
+                if !s.composing() {
+                    s.close(id.parse().unwrap(), LastTab::NewScratch, tx);
+                    s.changed(tx);
+                }
+            })
+            .on_reorder(|s: &mut Workspace, r, tx| {
+                if s.composing() {
+                    return;
+                }
+                let session = s.session.get_mut();
+                let panes = session.panes;
+                let tab = session.tabs.remove(r.from);
+                session.tabs.insert(r.to, tab);
+                for (pane, &i) in panes.tabs().iter().enumerate() {
+                    let moved = if i == r.from {
+                        r.to
+                    } else if r.from < i && i <= r.to {
+                        i - 1
+                    } else if r.to <= i && i < r.from {
+                        i + 1
+                    } else {
+                        i
+                    };
+                    session.panes.focus_on(pane);
+                    session.panes.select(moved);
+                }
+                session.panes.focus_on(panes.focus());
+                s.changed(tx);
+            })
+            .build(kit)
+            .on_wheel(move |s: &mut Workspace, w, tx| {
+                let n = s.session.get_mut().tabs.len();
+                if n < 2 || w.mods.ctrl || w.dy == 0. || s.composing() {
+                    return false;
+                }
+                let steps = wheel_steps(&mut s.tab_scroll, &w, self.line, false);
+                if steps == 0 {
+                    return true;
+                }
+                let session = s.session.get_mut();
+                let i = (session.panes.active() as isize - steps).rem_euclid(n as isize) as usize;
+                session.panes.select(i);
+                s.focus_editor(tx);
+                s.changed(tx);
+                true
+            });
+        WindowTitlebar::from_insets(cx.chrome_insets())
+            .height(TITLE_HEIGHT)
+            .leading_padding(4.)
+            .trailing_padding(8.)
+            .tabs(tabs)
+            .build(kit)
+    }
+
+    fn panel_buttons(self, state: &Workspace, kit: &Kit) -> El {
+        let mut bar = row().w(PANEL_BUTTONS).gap(2.).items_center();
+        for (key, label, icon, panel) in [
+            ("files", "Files", &FOLDER, Panel::Files),
+            ("native-preview", "Preview", &EYE, Panel::Preview),
+            ("ed", "Ed", &SPARKLE, Panel::Ed),
+        ] {
+            bar = bar.child(
+                IconButton::new(icon)
+                    .label(label)
+                    .help(label)
+                    .control_size(ControlSize::Mini)
+                    .side(self.line.min(20.))
+                    .variant(IconButtonVariant::Ghost)
+                    .pressed(state.panel == Some(panel))
+                    .on_press(move |s: &mut Workspace, tx: &mut Tx| {
+                        if s.composing() {
+                            return;
+                        }
+                        s.toggle(panel, tx);
+                        s.changed(tx);
+                    })
+                    .build(kit)
+                    .key(key),
+            );
+        }
+        bar
+    }
+}
+
+fn editor_menu(point: PointerPress, kit: &Kit, layer: &mut Vec<El>) {
+    use rune_kit::{MenuItem, context_menu};
+    use untitled_core::editor::action::Action;
+    let item = |label: &str, shortcut: &str, action: fn(&mut Workspace, &mut Tx)| {
+        MenuItem::new(label)
+            .shortcut(shortcut)
+            .on_select_tx(move |s: &mut Workspace, tx| {
+                s.editor_menu = None;
+                s.focus_editor(tx);
+                action(s, tx);
+                s.changed(tx);
+            })
+    };
+    context_menu("editor-context", el(), Some(point))
+        .label("Editor")
+        .padding(3.)
+        .item(item("Copy", "Space y", |s, tx| {
+            let ed = s.session.get_mut().active();
+            ed.copy_selections(|text| {
+                copy(&mut s.clipboard, text, tx);
+                Ok(())
+            });
+        }))
+        .item(item("Paste", "", |s, _| {
+            s.before_suggestion_input();
+            paste(s.session.get_mut().active());
+        }))
+        .item(item("Select All", "%", |s, _| {
+            let ed = s.session.get_mut().active();
+            ed.set_external_selection(0..ed.buffer.text().len());
+        }))
+        .separator()
+        .item(item("Find", "/", |s, _| {
+            let ed = s.session.get_mut().active();
+            if ed.mode() == Mode::Insert {
+                ed.key_with_register(K::Esc, &mut s.register);
+            }
+            ed.run_action(Action::Search, &mut s.register);
+        }))
+        .on_close(|s: &mut Workspace| s.editor_menu = None)
+        .build_overlay(kit, layer);
+}
+
+pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
+    let mut session = s.session.borrow_mut();
+    #[cfg(all(target_os = "macos", feature = "ime"))]
+    CAPTURE_JIS.set(
+        !session.tabs.is_empty()
+            && !s.terminal.borrow().focused()
+            && s.preedit.is_empty()
+            && s.editor_menu.is_none()
+            && session.active().pending() != Pending::Reload,
+    );
+    if session.tabs.is_empty() {
+        return el();
+    }
+    let (width, height) = cx.window_size();
+    let scale = cx.env().scale;
+    let dark = session.appearance == Appearance::Dark
+        || session.appearance == Appearance::System && cx.env().system_dark;
+    let theme = session.appearance.theme(dark);
+    let font = session.font_size();
+    let line = (font * (26. / 19.) * scale).round() / scale;
+    let cell = font * (9. / 16.);
+    let m = Metrics { font, line, cell, theme };
+    let mut kit = Kit::neutral(dark);
+    kit.metrics.keybind = Some(KeybindMetrics {
+        fill: Some(kit.c.layer_02),
+        ..KeybindMetrics::kit(&kit)
+    });
+    let tabs = m.tabs(&session, s, cx, &kit);
+    let h = (height - TITLE_HEIGHT - line).max(0.);
+    let paper = Color::srgb(theme["ui.background"].bg.unwrap());
+    let side_width = s.panel.map_or(0., |panel| {
+        let mut pane = s.inspector.borrow_mut();
+        // Keep the grip's original pointer position across redraws during a drag.
+        if !pane.is_resizing() {
+            let (default, saved) = match panel {
+                Panel::Preview => (width * 0.48, Some(width * s.preview_ratio)),
+                Panel::Ed => (420., session.sidebar_width),
+                Panel::Files => ((width * 0.28).min(240.), session.sidebar_width),
+            };
+            let max = width * 0.6;
+            *pane = PaneState::new(default)
+                .range(120_f32.min(max), max)
+                .with_width(saved.unwrap_or(default))
+                .auto_collapse(false);
+        }
+        pane.width()
+    });
+    let main = width - side_width;
+    let terminal = s.terminal.borrow().visible();
+    let mut reviews = s.reviews.borrow_mut();
+    let ed = session.active();
+    let review = reviews
+        .get_mut(ed.buffer.document_id())
+        .filter(|r| r.visible && !terminal);
+    let stacked = session.panes.horizontal();
+    let available = (h - DIVIDER).max(0.);
+    let min_editor = (line * if stacked { 8. } else { 4. }).min(available * 0.55);
+    let max_panel = available - min_editor;
+    let min_panel = (3. * line).min(max_panel);
+    let saved = if terminal { session.terminal_height } else { session.review_height };
+    let panel_h = saved.unwrap_or(height * 0.4).clamp(min_panel, max_panel);
+    let bottom = if terminal {
+        Some(s.terminal.borrow_mut().panel(main, panel_h, cell, line, font))
+    } else {
+        review.map(|r| {
+            let ed = session.active();
+            let at_marker = r.follow_cursor(ed.buffer.head()).is_some();
+            let can_navigate = s.preedit.is_empty()
+                && !ed.has_japanese_preedit()
+                && matches!(ed.mode(), Mode::Insert | Mode::Normal | Mode::Select);
+            r.panel(s, &kit, panel_h, m, at_marker, can_navigate)
+        })
+    };
+    drop(reviews);
+    let pane_h = if bottom.is_some() { available - panel_h } else { h };
+    let panes = session.panes;
+    let mut status = None;
+    let mut content = if stacked { col() } else { row() }.key("panes").size(main, pane_h);
+    for p in 0..panes.tabs().len() {
+        let w = if stacked { main } else { main / panes.tabs().len() as f32 };
+        let (page, bar) =
+            s.pane(&mut session, cx, &kit, p, m, (w, if stacked { pane_h / 2. } else { pane_h }));
+        content = content.child(page);
+        status = status.or(bar);
+    }
+    s.images.borrow_mut().finish_frame();
+    let visible = (main * 0.3).round();
+    let overlay = (s.panel == Some(Panel::Files))
+        .then(|| s.browser.overlay(main - visible, pane_h, m, &kit))
+        .flatten();
+    if overlay.is_some() {
+        // Keep the document wrap width, but never paint under the file preview.
+        content = el().size(visible, pane_h).clip_soft(0.).child(content);
+    }
+    let mut editor = row()
+        .key("editor")
+        .size(main, pane_h)
+        .fill(paper)
+        .child(content)
+        .children(overlay);
+    s.previews.borrow_mut().sync(&session.tabs);
+    if let Some(bottom) = bottom {
+        let resize = move |s: &mut Workspace, size, tx: &mut Tx| {
+            let session = s.session.get_mut();
+            if terminal {
+                session.terminal_height = size;
+            } else {
+                session.review_height = size;
+            }
+            s.changed(tx);
+        };
+        editor = SplitPane::vertical(pane_h / available.max(1.), editor, bottom)
+            .key(if terminal { "terminal-split" } else { "review-split" })
+            .handle_key("bottom-resize")
+            .label(if terminal { "Resize terminal" } else { "Resize review" })
+            .divider_width(DIVIDER)
+            .min_sizes(min_editor, min_panel)
+            .on_change_tx(move |s, ratio, tx| resize(s, Some((1. - ratio) * available), tx))
+            .on_double_press_tx(move |s, tx| resize(s, None, tx))
+            .build(&kit);
+    }
+    let body = if let Some(panel) = s.panel {
+        let side = match panel {
+            Panel::Preview => col()
+                .key("preview")
+                .w_full()
+                .h_full()
+                .px(8.)
+                .scroll(ScrollSpec { stick_bottom: false })
+                .child(
+                    Markdown::new(session.active().buffer.text())
+                        .selectable(true)
+                        .build(&kit),
+                )
+                .scroll_bar(&kit),
+            Panel::Ed => s.chat.panel(&kit, side_width, h, m.compact(), &s.preedit),
+            Panel::Files => s.browser.panel(s, side_width, m, &kit),
+        };
+        SplitView::new(editor)
+            .titlebar(false)
+            .flat_main(true)
+            .inspector(&s.inspector.borrow(), |s: &mut Workspace| s.inspector.get_mut(), side)
+            .grip_keys("", "sidebar-resize")
+            .on_inspector_width_change_tx(move |s: &mut Workspace, size, tx| {
+                if panel == Panel::Preview {
+                    s.preview_ratio = size / width;
+                } else {
+                    s.session.get_mut().sidebar_width = Some(size);
+                    s.changed(tx);
+                }
+            })
+            .build(&kit)
+    } else {
+        editor
+    };
+    let mut layer = Vec::new();
+    if session.active().pending() == Pending::Reload {
+        let cancel = |s: &mut Workspace, tx: &mut Tx| s.answer_reload(false, tx);
+        let buttons = row()
+            .gap(6.)
+            .items_center()
+            .child(
+                Button::new("Cancel")
+                    .control_size(ControlSize::Small)
+                    .on_press(cancel)
+                    .build(&kit),
+            )
+            .child(
+                Button::new("Reload")
+                    .control_size(ControlSize::Small)
+                    .on_press(|s: &mut Workspace, tx: &mut Tx| s.answer_reload(true, tx))
+                    .build(&kit),
+            );
+        Dialog::new("reload", "Reload from disk?")
+            .open(true)
+            .width(360.)
+            .fit()
+            .close_button(false)
+            .description(format!(
+                "Replace your edits to {} with the disk version. You can undo this.",
+                session.active().title()
+            ))
+            .footer(buttons)
+            .on_close_tx(cancel)
+            .build(&kit, &mut layer);
+    }
+    if let Some(point) = s.editor_menu {
+        editor_menu(point, &kit, &mut layer);
+    }
+    let target = if s.chat_focused {
+        s.chat.prompt().map(|ed| (ed, "prompt", Placement::TopStart))
+    } else if s.browser_focused {
+        s.browser
+            .editing_filter
+            .as_deref()
+            .map(|ed| (ed, "file-filter", Placement::BottomStart))
+    } else if matches!(session.active().mode(), Mode::Pattern | Mode::Keep | Mode::Remove) {
+        Some((&*session.active(), "status-bar", Placement::TopStart))
+    } else {
+        None
+    };
+    if let Some((ed, anchor, placement)) = target
+        && ed.japanese_active_clause().is_some()
+    {
+        let (list, w) = candidates(&ed.conversion_rows(ed.rows), &kit, m);
+        list.anchor(anchor)
+            .placement(placement)
+            .width((w + 6.).min(width))
+            .padding(3.)
+            .max_height((h - 2. * line - 12.).max(line))
+            .build(&kit, &mut layer);
+    }
+    if matches!(session.active().mode(), Mode::Command | Mode::Files | Mode::Search)
+        && !s.chat_focused
+        && !s.browser_focused
+        && !s.terminal.borrow().focused()
+    {
+        build(session.active(), &s.preedit, &kit, m, width, h, &mut layer);
+    } else if m.compact().overflow_message(session.active(), width) {
+        let toast = Toast::new("editor-message", session.active().msg.clone())
+            .width((width - 16.).clamp(1., 440.))
+            .wrap_title(true)
+            .on_close(|s: &mut Workspace| s.session.get_mut().active().msg.clear())
+            .build(&kit);
+        layer.push(
+            ToastRegion::new()
+                .pin(None, None, Some(8.), Some(line + 6.))
+                .toast(toast)
+                .build(&kit),
+        );
+    }
+    // Rune commits native preedit before dispatching pointer down. Keep that
+    // first click on the composing target instead of activating another tab.
+    if s.composing() {
+        layer.push(
+            el().absolute(0., 0.)
+                .size(width, h + TITLE_HEIGHT + line)
+                .on_drag(|_: &mut Workspace, _, _| {})
+                .on_secondary_press(|_: &mut Workspace, _, _| {}),
+        );
+    }
+    col()
+        .key("workspace")
+        .focusable(true)
+        .on_physical_input(Workspace::physical_input)
+        .w_full()
+        .h_full()
+        .fill(paper)
+        .child(tabs)
+        .child(body.size(width, h))
+        .child(
+            status
+                .expect("focused pane")
+                .child(m.panel_buttons(s, &kit))
+                .fill(kit.c.bg_deep),
+        )
+        .children(layer)
+        .on_wheel(move |s: &mut Workspace, w, tx| {
+            if !w.mods.ctrl || w.dy == 0. || s.composing() {
+                return false;
+            }
+            let steps = wheel_steps(&mut s.zoom_scroll, &w, line, false);
+            if steps != 0 {
+                s.zoom(steps.clamp(-19, 19) as i8);
+                s.changed(tx);
+            }
+            true
+        })
+        .on_drop_files(Workspace::open_files)
+        .on_paste_content(|s: &mut Workspace, content, tx| {
+            if s.composing() {
+                return;
+            }
+            let value = content.text();
+            if value.is_empty() {
+                if !s.terminal.get_mut().focused()
+                    && !s.chat_focused
+                    && !s.browser_focused
+                    && let Some(image) = content.image()
+                {
+                    s.before_suggestion_input();
+                    paste_png(s.session.get_mut().active(), image.png());
+                    s.changed(tx);
+                }
+                return;
+            } else if s.terminal.get_mut().focused() {
+                s.terminal.get_mut().write(value);
+            } else if s.chat_focused {
+                s.chat_paste(value);
+            } else if s.browser_focused {
+                s.browser.paste(value);
+            } else {
+                s.before_suggestion_input();
+                s.session.get_mut().active().clipboard_paste(value.to_owned());
+            }
+            s.changed(tx);
+        })
+}
