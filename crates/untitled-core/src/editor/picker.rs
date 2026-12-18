@@ -62,8 +62,8 @@ enum Source {
 
 struct Heading {
     offset: usize,
-    depth: usize,
-    title_len: usize,
+    parent: Option<usize>,
+    title: String,
     line: usize,
 }
 
@@ -79,7 +79,7 @@ pub struct PickerPage<'a> {
 #[derive(Debug, PartialEq)]
 pub enum PickerRow<'a> {
     File { path: &'a str, preview: &'a str },
-    Heading { path: &'a str, title: &'a str, depth: usize, line: usize },
+    Heading { parents: Vec<&'a str>, title: &'a str, line: usize },
     Search { path: &'a Path, line: usize, column: usize, snippet: &'a str, highlight: std::ops::Range<usize> },
 }
 
@@ -122,8 +122,9 @@ impl Picker {
         let text = buffer.text.as_str();
         let tree = buffer.markdown.tree(text);
         let mut cursor = tree.walk();
-        let mut parents: Vec<(usize, String)> = Vec::new();
-        let (mut names, mut offsets) = (Vec::new(), Vec::new());
+        let mut parents: Vec<(usize, usize)> = Vec::new();
+        let mut names: Vec<String> = Vec::new();
+        let mut offsets = Vec::new();
         'walk: loop {
             let node = cursor.node();
             if matches!(node.kind(), "atx_heading" | "setext_heading") {
@@ -154,20 +155,19 @@ impl Picker {
                     title.push_str("(untitled heading)");
                 }
                 parents.retain(|(l, _)| *l < level);
+                let parent = parents.last().map(|&(_, i)| i);
+                // Keep the original fuzzy search keys, independent of how either UI presents them.
+                names.push(match parent {
+                    Some(i) => format!("{} › {title}", names[i]),
+                    None => title.clone(),
+                });
+                parents.push((level, offsets.len()));
                 offsets.push(Heading {
                     offset: node.start_byte(),
-                    depth: parents.len(),
-                    title_len: title.len(),
+                    parent,
+                    title,
                     line: node.start_position().row + 1,
                 });
-                parents.push((level, title));
-                names.push(
-                    parents
-                        .iter()
-                        .map(|(_, t)| t.as_str())
-                        .collect::<Vec<_>>()
-                        .join(" › "),
-                );
             } else if cursor.goto_first_child() {
                 continue;
             }
@@ -383,7 +383,7 @@ fn paths(e: &mut Editor, height: usize) -> Vec<(&str, bool)> {
     e.rows = height;
     let page = e.picker_page().unwrap();
     page.rows.into_iter().enumerate().map(|(i, row)| {
-        let (PickerRow::Heading { path, .. } | PickerRow::File { path, .. }) = row else { panic!() };
+        let (PickerRow::Heading { title: path, .. } | PickerRow::File { path, .. }) = row else { panic!() };
         (path, page.start + i == page.selected)
     }).collect()
 }
@@ -450,13 +450,16 @@ fn toc_filters_the_draft_and_jumps_to_the_selected_duplicate() {
         paths(&mut e, 8),
         [
             ("設計", false),
-            ("設計 › Windows", false),
-            ("設計 › Windows › 検証", true),
-            ("設計 › Linux", false),
-            ("設計 › Linux › 検証", false)
+            ("Windows", false),
+            ("検証", true),
+            ("Linux", false),
+            ("検証", false)
         ]
     );
     e.clipboard_paste("検証".into());
+    let rows = e.picker_page().unwrap().rows;
+    assert!(matches!(&rows[0], PickerRow::Heading { parents, .. } if parents == &["設計", "Windows"]));
+    assert!(matches!(&rows[1], PickerRow::Heading { parents, .. } if parents == &["設計", "Linux"]));
     e.key(K::Down);
     e.key(K::Enter);
     assert_eq!(e.buffer.head, text.rfind("### 検証").unwrap());
@@ -708,11 +711,15 @@ impl Editor {
                 }
             }
             Source::Headings { offsets, .. } => {
-                let j = p.hits[i].1;
-                let h = &offsets[j];
-                let path = &p.names[j];
-                let title = &path[path.len() - h.title_len..];
-                PickerRow::Heading { path, title, depth: h.depth, line: h.line }
+                let h = &offsets[p.hits[i].1];
+                let mut parents = Vec::new();
+                let mut parent = h.parent;
+                while let Some(index) = parent {
+                    parents.push(offsets[index].title.as_str());
+                    parent = offsets[index].parent;
+                }
+                parents.reverse();
+                PickerRow::Heading { parents, title: &h.title, line: h.line }
             }
             Source::Files(_) | Source::Buffers => {
                 let (path, preview) = p.labels[&p.hits[i].1].as_ref().unwrap();

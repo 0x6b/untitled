@@ -159,16 +159,17 @@ fn picker_rows(page: PickerPage<'_>, height: usize) -> Vec<TerminalRow> {
         let label = match row {
             PickerRow::File { path, preview: "" } => path.to_owned(),
             PickerRow::File { path, preview } => format!("{path}  ·  {preview}"),
-            PickerRow::Heading { path, .. } if page.count > len => {
+            PickerRow::Heading { mut parents, title, .. } => {
+                parents.push(title);
                 let marker = match (i == 0 && index > 0, i + 1 == len && index + 1 < page.count) {
-                    (true, true) => '↕',
-                    (true, false) => '↑',
-                    (false, true) => '↓',
-                    (false, false) => ' ',
+                    (true, true) => "↕ ",
+                    (true, false) => "↑ ",
+                    (false, true) => "↓ ",
+                    (false, false) if page.count > len => "  ",
+                    (false, false) => "",
                 };
-                format!("{marker} {path}")
+                format!("{marker}{}", parents.join(" › "))
             }
-            PickerRow::Heading { path, .. } => path.to_owned(),
             PickerRow::Search { path, line, column, snippet, .. } => {
                 let path = path.to_string_lossy().replace(char::is_control, "�");
                 format!("{path}:{line}:{column}  ·  {snippet}")
@@ -183,11 +184,11 @@ fn picker_rows(page: PickerPage<'_>, height: usize) -> Vec<TerminalRow> {
 fn heading_markers_indicate_hidden_rows() {
     for (start, marker) in [(0, "↓"), (1, "↕"), (2, "↑")] {
         let page = PickerPage {
-            rows: vec![PickerRow::Heading { path: "章", title: "章", depth: 1, line: 2 }],
+            rows: vec![PickerRow::Heading { parents: vec!["本"], title: "章", line: 2 }],
             preview: vec![], selected: start, start, count: 3, status: "",
         };
         let rows = picker_rows(page, 1);
-        assert_eq!(rows[0].label, format!("{marker} 章"));
+        assert_eq!(rows[0].label, format!("{marker} 本 › 章"));
         assert!(rows[0].selected);
     }
 }

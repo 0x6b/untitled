@@ -197,11 +197,14 @@ pub fn build(
                         }
                         PopupItem::new(id, path).label_with(body)
                     }
-                    PickerRow::Heading { path, title, depth, line } => {
-                        let label = if filtering { path } else { title };
-                        PopupItem::new(id, path)
+                    PickerRow::Heading { mut parents, title, line } => {
+                        let depth = parents.len();
+                        parents.push(title);
+                        let path = parents.join(" › ");
+                        let label = if filtering { path.clone() } else { title.to_owned() };
+                        PopupItem::new(id, path.as_str())
                             .label_with(
-                                text(label.to_owned())
+                                text(label)
                                     .font(kit.ty.ui)
                                     .color(kit.c.text_base)
                                     .pl(if filtering { 0. } else { depth as f32 * 14. })
