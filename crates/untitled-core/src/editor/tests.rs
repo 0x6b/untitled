@@ -124,8 +124,8 @@ fn command_completion_shows_shortcuts_for_the_active_frontend() {
         ("paste-as-markdown", true, "Space p"),
         ("paste-as-markdown", false, "Space p"),
     ] {
-        let keys = named::command_bindings(name, |cmd| gui || matches!(cmd, PrefixCommand::Workspace(_)));
-        assert_eq!(keys.join(" / "), expected, "{name}");
+        let bindings = named::command_bindings(name, |cmd| gui || matches!(cmd, PrefixCommand::Workspace(_)));
+        assert_eq!(bindings.keys.join(" / "), expected, "{name}");
     }
 }
 

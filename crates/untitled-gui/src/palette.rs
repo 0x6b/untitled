@@ -265,9 +265,12 @@ pub fn build(
                 let mut item = PopupItem::new(name.to_string(), name.to_string()).height(22.);
                 if !args && width > 280. {
                     let mut caps = row().gap(4.).items_center();
-                    let keys = command_bindings(&name, |_| true);
-                    for key in keys.iter().take(if width < 420. { 1 } else { 3 }) {
+                    let bindings = command_bindings(&name, |_| true);
+                    for key in bindings.keys.iter().take(if width < 420. { 1 } else { 3 }) {
                         caps = caps.child(Keybind::new(&[key]).keep_case().build(kit));
+                    }
+                    if let Some(condition) = bindings.condition {
+                        caps = caps.child(text(condition).font(kit.ty.ui_compact).color(kit.c.text_muted));
                     }
                     item = item.trailing(caps);
                 }

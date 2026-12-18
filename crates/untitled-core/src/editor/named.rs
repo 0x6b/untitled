@@ -196,16 +196,25 @@ impl Builtin {
     }
 }
 
-pub fn command_bindings(name: &str, supports_shortcut: impl Fn(PrefixCommand) -> bool) -> Vec<String> {
+#[derive(Default)]
+pub struct CommandBindings {
+    pub keys: Vec<String>,
+    pub condition: Option<&'static str>,
+}
+
+pub fn command_bindings(name: &str, supports_shortcut: impl Fn(PrefixCommand) -> bool) -> CommandBindings {
     if let Some(action) = Action::parse(name) {
-        return action.bindings().iter().map(ToString::to_string).collect();
+        return CommandBindings {
+            keys: action.bindings().iter().map(ToString::to_string).collect(),
+            condition: None,
+        };
     }
     let command = Builtin::lookup(name)
         .map(PrefixCommand::Builtin)
         .or_else(|| WorkspaceCommand::lookup(name).map(PrefixCommand::Workspace))
         .or_else(|| SpaceCommand::lookup(name).map(PrefixCommand::Editor))
         .or_else(|| GuiCommand::lookup(name).map(PrefixCommand::Gui));
-    let Some(command) = command else { return Vec::new() };
+    let Some(command) = command else { return CommandBindings::default() };
     let mut keys = Vec::new();
     for (prefix, label) in
         [(Pending::Space, "Space "), (Pending::Window, "Ctrl-w "), (Pending::Goto, "g")]
@@ -236,10 +245,13 @@ pub fn command_bindings(name: &str, supports_shortcut: impl Fn(PrefixCommand) ->
         }
         keys.push(format!("{label}{key}"));
     }
-    if command == PrefixCommand::Builtin(Builtin::ToggleTask) {
-        keys.push("Enter (inside task marker)".into());
-    }
-    keys
+    let condition = if command == PrefixCommand::Builtin(Builtin::ToggleTask) {
+        keys.push("Enter".into());
+        Some("inside task marker")
+    } else {
+        None
+    };
+    CommandBindings { keys, condition }
 }
 
 pub(super) fn names() -> impl Iterator<Item = &'static str> {
