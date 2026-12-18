@@ -17,7 +17,7 @@ For a key-by-key comparison with Helix, see [Helix keymap support](KEYMAP.md).
 
 ## Editor commands
 
-In Normal or Select mode, press <kbd>:</kbd> or <kbd>;</kbd> to open command mode. Each command starts with Japanese conversion off. Use <kbd>\</kbd> to collapse the selection.
+In Normal or Select mode, press <kbd>:</kbd> to open command mode. Each command starts with Japanese conversion off. Use <kbd>;</kbd> to collapse the selection.
 
 In either frontend, pressing a prefix such as <kbd>Space</kbd>, <kbd>Ctrl</kbd>+<kbd>w</kbd>, <kbd>m</kbd>, <kbd>g</kbd>, or <kbd>z</kbd> shows the available next keys above the focused pane's status line. Press the next key directly, or <kbd>Esc</kbd> to cancel. Pickers and command or path completions use the same area; only selectable candidates are highlighted.
 
