@@ -1,12 +1,14 @@
 #[cfg(all(test, unix))]
 use std::os::unix::fs::symlink;
 use std::{
+    cell::Cell,
     collections::HashMap,
     convert::Infallible,
     io::Result,
     mem::take,
     net::{Ipv4Addr, TcpListener},
     path::{Component, PathBuf},
+    rc::Rc,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -26,7 +28,7 @@ use image::{ImageFormat, guess_format};
 use reqwest::Client;
 #[cfg(test)]
 use reqwest::Url;
-use rune::{El, GrowthSpec, ScrollSpec, Tx, col, row};
+use rune::{El, GrowthSpec, ScrollSource, ScrollSpec, Tx, col, row};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, ScrollBar, glyphs::COPY};
 use serde_json::to_string;
 #[cfg(test)]
@@ -184,6 +186,10 @@ struct Preview {
 
 #[derive(Default)]
 pub struct Previews {
+    pub(super) editor_position: Option<(DocumentId, usize)>,
+    viewport_y: f32,
+    scroll: Rc<Cell<Option<f32>>>,
+    heights: HashMap<usize, f32>,
     embedded: Option<(TextVersion, Vec<LocatedSection>)>,
     server: Option<Server>,
     tabs: HashMap<DocumentId, Preview>,
@@ -197,14 +203,33 @@ fn long_preview_windows_sections_and_table_rows() {
     ] {
         let mut rt = crate::tests::editor(&source);
         rt.update(|s, tx| s.toggle(crate::Panel::Preview, tx));
-        for _ in 0..5 { rt.frame(0.02); }
+        for _ in 0..5 {
+            rt.frame(0.02);
+        }
         assert!(rt.find(first).is_some(), "{first}");
         assert!(rt.find(last).is_none(), "{last}");
         rt.update(|_, tx| tx.scroll_to_bottom_instant("preview"));
-        for _ in 0..10 { rt.frame(0.02); }
+        for _ in 0..10 {
+            rt.frame(0.02);
+        }
         assert!(rt.find(last).is_some(), "{last}");
         assert!(rt.find(first).is_none(), "{first}");
+        assert_eq!(rt.state.session.get_mut().active().top, 0);
+        rt.wheel_event(rune::WheelEvent::new(0., 150.).at(580., 120.));
+        for _ in 0..10 {
+            rt.frame(0.02);
+        }
+        let ed = rt.state.session.get_mut().active();
+        assert!(ed.top > 400, "expected editor near the last section: {}", ed.top);
     }
+}
+
+fn section_rows(ed: &Editor, blocks: &[LocatedSection], i: usize) -> (usize, usize) {
+    let layout = ed.buffer.layout(ed.wrap_cols);
+    let start = layout.at(blocks[i].start).row;
+    let end =
+        blocks.get(i + 1).map_or_else(|| layout.last_row() + 1, |next| layout.at(next.start).row);
+    (start, end.saturating_sub(start).max(1))
 }
 
 fn with_copy(card: El, source: &str, kit: &Kit) -> El {
@@ -234,8 +259,23 @@ impl Workspace {
         let version = editor.buffer.text_version();
         if previews.embedded.as_ref().is_none_or(|(v, _)| v != version) {
             previews.embedded = Some((version.clone(), located_sections(editor.buffer.text())));
+            previews.heights.clear();
         }
+        let position = (editor.buffer.document_id().clone(), editor.top);
+        let moved = previews.editor_position.as_ref() != Some(&position);
+        previews.editor_position = Some(position);
+        let follow = Cell::new(moved);
+        let scroll = previews.scroll.clone();
+        if moved {
+            scroll.set(None);
+        }
+        let handle = self.handle.clone();
+        let top = editor.top;
+        let layout = editor.buffer.layout(editor.wrap_cols);
+        let limit = (layout.last_row() + 2).saturating_sub(editor.rows.max(2));
+        let byte = layout.row_start(top.min(layout.last_row()));
         let (_, blocks) = previews.embedded.as_ref().unwrap();
+        let index = blocks.partition_point(|block| block.start <= byte).saturating_sub(1);
         let view = MarkdownView::new(kit, width, None);
         let panel = col()
             .key("preview")
@@ -244,17 +284,97 @@ impl Workspace {
             .fill(view.paper)
             .px(8.)
             .py(8.)
-            .scroll(ScrollSpec { stick_bottom: false });
+            .on_layout_tx(|s: &mut Workspace, rect, tx| {
+                s.previews.get_mut().viewport_y = rect[1] + 8.;
+                tx.live_only();
+            })
+            .scroll(ScrollSpec { stick_bottom: false })
+            .on_scroll_offset(move |pos| {
+                let height = pos.max[1];
+                if height <= 0. {
+                    return;
+                }
+                // Only the side receiving input drives the other. A programmatic scroll
+                // must not round-trip through the editor's integer display rows.
+                let direct = matches!(pos.source, ScrollSource::Direct | ScrollSource::Momentum);
+                let initial = follow.replace(false);
+                if direct && limit > 0 {
+                    scroll.set(Some((pos.offset[1] / height).clamp(0., 1.)));
+                } else if initial && (top != 0 || pos.offset[1] != 0.) {
+                    handle.update(move |s, tx| {
+                        if s.panel != Some(crate::Panel::Preview)
+                            || s.session.get_mut().tabs.is_empty()
+                        {
+                            return;
+                        }
+                        let ed = s.session.get_mut().active();
+                        let previews = s.previews.get_mut();
+                        let Some((version, blocks)) = &previews.embedded else { return };
+                        if ed.top != top
+                            || version != ed.buffer.text_version()
+                            || index >= blocks.len()
+                        {
+                            return;
+                        }
+                        if top == 0 {
+                            tx.scroll_to_instant("preview", 0., 0.);
+                        } else if top >= limit {
+                            tx.scroll_to_bottom_instant("preview");
+                        } else {
+                            let (start, rows) = section_rows(ed, blocks, index);
+                            let height = previews.heights.get(&index).copied().unwrap_or(56.);
+                            let offset = height * top.saturating_sub(start) as f32 / rows as f32;
+                            tx.scroll_key_to(format!("section-{index}"), 8. - offset);
+                        }
+                    });
+                }
+            });
         let kit_for_row = kit.clone();
-        let sections = col().key("sections").w_full().gap(16.).growth(GrowthSpec::default())
-            .virtual_rows(blocks.len(), 56., |_: &Workspace, i| format!("section-{i}").into(),
+        let sections =
+            col().key("sections").w_full().gap(16.).growth(GrowthSpec::default()).virtual_rows(
+                blocks.len(),
+                56.,
+                |_: &Workspace, i| format!("section-{i}").into(),
                 move |s, i| {
                     let session = s.session.borrow();
                     let editor = &session.tabs[session.panes.active()];
                     let cache = s.previews.borrow();
                     let (_, blocks) = cache.embedded.as_ref().unwrap();
-                    s.preview_section(editor, &kit_for_row, &view, i, &blocks[i])
-                });
+                    s.preview_section(editor, &kit_for_row, &view, i, &blocks[i]).on_layout_tx(
+                        move |s: &mut Workspace, rect, tx| {
+                            let composing = s.composing();
+                            let cache = s.previews.get_mut();
+                            let height = rect[3] + 16.;
+                            cache.heights.insert(i, height);
+                            let fraction = (cache.viewport_y - rect[1]) / height;
+                            if (0.0..1.0).contains(&fraction)
+                                && !composing
+                                && let Some(progress) = cache.scroll.take()
+                                && let Some((_, blocks)) = &cache.embedded
+                            {
+                                let ed = s.session.get_mut().active();
+                                let (start, rows) = section_rows(ed, blocks, i);
+                                let target = if progress == 0. {
+                                    0
+                                } else if progress == 1. {
+                                    limit
+                                } else {
+                                    start + (rows as f32 * fraction).round() as usize
+                                };
+                                let old = ed.top;
+                                ed.scroll_rows(target as isize - old as isize, 1);
+                                if ed.top != old {
+                                    cache.editor_position =
+                                        Some((ed.buffer.document_id().clone(), ed.top));
+                                    tx.instant();
+                                    return;
+                                }
+                            }
+                            tx.live_only();
+                        },
+                    )
+                },
+            );
         panel.child(sections).scroll_bar(kit)
     }
 
@@ -266,40 +386,36 @@ impl Workspace {
         i: usize,
         block: &LocatedSection,
     ) -> El {
-        view.render(
-            col().w_full(),
-            std::slice::from_ref(&block.section),
-            |md, _| {
-                let version = editor.buffer.text_version().clone();
-                let code = kit.clone();
-                let diff = kit.clone();
-                md.images(self.preview_images(editor))
-                    .code_frame(move |card, frame| with_copy(card, frame.source, &code))
-                    .diff_frame(move |card, frame| with_copy(card, frame.source, &diff))
-                    .on_link_tx(|s: &mut Workspace, url, tx| {
-                        s.open_preview_link(url, tx);
+        view.render(col().w_full(), std::slice::from_ref(&block.section), |md, _| {
+            let version = editor.buffer.text_version().clone();
+            let code = kit.clone();
+            let diff = kit.clone();
+            md.images(self.preview_images(editor))
+                .code_frame(move |card, frame| with_copy(card, frame.source, &code))
+                .diff_frame(move |card, frame| with_copy(card, frame.source, &diff))
+                .on_link_tx(|s: &mut Workspace, url, tx| {
+                    s.open_preview_link(url, tx);
+                    s.changed(tx);
+                })
+                .on_link_secondary(|s: &mut Workspace, url, point, tx| {
+                    s.editor_menu = Some(crate::context::Menu::PreviewLink(point, url.into()));
+                    s.changed(tx);
+                })
+                .on_task_tx(move |s: &mut Workspace, _, offset, _, tx| {
+                    if s.composing() {
+                        return;
+                    }
+                    let ed = s.session.get_mut().active();
+                    if ed.buffer.text_version() == &version
+                        && let Some((cached, blocks)) = &s.previews.get_mut().embedded
+                        && cached == &version
+                        && let Some(at) = blocks[i].source_byte(offset)
+                    {
+                        ed.toggle_task_at(at + 1);
                         s.changed(tx);
-                    })
-                    .on_link_secondary(|s: &mut Workspace, url, point, tx| {
-                        s.editor_menu = Some(crate::context::Menu::PreviewLink(point, url.into()));
-                        s.changed(tx);
-                    })
-                    .on_task_tx(move |s: &mut Workspace, _, offset, _, tx| {
-                        if s.composing() {
-                            return;
-                        }
-                        let ed = s.session.get_mut().active();
-                        if ed.buffer.text_version() == &version
-                            && let Some((cached, blocks)) = &s.previews.get_mut().embedded
-                            && cached == &version
-                            && let Some(at) = blocks[i].source_byte(offset)
-                        {
-                            ed.toggle_task_at(at + 1);
-                            s.changed(tx);
-                        }
-                    })
-            },
-        )
+                    }
+                })
+        })
     }
 }
 

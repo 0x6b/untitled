@@ -1,6 +1,6 @@
 use rune::{
-    Cursor, El, Family, GrowthSpec, Icon, Image, SurfaceFit, TextStyle, Tx, col, color::Color, el, icon, row,
-    text,
+    Cursor, El, Family, GrowthSpec, Icon, Image, SurfaceFit, TextStyle, Tx, col, color::Color, el,
+    icon, row, text,
 };
 use rune_kit::{Kit, Markdown, MarkdownStyle, mermaid};
 use untitled_markdown::{Alert, Section, alert_title};
@@ -182,11 +182,14 @@ impl MarkdownView {
                         };
                         let count = plan.body_row_count();
                         if count > 32 {
-                            rows = rows.child(col().key("body").growth(GrowthSpec::default()).virtual_rows(
-                                count, body.line_height + if self.compact { 6. } else { 12. },
-                                |_: &Workspace, i| format!("row-{i}").into(),
-                                move |_, i| render_row(i),
-                            ));
+                            rows = rows.child(
+                                col().key("body").growth(GrowthSpec::default()).virtual_rows(
+                                    count,
+                                    body.line_height + if self.compact { 6. } else { 12. },
+                                    |_: &Workspace, i| format!("row-{i}").into(),
+                                    move |_, i| render_row(i),
+                                ),
+                            );
                         } else {
                             rows = rows.children((0..count).map(render_row));
                         }

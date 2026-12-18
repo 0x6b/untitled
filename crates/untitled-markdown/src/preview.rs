@@ -35,7 +35,7 @@ pub fn sections(markdown: &str) -> Vec<Section> {
 
 pub struct LocatedSection {
     pub section: Section,
-    start: usize,
+    pub start: usize,
     end: usize,
     // Alert bodies omit the label and each line's quote prefix.
     lines: Vec<(usize, usize)>,
