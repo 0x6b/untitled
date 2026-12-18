@@ -17,7 +17,7 @@ use untitled_store::chat::{Message, Role, Store, Thread, ThreadSummary, path};
 
 use crate::{
     K, Mods, Panel, Workspace,
-    ed::{self, Conversation},
+    ed::Conversation,
     markdown::MarkdownView,
     view::{Metrics, caret_color, wheel_steps},
 };
@@ -52,7 +52,7 @@ struct Sidebar {
     wheel: f32,
     prompt: Editor,
     cols: Cell<usize>,
-    label: String,
+    has_selection: bool,
     focused: bool,
     feedback: Option<(usize, String)>,
     disclose: bool,
@@ -226,7 +226,7 @@ impl Workspace {
                 wheel: 0.,
                 prompt: Editor::default(),
                 cols: Cell::new(40),
-                label: String::new(),
+                has_selection: false,
                 focused: true,
                 feedback: None,
                 disclose: true,
@@ -248,7 +248,7 @@ impl Workspace {
             chat.active.notice = "Cannot switch conversations. Check chat.sqlite.".into();
             self.chat_focused = false;
         }
-        chat.label = ed::label(editor);
+        chat.has_selection = editor.external_selections().next().is_some();
         chat.focused = self.chat_focused;
         chat.feedback = self
             .reviews
@@ -588,9 +588,9 @@ impl Chat {
                 notice = format!("{}/{}  {notice}", position + 1, messages.len());
             }
             Screen::Compose => {
-                let target = if chat.running() { &chat.target } else { &side.label };
+                let selection = if chat.running() { chat.sent_selection } else { side.has_selection };
                 panel = panel.header(
-                    SidebarHeader::new(format!("Ed · {target}"))
+                    SidebarHeader::new(if selection { "Ed · Selection" } else { "Ed" })
                         .build(kit)
                         .h(line)
                         .pt(0.)
@@ -644,7 +644,10 @@ impl Chat {
                         && !chat.sources.is_empty()
                     {
                         body = body.child(
-                            label(format!("Read: {}", chat.sources.join(", "))).w_full().wrap(),
+                            label(format!("Read: {}", chat.sources.join(", ")))
+                                .font(metrics.compact().mono())
+                                .w_full()
+                                .wrap(),
                         );
                     }
                 }
