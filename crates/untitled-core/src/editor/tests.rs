@@ -758,6 +758,56 @@ fn picker_filters_committed_japanese_and_preserves_results_with_ime_on() {
     assert!(!e.japanese_enabled());
 }
 
+#[test]
+fn command_triggers_preserve_selection_and_semicolon_is_literal_in_insert() {
+    let mut e = Editor::from_text("abc".into());
+    for trigger in [':', ';'] {
+        e.key(K::Char('%'));
+        e.key(K::Char(trigger));
+        assert!(e.mode() == Mode::Command);
+        assert_eq!(e.buffer.primary_range(), 0..3);
+        e.key(K::Esc);
+        if trigger == ':' {
+            e.run_action(Action::parse("collapse-selection").unwrap(), &mut Vec::new());
+        } else {
+            e.key(K::Char('\\'));
+        }
+        assert_eq!(e.buffer.primary_range(), 2..3);
+    }
+    e.key(K::Char('i'));
+    e.key(K::Char(';'));
+    assert_eq!(e.buffer.text(), "ab;c");
+}
+
+#[cfg(feature = "ime")]
+#[test]
+fn command_palette_starts_in_ascii_and_allows_explicit_japanese_input() {
+    let mut e = Editor::default();
+    let mods = KeyModifiers::NONE;
+    assert!(e.japanese_key(K::F(2), mods));
+    assert!(e.japanese_key(K::Char('a'), mods));
+    e.set_mode(Mode::Command);
+    assert!(!e.japanese_enabled());
+    assert!(!e.has_japanese_preedit());
+    e.key(K::Esc);
+    for trigger in [':', ';'] {
+        e.key(K::Char(trigger));
+        assert!(e.mode() == Mode::Command);
+        e.enable_palette_ime();
+        assert!(!e.japanese_enabled());
+        assert!(!e.japanese_key(K::Char('w'), mods));
+        e.key(K::Char('w'));
+        assert_eq!(e.cmd, "w");
+        assert!(e.japanese_key(K::F(2), mods));
+        e.enable_palette_ime();
+        assert!(e.japanese_key(K::Char('a'), mods));
+        assert_eq!(e.japanese_preedit().as_deref(), Some("あ"));
+        assert!(e.japanese_key(K::Enter, mods));
+        assert_eq!(e.cmd, "wあ");
+        e.key(K::Esc);
+    }
+}
+
 #[cfg(feature = "ime")]
 #[test]
 fn japanese_command_input_is_limited_to_open_and_write_paths() {
