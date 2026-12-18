@@ -5,7 +5,8 @@ use std::{collections::HashMap, io::Error, mem::take, path::Path, sync::Arc};
 use arboard::Clipboard;
 use image::{Pixel, RgbaImage};
 use rune::{
-    AppHandle, ClipboardContent, ClipboardImage, El, Pixels, SurfaceFit,
+    AppHandle, ClipboardContent, ClipboardImage, El, Image, ImageCache, ImageLimits, Pixels,
+    SurfaceFit,
     clipboard::{clipboard_available_formats, clipboard_read_format},
     color::Color,
     el, text,
@@ -18,12 +19,20 @@ use untitled_core::{editor::Editor, theme::Theme};
 use crate::{DocumentId, Workspace};
 
 impl Workspace {
+    pub fn preview_images(&self, editor: &Editor) -> impl Fn(&str) -> Option<Image> + use<> {
+        let dir = editor.path.parent().unwrap_or(Path::new("")).to_owned();
+        let images = self.images.clone();
+        let handle = self.handle.clone();
+        move |address| {
+            let source = image_source(&dir, address)?;
+            images.borrow_mut().preview(source, &handle)
+        }
+    }
+
     pub fn copy_image(&mut self, address: &str) {
         let ed = self.session.get_mut().active();
         let dir = ed.path.parent().unwrap_or(Path::new(""));
-        let Some(source) = image_source(dir, address)
-            .filter(|s| matches!(s, ImageSource::Remote(_)) || dir.is_absolute())
-        else {
+        let Some(source) = image_source(dir, address) else {
             ed.msg = "Copy image: expected a relative PNG path or HTTPS URL".into();
             return;
         };
@@ -33,7 +42,7 @@ impl Workspace {
         };
         ed.msg = "Copying image…".into();
         let token = Arc::new(());
-        self.images.get_mut().copying = Some((token.clone(), ed.buffer.document_id().clone()));
+        self.images.borrow_mut().copying = Some((token.clone(), ed.buffer.document_id().clone()));
         let handle = self.handle.clone();
         runtime.spawn_blocking(move || {
             let result = runtime.block_on(source.original()).and_then(|image| {
@@ -43,7 +52,7 @@ impl Workspace {
                     .ok_or(ThumbnailError::Code("EFBIG"))
             });
             handle.update(move |s, tx| {
-                let pending = &mut s.images.get_mut().copying;
+                let pending = &mut s.images.borrow_mut().copying;
                 let Some((_, id)) = pending.take_if(|(last, _)| Arc::ptr_eq(last, &token)) else {
                     return;
                 };
@@ -115,15 +124,53 @@ pub fn paste(editor: &mut Editor) {
     });
 }
 
-type ReadyImage = Pixels;
+#[derive(Clone)]
+pub struct ReadyImage {
+    inline: Pixels,
+    encoded: Arc<[u8]>,
+}
+
+impl ReadyImage {
+    fn new(mut rgba: RgbaImage, bytes: Vec<u8>) -> Self {
+        let (w, h) = rgba.dimensions();
+        // Rune's CPU renderer does not apply the grayscale filter to Pixels.
+        for pixel in rgba.pixels_mut() {
+            let gray = pixel.to_luma()[0];
+            pixel.0[..3].fill(gray);
+        }
+        let inline = Pixels::from_rgba(w, h, rgba.into_raw());
+        Self { inline, encoded: bytes.into() }
+    }
+
+    fn preview(&self, cache: &ImageCache) -> Image {
+        let limits = ImageLimits::new().with_max_side(4096).with_first_frame_only(true);
+        cache.load_with_limits(self.encoded.clone(), limits)
+    }
+}
 
 #[derive(Default)]
 pub struct Images {
     cache: HashMap<ImageSource, (bool, ThumbnailState)>,
+    previews: HashMap<ImageSource, (bool, Image)>,
+    decoder: Option<ImageCache>,
     copying: Option<(Arc<()>, DocumentId)>,
 }
 
 impl Images {
+    fn preview(&mut self, source: ImageSource, handle: &AppHandle<Workspace>) -> Option<Image> {
+        let ThumbnailState::Ready(image) = self.thumbnail(&source, handle) else {
+            return None;
+        };
+        let decoder = self.decoder.get_or_insert_with(|| {
+            let handle = handle.clone();
+            ImageCache::new(Arc::new(move || handle.update(|_, tx| tx.instant())))
+        });
+        let (seen, preview) =
+            self.previews.entry(source).or_insert_with(|| (true, image.preview(decoder)));
+        *seen = true;
+        Some(preview.clone())
+    }
+
     pub fn thumbnail(
         &mut self,
         source: &ImageSource,
@@ -141,26 +188,15 @@ impl Images {
                 let _permit = LOADS.acquire().await.unwrap();
                 let target = source.clone();
                 let result = runtime
-                    .spawn_blocking(move || runtime.block_on(Thumbnail::load_source(target)))
+                    .spawn_blocking(move || runtime.block_on(target.load()))
                     .await
                     .unwrap_or(Err(ThumbnailError::Code("EIO")));
                 let state = match result {
-                    Ok(mut rgba) => {
-                        // Rune's CPU renderer does not apply the grayscale filter to Pixels.
-                        for pixel in rgba.pixels_mut() {
-                            let gray = pixel.to_luma()[0];
-                            pixel.0[..3].fill(gray);
-                        }
-                        ThumbnailState::Ready(Pixels::from_rgba(
-                            rgba.width(),
-                            rgba.height(),
-                            rgba.into_raw(),
-                        ))
-                    }
+                    Ok(image) => ThumbnailState::Ready(image),
                     Err(err) => ThumbnailState::Failed(err),
                 };
                 handle.update(move |workspace, tx| {
-                    if let Some((_, slot)) = workspace.images.get_mut().cache.get_mut(&source) {
+                    if let Some((_, slot)) = workspace.images.borrow_mut().cache.get_mut(&source) {
                         *slot = state;
                         tx.instant();
                     }
@@ -174,6 +210,7 @@ impl Images {
 
     // Call once after rendering all panes. Keep in-flight requests deduplicated.
     pub fn finish_frame(&mut self) {
+        self.previews.retain(|_, (seen, _)| take(seen));
         self.cache
             .retain(|_, (seen, state)| take(seen) || matches!(state, ThumbnailState::Loading));
     }
@@ -182,8 +219,8 @@ impl Images {
 impl ThumbnailState {
     pub fn width(&self, height: f32, cell_width: f32) -> f32 {
         match self {
-            Self::Ready(pixels) => {
-                let (w, h) = pixels.size();
+            Self::Ready(image) => {
+                let (w, h) = image.inline.size();
                 height * w as f32 / h as f32
             }
             Self::Failed(_) => 11. * cell_width,
@@ -194,7 +231,7 @@ impl ThumbnailState {
     pub fn render(&self, width: f32, height: f32, theme: &Theme) -> El {
         let frame = el().size(width, height);
         let label = match self {
-            Self::Ready(pixels) => return frame.pixels_fit(pixels, SurfaceFit::Fit),
+            Self::Ready(image) => return frame.pixels_fit(&image.inline, SurfaceFit::Fit),
             Self::Failed(err) => err.to_string(),
             Self::Loading => "Loading image…".into(),
         };

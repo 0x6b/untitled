@@ -357,7 +357,6 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .size(main, pane_h);
         (content, bar.or(other))
     };
-    s.images.borrow_mut().finish_frame();
     let visible = (main * 0.3).round();
     let overlay = (s.panel == Some(Panel::Files))
         .then(|| s.browser.overlay(main - visible, pane_h, m, &kit))
@@ -403,6 +402,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 .scroll(ScrollSpec { stick_bottom: false })
                 .child(
                     Markdown::new(session.active().buffer.text())
+                        .images(s.preview_images(session.active()))
                         .selectable(true)
                         .build(&kit),
                 )
@@ -427,6 +427,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     } else {
         editor
     };
+    s.images.borrow_mut().finish_frame();
     let mut layer = Vec::new();
     if session.active().pending() == Pending::Reload {
         let cancel = |s: &mut Workspace, tx: &mut Tx| s.answer_reload(false, tx);

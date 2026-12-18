@@ -9,7 +9,9 @@ use std::{
 };
 
 use ThumbnailError::{Code, Http};
-use image::{DynamicImage, ImageReader, Limits, RgbaImage, guess_format};
+#[cfg(test)]
+use image::RgbaImage;
+use image::{DynamicImage, ImageReader, Limits, guess_format};
 use jiff::ZonedDateTime;
 use percent_encoding::percent_decode_str;
 use reqwest::{Client, StatusCode, Url, redirect::Policy};
@@ -86,16 +88,24 @@ fn same_second_pastes_keep_both_png_files_beside_the_document() -> io::Result<()
 fn local_thumbnails_bound_both_file_and_decoded_size() -> io::Result<()> {
     let root = tempdir()?;
     let path = root.path().join("test.png");
-    let load = || {
-        IMAGE_RUNTIME
-            .as_ref()
-            .unwrap()
-            .block_on(Thumbnail::load_source(ImageSource::Local(path.clone())))
-    };
+    let load = || IMAGE_RUNTIME.as_ref().unwrap().block_on(ImageSource::Local(path.clone()).load());
+    let cache = rune::ImageCache::new(std::sync::Arc::new(|| {}));
+    let small = RgbaImage::from_pixel(3, 2, image::Rgba([255, 0, 0, 255]));
+    small.save(&path).unwrap();
+    let ready = load().unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(ready.inline.size(), (3, 2));
+    let preview = ready.preview(&cache);
+    assert_eq!(preview.wait().unwrap(), [3, 2]);
+    assert_eq!(preview.to_rgba(), Some((3, 2, small.into_raw())));
+    RgbaImage::new(360, 800).save(&path).unwrap();
+    let ready = load().unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(ready.preview(&cache).wait().unwrap(), [360, 800]);
     let mut original = RgbaImage::new(1024, 128);
     original.put_pixel(777, 99, image::Rgba([13, 42, 200, 128]));
     original.save(&path).unwrap();
-    assert!(matches!(load(), Ok(rgba) if rgba.dimensions() == (512, 64)));
+    let ready = load().unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(ready.inline.size(), (512, 64));
+    assert_eq!(ready.preview(&cache).wait().unwrap(), [1024, 128]);
     let full = IMAGE_RUNTIME.as_ref().unwrap().block_on(ImageSource::Local(path.clone()).original());
     assert!(matches!(full, Ok(image) if image.to_rgba8() == original));
     DynamicImage::new_rgba8(4097, 1).save(&path).unwrap();
@@ -148,7 +158,8 @@ pub(super) fn image_source(dir: &Path, dest: &str) -> Option<ImageSource> {
     let url = percent_decode_str(dest).decode_utf8().ok()?;
     let path = Path::new(url.as_ref());
     // Reject URL schemes, drive prefixes and UNC paths on every platform.
-    if url.contains([':', '\\', '#', '?', '\0'])
+    if !dir.is_absolute()
+        || url.contains([':', '\\', '#', '?', '\0'])
         || url.starts_with('/')
         || !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
     {
@@ -182,8 +193,6 @@ fn image_links_keep_local_paths_and_accept_only_https_remote_sources() {
     assert!(!view.map.is_empty());
 }
 
-pub struct Thumbnail;
-
 #[derive(Clone, Copy)]
 pub enum ThumbnailError {
     Http(StatusCode),
@@ -207,14 +216,22 @@ use tempfile::tempdir;
 #[cfg(test)]
 use crate::presentation::MarkdownPresentation;
 
-impl Thumbnail {
-    pub(super) async fn load_source(source: ImageSource) -> Result<RgbaImage, ThumbnailError> {
-        Ok(source.original().await?.thumbnail(512, 256).into_rgba8())
-    }
-}
-
 impl ImageSource {
+    pub(super) async fn load(self) -> Result<ReadyImage, ThumbnailError> {
+        let (image, bytes) = self.read().await?;
+        let inline = if image.width() <= 512 && image.height() <= 256 {
+            image
+        } else {
+            image.thumbnail(512, 256)
+        };
+        Ok(ReadyImage::new(inline.into_rgba8(), bytes))
+    }
+
     pub(super) async fn original(self) -> Result<DynamicImage, ThumbnailError> {
+        Ok(self.read().await?.0)
+    }
+
+    async fn read(self) -> Result<(DynamicImage, Vec<u8>), ThumbnailError> {
         let (bytes, format) = match self {
             ImageSource::Local(path) => (read_local(path)?, image::ImageFormat::Png),
             ImageSource::Remote(url) => {
@@ -234,7 +251,7 @@ impl ImageSource {
                 (bytes, format)
             }
         };
-        Self::decode(bytes, format)
+        Ok((Self::decode(&bytes, format)?, bytes))
     }
 }
 
@@ -318,8 +335,8 @@ pub(crate) fn read_local(path: PathBuf) -> Result<Vec<u8>, ThumbnailError> {
 }
 
 impl ImageSource {
-    fn decode(bytes: Vec<u8>, format: image::ImageFormat) -> Result<DynamicImage, ThumbnailError> {
-        let (width, height) = ImageReader::with_format(Cursor::new(&bytes), format)
+    fn decode(bytes: &[u8], format: image::ImageFormat) -> Result<DynamicImage, ThumbnailError> {
+        let (width, height) = ImageReader::with_format(Cursor::new(bytes), format)
             .into_dimensions()
             .map_err(|_| Code("EINVAL"))?;
         if width > 4096 || height > 4096 {
