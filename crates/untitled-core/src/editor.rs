@@ -192,6 +192,8 @@ struct SearchPreview {
     origin: Spans,
     mode: Mode,
     reverse: bool,
+    stepped: bool,
+    matches: std::cell::OnceCell<usize>,
 }
 
 #[derive(Deserialize)]
