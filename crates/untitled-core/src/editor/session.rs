@@ -476,8 +476,7 @@ impl Session {
             .create(true)
             .truncate(false)
             .write(true)
-            // Continue to exclude older editor processes from the same workspace.
-            .open(file.with_file_name("session-v1.lock"))?;
+            .open(file.with_extension("lock"))?;
         lock.try_lock()
             .map_err(|err| Error::new(Error::from(err).kind(), "Cannot lock untitled session"))?;
         Ok((file, lock))
