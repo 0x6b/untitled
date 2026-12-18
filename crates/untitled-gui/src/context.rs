@@ -1,20 +1,13 @@
 use rune::{El, el, row};
 use rune_kit::{Button, ControlSize, Dialog, Kit, MenuItem, PopupRowMetrics, context_menu};
 use untitled_core::editor::{
-    Editor, TextVersion, action::Action, is_markdown, named::WorkspaceCommand,
+    action::Action, context::EditContext, named::WorkspaceCommand,
 };
 
 use super::*;
 
 pub enum Menu {
-    Editor {
-        point: PointerPress,
-        version: TextVersion,
-        at: usize,
-        link: Option<(String, bool)>,
-        task: bool,
-        table: bool,
-    },
+    Editor(PointerPress, EditContext),
     Tab(PointerPress, usize),
     ConfirmClose(HashSet<DocumentId>),
 }
@@ -33,18 +26,6 @@ fn item(
 }
 
 impl Menu {
-    pub fn editor(point: PointerPress, ed: &Editor, at: usize) -> Self {
-        let markdown = ed.path.as_os_str().is_empty() || is_markdown(&ed.path);
-        Self::Editor {
-            point,
-            version: ed.buffer.text_version().clone(),
-            at,
-            link: if markdown { ed.link_at(at) } else { None },
-            task: markdown && ed.task_at(at),
-            table: markdown && ed.table_at(at).is_some(),
-        }
-    }
-
     pub fn build(&self, session: &Session, kit: &Kit, layer: &mut Vec<El>) {
         let menu = match *self {
             Self::ConfirmClose(ref ids) => {
@@ -84,11 +65,9 @@ impl Menu {
                 return;
             }
             Self::Tab(point, i) => Self::tab_menu(session, point, i),
-            Self::Editor { point, at, ref link, task, table, .. } => {
-                let ed = &session.tabs[session.panes.active()];
+            Self::Editor(point, ref target) => {
                 let menu = context_menu("editor-context", el(), Some(point)).label("Editor");
-                let menu = Self::markdown_items(menu, at, link.as_ref(), task, table);
-                Self::editing_items(menu, !ed.external_selection().is_empty())
+                Self::editing_items(Self::markdown_items(menu, target), target.selected)
             }
         };
         let mut kit = kit.clone();
@@ -109,8 +88,9 @@ impl Menu {
                 }))
                 .item(item("Copy Relative Path", "", move |s, tx| {
                     let ed = &s.session.get_mut().tabs[i];
-                    let root = ed.project_root(ed.path.parent().unwrap());
-                    tx.copy(ed.path.strip_prefix(root).unwrap().display().to_string());
+                    if let Some(path) = ed.project_relative_path() {
+                        tx.copy(path.display().to_string());
+                    }
                 }))
                 .item(item("Reveal in File Manager", "", move |s, _| {
                     let path = &s.session.get_mut().tabs[i].path;
@@ -152,41 +132,36 @@ impl Menu {
             |s, tx| s.gui(GuiCommand::ReopenClosedTab, tx),
         ))
     }
-    fn markdown_items(
-        mut menu: rune_kit::Menu,
-        at: usize,
-        link: Option<&(String, bool)>,
-        task: bool,
-        table: bool,
-    ) -> rune_kit::Menu {
-        if let Some((address, image)) = link {
-            let address = address.clone();
+    fn markdown_items(mut menu: rune_kit::Menu, target: &EditContext) -> rune_kit::Menu {
+        let at = target.at;
+        if let Some(link) = &target.link {
+            let address = link.address.clone();
             menu = menu.item(item(
-                if *image { "Open Image" } else { "Open Link" },
+                if link.image { "Open Image" } else { "Open Link" },
                 "Space o",
                 move |s, tx| match s.session.get_mut().open_link_at(at) {
                     Ok(result) => s.finish(result, tx),
                     Err(err) => s.session.get_mut().active().msg = err.to_string(),
                 },
             ));
-            if *image {
+            if link.image {
                 let source = address.clone();
                 menu = menu.item(item("Copy Image", "", move |s, _| s.copy_image(&source)));
             }
             menu = menu.item(item(
-                if *image { "Copy Image Path" } else { "Copy Link Address" },
+                if link.image { "Copy Image Path" } else { "Copy Link Address" },
                 "",
                 move |_, tx| tx.copy(address.clone()),
             ));
         }
-        if task {
+        if target.task {
             menu = menu.item(item("Toggle Task", "", move |s, _| {
                 let session = s.session.get_mut();
                 session.active().set_external_selection(at..at);
                 session.builtin(Builtin::ToggleTask, "");
             }));
         }
-        if table {
+        if target.table {
             menu = menu.item(item("Add Column Right", "", move |s, _| {
                 s.session.get_mut().active().add_column_right(at)
             }));
@@ -196,7 +171,7 @@ impl Menu {
                 }));
             }
         }
-        if link.is_some() || task || table {
+        if target.link.is_some() || target.task || target.table {
             menu = menu.separator();
         }
         menu
@@ -261,23 +236,11 @@ impl Menu {
 
 impl Workspace {
     fn request_close(&mut self, keep: Option<usize>, tx: &mut Tx) {
-        let mut dirty = false;
-        let ids: HashSet<_> = self
-            .session
-            .get_mut()
-            .tabs
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| Some(*i) != keep)
-            .map(|(_, ed)| {
-                dirty |= ed.buffer.is_dirty();
-                ed.buffer.document_id().clone()
-            })
-            .collect();
-        if dirty {
-            self.editor_menu = Some(Menu::ConfirmClose(ids));
+        let targets = self.session.get_mut().close_targets(keep);
+        if targets.unsaved > 0 {
+            self.editor_menu = Some(Menu::ConfirmClose(targets.documents));
         } else {
-            self.close_documents(&ids, tx);
+            self.close_documents(&targets.documents, tx);
         }
     }
 

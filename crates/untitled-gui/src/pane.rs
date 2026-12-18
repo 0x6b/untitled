@@ -685,11 +685,8 @@ impl Workspace {
                     .or_else(|| hit.get(index).map(|&(_, byte)| byte));
                 let Some(at) = at else { return };
                 session.panes.focus_on(p);
-                let ed = session.active();
-                if !ed.external_selections().any(|range| range.contains(&at)) {
-                    ed.set_external_selection(at..at);
-                }
-                s.editor_menu = Some(context::Menu::editor(point, ed, at));
+                let target = session.active().target_at(at);
+                s.editor_menu = Some(context::Menu::Editor(point, target));
                 s.focus_editor(tx);
                 s.changed(tx);
             })

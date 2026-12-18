@@ -198,8 +198,8 @@ impl Workspace {
         }
         session.active().check_image_label();
         let ed = session.active();
-        if let Some(context::Menu::Editor { version, .. }) = &self.editor_menu
-            && ed.buffer.text_version() != version
+        if let Some(context::Menu::Editor(_, target)) = &self.editor_menu
+            && ed.buffer.text_version() != &target.version
         {
             self.editor_menu = None;
         }

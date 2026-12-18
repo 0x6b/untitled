@@ -3,6 +3,7 @@ pub mod archive;
 mod buffer;
 mod commands;
 mod completion;
+pub mod context;
 mod japanese;
 mod link;
 pub mod named;
