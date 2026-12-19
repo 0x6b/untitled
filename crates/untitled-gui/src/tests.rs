@@ -85,6 +85,55 @@ fn panels_collapse_in_order_and_restore_without_reflowing_the_manuscript() {
 }
 
 #[test]
+fn outline_tracks_the_viewport_and_keeps_two_neighbours_in_view() {
+    let src = (0..50).map(|n| format!("# {n:02}\n\n本文\n\n")).collect::<String>();
+    let mut rt = editor(&src);
+    panel_key(&mut rt, 'o');
+    let jump = |rt: &mut Runtime<Workspace>, n| {
+        let at = src.find(&format!("# {n:02}")).unwrap();
+        rt.update(|s, tx| {
+            s.session.get_mut().active().set_external_selection(at..at);
+            s.changed(tx);
+        });
+        rt.frame(0.2);
+        rt.frame(0.2);
+    };
+    let row = |rt: &Runtime<Workspace>, n| {
+        let at = src.find(&format!("# {n:02}")).unwrap();
+        rt.find(&format!("heading-{at}")).unwrap()
+    };
+    jump(&mut rt, 30);
+    let [_, top, _, height] = rt.presented("outline").unwrap().0;
+    assert_eq!(row(&rt, 32).1, top + height - 11.);
+    let y = row(&rt, 30).1;
+    jump(&mut rt, 29);
+    assert_eq!(row(&rt, 30).1, y);
+    jump(&mut rt, 12);
+    assert_eq!(row(&rt, 10).1, top + 11.);
+    rt.wheel_event(WheelEvent::new(0., 110.).at(420., 120.));
+    rt.frame(0.2);
+    let ed = rt.state.session.get_mut().active();
+    assert_eq!(ed.buffer.head(), src.find("# 12").unwrap());
+    let first = ed.top / 4;
+    assert!(first < 12);
+    assert_eq!(rt.find("active-heading").unwrap().1, row(&rt, first).1);
+    rt.update(|s, tx| s.toggle(Panel::Preview, tx));
+    rt.frame(0.2);
+    rt.frame(0.2);
+    let (x, y) = row(&rt, 14);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    for _ in 0..5 { rt.frame(0.2); }
+    assert!(rt.find("preview").is_some());
+    assert_eq!(rt.state.session.get_mut().active().buffer.head(), src.find("# 14").unwrap());
+    assert_eq!(rt.find("active-heading").unwrap().1, row(&rt, 14).1);
+    rt.key(KeyEvent { key: Key::End, mods: rune::Mods::NONE });
+    for _ in 0..5 { rt.frame(0.2); }
+    assert!(rt.state.session.get_mut().active().top > 150);
+    assert!(rt.find("active-heading").is_some());
+}
+
+#[test]
 fn outline_jumps_to_unsaved_headings_and_skips_fenced_code() {
     let src = "# 原稿\n\n```\n# example\n```\n\n結論\n----\n";
     let mut rt = editor(src);

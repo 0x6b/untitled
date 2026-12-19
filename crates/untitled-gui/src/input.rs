@@ -477,6 +477,8 @@ impl Workspace {
             {
                 self.gui(cmd, tx);
             } else if mods.is_empty() || mods == Mods::SHIFT {
+                self.previews.get_mut().keyboard_scroll = matches!(key,
+                    K::Char('j' | 'k') | K::Down | K::Up | K::PageDown | K::PageUp | K::Home | K::End);
                 match key {
                     K::Char(' ') => self.previews.get_mut().prefix = true,
                     K::Esc => self.toggle(Panel::Preview, tx),

@@ -197,6 +197,8 @@ pub struct Previews {
     pub prefix: bool,
     proposal: Option<proposal::Proposal>,
     pub(super) editor_position: Option<(DocumentId, usize)>,
+    pub(super) visible_start: usize,
+    pub(super) keyboard_scroll: bool,
     viewport_y: f32,
     scroll: Rc<Cell<Option<f32>>>,
     heights: HashMap<usize, f32>,
@@ -255,6 +257,7 @@ fn with_copy(card: El, source: &str, kit: &Kit) -> El {
 
 impl Workspace {
     pub fn reveal_preview(&mut self, at: usize, tx: &mut Tx) {
+        self.previews.get_mut().keyboard_scroll = false;
         if self.session.get_mut().active().reading
             && let Some((_, blocks)) = &self.previews.get_mut().embedded
         {
@@ -336,12 +339,17 @@ impl Workspace {
         let scroll = previews.scroll.clone();
         if moved {
             scroll.set(None);
+            previews.keyboard_scroll = false;
         }
+        let keyboard_scroll = previews.keyboard_scroll;
         let handle = self.handle.clone();
         let top = editor.top;
         let layout = editor.buffer.layout(editor.wrap_cols);
         let limit = (layout.last_row() + 2).saturating_sub(editor.rows.max(2));
         let byte = layout.row_start(top.min(layout.last_row()));
+        if moved {
+            previews.visible_start = byte;
+        }
         let (_, blocks) = previews.embedded.as_ref().unwrap();
         let index = blocks.partition_point(|block| block.start <= byte).saturating_sub(1);
         let view = MarkdownView::new(kit, width, None);
@@ -364,7 +372,8 @@ impl Workspace {
                 }
                 // Only the side receiving input drives the other. A programmatic scroll
                 // must not round-trip through the editor's integer display rows.
-                let direct = matches!(pos.source, ScrollSource::Direct | ScrollSource::Momentum);
+                let direct = matches!(pos.source, ScrollSource::Direct | ScrollSource::Momentum)
+                    || keyboard_scroll && matches!(pos.source, ScrollSource::Programmatic);
                 let initial = follow.replace(false);
                 if direct && limit > 0 {
                     scroll.set(Some((pos.offset[1] / height).clamp(0., 1.)));
@@ -458,6 +467,15 @@ impl Workspace {
                             let height = rect[3] + 16.;
                             cache.heights.insert(i, height);
                             let fraction = (cache.viewport_y - rect[1]) / height;
+                            let mut moved = false;
+                            if (0.0..1.0).contains(&fraction)
+                                && let Some((_, blocks)) = &cache.embedded
+                                && let Some(block) = blocks.get(i)
+                                && cache.visible_start != block.start
+                            {
+                                cache.visible_start = block.start;
+                                moved = s.panels.outline;
+                            }
                             if (0.0..1.0).contains(&fraction)
                                 && !composing
                                 && let Some(progress) = cache.scroll.take()
@@ -478,11 +496,10 @@ impl Workspace {
                                 if ed.top != old {
                                     cache.editor_position =
                                         Some((ed.buffer.document_id().clone(), ed.top));
-                                    tx.instant();
-                                    return;
+                                    moved = true;
                                 }
                             }
-                            tx.live_only();
+                            if moved { tx.instant(); } else { tx.live_only(); }
                         })
                 },
             );

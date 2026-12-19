@@ -5,13 +5,14 @@ use std::fs::remove_file;
 #[cfg(test)]
 use std::fs::write;
 use std::{
-    cell::{OnceCell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     cmp::Reverse,
     fs::{File, metadata, read_dir},
     io::{Read, Result},
     mem::take,
     ops::Range,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
 #[cfg(test)]
@@ -103,6 +104,8 @@ pub struct Browser {
     expanded: bool,
     preview: RefCell<Option<FilePreview>>,
     outline: RefCell<Option<(TextVersion, Vec<Heading>)>>,
+    pub wheel_anchor: Option<(TextVersion, usize)>,
+    outline_view: Rc<Cell<Option<(usize, f32, f32)>>>,
     split: Option<f32>,
 }
 
@@ -712,6 +715,7 @@ impl Browser {
         let mut cache = self.outline.borrow_mut();
         if cache.as_ref().is_none_or(|(v, _)| v != editor.buffer.text_version()) {
             *cache = Some((editor.buffer.text_version().clone(), editor.buffer.headings()));
+            self.outline_view.set(None);
         }
         !cache.as_ref().unwrap().1.is_empty()
     }
@@ -731,8 +735,36 @@ impl Browser {
             return files.unwrap();
         }
         let (version, headings) = cache.as_ref().unwrap();
-        let current = headings.partition_point(|h| h.offset <= editor.buffer.head());
-        let mut list = col().key("outline").grow(1.).min_h(0.).scroll(ScrollSpec::default());
+        let head = editor.buffer.head();
+        let position = if editor.reading {
+            state.previews.borrow().visible_start
+        } else if self.wheel_anchor.as_ref().is_some_and(|(v, at)| v == version && *at == head) {
+            let layout = editor.buffer.layout(editor.wrap_cols);
+            layout.row_start(editor.top.min(layout.last_row()))
+        } else {
+            head
+        };
+        let current = headings.partition_point(|h| h.offset <= position);
+        let last = self.outline_view.clone();
+        let handle = state.handle.clone();
+        let line = metrics.line;
+        let mut list = col().key("outline").grow(1.).min_h(0.).scroll(ScrollSpec::default())
+            .on_scroll_offset(move |pos| {
+                let height = pos.viewport[1];
+                let view = Some((current, height, line));
+                if last.replace(view) == view || height <= 0. {
+                    return;
+                }
+                // Keep two full neighbours when possible, without recentering every row.
+                let margin = ((height - line) / 2.).clamp(0., 2. * line);
+                let y = current.saturating_sub(1) as f32 * line;
+                let upper = (y - margin).max(0.);
+                let lower = (y + line + margin - height).min(upper);
+                let target = pos.offset[1].clamp(lower, upper).min(pos.max[1]);
+                if target != pos.offset[1] {
+                    handle.update(move |_, tx| tx.scroll_to_instant("outline", 0., target));
+                }
+            });
         for (i, heading) in headings.iter().enumerate() {
             let at = heading.offset;
             let version = version.clone();
@@ -760,6 +792,7 @@ impl Browser {
                         return;
                     }
                     ed.set_external_selection(at..at);
+                    s.browser.wheel_anchor = None;
                     s.reveal_preview(at, tx);
                     s.focus_editor(tx);
                     s.changed(tx);
@@ -767,7 +800,7 @@ impl Browser {
             if i + 1 == current {
                 row = row
                     .fill(kit.c.layer_03)
-                    .child(el().absolute(0., 0.).size(2., metrics.line).fill(kit.c.border_focus));
+                    .child(el().key("active-heading").absolute(0., 0.).size(2., metrics.line).fill(kit.c.border_focus));
             }
             list = list.child(row);
         }
