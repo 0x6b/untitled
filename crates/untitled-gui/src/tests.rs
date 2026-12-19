@@ -430,6 +430,29 @@ fn space_v_toggles_the_embedded_preview_from_the_editor() {
 }
 
 #[test]
+fn panel_shortcuts_leave_page_up_and_prompt_movement_alone() {
+    let mut rt = editor(&"line\n".repeat(100));
+    let ed = rt.state.session.get_mut().active();
+    ed.set_mode(Mode::Normal);
+    ed.set_external_selection(350..350);
+    rt.frame(0.2);
+    let ctrl = |c| KeyEvent { key: Key::Command(c), mods: rune::Mods::CTRL };
+    rt.key(ctrl('b'));
+    rt.frame(0.2);
+    assert!(rt.state.session.get_mut().active().buffer.head() < 350);
+    assert!(!rt.state.panels.files);
+    rt.key(KeyEvent { key: Key::Text(":open abc".into()), mods: rune::Mods::NONE });
+    rt.frame(0.2);
+    rt.key(ctrl('b'));
+    rt.frame(0.2);
+    assert_eq!(rt.state.session.get_mut().active().prompt_pos(), 7);
+    rt.key(ctrl('e'));
+    rt.frame(0.2);
+    assert_eq!(rt.state.session.get_mut().active().prompt_pos(), 8);
+    assert!(!rt.state.panels.ed);
+}
+
+#[test]
 fn compact_editor_routes_input_to_the_focused_pane_and_panel() {
     let dir = tempdir().unwrap();
     let file = dir.path().join("session.sqlite");
@@ -453,6 +476,12 @@ fn compact_editor_routes_input_to_the_focused_pane_and_panel() {
     }
     panel_key(&mut rt, 'e');
     rt.key(KeyEvent { key: Key::Text("draft".into()), mods: rune::Mods::NONE });
+    rt.frame(0.2);
+    rt.key(KeyEvent { key: Key::Command('b'), mods: rune::Mods::CTRL });
+    rt.frame(0.2);
+    assert_eq!(rt.state.chat.prompt().unwrap().prompt_pos(), 4);
+    panel_key(&mut rt, 'e');
+    assert_eq!(rt.state.chat.prompt().unwrap().prompt_pos(), 5);
     assert!(rt.find("pane-1").is_some());
     assert!(rt.find("prompt").is_some());
     assert_eq!(rt.find("status-bar"), Some(status));
@@ -867,6 +896,32 @@ fn precise_wheels_accumulate_separately_for_tabs_and_zoom() {
         rt.state.session.get_mut().active().msg
     );
     assert_eq!(rt.state.session.get_mut().active().buffer.text(), "");
+}
+
+#[test]
+fn proposal_shortcuts_navigate_and_decide_in_both_central_modes() {
+    for reading in [false, true] {
+        let mut rt = editor("雨\n\n雪");
+        rt.update(|s, tx| {
+            let ed = s.session.get_mut().active();
+            ed.set_mode(Mode::Normal);
+            ed.reading = reading;
+            let changes = [0..3, 5..8].map(|range| ChangeSet {
+                reason: "予報".into(), edits: vec![(range, "晴れ".into())],
+            });
+            let review = Review::proposal(&mut ed.buffer, changes.into(), (1, 0));
+            s.reviews.get_mut().insert(ed.buffer.document_id().clone(), review);
+            s.changed(tx);
+        });
+        rt.frame(0.2);
+        for key in ['n', 'p', 'a', 'd'] {
+            rt.key(KeyEvent { key: Key::Command(key), mods: rune::Mods::ALT });
+            rt.frame(0.2);
+            assert_eq!(rt.find("preview").is_some(), reading);
+        }
+        assert_eq!(rt.state.session.get_mut().active().buffer.text(), "晴れ\n\n雪");
+        assert!(rt.find("accept").is_none());
+    }
 }
 
 #[test]
