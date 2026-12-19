@@ -633,13 +633,6 @@ impl Session {
         };
         Some(self.run_workspace(command))
     }
-    pub(super) fn cycle_tab(&mut self, forward: bool) {
-        let count = self.active().navigation().map_or(1, |nav| take(nav).count.max(1));
-        let n = self.tabs.len();
-        let step = count % n;
-        self.panes
-            .select((self.panes.active() + if forward { step } else { n - step }) % n);
-    }
     fn picker_open(&mut self, key: K, mods: KeyModifiers) -> bool {
         if self.active().mode() != Mode::Files {
             return false;
@@ -1117,7 +1110,10 @@ fn goto_tab_consumes_the_prefix_even_with_one_tab() -> Result<()> {
     for key in ['n', 'p'] {
         s.active().key(K::Char('g'));
         assert_eq!(s.workspace_key(K::Char(key), KeyModifiers::CONTROL), None);
-        assert_eq!(s.workspace_key(K::Char(key), KeyModifiers::NONE), Some(Outcome::Done));
+        assert_eq!(
+            s.workspace_key(K::Char(key), KeyModifiers::NONE),
+            Some(Outcome::CycleTab { forward: key == 'n', count: 1 })
+        );
         assert_eq!(s.panes.active(), 0);
         assert!(s.active().pending() == Pending::None);
     }

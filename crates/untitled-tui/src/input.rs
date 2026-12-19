@@ -250,6 +250,10 @@ impl Input {
                     clipboard(out, rich_clipboard, request)
                 })
             }) {
+                if let Outcome::CycleTab { forward, count } = outcome {
+                    session.panes.select(tab_order.cycle_target(session, forward, count));
+                    return Action::None;
+                }
                 if let Outcome::Tab(command, index) = outcome {
                     if let Some(targets) = tab_order.command(session, command, index) {
                         if targets.unsaved == 0 {
@@ -371,6 +375,7 @@ fn commands_work_without_modified_keys_and_only_plain_y_discards() {
     }
     session.active().replace(0, 0, "draft");
     session.run_workspace(WorkspaceCommand::Vsplit);
+    session.panes.select(1);
     let mut press = |session: &mut Session, code, mods| {
         input.handle(
             Event::Key(KeyEvent::new(code, mods)),
@@ -384,18 +389,28 @@ fn commands_work_without_modified_keys_and_only_plain_y_discards() {
             &mut checkpoint,
         )
     };
-    for (command, expected) in [
-        ("move-tab 1", 2),
-        ("select-tab 2", 0),
-        ("select-tab 4", 0),
-        ("goto-previous-buffer", 2),
-        ("select-tab 3", 1),
+    for (keys, expected) in [
+        (":move-tab 1", 1),
+        ("gn", 0),
+        ("gp", 1),
+        ("gp", 2),
+        ("gn", 1),
+        ("3gn", 1),
+        ("2gn", 2),
+        ("2gp", 1),
+        ("4gn", 0),
+        (":goto-previous-buffer", 1),
+        (":goto-next-buffer", 0),
+        (":select-tab 4", 0),
+        (":select-tab 1", 1),
     ] {
-        for c in format!(":{command}").chars() {
+        for c in keys.chars() {
             press(&mut session, KeyCode::Char(c), KeyModifiers::NONE);
         }
-        press(&mut session, KeyCode::Enter, KeyModifiers::NONE);
-        assert_eq!(session.panes.tabs(), &[2, expected]);
+        if keys.starts_with(':') {
+            press(&mut session, KeyCode::Enter, KeyModifiers::NONE);
+        }
+        assert_eq!(session.panes.tabs(), &[2, expected], "{keys}");
     }
     for mods in [KeyModifiers::CONTROL, KeyModifiers::NONE] {
         for c in ":close-other-tabs".chars() {
@@ -421,6 +436,11 @@ fn tab_shortcuts_keep_candidates_and_live_input_separate() {
 
     let mut input = Input::default();
     let mut session = Session::default();
+    for _ in 0..3 {
+        session.new_scratch();
+    }
+    input.tab_order.reorder(&session, 2, 1);
+    session.panes.select(0);
     let mut checkpoint = Checkpoint::new();
     let mut press = |session: &mut Session, code, mods| {
         input.handle(
@@ -435,20 +455,19 @@ fn tab_shortcuts_keep_candidates_and_live_input_separate() {
             &mut checkpoint,
         );
     };
-    session.new_scratch();
     press(&mut session, KeyCode::F(2), KeyModifiers::NONE);
     for c in "kanji  ".chars() {
         press(&mut session, KeyCode::Char(c), KeyModifiers::NONE);
     }
     let selected = session.active().japanese_preedit().unwrap().into_owned();
-    session.new_scratch();
+    session.panes.select(2);
     press(&mut session, KeyCode::F(2), KeyModifiers::NONE);
     press(&mut session, KeyCode::Char('a'), KeyModifiers::NONE);
     press(&mut session, KeyCode::BackTab, KeyModifiers::CONTROL);
     assert_eq!(session.panes.active(), 0);
     assert!(session.active().japanese_active_clause().is_some());
     press(&mut session, KeyCode::Tab, KeyModifiers::CONTROL);
-    assert_eq!(session.panes.active(), 1);
+    assert_eq!(session.panes.active(), 2);
     assert_eq!(session.active().japanese_preedit().as_deref(), Some("あ"));
     let primary =
         if cfg!(target_os = "macos") { KeyModifiers::SUPER } else { KeyModifiers::CONTROL };
@@ -456,7 +475,7 @@ fn tab_shortcuts_keep_candidates_and_live_input_separate() {
     assert!(session.tabs.iter().all(|e| e.buffer.text().is_empty()));
     press(&mut session, KeyCode::Enter, KeyModifiers::NONE);
     assert_eq!(session.tabs[0].buffer.text(), selected);
-    assert!(session.tabs[1].buffer.text().is_empty());
+    assert!(session.tabs[2].buffer.text().is_empty());
 }
 
 #[cfg(all(test, feature = "ime"))]

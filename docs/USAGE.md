@@ -56,15 +56,15 @@ In either file picker, <kbd>Ctrl</kbd>+<kbd>s</kbd> opens the selection below th
 
 ## Tabs
 
-In either editor, `:select-tab N` focuses the tab at position N and `:move-tab N` moves the active tab there. Positions start at 1. On desktop you can also drag a tab, including a background tab. Reordering changes only the current window's tab strip. Clicks and numbered shortcuts use the displayed order. Neither pane changes documents, and buffer cycling and the saved session keep their original order.
+In either editor, `:select-tab N` focuses the tab at position N and `:move-tab N` moves the active tab there. Positions start at 1. On desktop you can also drag a tab, including a background tab. Reordering changes only the current window's tab strip. Both panes keep their documents. The buffer picker (`Space b`) and saved sessions keep the original document order.
 
-If your terminal intercepts modified keys, use `gn` and `gp` to cycle buffers, `Space b` to pick one by name, or `:select-tab 3` to go to the third tab. `:select-tab 9` selects position 9 exactly, unlike the shortcut for the last tab.
+`gn` (`:goto-next-buffer`) and `gp` (`:goto-previous-buffer`) follow the displayed order, just like scrolling vertically over the tabs. They wrap at either end and change only the focused pane. For example, with tabs B A C and B active, `gn` goes to A and `gp` or `2gn` goes to C.
 
 Use `:close-other-tabs` to keep the active tab or `:close-all-tabs` to leave one empty draft. Both commands ask before discarding unsaved changes. In the terminal, press `y` to discard or `Esc` to cancel. Unlike `:qa`, they keep the editor open. `:copy-file-path` and `:copy-relative-path` copy the active file's path. On desktop, `:reveal-in-file-manager` reveals that file. The tab menu acts on the clicked tab instead.
 
-<kbd>Ctrl</kbd>+<kbd>Tab</kbd> and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> switch to the next and previous editor tabs, like <kbd>g</kbd> <kbd>n</kbd> and <kbd>g</kbd> <kbd>p</kbd>. In the terminal frontend these shortcuts require a terminal that sends modified Tab keys distinctly.
+<kbd>Ctrl</kbd>+<kbd>Tab</kbd> and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> switch to the next and previous editor tabs. If your terminal intercepts these shortcuts, use `gn` and `gp` instead.
 
-<kbd>Ctrl</kbd>+<kbd>1</kbd> through <kbd>Ctrl</kbd>+<kbd>8</kbd> select tabs from left to right in the focused pane. <kbd>Ctrl</kbd>+<kbd>9</kbd> always selects the rightmost tab, as does any number greater than the tab count. Use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd> on macOS. These shortcuts also work in Insert mode and in terminals that report the modifier separately.
+<kbd>Ctrl</kbd>+<kbd>1</kbd> through <kbd>Ctrl</kbd>+<kbd>8</kbd> select tabs from left to right in the focused pane. <kbd>Ctrl</kbd>+<kbd>9</kbd> always selects the rightmost tab, as does any number greater than the tab count. `:select-tab 9` selects position 9 exactly. Use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd> on macOS. These shortcuts also work in Insert mode and in terminals that report the modifier separately.
 
 In either editor, `:reopen-closed-tab` reopens the most recently closed tab. Repeat to reopen older tabs, even after restarting. Named files reopen from disk; unnamed and GhostText drafts reopen with their previous text. On desktop, <kbd>Ctrl</kbd>+<kbd>T</kbd> opens a new draft and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> reopens the last closed tab. Use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd> on macOS.
 

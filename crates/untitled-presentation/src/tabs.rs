@@ -25,9 +25,14 @@ impl TabOrder {
     }
 
     pub fn wheel_target(&self, session: &Session, steps: isize) -> usize {
+        self.cycle_target(session, steps < 0, steps.unsigned_abs())
+    }
+
+    pub fn cycle_target(&self, session: &Session, forward: bool, count: usize) -> usize {
         let tabs = self.displayed(session);
         let active = tabs.iter().position(|&i| i == session.panes.active()).unwrap();
-        tabs[(active as isize - steps).rem_euclid(tabs.len() as isize) as usize]
+        let step = count % tabs.len();
+        tabs[(active + if forward { step } else { tabs.len() - step }) % tabs.len()]
     }
 
     pub fn forget(&mut self, id: &DocumentId) {

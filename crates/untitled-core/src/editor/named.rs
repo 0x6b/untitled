@@ -463,7 +463,10 @@ impl Session {
     pub fn run_workspace(&mut self, command: WorkspaceCommand) -> Outcome {
         use WorkspaceCommand::*;
         match command {
-            NextBuffer | PreviousBuffer => self.cycle_tab(command == NextBuffer),
+            NextBuffer | PreviousBuffer => {
+                let count = self.active().navigation().map_or(1, |nav| take(nav).count.max(1));
+                return Outcome::CycleTab { forward: command == NextBuffer, count };
+            }
             Hsplit | Vsplit => {
                 let axis = if command == Hsplit { Axis::Horizontal } else { Axis::Vertical };
                 self.panes.split_to(self.panes.active(), axis);
@@ -490,6 +493,7 @@ impl Session {
 pub enum Outcome {
     Gui(GuiCommand),
     Tab(TabCommand, usize),
+    CycleTab { forward: bool, count: usize },
     OpenExternal(OsString),
     Done,
     Close(LastTab),

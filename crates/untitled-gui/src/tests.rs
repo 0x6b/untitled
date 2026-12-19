@@ -549,9 +549,10 @@ pub(super) fn editor(text: &str) -> Runtime<Workspace> {
 }
 
 #[test]
-fn moving_displayed_tabs_preserves_panes_and_document_navigation() {
+fn moving_tabs_preserves_panes_and_changes_the_cycle_order() {
     let mut rt = editor("one");
     let session = rt.state.session.get_mut();
+    session.active().set_mode(Mode::Normal);
     for text in ["two", "three"] {
         session.new_scratch();
         session.active().replace(0, 0, text);
@@ -581,13 +582,28 @@ fn moving_displayed_tabs_preserves_panes_and_document_navigation() {
         rt.frame(0.2);
         assert_eq!(rt.state.session.borrow().panes.tabs(), &[2, tab]);
     }
-    for (keys, tab) in [("gn", 2), ("gp", 1)] {
+    for (keys, tab) in [
+        ("gn", 0),
+        ("gp", 1),
+        ("gp", 2),
+        ("gn", 1),
+        ("3gn", 1),
+        ("2gn", 2),
+        ("2gp", 1),
+        ("4gn", 0),
+        (":goto-previous-buffer", 1),
+        (":goto-next-buffer", 0),
+        ("gp", 1),
+    ] {
         rt.key(KeyEvent {
             key: Key::Text(keys.into()),
             mods: rune::Mods::NONE,
         });
+        if keys.starts_with(':') {
+            rt.key(KeyEvent { key: Key::Enter, mods: rune::Mods::NONE });
+        }
         rt.frame(0.2);
-        assert_eq!(rt.state.session.borrow().panes.tabs(), &[2, tab]);
+        assert_eq!(rt.state.session.borrow().panes.tabs(), &[2, tab], "{keys}");
     }
     let (x, y) = rt.find("t-0").unwrap();
     rt.pointer_down(x, y);
@@ -1538,6 +1554,15 @@ fn conversion_survives_tab_and_pane_round_trips() {
                     .any(|e| e.key.as_deref() == Some("ime-option-2") && e.item_selected),
                 i == 1
             );
+        }
+        let session = rt.state.session.get_mut();
+        session.new_scratch();
+        session.panes.select(1);
+        rt.state.tab_order.reorder(session, 1, 0);
+        for (shift, tab) in [(false, 0), (true, 1)] {
+            rt.key(KeyEvent { key: Key::Tab, mods: rune::Mods { shift, ..rune::Mods::CTRL } });
+            rt.frame(0.02);
+            assert_eq!(rt.state.session.get_mut().panes.active(), tab);
         }
         rt.key(KeyEvent { key: Key::Enter, mods: rune::Mods::NONE });
         rt.frame(0.02);

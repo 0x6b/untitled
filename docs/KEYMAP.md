@@ -260,8 +260,8 @@ Jumps to various locations.
 | <kbd>i</kbd> | Go to implementation (**LSP**) | `goto-implementation` | × |
 | <kbd>a</kbd> | Go to the last accessed/alternate file | `goto-last-accessed-file` | × |
 | <kbd>m</kbd> | Go to the last modified/alternate file | `goto-last-modified-file` | × |
-| <kbd>n</kbd> | Go to next buffer | `goto-next-buffer` | △ Cycles through open tabs |
-| <kbd>p</kbd> | Go to previous buffer | `goto-previous-buffer` | △ Cycles through open tabs |
+| <kbd>n</kbd> | Go to next buffer | `goto-next-buffer` | △ Cycles through tabs in display order |
+| <kbd>p</kbd> | Go to previous buffer | `goto-previous-buffer` | △ Cycles through tabs in reverse display order |
 | <kbd>.</kbd> | Go to last modification in current file | `goto-last-modification` | ○ Uses the current tab’s restored undo history, including unnamed drafts |
 | <kbd>j</kbd> | Move down textual (instead of visual) line | `move-line-down` | ○ |
 | <kbd>k</kbd> | Move up textual (instead of visual) line | `move-line-up` | ○ |

@@ -633,6 +633,10 @@ impl Workspace {
         match outcome {
             Outcome::Gui(cmd) => self.gui(cmd, tx),
             Outcome::Tab(cmd, index) => self.tab_command(cmd, index, tx),
+            Outcome::CycleTab { forward, count } => {
+                let session = self.session.get_mut();
+                session.panes.select(self.tab_order.cycle_target(session, forward, count));
+            }
             Outcome::Close(last) => {
                 let index = self.session.get_mut().panes.active();
                 self.close(index, last, tx);

@@ -105,7 +105,9 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
         };
         match input.handle(event, &mut session, frame, &mut out, &mut checkpoint) {
             Action::None | Action::Command(Outcome::Done | Outcome::Gui(_)) => (),
-            Action::Command(Outcome::Tab(..)) => unreachable!("tab commands handled by input"),
+            Action::Command(Outcome::Tab(..) | Outcome::CycleTab { .. }) => {
+                unreachable!("tab commands handled by input")
+            }
             Action::Command(Outcome::OpenExternal(target)) => {
                 if let Err(err) = open_external(target) {
                     session.active().msg = err.to_string();
