@@ -23,22 +23,17 @@ use std::{
 use rune::PhysicalKeyCode;
 #[cfg(test)]
 use rune::Runtime;
-use rune::{Color, El, Ime, ScrollSpec, Span, TextStyle, Tx, col, el, text};
+use rune::{Color, El, Ime, ScrollSpec, TextStyle, Tx, col, el, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, FileNode, FileTree, IconButton, IconButtonVariant, Kit,
-    ScrollBar, SidebarHeader, TextInput, Tree, TreeItem, TreeModel, TreeStyle,
+    Markdown, MissingImage, ScrollBar, SidebarHeader, TextInput, Tree, TreeItem, TreeModel, TreeStyle,
     glyphs::{CLOSE, EYE},
     shell::{Sidebar, SplitPane},
 };
 #[cfg(test)]
 use tempfile::tempdir;
-#[cfg(test)]
-use untitled_core::theme::Appearance;
-use untitled_core::{
-    editor::{
-        Editor, Heading, Mode, TextVersion, is_markdown, session::FileOrder, text_file_prefix,
-    },
-    theme::highlight_scopes,
+use untitled_core::editor::{
+    Editor, Heading, Mode, TextVersion, is_markdown, session::FileOrder, text_file_prefix,
 };
 use untitled_host::open_external;
 
@@ -48,7 +43,9 @@ use crate::tests::editor;
 use crate::tests::panel_key;
 #[cfg(test)]
 use crate::tests::repeat_key;
-use crate::{GuiCommand, K, Mods, Workspace, palette::prompt_edit, view::Metrics};
+use crate::{
+    GuiCommand, K, Mods, Workspace, markdown::MarkdownView, palette::prompt_edit, view::Metrics,
+};
 
 pub fn file_path(editor: &Editor) -> Option<&Path> {
     (!editor.path.as_os_str().is_empty()
@@ -126,7 +123,6 @@ pub struct Browser {
 struct FilePreview {
     path: PathBuf,
     text: String,
-    spans: Vec<(Range<usize>, usize)>,
 }
 
 impl FilePreview {
@@ -138,40 +134,36 @@ impl FilePreview {
             }
             Some(bytes)
         });
-        let mut spans = Vec::new();
         let text = match bytes.as_deref() {
             None => "Preview unavailable".into(),
             Some([]) => "Empty file".into(),
-            Some(bytes) => {
-                let text = String::from_utf8_lossy(bytes)
-                    .replace("\r\n", "\n")
-                    .replace(|c: char| c != '\n' && c.is_control(), " ");
-                if is_markdown(&path) {
-                    spans = highlight_scopes(&text, 0..text.len());
-                }
-                text
-            }
+            Some(bytes) => String::from_utf8_lossy(bytes),
         };
-        Self { path, text, spans }
+        Self::new(path, &text)
+    }
+
+    fn new(path: PathBuf, source: &str) -> Self {
+        let text = source
+            .replace("\r\n", "\n")
+            .replace(|c: char| c != '\n' && c.is_control(), " ");
+        Self { path, text }
     }
 }
 
 #[test]
-fn preview_highlights_only_markdown_at_displayed_byte_offsets() {
+fn files_preview_renders_only_markdown() {
     let dir = tempdir().unwrap();
     for name in ["notes.md", "notes.MARKDOWN", "notes.txt"] {
         let path = dir.path().join(name);
-        write(&path, "日本語\r\n\r\n`code`").unwrap();
-        let preview = FilePreview::read(path);
-        assert_eq!(preview.text, "日本語\n\n`code`");
-        if name == "notes.txt" {
-            assert!(preview.spans.is_empty());
-        } else {
-            let theme = Appearance::Light.theme(false);
-            let at = preview.text.find("code").unwrap();
-            let (_, scope) = preview.spans.iter().find(|(r, _)| r.contains(&at)).unwrap();
-            assert_eq!(theme.syntax[*scope].fg, theme["markup.raw"].fg);
-        }
+        write(&path, "# 日本語\r\n\r\n**太字**").unwrap();
+        let mut rt = editor("");
+        rt.state.session.get_mut().add(Some(path)).unwrap();
+        panel_key(&mut rt, 'b');
+        rt.key(rune::KeyEvent { key: rune::Key::Text("p".into()), mods: rune::Mods::NONE });
+        rt.frame(0.05);
+        assert!(rt.find("file-overlay").unwrap().0 < rt.find("editor").unwrap().0);
+        let expected = if name == "notes.txt" { "# 日本語\n\n**太字**" } else { "太字" };
+        assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(expected)), "{name}");
     }
 }
 
@@ -1019,7 +1011,6 @@ impl Browser {
     }
 
     pub fn overlay(&self, width: f32, height: f32, metrics: Metrics, kit: &Kit) -> Option<El> {
-        let Metrics { line, font, theme, .. } = metrics;
         let mut preview = self.preview.borrow_mut();
         if !self.expanded {
             *preview = None;
@@ -1031,36 +1022,44 @@ impl Browser {
         if preview.as_ref().map(|p| &p.path) != path.as_ref() {
             *preview = path.map(FilePreview::read);
         }
+        let key = format!("file-preview-{}", self.tree.cursor().unwrap_or_default());
+        Some(FilePreview::overlay(preview.as_ref(), key, width, height, metrics, kit, |s| {
+            s.browser.expanded = false;
+        }))
+    }
+}
+
+impl FilePreview {
+    pub(super) fn overlay(
+        preview: Option<&Self>,
+        key: String,
+        width: f32,
+        height: f32,
+        metrics: Metrics,
+        kit: &Kit,
+        close: fn(&mut Workspace),
+    ) -> El {
+        let Metrics { line, font, theme, .. } = metrics;
         let inactive = theme["ui.statusline.inactive"];
         let ink = Color::srgb(inactive.fg.unwrap());
         let mono = TextStyle::new(font, 400.).mono();
-        let (title, body) = if let Some(file) = preview.as_ref() {
-            let spans = file
-                .spans
-                .iter()
-                .map(|(range, scope)| {
-                    let style = theme.syntax[*scope];
-                    let color = style.fg.map_or(ink, Color::srgb);
-                    let mut span = Span::new(range.start, range.end).color(color);
-                    if style.bold {
-                        span = span.bold();
-                    }
-                    if style.underline {
-                        span = span.underline(color);
-                    }
-                    span
-                })
-                .collect::<Vec<_>>();
-            (
-                file_name(&file.path),
+        let (title, body) = if let Some(file) = preview {
+            let title = file_name(&file.path);
+            let body = if is_markdown(&file.path) {
+                let view = MarkdownView::new(kit, width - 24., Some(font));
+                Markdown::new(&file.text)
+                    .selectable(true)
+                    .missing_image(MissingImage::AltText)
+                    .render(&view.style)
+            } else {
                 text(file.text.clone())
-                    .spans(spans)
                     .selectable(true)
                     .w_full()
                     .wrap()
                     .font(mono)
-                    .color(ink),
-            )
+                    .color(ink)
+            };
+            (title, body)
         } else {
             ("Preview".into(), text("Select a file").font(kit.ty.ui).color(ink))
         };
@@ -1068,39 +1067,35 @@ impl Browser {
             .label("Close preview")
             .control_size(ControlSize::Small)
             .variant(IconButtonVariant::Ghost)
-            .on_press(|s: &mut Workspace| s.browser.expanded = false)
+            .on_press(close)
             .build(kit)
             .key("close-preview");
-        let border = kit.c.border_muted;
-        Some(
-            col()
-                .key("file-overlay")
-                .size(width, height)
-                .fill(Color::srgb(inactive.bg.unwrap()))
-                .clip_soft(0.)
-                .child(
-                    SidebarHeader::new(title)
-                        .action(close)
-                        .build(kit)
-                        .h(line)
-                        .pt(0.)
-                        .radius(0.)
-                        .fill(kit.c.layer_02),
-                )
-                .child(
-                    col()
-                        .key(format!("file-preview-{}", self.tree.cursor().unwrap_or_default()))
-                        .w_full()
-                        .grow(1.)
-                        .shrink()
-                        .px(12.)
-                        .py(6.)
-                        .scroll(ScrollSpec::default())
-                        .child(body)
-                        .scroll_bar(kit),
-                )
-                .child(el().size(1., height).fill(border).absolute(0., 0.)),
-        )
+        col()
+            .key("file-overlay")
+            .size(width, height)
+            .fill(Color::srgb(inactive.bg.unwrap()))
+            .clip_soft(0.)
+            .child(
+                SidebarHeader::new(title)
+                    .action(close)
+                    .build(kit)
+                    .h(line)
+                    .pt(0.)
+                    .radius(0.)
+                    .fill(kit.c.layer_02),
+            )
+            .child(
+                col()
+                    .key(key)
+                    .w_full()
+                    .grow(1.)
+                    .shrink()
+                    .px(12.)
+                    .py(6.)
+                    .scroll(ScrollSpec::default())
+                    .child(body)
+                    .scroll_bar(kit),
+            )
     }
 }
 

@@ -344,19 +344,25 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         (content, bar.or(other))
     };
     let visible = (main * 0.3).round();
-    let overlay = (files && left > 0.)
-        .then(|| s.browser.overlay(main - visible, pane_h, m, &kit))
-        .flatten();
-    if overlay.is_some() {
-        // Keep the document wrap width, but never paint under the file preview.
-        content = el().size(visible, pane_h).clip_soft(0.).child(content);
-    }
+    let preview_width = main - visible;
+    let overlay = if files && left > 0. {
+        s.browser.overlay(preview_width, pane_h, m, &kit)
+    } else {
+        None
+    };
     let mut editor = row()
         .key(if preview { "reading" } else { "editor" })
         .size(main, pane_h)
-        .fill(paper)
-        .child(content)
-        .children(overlay);
+        .fill(paper);
+    if let Some(overlay) = overlay {
+        // Clip the covered side without moving the document or changing its wrap width.
+        content = el().size(visible, pane_h).clip_soft(0.).child(content.absolute(-preview_width, 0.));
+        let edge = preview_width - 1.;
+        let overlay = overlay.child(el().size(1., pane_h).fill(kit.c.border_muted).absolute(edge, 0.));
+        editor = editor.child(overlay).child(content);
+    } else {
+        editor = editor.child(content);
+    }
     if terminal {
         let bottom = s.terminal.borrow_mut().panel(main, panel_h, cell, line, font);
         let resize = move |s: &mut Workspace, size, tx: &mut Tx| {

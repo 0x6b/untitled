@@ -326,9 +326,9 @@ Files hides on Scratch and GhostText tabs. Outline hides when there are no headi
 | <kbd>s</kbd> | Cycle from name order to newest modified, then newest created, then back to name. Folders always come first in name order. |
 | Drag the sidebar's right divider | Resize Files. The editor remembers the widths of Files and Ed separately across restarts. |
 
-The preview follows the <kbd>j</kbd> / <kbd>k</kbd> selection and shows up to the first 8 KiB of the file. It uses the editor's syntax colors for `.md` and `.markdown` files and shows other files as plain text. Folders have no preview.
+The preview follows the <kbd>j</kbd> / <kbd>k</kbd> selection and shows up to the first 8 KiB of the file. It renders `.md` and `.markdown` files as Markdown and shows other files as plain text. Folders have no preview.
 
-Scroll with the mouse wheel over the preview. It covers the rightmost 70% of the editor without changing the document's wrapping or scroll position. The preview closes when focus leaves the sidebar.
+Scroll with the mouse wheel over the preview. It opens next to Files and covers the leftmost 70% of the editor without changing the document's wrapping or scroll position. The preview closes when focus leaves the sidebar.
 
 ## Markdown display
 
