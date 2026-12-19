@@ -201,7 +201,7 @@ impl Turn {
             write!(guidance, "\n\nAvailable skills: {}", json!(skills)).unwrap();
             tools.push(function(
                 "use_skill",
-                "When a skill matches the current request, activate it once and follow the returned writing instructions. Only one skill per request.",
+                "When a skill matches the current request, activate it once and follow the returned instructions. Only one skill per request.",
                 json!({"type":"object", "properties":{"name":{"type":"string"}}}),
             ));
         }
