@@ -14,6 +14,7 @@ members = [
     "crates/untitled-markdown",
     "crates/untitled-search",
     "crates/untitled-format",
+    "crates/untitled-git",
     "crates/untitled-syntax",
     "crates/untitled-history",
     "crates/untitled-store",
@@ -60,6 +61,7 @@ dprint-plugin-json = "=0.23.0"
 dprint-plugin-markdown-ja = { git = "https://github.com/0x6b/dprint-plugin-markdown-ja", rev = "0c6b68f944f46365b235ec3db7b3646a666863c2" }
 embed-resource = "3"
 flate2 = "1"
+gix = { version = "0.91", default-features = false, features = ["sha1", "index"] }
 grep-matcher = "0.1"
 grep-regex = "0.1"
 grep-searcher = "0.1"
@@ -89,6 +91,7 @@ serde_json = "1"
 tempfile = "3"
 terminal-colorsaurus = "1"
 textlint-v8 = { version = "0.5.2", default-features = false }
+thiserror = "2"
 toasty = { version = "=0.12.0", default-features = false }
 toasty-driver-sqlite = "=0.12.0"
 tokio = "1"

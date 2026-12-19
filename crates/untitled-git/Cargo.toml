@@ -1,0 +1,13 @@
+[package]
+name = "untitled-git"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+
+[dependencies]
+gix.workspace = true
+imara-diff.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
