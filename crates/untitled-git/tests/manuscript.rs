@@ -165,9 +165,32 @@ fn detects_requirements_without_running_commands() {
     for reason in [Requirement::Signing, Requirement::Hooks, Requirement::AttributesOrConversion] {
         assert!(result.preview_only.contains(&reason));
     }
+    assert!(matches!(
+        result.record(&root.join(FILE), false, "test", "Writer", "test@example.org"),
+        Err(Error::PreviewOnly)
+    ));
     assert!(!root.join("ran").exists());
     fs::write(root.join(".git/config"), "[broken").unwrap();
     assert!(matches!(inspect(&root.join(FILE), false), Err(Error::Git(_))));
+}
+
+#[test]
+fn conversion_is_preview_only_even_with_attributes_only_in_index() {
+    let dir = book();
+    let root = dir.path();
+    let file = root.join(FILE);
+    fs::write(&file, "駅\r\n").unwrap();
+    git(root, &["config", "core.autocrlf", "input"]);
+    assert!(
+        inspect(&file, false).unwrap().preview_only.contains(&Requirement::AttributesOrConversion)
+    );
+    git(root, &["config", "core.autocrlf", "false"]);
+    fs::write(root.join(".gitattributes"), "*.md text\n").unwrap();
+    git(root, &["add", ".gitattributes"]);
+    fs::remove_file(root.join(".gitattributes")).unwrap();
+    assert!(
+        inspect(&file, false).unwrap().preview_only.contains(&Requirement::AttributesOrConversion)
+    );
 }
 
 #[test]
@@ -204,6 +227,11 @@ fn identities_follow_git_dir_without_git_on_path() {
         fs::write(root.join("pen"), "[user]\nname = 別名\nemail = new@example.org\n").unwrap();
         assert_ne!(inspect(&linked, false).unwrap(), draft);
         assert_eq!(inspect(&file, false).unwrap(), main);
+        assert!(matches!(draft.record(&linked, false, "別稿", "", ""), Err(Error::Changed)));
+        assert!(matches!(main.record(&file, false, "改稿", "", ""), Err(Error::InvalidInput)));
+        main.record(&file, false, "改稿", "ignored", "once@example.org").unwrap();
+        fs::write(&file, "次稿").unwrap();
+        assert_eq!(inspect(&file, false).unwrap().author.email, None);
         return;
     }
     let dir = book();
@@ -233,4 +261,68 @@ fn identities_follow_git_dir_without_git_on_path() {
             .unwrap()
             .success()
     );
+}
+
+fn output(root: &Path, args: &[&str]) -> String {
+    let result = Command::new("git").current_dir(root).args(args).output().unwrap();
+    assert!(result.status.success(), "{args:?}");
+    String::from_utf8(result.stdout).unwrap()
+}
+
+#[test]
+fn record_one_file_keeps_both_versions_of_other_files() {
+    let dir = book();
+    let root = dir.path();
+    let file = root.join(FILE);
+    git(root, &["config", "user.name", "Writer"]);
+    git(root, &["config", "user.email", "writer@example.org"]);
+    git(root, &["config", "committer.name", "Editor"]);
+    let proposal = inspect(&file, false).unwrap();
+    fs::write(root.join("other"), "staged").unwrap();
+    git(root, &["add", "other"]);
+    fs::write(root.join("other"), "private").unwrap();
+    let id = proposal.record(&file, false, "駅の会話", "", "").unwrap();
+    assert_eq!(
+        output(root, &["log", "-1", "--format=%H %an %cn %s"]),
+        format!("{id} Writer Editor 駅の会話\n")
+    );
+    assert_eq!(output(root, &["show", "HEAD:other"]), "other\n");
+    assert_eq!(output(root, &["show", ":other"]), "staged");
+    assert_eq!(fs::read(root.join("other")).unwrap(), b"private");
+    assert_eq!(output(root, &["status", "--porcelain"]), "MM other\n");
+    assert_eq!(output(root, &["show", &format!("HEAD:{FILE}")]), "駅\n");
+    git(root, &["fsck", "--strict"]);
+}
+
+#[test]
+fn approval_rejects_stale_snapshots_and_lock_failures_without_publishing() {
+    let dir = book();
+    let root = dir.path();
+    let file = root.join(FILE);
+    let proposal = inspect(&file, false).unwrap();
+    let reject = |dirty| {
+        let index = fs::read(root.join(".git/index")).unwrap();
+        let head = output(root, &["rev-parse", "HEAD"]);
+        assert!(proposal.record(&file, dirty, "改稿", "Writer", "writer@example.org").is_err());
+        assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
+        assert_eq!(output(root, &["rev-parse", "HEAD"]), head);
+    };
+    reject(true);
+    for lock in ["index.lock", "HEAD.lock", "refs/heads/main.lock"] {
+        let path = root.join(".git").join(lock);
+        fs::write(&path, "busy").unwrap();
+        reject(false);
+        fs::remove_file(path).unwrap();
+    }
+    fs::write(&file, "駅").unwrap();
+    reject(false);
+    fs::write(&file, "駅\n").unwrap();
+    git(root, &["switch", "-c", "same-head"]);
+    reject(false);
+    git(root, &["switch", "main"]);
+    git(root, &["add", FILE]);
+    reject(false);
+    git(root, &["reset", "--", FILE]);
+    git(root, &["commit", "--allow-empty", "-m", "advance"]);
+    reject(false);
 }

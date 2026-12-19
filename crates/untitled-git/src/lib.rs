@@ -1,4 +1,4 @@
-//! Read-only Git inspection for a single saved manuscript.
+//! Git inspection and explicit confirmation for a single saved manuscript.
 //! The caller supplies the tab's path, never a path selected by the model.
 
 mod manuscript;

@@ -40,6 +40,14 @@ pub enum Error {
     NotText,
     #[error("unchanged since HEAD")]
     Unchanged,
+    #[error("Git state or manuscript changed; review again")]
+    Changed,
+    #[error("preview only: signing, hooks or conversion required")]
+    PreviewOnly,
+    #[error("check the name, email and commit message")]
+    InvalidInput,
+    #[error("recorded {0}, but index update failed; check git status before continuing")]
+    IndexFailed(ObjectId),
     #[error(transparent)]
     Git(#[from] gix::Error),
     #[error(transparent)]
@@ -52,7 +60,7 @@ pub struct Identity {
     pub email: Option<String>,
 }
 
-/// Local confirmation data. Only `diff` is intended for a future model request.
+/// Local confirmation data. Only `diff` may leave the application.
 /// Equality includes the exact saved bytes, even when the printed diff is ambiguous.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Proposal {
@@ -101,14 +109,20 @@ impl Manuscript {
     }
 }
 
-/// Reopen on each request. Compare a fresh result to the original before any
-/// future confirmation; this is a snapshot, not a lock against concurrent Git.
 pub fn inspect(file: &Path, unsaved: bool) -> Result<Proposal, Error> {
     if unsaved {
         return Err(Error::Unsaved);
     }
-    let Manuscript { repo, root, path } = Manuscript::open(file)?;
-    if repo.state().is_some() || repo.git_dir().join("index.lock").try_exists()? {
+    let manuscript = Manuscript::open(file)?;
+    if manuscript.repo.git_dir().join("index.lock").try_exists()? {
+        return Err(Error::Busy);
+    }
+    snapshot(manuscript)
+}
+
+fn snapshot(manuscript: Manuscript) -> Result<Proposal, Error> {
+    let Manuscript { repo, root, path } = manuscript;
+    if repo.state().is_some() {
         return Err(Error::Busy);
     }
     let head = repo.head()?;
@@ -158,7 +172,7 @@ pub fn inspect(file: &Path, unsaved: bool) -> Result<Proposal, Error> {
 
     let author = identity(&repo, "author", repo.author().transpose()?)?;
     let committer = identity(&repo, "committer", repo.committer().transpose()?)?;
-    let preview_only = requirements(&repo, &root, &path, [&author, &committer])?;
+    let preview_only = requirements(&repo, &root, &path, &index, [&author, &committer])?;
     Ok(Proposal {
         worktree: root,
         git_dir: repo.git_dir().canonicalize()?,
@@ -173,10 +187,137 @@ pub fn inspect(file: &Path, unsaved: bool) -> Result<Proposal, Error> {
     })
 }
 
+impl Proposal {
+    pub fn requires_external_git(&self) -> bool {
+        self.preview_only.iter().any(|r| *r != Requirement::Identity)
+    }
+
+    pub fn matches_text(&self, text: &str) -> bool {
+        self.saved == text.as_bytes()
+    }
+
+    /// The UI supplies only the fallback fields, never an override of configured values.
+    pub fn record(
+        &self,
+        file: &Path,
+        unsaved: bool,
+        message: &str,
+        name: &str,
+        email: &str,
+    ) -> Result<ObjectId, Error> {
+        use gix::{
+            actor::Signature,
+            date::Time,
+            lock::{File, acquire::Fail},
+            refs::transaction::{PreviousValue, RefEdit},
+        };
+        if unsaved {
+            return Err(Error::Unsaved);
+        }
+        if self.requires_external_git() {
+            return Err(Error::PreviewOnly);
+        }
+        let time = Time::now_local_or_utc();
+        let signature = |id: &Identity| {
+            let name = id.name.as_deref().unwrap_or(name).trim();
+            let email = id.email.as_deref().unwrap_or(email).trim();
+            if [name, email]
+                .iter()
+                .any(|s| s.is_empty() || s.contains(['<', '>']) || s.chars().any(char::is_control))
+            {
+                return Err(Error::InvalidInput);
+            }
+            Ok(Signature { name: name.into(), email: email.into(), time })
+        };
+        let author = signature(&self.author)?;
+        let committer = signature(&self.committer)?;
+        let message = message.trim();
+        if message.is_empty() || message.contains('\0') {
+            return Err(Error::InvalidInput);
+        }
+
+        let lock = |resource| {
+            File::acquire(
+                self.git_dir.join(resource),
+                Fail::Immediately,
+                None,
+                Default::default(),
+                None,
+            )
+            .map_err(|_| Error::Busy)
+        };
+        let mut pending = lock("index")?;
+        let _head = lock("HEAD")?;
+        let manuscript = Manuscript::open(file)?;
+        let repo = manuscript.repo.clone();
+        if snapshot(manuscript)? != *self {
+            return Err(Error::Changed);
+        }
+
+        let mut index = repo.open_index()?;
+        index.verify_integrity()?;
+        // Advancing the index timestamp must not hide a same-size edit to a
+        // different file made during the original index's timestamp tick.
+        let timestamp = index.timestamp();
+        for other in index.entries_mut() {
+            if other.stat.is_racy(timestamp, Default::default()) {
+                other.stat.size = 0;
+                other.flags.remove(Flags::UPTODATE);
+            }
+        }
+        let key = to_unix_separators_on_windows(into_bstr(self.path.as_path())?);
+        let entry =
+            index.entry_mut_by_path_and_stage(&key, Default::default()).ok_or(Error::Staged)?;
+        let blob = repo.write_blob(&self.saved)?.detach();
+        entry.id = blob;
+        entry.stat = Default::default();
+        let mut tree = repo.find_commit(self.head)?.tree()?.edit()?;
+        tree.upsert(
+            key.as_bstr(),
+            entry.mode.to_tree_entry_mode().ok_or(Error::NotFile)?.kind(),
+            blob,
+        )?;
+        let commit = gix::objs::Commit {
+            tree: tree.write()?.detach(),
+            parents: [self.head].into_iter().collect(),
+            author,
+            committer,
+            message: format!("{message}\n").into(),
+            encoding: None,
+            extra_headers: Default::default(),
+        };
+        let id = repo.write_object(&commit)?.detach();
+        index.write_to(&mut pending, Default::default())?;
+        pending.with_mut(|f| f.sync_all())?;
+
+        // Never follow a retargeted HEAD or create a deleted branch. Publish the
+        // prepared index only after the branch compare-and-swap succeeds.
+        if snapshot(Manuscript::open(file)?)? != *self {
+            return Err(Error::Changed);
+        }
+        let branch = repo
+            .head()?
+            .referent_name()
+            .filter(|n| n.as_bstr() == format!("refs/heads/{}", self.branch).as_bytes())
+            .ok_or(Error::Changed)?
+            .to_owned();
+        let edit = RefEdit::update(
+            branch,
+            id,
+            PreviousValue::MustExistAndMatch(self.head.into()),
+            format!("commit: {}", message.lines().next().unwrap()),
+        );
+        repo.edit_references_as([edit], Some(commit.committer.to_ref(&mut Default::default())))?;
+        pending.commit().map_err(|_| Error::IndexFailed(id))?;
+        Ok(id)
+    }
+}
+
 fn requirements(
     repo: &Repository,
     root: &Path,
     path: &Path,
+    index: &gix::index::File,
     identities: [&Identity; 2],
 ) -> Result<Vec<Requirement>, Error> {
     let mut preview_only = Vec::new();
@@ -196,16 +337,21 @@ fn requirements(
     {
         preview_only.push(Requirement::Hooks);
     }
-    // Do not run filters. Without Git's attribute stack, err on the side of preview.
+    // A missing worktree attributes file can still be read from the index.
+    // Check locations only: never instantiate a filter pipeline.
     if config.string("core.attributesFile").is_some()
+        || repo.attribute_global_paths()?.iter().any(|p| p.try_exists().unwrap_or(true))
         || config.plumbing().sections_by_name("filter").is_some()
         || config.string("core.autocrlf").is_some()
             && config.boolean("core.autocrlf") != Some(false)
         || repo.common_dir().join("info/attributes").try_exists()?
-        || path
-            .ancestors()
-            .skip(1)
-            .any(|dir| root.join(dir).join(".gitattributes").try_exists().unwrap_or(true))
+        || path.ancestors().skip(1).any(|dir| {
+            let attributes = dir.join(".gitattributes");
+            root.join(&attributes).try_exists().unwrap_or(true)
+                || into_bstr(attributes.as_path()).map_or(true, |key| {
+                    index.entry_by_path(&to_unix_separators_on_windows(key)).is_some()
+                })
+        })
     {
         preview_only.push(Requirement::AttributesOrConversion);
     }

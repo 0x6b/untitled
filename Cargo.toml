@@ -35,6 +35,7 @@ untitled-assistant = { path = "crates/untitled-assistant" }
 untitled-core = { path = "crates/untitled-core", default-features = false }
 untitled-format = { path = "crates/untitled-format" }
 untitled-ghosttext = { path = "crates/untitled-ghosttext" }
+untitled-git = { path = "crates/untitled-git" }
 untitled-history = { path = "crates/untitled-history" }
 untitled-host = { path = "crates/untitled-host" }
 untitled-ime = { path = "crates/untitled-ime" }
@@ -61,7 +62,7 @@ dprint-plugin-json = "=0.23.0"
 dprint-plugin-markdown-ja = { git = "https://github.com/0x6b/dprint-plugin-markdown-ja", rev = "0c6b68f944f46365b235ec3db7b3646a666863c2" }
 embed-resource = "3"
 flate2 = "1"
-gix = { version = "0.91", default-features = false, features = ["sha1", "index"] }
+gix = { version = "0.91", default-features = false, features = ["sha1", "index", "attributes"] }
 grep-matcher = "0.1"
 grep-regex = "0.1"
 grep-searcher = "0.1"
