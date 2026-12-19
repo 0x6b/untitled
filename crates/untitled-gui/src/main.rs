@@ -11,6 +11,7 @@ mod ipc;
 mod key_help;
 #[cfg(all(target_os = "macos", feature = "ime"))]
 mod macos_ime;
+mod markdown;
 #[cfg(all(target_os = "macos", feature = "ime"))]
 thread_local! {
     // AppKit needs a synchronous answer before Rune can dispatch the key.
@@ -40,6 +41,7 @@ use std::{
     io::{Error, ErrorKind, Result},
     ops::Range,
     path::PathBuf,
+    rc::Rc,
     thread,
     thread::{sleep, spawn},
     time::{Duration, Instant, SystemTime},
@@ -101,6 +103,7 @@ struct Workspace {
     register: Vec<String>,
     clipboard: RichClipboard,
     editor_menu: Option<context::Menu>,
+    lightbox: Option<markdown::Lightbox>,
     panel: Option<Panel>,
     inspector: RefCell<PaneState>,
     preview_ratio: f32,
@@ -114,7 +117,7 @@ struct Workspace {
     ghosttext: GhostText,
     nes: Nes,
     prediction: Prediction,
-    images: RefCell<Images>,
+    images: Rc<RefCell<Images>>,
     previews: RefCell<Previews>,
     panes: [RefCell<MarkdownPresentation>; 2],
     colors: [RefCell<Colors>; 2],
@@ -427,6 +430,7 @@ fn app(session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<Works
             register: Vec::new(),
             clipboard: Default::default(),
             editor_menu: None,
+            lightbox: None,
             panel: None,
             inspector: Default::default(),
             preview_ratio: 0.48,

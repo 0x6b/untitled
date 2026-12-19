@@ -264,6 +264,45 @@ impl Conversation {
 }
 
 #[test]
+fn streaming_reply_completes_an_alert_without_formatting_the_prompt() {
+    let dir = tempdir().unwrap();
+    let mut rt = crate::tests::editor("draft");
+    let token = Arc::new(());
+    let mut id = 0;
+    rt.update(|s, tx| {
+        s.file = dir.path().join("session.sqlite");
+        s.toggle(Panel::Ed, tx);
+        let (chat, store) = s.chat.conversation(0).unwrap();
+        chat.thread.messages.push(Message { role: Role::User, content: "**literal**".into() });
+        chat.persist(store);
+        id = chat.thread.id;
+        let session = s.session.get_mut();
+        chat.request = Some(Request {
+            target: Document::capture_tabs(session, s.file.clone(), id).0,
+            document: session.active().buffer.document_id().clone(),
+            message: (id, 1),
+            receipt: false,
+            confirm: channel().0,
+            receiver: unbounded().1,
+            token: token.clone(),
+        });
+        s.ed_updates(id, &token, vec![Update::Text("> [!Ti".into())], tx);
+        tx.instant();
+    });
+    rt.frame(0.02);
+    assert!(!rt.elements().iter().any(|e| e.text.as_deref() == Some("Tip")));
+    rt.update(|s, tx| {
+        let rest = "p]\n> body\n\n![diagram](https://example.invalid/chart.png)";
+        s.ed_updates(id, &token, vec![Update::Text(rest.into())], tx);
+        tx.instant();
+    });
+    rt.frame(0.02);
+    for label in ["**literal**", "Tip", "diagram"] {
+        assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(label)), "{label}");
+    }
+}
+
+#[test]
 fn only_a_proposal_for_the_focused_prompt_returns_to_the_editor() {
     use serde_json::json;
 

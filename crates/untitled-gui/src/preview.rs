@@ -26,6 +26,8 @@ use image::{ImageFormat, guess_format};
 use reqwest::Client;
 #[cfg(test)]
 use reqwest::Url;
+use rune::{El, ScrollSpec, col};
+use rune_kit::{Kit, ScrollBar};
 use serde_json::to_string;
 #[cfg(test)]
 use tempfile::tempdir;
@@ -38,10 +40,10 @@ use tokio::{
 };
 use tokio_stream::{StreamExt, wrappers::WatchStream};
 use untitled_core::editor::{DocumentId, Editor, TextVersion};
-use untitled_markdown::HtmlTarget;
+use untitled_markdown::{HtmlTarget, Section, sections};
 use uuid::Uuid;
 
-use crate::inline_images::read_local;
+use crate::{Workspace, inline_images::read_local, markdown::MarkdownView};
 
 struct Page {
     document: PathBuf,
@@ -182,8 +184,30 @@ struct Preview {
 
 #[derive(Default)]
 pub struct Previews {
+    embedded: Option<(TextVersion, Vec<Section>)>,
     server: Option<Server>,
     tabs: HashMap<DocumentId, Preview>,
+}
+
+impl Workspace {
+    pub fn embedded_preview(&self, editor: &Editor, kit: &Kit, width: f32) -> El {
+        let mut previews = self.previews.borrow_mut();
+        let version = editor.buffer.text_version();
+        if previews.embedded.as_ref().is_none_or(|(v, _)| v != version) {
+            previews.embedded = Some((version.clone(), sections(editor.buffer.text())));
+        }
+        let (_, blocks) = previews.embedded.as_ref().unwrap();
+        let view = MarkdownView::new(kit, width, None);
+        let panel = col()
+            .key("preview")
+            .w_full()
+            .h_full()
+            .fill(view.paper)
+            .px(8.)
+            .py(8.)
+            .scroll(ScrollSpec { stick_bottom: false });
+        view.render(panel, blocks, |md, _| md.images(self.preview_images(editor))).scroll_bar(kit)
+    }
 }
 
 impl Previews {

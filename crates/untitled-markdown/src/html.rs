@@ -1,8 +1,12 @@
 use std::{borrow::Cow, sync::LazyLock};
 
 use ammonia::Builder;
-use pulldown_cmark::{BlockQuoteKind, Event, Options, Parser, Tag, TagEnd, html::push_html};
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd, html::push_html};
 use regex::{Captures, Regex};
+
+#[cfg(test)]
+use crate::{Section, sections};
+use crate::{alert_title, preview};
 
 // GFM displays filtered tags literally. Drop authored inputs before the Markdown
 // renderer adds task checkboxes. The sanitizer still checks the complete HTML.
@@ -91,15 +95,18 @@ pub enum HtmlTarget {
 
 impl HtmlTarget {
     pub fn render(self, markdown: &str) -> String {
-        let mut options =
-            Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH;
-        if self == Self::Clipboard {
-            options |= Options::ENABLE_FOOTNOTES;
-        } else {
-            options |= Options::ENABLE_GFM;
-        }
+        let parser = match self {
+            Self::Clipboard => Parser::new_ext(
+                markdown,
+                Options::ENABLE_TABLES
+                    | Options::ENABLE_TASKLISTS
+                    | Options::ENABLE_STRIKETHROUGH
+                    | Options::ENABLE_FOOTNOTES,
+            ),
+            Self::Preview => preview::parser(markdown),
+        };
         let mut depth = 0;
-        let events = Parser::new_ext(markdown, options).map(|event| {
+        let events = parser.map(|event| {
             match event {
                 Event::Start(_) => depth += 1,
                 Event::End(_) => depth -= 1,
@@ -107,13 +114,8 @@ impl HtmlTarget {
             }
             let mut raw = match event {
                 Event::Start(Tag::BlockQuote(Some(kind))) => {
-                    let (class, title) = match kind {
-                        BlockQuoteKind::Note => ("note", "Note"),
-                        BlockQuoteKind::Tip => ("tip", "Tip"),
-                        BlockQuoteKind::Important => ("important", "Important"),
-                        BlockQuoteKind::Warning => ("warning", "Warning"),
-                        BlockQuoteKind::Caution => ("caution", "Caution"),
-                    };
+                    let title = alert_title(kind);
+                    let class = title.to_ascii_lowercase();
                     // GitHub only supports top-level alerts. The parser already consumed the marker.
                     if depth > 1 {
                         return Event::Html(format!("<blockquote>[!{}]\n", class.to_ascii_uppercase()).into());
@@ -152,6 +154,9 @@ fn preview_renders_github_alerts() {
     for title in ["Note", "Tip", "Important", "Warning", "Caution"] {
         let marker = format!("[!{}]", title.to_ascii_uppercase());
         let md = format!("> {marker}\n> **本文**\n>\n> - `code`\n\nafter");
+        let blocks = sections(&md);
+        assert!(matches!(blocks.as_slice(), [Section::Alert(kind, body), Section::Markdown(after)]
+            if alert_title(*kind) == title && body == "**本文**\n\n- `code`\n" && after.trim() == "after"));
         let html = HtmlTarget::Preview.render(&md);
         assert!(html.contains(&format!(
             "<div class=\"markdown-alert markdown-alert-{}\">",
@@ -167,9 +172,9 @@ fn preview_renders_github_alerts() {
 
 #[test]
 fn preview_keeps_non_alert_quotes_and_code_literal() {
-    let html = HtmlTarget::Preview.render(
-        "> normal\n\n> [!OTHER]\n> text\n\n> [!NOTE] inline\n\n> > [!TIP]\n> > nested\n\n- > [!IMPORTANT]\n  > item\n\n```\n> [!WARNING]\n```\n\n`> [!CAUTION]`",
-    );
+    let md = "> normal\n\n> [!OTHER]\n> text\n\n> [!NOTE] inline\n\n> > [!TIP]\n> > nested\n\n- > [!IMPORTANT]\n  > item\n\n```\n> [!WARNING]\n```\n\n`> [!CAUTION]`";
+    assert!(matches!(sections(md).as_slice(), [Section::Markdown(src)] if src == md));
+    let html = HtmlTarget::Preview.render(md);
     assert!(!html.contains("markdown-alert"));
     assert_eq!(html.matches("<blockquote>").count(), 6);
     for marker in [

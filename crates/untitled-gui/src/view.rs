@@ -3,12 +3,10 @@ use std::f32::consts::FRAC_PI_4;
 use inline_images::paste_png;
 use palette::build;
 use pane::candidates;
-use rune::{
-    Cx, El, ScrollSpec, SurfaceFit, TextStyle, WheelEvent, col, color::Color, el, row,
-};
+use rune::{Cx, El, SurfaceFit, TextStyle, WheelEvent, col, color::Color, el, row};
 use rune_kit::{
-    Button, ControlSize, Dialog, IconButton, IconButtonVariant, KeybindMetrics, Kit, Markdown,
-    Placement, ScrollBar, Toast, ToastRegion,
+    Button, ControlSize, Dialog, IconButton, IconButtonVariant, KeybindMetrics, Kit, Placement,
+    Toast, ToastRegion,
     glyphs::{CLOSE, EYE, FOLDER, PLUS, SPARKLE},
     shell::{
         PaneState, SplitPane, SplitView, TabItem, TabOrientation, TabOverflow::Scroll, TabStrip,
@@ -254,6 +252,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             && !s.terminal.borrow().focused()
             && s.preedit.is_empty()
             && s.editor_menu.is_none()
+            && s.lightbox.is_none()
             && session.active().pending() != Pending::Reload,
     );
     if session.tabs.is_empty() {
@@ -357,7 +356,6 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .size(main, pane_h);
         (content, bar.or(other))
     };
-    s.images.borrow_mut().finish_frame();
     let visible = (main * 0.3).round();
     let overlay = (s.panel == Some(Panel::Files))
         .then(|| s.browser.overlay(main - visible, pane_h, m, &kit))
@@ -395,18 +393,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     }
     let body = if let Some(panel) = s.panel {
         let side = match panel {
-            Panel::Preview => col()
-                .key("preview")
-                .w_full()
-                .h_full()
-                .px(8.)
-                .scroll(ScrollSpec { stick_bottom: false })
-                .child(
-                    Markdown::new(session.active().buffer.text())
-                        .selectable(true)
-                        .build(&kit),
-                )
-                .scroll_bar(&kit),
+            Panel::Preview => s.embedded_preview(session.active(), &kit, side_width),
             Panel::Ed => s.chat.panel(&kit, side_width, h, m.compact(), &s.preedit),
             Panel::Files => s.browser.panel(s, side_width, m, &kit),
         };
@@ -427,6 +414,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     } else {
         editor
     };
+    s.images.borrow_mut().finish_frame();
     let mut layer = Vec::new();
     if session.active().pending() == Pending::Reload {
         let cancel = |s: &mut Workspace, tx: &mut Tx| s.answer_reload(false, tx);
@@ -513,6 +501,9 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 .on_secondary_press(|_: &mut Workspace, _, _| {}),
         );
     }
+    if let Some(lightbox) = &s.lightbox {
+        layer.push(lightbox.overlay(&kit, width, height));
+    }
     col()
         .key("workspace")
         .focusable(true)
@@ -542,7 +533,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         })
         .on_drop_files(Workspace::open_files)
         .on_paste_content(|s: &mut Workspace, content, tx| {
-            if s.composing() {
+            if s.lightbox.is_some() || s.composing() {
                 return;
             }
             let value = content.text();
