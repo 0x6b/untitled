@@ -367,16 +367,21 @@ pub struct InlineImage {
 }
 
 #[derive(Default)]
-pub struct ImageRows(pub Vec<InlineImage>);
+pub struct ImageRows {
+    pub images: Vec<InlineImage>,
+    // Space after a source row, in text-row units. The card isn't editable text.
+    pub review: Option<(usize, usize)>,
+}
 
 impl ImageRows {
     pub fn image(&self, row: usize) -> Option<&InlineImage> {
-        self.0.binary_search_by_key(&row, |i| i.row).ok().map(|i| &self.0[i])
+        self.images.binary_search_by_key(&row, |i| i.row).ok().map(|i| &self.images[i])
     }
 
     // Coordinates are in ordinary text-row heights, measured from the document origin.
     pub fn row_top(&self, row: usize) -> usize {
-        row + HEIGHT * self.0.partition_point(|i| i.row < row)
+        let gap = self.review.filter(|&(at, _)| at < row).map_or(0, |(_, h)| h);
+        row + HEIGHT * self.images.partition_point(|i| i.row < row) + gap
     }
 
     pub fn text_top(&self, row: usize) -> usize {
@@ -401,7 +406,16 @@ impl ImageRows {
     }
 
     pub fn row_at(&self, mut y: usize) -> usize {
-        for image in &self.0 {
+        if let Some((at, height)) = self.review {
+            let start = self.text_top(at) + 1;
+            if y >= start {
+                if y < start + height {
+                    return at;
+                }
+                y -= height;
+            }
+        }
+        for image in &self.images {
             if y < image.row {
                 break;
             }
@@ -417,12 +431,10 @@ impl ImageRows {
 #[test]
 fn reversing_scroll_keeps_the_visible_part_of_an_image() {
     let row = 20_000_000;
-    let rows = ImageRows(vec![InlineImage {
-        row,
-        left: 0.,
-        width: 80.,
-        state: ThumbnailState::Loading,
-    }]);
+    let rows = ImageRows {
+        images: vec![InlineImage { row, left: 0., width: 80., state: ThumbnailState::Loading }],
+        review: None,
+    };
     let (top, clipped) = rows.scroll_frame(row, 0., row + 1, 0.5);
     assert_eq!((top, clipped), (row, 1.5));
     assert_eq!(rows.scroll_frame(top, clipped, row, 1.), (row, 1.5));

@@ -4,7 +4,9 @@ use inline_images::{HEIGHT, ImageRows, InlineImage};
 use rune::{
     Cursor, Cx, El, KeyEvent, Mods, Phase, TextStyle, col, color::Color, el, memo, row, text,
 };
-use rune_kit::{Badge, Keybind, Kit, PopupItem, PopupList, PopupRowMetrics, popover::raised};
+use rune_kit::{
+    Badge, Keybind, Kit, PopupItem, PopupList, PopupRowMetrics, ScrollBar, popover::raised,
+};
 use thread::spawn;
 use timing::{caret_remaining, scroll_remaining};
 use unicode_width::UnicodeWidthStr;
@@ -347,9 +349,35 @@ impl Workspace {
                     let state = self.images.borrow_mut().thumbnail(target, &self.handle);
                     let width =
                         state.width(line * HEIGHT as f32, cw).min((width - left - x).max(1.));
-                    images.0.push(InlineImage { row: r, left: x, width, state });
+                    images.images.push(InlineImage { row: r, left: x, width, state });
                 }
             }
+        }
+        let reviews = self.reviews.borrow();
+        let review = reviews
+            .get(ed.buffer.document_id())
+            .filter(|r| r.visible && !self.terminal.borrow().visible());
+        let w = (width - left - 10.).max(1.);
+        let mut card = None;
+        if focused
+            && display.is_none()
+            && rows >= 6
+            && let Some(review) = review
+        {
+            let range = review.active_marker().unwrap_or(head.at..head.at);
+            let start = cells.at(to_display(range.start)).row;
+            // Don't split a wrapped line at the end of the changed phrase.
+            let end = to_display(range.end);
+            let line_end = cells.text[end..].find('\n').map_or(cells.text.len(), |n| end + n);
+            let end = cells.at(line_end).row;
+            // Keep two manuscript rows and at least three rows for the card and its padding.
+            let diff_rows = (review.preview().fixes.len().min(3) * 3).min(rows - 5);
+            let limit = (rows - 2 - diff_rows) as f32 * line - 12.;
+            let (element, pixels) = review.card(self, kit, m, (w, limit), ed);
+            card = Some(element);
+            let height = ((pixels + 12.) / line).ceil() as usize + diff_rows;
+            let at = if end - start + height + 2 <= rows { end } else { start };
+            images.review = Some((at, height));
         }
         let heading = |r| {
             if rows - reserved <= HEIGHT + 1 {
@@ -357,10 +385,15 @@ impl Workspace {
             }
             labels.heading_before(boundary(cells.row_start(r)))
         };
+        let mut bottom = images.text_top(caret.row);
+        if let Some((at, height)) = images.review
+            && at >= caret.row
+            && at - caret.row + height + 2 <= rows
+        {
+            bottom = images.text_top(at) + height;
+        }
         while top < caret.row
-            && images.text_top(caret.row) - images.row_top(top)
-                + usize::from(heading(top).is_some())
-                >= rows - reserved
+            && bottom - images.row_top(top) + usize::from(heading(top).is_some()) >= rows - reserved
         {
             top += 1;
         }
@@ -398,11 +431,7 @@ impl Workspace {
                 (to_display(c.at), primary)
             })
             .collect();
-        let reviews = self.reviews.borrow();
-        let mut mark = reviews
-            .get(ed.buffer.document_id())
-            .filter(|r| r.visible && !self.terminal.borrow().visible())
-            .map(Review::mark_at);
+        let mut mark = review.map(Review::mark_at);
         let ink = Color::srgb(theme["ui.text"].fg.unwrap());
         let mut page = col().size(width, height).key(format!("pane-{p}")).clip_soft(0.);
         let mut hits = vec![Vec::new(); painted];
@@ -615,6 +644,32 @@ impl Workspace {
         }
         if let Some(cursor) = overlay_cursor {
             page = page.child(cursor);
+        }
+        if let Some((at, count)) = images.review
+            && (top..end).contains(&at)
+        {
+            let review = review.unwrap();
+            let y = (images.text_top(at) + 1 - y0 + offset) as f32 - clipped;
+            let diff = (!review.preview().fixes.is_empty()).then(|| {
+                col()
+                    .key(format!("ed-diff-{:?}", review.preview().active))
+                    .w_full()
+                    .grow(1.)
+                    .min_h(0.)
+                    .scroll(rune::ScrollSpec::default())
+                    .child(review::source_changes(review, kit))
+                    .scroll_bar(kit)
+            });
+            page = page.child(
+                col()
+                    .key("editor-proposal")
+                    .size(w, count as f32 * line)
+                    .absolute(left, y * line)
+                    .py(6.)
+                    .gap(8.)
+                    .children(diff)
+                    .children(card),
+            );
         }
         if display.is_none()
             && let Some(row) = ed.startup_clock_row(ed.wrap_cols, rows)

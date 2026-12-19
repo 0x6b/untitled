@@ -173,7 +173,13 @@ fn preview_renders_github_alerts() {
 #[test]
 fn preview_keeps_non_alert_quotes_and_code_literal() {
     let md = "> normal\n\n> [!OTHER]\n> text\n\n> [!NOTE] inline\n\n> > [!TIP]\n> > nested\n\n- > [!IMPORTANT]\n  > item\n\n```\n> [!WARNING]\n```\n\n`> [!CAUTION]`";
-    assert!(matches!(sections(md).as_slice(), [Section::Markdown(src)] if src == md));
+    let blocks = sections(md);
+    let mut lines = Vec::new();
+    for block in &blocks {
+        let Section::Markdown(src) = block else { panic!("unexpected special block") };
+        lines.extend(src.lines().filter(|line| !line.is_empty()));
+    }
+    assert!(lines.into_iter().eq(md.lines().filter(|line| !line.is_empty())));
     let html = HtmlTarget::Preview.render(md);
     assert!(!html.contains("markdown-alert"));
     assert_eq!(html.matches("<blockquote>").count(), 6);

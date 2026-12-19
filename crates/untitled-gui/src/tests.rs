@@ -237,12 +237,18 @@ fn preview_command_completes_and_toggles_the_same_pane_as_space_v() {
     assert_eq!(rt.state.session.get_mut().active().cmd, "toggle-preview");
     assert!(rt.find("command-palette-option-toggle-preview").is_some());
     assert!(rt.find("preview").is_none());
-    for (key, open) in [(Key::Enter, true), (Key::Text(" v".into()), false)] {
+    for (key, open) in [
+        (Key::Enter, true),
+        (Key::Text(" v".into()), false),
+        (Key::Text(" v".into()), true),
+        (Key::Text(":toggle-preview".into()), true),
+        (Key::Enter, false),
+    ] {
         rt.key(KeyEvent { key, mods: rune::Mods::NONE });
         rt.frame(0.2);
         assert_eq!(rt.find("preview").is_some(), open);
-        assert!(rt.state.session.get_mut().active().mode() == Mode::Normal);
     }
+    assert!(rt.state.session.get_mut().active().mode() == Mode::Normal);
 }
 
 #[test]
@@ -283,7 +289,10 @@ fn embedded_preview_updates_alerts_when_the_marker_changes() {
         s.changed(tx);
     });
     rt.frame(0.2);
-    assert_eq!(rt.state.session.get_mut().active().buffer.text(), "> [!WARNING]\n> Save your work.");
+    assert_eq!(
+        rt.state.session.get_mut().active().buffer.text(),
+        "> [!WARNING]\n> Save your work."
+    );
     assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Warning")));
     assert!(!rt.elements().iter().any(|e| e.text.as_deref() == Some("Note")));
 }
@@ -623,6 +632,33 @@ fn choose(rt: &mut Runtime<Workspace>, key: &str) {
 }
 
 #[test]
+fn space_r_quotes_into_ed_without_sending_or_changing_the_selection() {
+    let dir = tempdir().unwrap();
+    let mut rt = editor("前\n京都の朝\n雨の夜\n後");
+    rt.state.file = dir.path().join("session.sqlite");
+    let selection = "前\n".len().."前\n京都の朝\n雨の夜".len();
+    let ed = rt.state.session.get_mut().active();
+    ed.set_mode(Mode::Normal);
+    ed.set_external_selection(selection.clone());
+    for key in [" ", "r"] {
+        rt.key(KeyEvent { key: Key::Text(key.into()), mods: rune::Mods::NONE });
+        rt.frame(0.2);
+    }
+    assert!(rt.state.chat_focused);
+    assert_eq!(rt.state.chat.prompt().unwrap().cmd, "> 京都の朝\n> 雨の夜\n");
+    assert_eq!(rt.state.session.get_mut().active().external_selection(), selection);
+    assert!(rt.state.reviews.get_mut().is_empty());
+    assert!(GuiCommand::lookup("review").is_none());
+    rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
+    rt.frame(0.2);
+    for key in [Key::Text(":quote".into()), Key::Enter] {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.2);
+    }
+    assert_eq!(rt.state.chat.prompt().unwrap().cmd, "> 京都の朝\n> 雨の夜\n".repeat(2));
+}
+
+#[test]
 fn context_menu_quotes_the_selection_and_targets_the_clicked_task() {
     let dir = tempdir().unwrap();
     let mut rt = editor("京都の朝\n\n- [ ] Walk");
@@ -630,6 +666,7 @@ fn context_menu_quotes_the_selection_and_targets_the_clicked_task() {
     rt.state.session.get_mut().active().set_external_selection(0..12);
     rt.frame(0.02);
     right_click(&mut rt, 72., TITLE_HEIGHT + 11.);
+    assert!(rt.find("Review Selection").is_none());
     choose(&mut rt, "Quote in Ed");
     assert_eq!(rt.state.chat.prompt().unwrap().cmd, "> 京都の朝\n");
     right_click(&mut rt, 79., TITLE_HEIGHT + 55.);
@@ -710,29 +747,183 @@ fn precise_wheels_accumulate_separately_for_tabs_and_zoom() {
 }
 
 #[test]
+fn preview_reveals_offscreen_proposals_when_navigating() {
+    let src = format!("冒頭\n\n{}末尾", "段落\n\n".repeat(150));
+    let mut rt = editor(&src);
+    rt.update(|s, tx| {
+        s.toggle(Panel::Preview, tx);
+        let ed = s.session.get_mut().active();
+        let changes = [src.len() - 6..src.len(), 0..6]
+            .map(|range| ChangeSet {
+                reason: "修正".into(), edits: vec![(range, "更新".into())]
+            });
+        let review = Review::proposal(&mut ed.buffer, changes.into(), (1, 0));
+        s.reviews.get_mut().insert(ed.buffer.document_id().clone(), review);
+        s.changed(tx);
+    });
+    for expected in ["末尾更新", "冒頭更新"] {
+        for _ in 0..4 {
+            rt.frame(0.2);
+        }
+        assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(expected)), "{expected}");
+        let (x, y) = rt.find("next").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+    }
+}
+
+#[test]
+fn preview_uses_rendered_blocks_but_never_hides_a_link_target_edit() {
+    let src = "| 状態 |\n| --- |\n| 完了 |\n\n```mermaid\nflowchart TD\nA --> B\n```\n\n詳細は[こちら](old.md)";
+    let mut rt = editor(src);
+    rt.update(|s, tx| {
+        s.toggle(Panel::Preview, tx);
+        let ed = s.session.get_mut().active();
+        let edit = |word: &str, after: &str| {
+            let at = src.find(word).unwrap();
+            (at..at + word.len(), after.to_owned())
+        };
+        let changes = vec![
+            ChangeSet { reason: "表".into(), edits: vec![edit("完了", "未完了")] },
+            ChangeSet { reason: "図".into(), edits: vec![edit("A --> B", "A --> C")] },
+            ChangeSet {
+                reason: "参照".into(),
+                edits: vec![edit("詳細", "仕様"), edit("old.md", "new.md")],
+            },
+        ];
+        let review = Review::proposal(&mut ed.buffer, changes, (1, 0));
+        s.reviews.get_mut().insert(ed.buffer.document_id().clone(), review);
+        s.changed(tx);
+    });
+    for (name, rich) in [("table", true), ("diagram", true), ("link", false)] {
+        rt.frame(0.2);
+        assert!(rt.find("bottom-resize").is_none(), "{name}");
+        assert_eq!(rt.presented("source-changes").is_some(), !rich, "{name}");
+        assert_eq!(rt.presented("after-change").is_some(), rich, "{name}");
+        rt.key(KeyEvent { key: Key::Text("d".into()), mods: rune::Mods::ALT });
+    }
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), src);
+}
+
+#[test]
+fn preview_reviews_linked_changes_without_editing_until_accepted() {
+    let src = "# 天気\n\n朝は雨、夜は雪。\n\n```txt\n雨\n```\n\n末尾";
+    let mut rt = editor(src);
+    let edit = |word: &str, after: &str| {
+        let at = src.find(word).unwrap();
+        (at..at + word.len(), after.to_owned())
+    };
+    rt.update(|s, tx| {
+        s.toggle(Panel::Preview, tx);
+        let ed = s.session.get_mut().active();
+        let review = Review::proposal(
+            &mut ed.buffer,
+            vec![
+                ChangeSet {
+                    reason: "予報".into(),
+                    edits: vec![edit("雨", "晴れ"), edit("雪", "曇り")],
+                },
+                ChangeSet { reason: "例".into(), edits: vec![edit("txt\n雨", "txt\n晴れ")] },
+                ChangeSet { reason: "強調".into(), edits: vec![edit("末尾", "**末尾**")] },
+            ],
+            (1, 0),
+        );
+        s.reviews.get_mut().insert(ed.buffer.document_id().clone(), review);
+        s.changed(tx);
+    });
+    rt.frame(0.2);
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("朝は雨晴れ、夜は雪曇り。")));
+    assert!(rt.find("proposal-reason").is_some());
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), src);
+    let click = |rt: &mut Runtime<Workspace>, key| {
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.2);
+    };
+    click(&mut rt, "accept");
+    let expected = src.replace("朝は雨、夜は雪", "朝は晴れ、夜は曇り");
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), expected);
+    assert!(rt.find("before-change").is_some() && rt.find("after-change").is_some());
+    click(&mut rt, "decline");
+    assert!(rt.find("source-changes").is_some());
+    assert!(rt.find("proposal-reason").is_some());
+    click(&mut rt, "decline");
+    assert!(rt.find("preview").is_some() && rt.find("accept").is_none());
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), expected);
+}
+
+#[test]
+fn editor_keeps_proposal_below_wrapped_text_and_maps_clicks_past_the_card() {
+    let src = format!("{}雪\n次の行", "朝は雨".repeat(18));
+    let mut rt = editor(&src);
+    rt.update(|s, tx| {
+        let ed = s.session.get_mut().active();
+        ed.set_mode(Mode::Normal);
+        let changes = [6..9, src.find('雪').unwrap()..src.find('雪').unwrap() + 3].map(|range| {
+            let reason = if range.start == 6 {
+                "朝の予報が更新されました。\n雨が降る時間帯は夜に変わりました。".repeat(3)
+            } else {
+                "予報".into()
+            };
+            ChangeSet { reason, edits: vec![(range, "晴れ".into())] }
+        });
+        let review = Review::proposal(&mut ed.buffer, changes.into(), (1, 0));
+        s.reviews.get_mut().insert(ed.buffer.document_id().clone(), review);
+        s.changed(tx);
+    });
+    rt.frame(0.2);
+    assert!(rt.find("bottom-resize").is_none());
+    let (_, first) = rt.find("text-0-1").unwrap();
+    let (_, change) = rt.find("source-changes").unwrap();
+    let [_, card, _, height] = rt.presented("floating-review").unwrap().0;
+    let (_, next) = rt.find("text-0-2").unwrap();
+    assert!(first < change && change < card && card + height < next);
+    rt.pointer_down(15., next);
+    rt.pointer_up(15., next);
+    rt.frame(0.2);
+    assert_eq!(rt.state.session.get_mut().active().buffer.head(), src.find('次').unwrap());
+    rt.key(KeyEvent { key: Key::Text("a".into()), mods: rune::Mods::ALT });
+    rt.frame(0.2);
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), src);
+    let (x, y) = rt.find("next").unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.2);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.2);
+    assert_eq!(rt.state.session.get_mut().active().buffer.head(), src.find('雪').unwrap());
+    assert!(rt.presented("floating-review").unwrap().0[3] < height);
+    assert!(rt.state.session.get_mut().active().mode() == Mode::Normal);
+    rt.key(KeyEvent { key: Key::Text("a".into()), mods: rune::Mods::ALT });
+    rt.frame(0.2);
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), src.replace('雪', "晴れ"));
+    rt.key(KeyEvent { key: Key::Text("d".into()), mods: rune::Mods::ALT });
+    rt.frame(0.2);
+    assert!(rt.find("floating-review").is_none());
+}
+
+#[test]
 fn review_buttons_navigate_and_apply_only_the_selected_edit() {
+    use untitled_assistant::review::{Finding, Graphemes};
     let mut rt = editor("朝は雨、夜は雪");
     let ed = rt.state.session.get_mut().active();
-    let changes = [6..9, 18..21].map(|range| ChangeSet {
-        reason: "天気".into(),
-        edits: vec![(range, "晴れ".into())],
+    let src = ed.buffer.text().to_owned();
+    let boundaries = Graphemes::new(&src);
+    let changes = [6..9, 18..21].map(|range| {
+        let range = boundaries.exact(range).unwrap();
+        Finding {
+            range: range.clone(), reason: "天気".into(), fix: Some((range, "晴れ".into()))
+        }
     });
-    let review = Review::proposal(&mut ed.buffer, changes.into(), (1, 0));
+    let mut review = Review::start_lint(&mut ed.buffer);
+    review.finish(&mut ed.buffer, &src, Ok(changes.into()));
     let id = ed.buffer.document_id().clone();
     rt.state.reviews.get_mut().insert(id, review);
     rt.state.changed(&mut Tx::default());
     rt.frame(0.02);
-    let (x, y) = rt.find("bottom-resize").unwrap();
-    rt.pointer_down(x, y);
-    rt.pointer_move(x, y - 16.);
-    rt.frame(0.02);
-    rt.pointer_move(x, y - 44.);
-    rt.pointer_up(x, y - 44.);
-    rt.frame(0.02);
-    assert!((rt.find("bottom-resize").unwrap().1 - (y - 44.)).abs() < 1.);
-    let session = rt.state.session.get_mut();
-    assert!((session.review_height.unwrap() - 212.).abs() < 1.);
-    assert_eq!(session.terminal_height, None);
+    assert!(rt.find("bottom-resize").is_none());
+    assert!(rt.find("floating-review").is_some());
     for key in ["next", "accept", "prev", "decline"] {
         let (x, y) = rt.find(key).unwrap();
         rt.pointer_down(x, y);
@@ -740,11 +931,65 @@ fn review_buttons_navigate_and_apply_only_the_selected_edit() {
         rt.frame(0.02);
     }
     assert_eq!(rt.state.session.get_mut().active().buffer.text(), "朝は雨、夜は晴れ");
-    assert!(
-        rt.elements()
-            .iter()
-            .any(|e| e.text.as_deref() == Some("All findings reviewed."))
-    );
+    assert!(rt.find("floating-review").is_none());
+}
+
+#[test]
+fn lint_marks_both_paragraphs_but_only_offers_a_fix_for_the_second() {
+    use untitled_assistant::review::{Finding, Graphemes};
+    let src = "雪\n\n雨";
+    let mut rt = editor(src);
+    let ed = rt.state.session.get_mut().active();
+    ed.set_mode(Mode::Normal);
+    let mut review = Review::start_lint(&mut ed.buffer);
+    let boundaries = Graphemes::new(src);
+    let findings = [0..3, 5..8].map(|bytes| {
+        let range = boundaries.exact(bytes.clone()).unwrap();
+        Finding {
+            fix: (bytes.start == 5).then(|| (range.clone(), "晴れ".into())),
+            range,
+            reason: "天気".into(),
+        }
+    });
+    review.finish(&mut ed.buffer, src, Ok(findings.into()));
+    rt.state.reviews.get_mut().insert(ed.buffer.document_id().clone(), review);
+    rt.state.changed(&mut Tx::default());
+    rt.frame(0.2);
+    assert!(rt.find("accept").is_none());
+    assert!(rt.find("source-changes").is_none());
+    rt.update(|s, tx| s.toggle(Panel::Preview, tx));
+    rt.frame(0.2);
+    assert!(rt.find("review-mark-0").is_some());
+    assert!(rt.find("review-mark-1").is_some());
+    assert_eq!(rt.elements().iter().filter(|e| e.text.as_deref() == Some("天気")).count(), 1);
+    for (key, can_accept) in [("a", false), ("d", true), ("a", false)] {
+        rt.key(KeyEvent { key: Key::Text(key.into()), mods: rune::Mods::ALT });
+        rt.frame(0.2);
+        assert_eq!(rt.find("accept").is_some(), can_accept);
+    }
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), "雪\n\n晴れ");
+    assert!(rt.find("floating-review").is_none());
+}
+
+#[test]
+fn lint_without_findings_can_be_closed_in_place() {
+    for (result, message) in
+        [(Ok(vec![]), "No lint findings in this buffer."), (Err("Offline".into()), "Offline")]
+    {
+        let mut rt = editor("雪");
+        let ed = rt.state.session.get_mut().active();
+        let mut review = Review::start_lint(&mut ed.buffer);
+        review.finish(&mut ed.buffer, "雪", result);
+        rt.state.reviews.get_mut().insert(ed.buffer.document_id().clone(), review);
+        rt.update(|s, tx| s.changed(tx));
+        rt.frame(0.2);
+        assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(message)));
+        let (x, y) = rt.find("close-review").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.2);
+        assert!(rt.find("floating-review").is_none());
+    }
 }
 
 #[test]

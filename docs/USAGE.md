@@ -86,7 +86,7 @@ In the desktop editor, clicking the indentation before a wrapped continuation pl
 | Window (GUI) | Drop files from a file manager | Open each file in a tab, reusing existing tabs. The last file opened becomes active. Directories are ignored. |
 | Document (GUI and terminal) | Left-click | Focus the pane and place a single cursor at the clicked position. |
 | Document (GUI and terminal) | Left-drag | Select from the pressed character through the character under the pointer. |
-| Document (GUI) | Right-click a selection | Cut, copy, search, quote in Ed without sending, or send the selection for review. |
+| Document (GUI) | Right-click a selection | Cut, copy, search, or quote in Ed without sending. |
 | Markdown (GUI) | Right-click a link, image, task or table | Open or copy the target, toggle the task, or format or collapse just that table. **Copy Image** copies the full-size color image, while **Copy Image Path** copies its Markdown destination. |
 | Document (GUI and terminal) | Double-click / triple-click | Select the word (<kbd>m</kbd> <kbd>i</kbd> <kbd>w</kbd>) / the logical line, including its line ending if present. |
 | Markdown task marker (GUI and terminal) | Left-click inside the brackets | Toggle that task without changing modes in Insert mode. Clicking a bracket or the label only places the cursor. |
@@ -156,7 +156,7 @@ On Linux the file is `$XDG_DATA_HOME/untitled/ime-dictionary.tsv` (`~/.local/sha
 
 ## Next edit suggestions
 
-Run `:toggle-suggestions` in the desktop editor to turn suggestions on or off. They start off. The session remembers your choice and the status line shows `NES` while enabled. Set `OPENAI_API_KEY` before launch. NES uses `gpt-6-luna` in Fast mode, billed at twice Luna's standard rates. `OPENAI_NES_MODEL` overrides the model independently of Ed and Review. NES requests Fast mode only for `gpt-6-luna` and disables reasoning for both Luna and `gpt-6.1-terra`.
+Run `:toggle-suggestions` in the desktop editor to turn suggestions on or off. They start off. The session remembers your choice and the status line shows `NES` while enabled. Set `OPENAI_API_KEY` before launch. NES uses `gpt-6-luna` in Fast mode, billed at twice Luna's standard rates. `OPENAI_NES_MODEL` overrides the model independently of Ed. NES requests Fast mode only for `gpt-6-luna` and disables reasoning for both Luna and `gpt-6.1-terra`.
 
 **When enabled, NES automatically sends text from open tabs to OpenAI, including unsaved edits, scratch tabs and GhostText fields.** Each request can incur charges, even if you dismiss the suggestion or receive no suggestion. Close sensitive tabs or turn NES off before typing. Turning it off discards pending results but cannot recall text already sent.
 
@@ -179,7 +179,9 @@ GROUP BY model, outcome;
 
 ## Desktop chat
 
-Press <kbd>F8</kbd> or run `:ed` (also `:chat`) to show or hide Ed on the right. Set `OPENAI_API_KEY` before launching the GUI. Ed and Review default to `gpt-6.1-terra` with `low` reasoning effort. `OPENAI_CHAT_MODEL` overrides the model independently of Review. Choose a model that supports function calling. Other models use their own default reasoning effort.
+Press <kbd>F8</kbd> or run `:ed` (also `:chat`) to show or hide Ed on the right. Set `OPENAI_API_KEY` before launching the GUI. Ed defaults to `gpt-6.1-terra` with `low` reasoning effort. Set `OPENAI_CHAT_MODEL` to choose another model that supports function calling. Other models use their own default reasoning effort.
+
+To ask about a passage, select it and press <kbd>Space</kbd> <kbd>r</kbd>, run `:quote`, or right-click and choose **Quote in Ed**. Ed inserts the primary selection into the draft without sending it. Add your question and press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> to send.
 
 **Ed can send unsaved text from any open tab to OpenAI.** Ed reads tabs as they were when you sent the message. Only the active tab at that point can receive proposals. With multiple selections, Ed can read all selected passages in document order. Each proposed edit must stay within one selected passage. Ed can still read surrounding text, Markdown headings, literal matches, or pages of text by line number. The sidebar shows what Ed read for the latest request.
 
@@ -227,7 +229,7 @@ Press <kbd>F9</kbd> or run `:toggle-file-browser` to show or hide Files on the l
 
 When the active document has Markdown headings, Outline appears under Files and highlights the current section. Click a heading to jump to it. Drag the divider between Files and Outline to change their heights.
 
-Files, the live preview and Ed toggle independently. As you narrow the window, the editor keeps the manuscript width by hiding Files first, then the live preview, then Ed. Widening the window restores those panels. Panels you closed stay closed.
+The live preview replaces the manuscript in the center, leaving Files and Ed in place. As you narrow the window, the editor preserves the manuscript width by hiding Files first, then Ed. Widening the window restores those panels. Panels you closed stay closed.
 
 | Key or gesture | Action |
 |---|---|
@@ -268,13 +270,17 @@ With a single cursor, paste starts Insert mode inside `[]`. Type alt text and pr
 
 In the live preview, click a task checkbox to edit the original Markdown. Undo it in the editor with <kbd>u</kbd>. Click a link to follow it, or right-click to copy its address. The copy button beside a code block copies the code without the fences.
 
-Scrolling either pane moves the other to the corresponding section. Within a section, the preview estimates the position from the fraction of its height scrolled. Images and wrapped text can shift the alignment.
+Use <kbd>j</kbd> and <kbd>k</kbd> or the mouse wheel to scroll. Press <kbd>Esc</kbd> to return to the source near the current section. Double-click prose to edit at that character. For complex blocks, the editor jumps to the start of the block. Double-click a proposed change to jump to the original edit location.
+
+The live preview shows the selected Ed proposal without changing the document. Plain text uses red strikethrough for deletions and green for additions. For code, diagrams and tables, the original appears above the replacement. When the rendered text would hide an edit, such as a link destination, the same two blocks show the Markdown source.
+
+In both the editor and preview, a card below the change explains Ed’s suggestion. Hover over the icons to see the shortcuts. The arrows move between proposals, ✓ accepts all linked edits, and × declines them. In the editor, the original line stays editable above the two source blocks. Scroll within the blocks to read long changes.
 
 The browser preview renders common GitHub-style HTML, including `<details>`, `<ruby>`, and `<kbd>`. For saved documents, it loads PNG, JPEG, WebP, and GIF images up to 16 MiB from relative paths within the document’s directory, such as `![](./images/photo.png)`. It blocks remote images and videos, hides HTML comments outside code, and strips unsupported attributes. Copying formatted HTML still escapes raw HTML from the document.
 
 | Key or command | Where | Action |
 |---|---|---|
-| <kbd>Space</kbd> <kbd>v</kbd> (Normal or Select) / `:toggle-preview` | GUI | Toggle the live Markdown preview in the right half of the editor area. Double-click the divider to restore an equal split. |
+| <kbd>Space</kbd> <kbd>v</kbd> (Normal or Select) / `:toggle-preview` | GUI | Switch between the source and the live Markdown preview in the same area. |
 | `:open-preview` | GUI | Open a live Markdown preview of this tab in the default browser, including unsaved edits. Closing the editor tab ends its preview. |
 | **Preview ↗** | GUI status line, tab with a live preview | Reopen the same preview URL. |
 | `:format-with-tables` | GUI or terminal | Like `:fmt`, but also formats Markdown tables. Ordinary formatting and saving leave tables as written. |
@@ -298,20 +304,22 @@ The standard extension sends the browser selection on connection and text input.
 
 ## Review and lint
 
-Each tab keeps its own review, including pending requests, your place and whether the panel is visible. You can leave a proposal pending in one tab and review another. Starting `:review` or `:lint` replaces only that tab’s review. Ed waits for you to finish any pending review in the target tab before it can offer another proposal. Closing a tab discards its review.
+The editor marks each pending finding. The preview marks paragraphs with pending findings along their left edge. Both show one card below the selected finding. If there is no suggested fix, the card shows the reason without a diff or an accept button. Accepting or declining advances to the next finding. The card closes after the last decision.
+
+Each tab keeps its own review, including your place and whether the card is visible. Starting `:lint` replaces only that tab’s review. Ed waits for you to finish any pending review in the target tab before it can offer another proposal. Closing a tab discards its review.
 
 | Key or command | Where | Action |
 |---|---|---|
-| <kbd>Space</kbd> <kbd>r</kbd> / `:review` | GUI | Send the primary selection to OpenAI for review. |
-| `:lint` | GUI (`textlint` feature) | Check the current Markdown buffer locally and show the findings in the review panel. |
-| Move the primary cursor onto a review marker | GUI, review panel open | Show the finding and its diff. |
-| <kbd>Alt</kbd>+<kbd>n</kbd> / `:goto-next-finding`, <kbd>Alt</kbd>+<kbd>p</kbd> / `:goto-previous-finding` | GUI, Normal or Select | Jump to the next / previous pending finding and show its reason and per-character diff in the lower panel. |
-| <kbd>Alt</kbd>+<kbd>a</kbd> / <kbd>Alt</kbd>+<kbd>d</kbd> | GUI, Normal or Select, review panel open | Accept the replacement (one <kbd>u</kbd> step), or decline or mark as seen. Only acts on a pending marker under the primary cursor. |
+| <kbd>Space</kbd> <kbd>r</kbd> / `:quote` | GUI | Quote the primary selection in [Ed](#desktop-chat) without sending it. |
+| `:lint` | GUI (`textlint` feature) | Check the current Markdown buffer locally. |
+| Move the primary cursor onto a review marker | GUI, review visible | Show the finding and any suggested fix. |
+| <kbd>Alt</kbd>+<kbd>n</kbd> / `:goto-next-finding`, <kbd>Alt</kbd>+<kbd>p</kbd> / `:goto-previous-finding` | GUI, Normal, Select or preview | Jump to the next / previous pending finding and show its reason and diff. |
+| <kbd>Alt</kbd>+<kbd>a</kbd> / <kbd>Alt</kbd>+<kbd>d</kbd> | GUI, review open | Accept (one <kbd>u</kbd> step) or decline. In Normal or Select mode, move the primary cursor onto a pending marker first. In preview, the shortcuts act on the selected finding even when its card is offscreen. |
 | <kbd>Space</kbd> <kbd>d</kbd> / `:toggle-review` | GUI | Show or hide the current review without losing your place. |
 
-**Review.** Set `OPENAI_API_KEY` in the GUI process environment. Review defaults to `gpt-6.1-terra` with `low` reasoning effort. Set `OPENAI_MODEL` to choose another Responses API model that supports Structured Outputs. The request starts immediately, with response storage disabled, and leaves the editor usable while waiting. Editing the submitted text before the response arrives discards the result. Afterward, edits, including Undo and Redo, remove only findings they touch; the remaining findings follow the text. Removed findings do not return on Undo. The lower panel is shared with the terminal without stopping its shell.
+Editing the buffer while linting discards the result. Afterward, edits, including Undo and Redo, remove only findings they touch; the remaining findings follow the text. Removed findings do not return on Undo.
 
-**Lint.** The GUI enables the embedded textlint rules by default. Lint checks unsaved text without sending it to OpenAI; it needs no API key, Node.js, or configuration file. Lint and Review share the panel and keys; only findings with a fix can be accepted. The Windows ZIP includes the embedded dependency notices in `docs/licenses/windows-arm64/THIRD_PARTY_NOTICES.txt`. Build with `--no-default-features --features ime` to omit textlint and keep Japanese input.
+**Lint.** The GUI enables the embedded textlint rules by default. Lint checks unsaved text without sending it to OpenAI; it needs no API key, Node.js, or configuration file. The card includes the rule ID. The Windows ZIP includes the embedded dependency notices in `docs/licenses/windows-arm64/THIRD_PARTY_NOTICES.txt`. Build with `--no-default-features --features ime` to omit textlint and keep Japanese input.
 
 ## Desktop panels and input origins
 
@@ -320,6 +328,6 @@ Each tab keeps its own review, including pending requests, your place and whethe
 | `:toggle-suggestions` | GUI | Toggle [next edit suggestions](#next-edit-suggestions), including automatic requests and local logging. |
 | `:toggle-input-origins` | GUI | Show or hide input origins in every mode: orange–violet for pastes, blue–teal for accepted review fixes and next edit suggestions. |
 | <kbd>F12</kbd> / `:toggle-terminal` | GUI | Show or hide the terminal panel without ending the shell. If the shell has exited, start a new one. The shortcut also works inside the terminal. |
-| Drag the line above Review, Lint, or Terminal | GUI, lower panel open | Resize the panel. Review and Lint share one saved height; Terminal has its own. The editor restores both heights after restarting. |
+| Drag the line above Terminal | GUI, terminal open | Resize the terminal. The editor restores its height after restarting. |
 
 **Input origins.** `T67%` means the display is on and 67% of the non-whitespace characters of known origin in the current session were typed directly or committed via IME. Marks follow edits and Undo/Redo but are not saved.

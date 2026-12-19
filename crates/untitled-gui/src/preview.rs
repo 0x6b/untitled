@@ -1,3 +1,5 @@
+mod proposal;
+
 #[cfg(all(test, unix))]
 use std::os::unix::fs::symlink;
 use std::{
@@ -42,10 +44,16 @@ use tokio::{
 };
 use tokio_stream::{StreamExt, wrappers::WatchStream};
 use untitled_core::editor::{DocumentId, Editor, TextVersion};
-use untitled_markdown::{HtmlTarget, LocatedSection, Section, located_sections};
+use untitled_markdown::{HtmlTarget, LocatedSection, Section};
 use uuid::Uuid;
 
-use crate::{Workspace, inline_images::read_local, markdown::MarkdownView};
+use crate::{
+    Workspace,
+    inline_images::read_local,
+    markdown::MarkdownView,
+    review::{ReviewCard, source_changes},
+    view::Metrics,
+};
 
 struct Page {
     document: PathBuf,
@@ -187,6 +195,7 @@ struct Preview {
 #[derive(Default)]
 pub struct Previews {
     pub prefix: bool,
+    proposal: Option<proposal::Proposal>,
     pub(super) editor_position: Option<(DocumentId, usize)>,
     viewport_y: f32,
     scroll: Rc<Cell<Option<f32>>>,
@@ -246,7 +255,9 @@ fn with_copy(card: El, source: &str, kit: &Kit) -> El {
 
 impl Workspace {
     pub fn reveal_preview(&mut self, at: usize, tx: &mut Tx) {
-        if self.panels.preview && let Some((_, blocks)) = &self.previews.get_mut().embedded {
+        if self.panels.preview
+            && let Some((_, blocks)) = &self.previews.get_mut().embedded
+        {
             let i = blocks.partition_point(|b| b.start <= at).saturating_sub(1);
             tx.scroll_key_to(format!("section-{i}"), 8.);
         }
@@ -255,32 +266,55 @@ impl Workspace {
     fn edit_preview(&mut self, i: usize, tx: &mut Tx) {
         let Some(p) = tx.press_point() else { return };
         let version = self.session.get_mut().active().buffer.text_version().clone();
-        tx.text_at_in(format!("section-{i}"), p.window_x, p.window_y, false, move |s: &mut Workspace, hit, tx| {
-            if !s.panels.preview || s.composing() || s.session.get_mut().tabs.is_empty() { return; }
-            let ed = s.session.get_mut().active();
-            let Some((cached, blocks)) = &s.previews.get_mut().embedded else { return };
-            if cached != &version || ed.buffer.text_version() != &version || ed.has_japanese_preedit() { return; }
-            let Some(block) = blocks.get(i) else { return };
-            let at = hit.and_then(|hit| {
-                let src = match &block.section {
-                    Section::Markdown(src) | Section::Heading(_, src) => src,
-                    _ => return None,
-                };
-                let rendered = rune_kit::markdown::Rendered::new(src);
-                let mut texts = rendered.texts();
-                let text = texts.next()?;
-                if texts.next().is_some() { return None; }
-                let start = hit.offset();
-                let end = start + text.get(start..)?.chars().next()?.len_utf8();
-                let range = rendered.source_ranges(src, 0, start..end).into_iter().next()?;
-                block.source_byte(range.start)
-            }).unwrap_or(block.start);
-            ed.set_mode(crate::Mode::Normal);
-            ed.set_external_selection(at..at);
-            s.toggle(crate::Panel::Preview, tx);
-            s.focus_editor(tx);
-            s.changed(tx);
-        });
+        tx.text_at_in(
+            format!("section-{i}"),
+            p.window_x,
+            p.window_y,
+            false,
+            move |s: &mut Workspace, hit, tx| {
+                if !s.panels.preview || s.composing() || s.session.get_mut().tabs.is_empty() {
+                    return;
+                }
+                let ed = s.session.get_mut().active();
+                let cache = s.previews.get_mut();
+                let Some((cached, blocks)) = &cache.embedded else { return };
+                if cached != &version
+                    || ed.buffer.text_version() != &version
+                    || ed.has_japanese_preedit()
+                {
+                    return;
+                }
+                let Some(block) = blocks.get(i) else { return };
+                let change = cache.proposal.as_ref().and_then(|p| p.rows.get(&i));
+                let at = change
+                    .map(|c| c.at)
+                    .or_else(|| {
+                        hit.and_then(|hit| {
+                            let src = match &block.section {
+                                Section::Markdown(src) | Section::Heading(_, src) => src,
+                                _ => return None,
+                            };
+                            let rendered = rune_kit::markdown::Rendered::new(src);
+                            let mut texts = rendered.texts();
+                            let text = texts.next()?;
+                            if texts.next().is_some() {
+                                return None;
+                            }
+                            let start = hit.offset();
+                            let end = start + text.get(start..)?.chars().next()?.len_utf8();
+                            let range =
+                                rendered.source_ranges(src, 0, start..end).into_iter().next()?;
+                            block.source_byte(range.start)
+                        })
+                    })
+                    .unwrap_or(block.start);
+                ed.set_mode(crate::Mode::Normal);
+                ed.set_external_selection(at..at);
+                s.toggle(crate::Panel::Preview, tx);
+                s.focus_editor(tx);
+                s.changed(tx);
+            },
+        );
     }
 
     pub fn open_preview_link(&mut self, url: &str, tx: &mut Tx) {
@@ -293,17 +327,12 @@ impl Workspace {
         }
     }
 
-    pub fn embedded_preview(&self, editor: &Editor, kit: &Kit, width: f32) -> El {
+    pub fn embedded_preview(&self, editor: &Editor, kit: &Kit, width: f32, m: Metrics) -> El {
         let mut previews = self.previews.borrow_mut();
-        let version = editor.buffer.text_version();
-        if previews.embedded.as_ref().is_none_or(|(v, _)| v != version) {
-            previews.embedded = Some((version.clone(), located_sections(editor.buffer.text())));
-            previews.heights.clear();
-        }
         let position = (editor.buffer.document_id().clone(), editor.top);
         let moved = previews.editor_position.as_ref() != Some(&position);
         previews.editor_position = Some(position);
-        let follow = Cell::new(moved);
+        let follow = Cell::new(moved && previews.proposal.is_none());
         let scroll = previews.scroll.clone();
         if moved {
             scroll.set(None);
@@ -371,7 +400,7 @@ impl Workspace {
         let kit_for_row = kit.clone();
         let sections =
             col().key("sections").w_full().gap(16.).growth(GrowthSpec::default()).virtual_rows(
-                blocks.len(),
+                blocks.len().max(usize::from(previews.proposal.is_some())),
                 56.,
                 |_: &Workspace, i| format!("section-{i}").into(),
                 move |s, i| {
@@ -379,10 +408,53 @@ impl Workspace {
                     let editor = &session.tabs[session.panes.active()];
                     let cache = s.previews.borrow();
                     let (_, blocks) = cache.embedded.as_ref().unwrap();
-                    s.preview_section(editor, &kit_for_row, &view, i, &blocks[i])
-                        .on_double_press(move |s: &mut Workspace, tx: &mut Tx| s.edit_preview(i, tx))
-                        .on_layout_tx(
-                        move |s: &mut Workspace, rect, tx| {
+                    let mut section = col().w_full().gap(10.);
+                    if let Some(block) = blocks.get(i) {
+                        let content = match cache.proposal.as_ref().and_then(|p| p.rows.get(&i)) {
+                            Some(change) => change.render(s, editor, &kit_for_row, &view, block),
+                            None => s.preview_section(editor, &kit_for_row, &view, i, block),
+                        };
+                        let content = if let Some(&selected) =
+                            cache.proposal.as_ref().and_then(|p| p.markers.get(&i))
+                        {
+                            let ink = rune::Color::srgb(m.theme["review.mark"].fg.unwrap());
+                            col()
+                                .key(format!("review-mark-{i}"))
+                                .w_full()
+                                .pl(7.)
+                                .border_sides(
+                                    [0., 0., 0., 3.],
+                                    if selected { ink } else { ink.alpha(0.52) },
+                                )
+                                .child(content)
+                        } else {
+                            content
+                        };
+                        section = section.child(content);
+                    }
+                    if let Some(p) = &cache.proposal
+                        && p.anchor == i
+                    {
+                        let reviews = s.reviews.borrow();
+                        let review = &reviews[editor.buffer.document_id()];
+                        if p.rows.is_empty() && !review.preview().fixes.is_empty() {
+                            section = section.child(source_changes(review, &kit_for_row));
+                        }
+                        let (card, _) =
+                            review.card(s, &kit_for_row, m, (width - 16., f32::INFINITY), editor);
+                        section = section.child(card);
+                    }
+                    section
+                        .on_press(|s: &mut Workspace, tx: &mut Tx| {
+                            if !s.composing() && !s.reading() {
+                                s.focus_editor(tx);
+                                s.changed(tx);
+                            }
+                        })
+                        .on_double_press(move |s: &mut Workspace, tx: &mut Tx| {
+                            s.edit_preview(i, tx)
+                        })
+                        .on_layout_tx(move |s: &mut Workspace, rect, tx| {
                             let composing = s.composing();
                             let cache = s.previews.get_mut();
                             let height = rect[3] + 16.;
@@ -392,6 +464,7 @@ impl Workspace {
                                 && !composing
                                 && let Some(progress) = cache.scroll.take()
                                 && let Some((_, blocks)) = &cache.embedded
+                                && i < blocks.len()
                             {
                                 let ed = s.session.get_mut().active();
                                 let (start, rows) = section_rows(ed, blocks, i);
@@ -412,10 +485,24 @@ impl Workspace {
                                 }
                             }
                             tx.live_only();
-                        },
-                    )
+                        })
                 },
             );
+        let mut panel = panel;
+        if let Some(p) = &previews.proposal {
+            let i = p.anchor;
+            panel = panel.child(
+                col()
+                    .absolute(0., 0.)
+                    .key(format!("proposal-{:p}-{:?}", p.token.as_ptr(), p.active))
+                    .on_mount(move |_: &mut Workspace, tx| {
+                        tx.scroll_center_unless_visible_in_instant(
+                            "preview",
+                            format!("section-{i}"),
+                        );
+                    }),
+            );
+        }
         panel.child(sections).scroll_bar(kit)
     }
 

@@ -12,7 +12,7 @@ use untitled_tools::ChangeSet;
 
 #[derive(Clone, Copy)]
 pub enum Source {
-    OpenAi,
+    Ed,
     Textlint,
 }
 
@@ -90,7 +90,6 @@ pub struct Preview<'a> {
 
 pub struct Review {
     token: Arc<()>,
-    source: Source,
     ed_message: Option<(i64, usize)>,
     document: DocumentId,
     ranges: Rc<TrackedRanges>,
@@ -101,18 +100,12 @@ pub struct Review {
 }
 
 impl Review {
-    pub fn start(editor: &mut Editor, scope: Range<usize>, source: Source) -> Self {
-        let start = scope.start;
-        let ranges = editor.buffer.track_ranges(vec![Some(scope)]);
-        if matches!(source, Source::OpenAi) {
-            editor.set_external_selection(start..start);
-        }
+    pub fn start_lint(buffer: &mut Buffer) -> Self {
         Self {
             token: Arc::new(()),
-            source,
             ed_message: None,
-            document: editor.buffer.document_id().clone(),
-            ranges,
+            document: buffer.document_id().clone(),
+            ranges: buffer.track_ranges(vec![Some(0..buffer.text().len())]),
             visible: true,
             items: Vec::new(),
             active: None,
@@ -128,7 +121,7 @@ impl Review {
     pub fn finish(
         &mut self,
         buffer: &mut Buffer,
-        selected: &str,
+        text: &str,
         result: Result<Vec<Finding>, String>,
     ) {
         let scope = self.ranges.borrow_mut().pop().flatten();
@@ -139,29 +132,25 @@ impl Review {
                 return;
             }
         };
-        let Some(scope) = scope.filter(|scope| {
-            (!matches!(self.source, Source::Textlint) || buffer.text().len() == selected.len())
-                && buffer.text().get(scope.clone()) == Some(selected)
-        }) else {
+        if scope.is_none() || buffer.text() != text {
             self.status = Status::Changed;
             return;
-        };
+        }
         findings.sort_by_key(|finding| finding.range.0.start);
         let mut ranges = Vec::with_capacity(findings.len() * 2);
-        let offset = |range: Range<usize>| scope.start + range.start..scope.start + range.end;
         self.items = findings
             .into_iter()
             .map(|finding| {
                 let start = ranges.len();
-                ranges.push(Some(offset(finding.range.0)));
+                ranges.push(Some(finding.range.0));
                 let markers = start..ranges.len();
                 // A lint fix may cover more text than its marker.
                 let fixes = finding
                     .fix
                     .and_then(|(GraphemeRange(range), after)| {
-                        let before = selected.get(range.clone())?;
+                        let before = text.get(range.clone())?;
                         (before != after).then(|| {
-                            ranges.push(Some(offset(range)));
+                            ranges.push(Some(range));
                             Fix {
                                 range: ranges.len() - 1,
                                 before: before.to_owned(),
@@ -219,7 +208,6 @@ impl Review {
             .collect();
         Self {
             token: Arc::new(()),
-            source: Source::OpenAi,
             ed_message: Some(message),
             document: buffer.document_id().clone(),
             ranges: buffer.track_ranges(ranges),
@@ -301,12 +289,40 @@ impl Review {
         }
     }
 
+    /// An edit can invalidate the selected finding without moving the caret to another one.
+    pub fn select_pending(&mut self) {
+        let ranges = self.ranges.borrow();
+        if self.active.is_none_or(|i| !self.pending(&ranges, i)) {
+            self.active = (0..self.items.len()).find(|&i| self.pending(&ranges, i));
+        }
+    }
+
+    /// Lint can mark a smaller range than its fix, or have no fix at all.
+    pub fn active_marker(&self) -> Option<Range<usize>> {
+        let ranges = self.ranges.borrow();
+        let i = self.active.filter(|&i| self.visible && self.pending(&ranges, i))?;
+        ranges[self.items[i].markers.start].clone()
+    }
+
+    pub fn proposed_edits(&self) -> Option<Vec<(Range<usize>, &str)>> {
+        self.active_marker()?;
+        let ranges = self.ranges.borrow();
+        self.items[self.active?]
+            .fixes
+            .iter()
+            .map(|fix| Some((ranges[fix.range].clone()?, fix.after.as_str())))
+            .collect()
+    }
+
     pub fn decide(&mut self, editor: &mut Editor, accept: bool) {
         if !self.visible || !self.owns(&editor.buffer) {
             return;
         }
         let Some(i) = self.follow_cursor(editor.buffer.head()) else { return };
         if accept {
+            if self.items[i].fixes.is_empty() {
+                return;
+            }
             let ranges = self.ranges.borrow();
             let edits: Vec<_> = self.items[i]
                 .fixes
@@ -371,7 +387,7 @@ impl Review {
             .filter(|&i| self.pending(&ranges, i))
             .map(|i| &self.items[i]);
         Preview {
-            source: self.source,
+            source: if self.ed_message.is_some() { Source::Ed } else { Source::Textlint },
             status: &self.status,
             active: self.active,
             total: self.items.len(),
@@ -379,37 +395,6 @@ impl Review {
             fixes: item.map_or(&[], |item| &item.fixes),
         }
     }
-}
-
-pub fn resolve_openai(selected: &str, findings: Vec<untitled_openai::Finding>) -> Vec<Finding> {
-    let mut offset = 0;
-    let mut blocks: Vec<_> = selected
-        .split("\n\n")
-        .map(|block| {
-            let at = offset;
-            offset += block.len() + 2;
-            (at, block, None)
-        })
-        .collect();
-    findings
-        .into_iter()
-        .filter_map(|finding| {
-            let (start, block, boundaries) = blocks.get_mut(finding.block)?;
-            let at = block.find(&finding.quote)?;
-            // First and last also detect overlapping occurrences, e.g. "aa" in "aaa".
-            if finding.quote.is_empty() || block.rfind(&finding.quote) != Some(at) {
-                return None;
-            }
-            let boundaries = boundaries.get_or_insert_with(|| Graphemes::new(block));
-            let GraphemeRange(local) = boundaries.exact(at..at + finding.quote.len())?;
-            let range = GraphemeRange(*start + local.start..*start + local.end);
-            Some(Finding {
-                fix: finding.replacement.map(|text| (range.clone(), text)),
-                range,
-                reason: finding.reason,
-            })
-        })
-        .collect()
 }
 
 pub fn changes(before: &str, after: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
@@ -430,32 +415,26 @@ pub fn changes(before: &str, after: &str) -> (Vec<Range<usize>>, Vec<Range<usize
 mod tests {
     use crossterm::event::KeyCode;
     use untitled_core::editor::Editor;
-    use untitled_openai::Finding;
 
-    use super::{Review, Source, changes, resolve_openai};
+    use super::{Finding, Graphemes, Review, changes};
 
-    fn finish(review: &mut Review, editor: &mut Editor, text: &str, findings: Vec<Finding>) {
-        review.finish(&mut editor.buffer, text, Ok(resolve_openai(text, findings)));
-    }
-
-    fn fixture(block: usize, quote: &str, replacement: Option<&str>) -> Finding {
-        Finding {
-            block,
-            quote: quote.into(),
-            reason: "指摘".into(),
-            replacement: replacement.map(str::to_owned),
-        }
-    }
-
-    #[test]
-    fn review_requires_unique_whole_graphemes_in_the_requested_block() {
-        let text = "猫\n\naaa e\u{301}👩‍💻猫";
-        let findings =
-            ["aa", "e", "💻", "", "e\u{301}", "猫"].map(|quote| fixture(1, quote, Some("変更")));
-        let matches = resolve_openai(text, findings.into());
-        let quotes: Vec<_> = matches.iter().map(|f| &text[f.range.0.clone()]).collect();
-        assert_eq!(quotes, ["e\u{301}", "猫"]);
-        assert_eq!(matches[1].range.0.end, text.len());
+    fn lint(editor: &mut Editor, text: &str, fixes: &[(&str, Option<&str>)]) -> Review {
+        let mut review = Review::start_lint(&mut editor.buffer);
+        let boundaries = Graphemes::new(text);
+        let findings = fixes
+            .iter()
+            .map(|&(quote, replacement)| {
+                let at = text.rfind(quote).unwrap();
+                let range = boundaries.exact(at..at + quote.len()).unwrap();
+                Finding {
+                    fix: replacement.map(|s| (range.clone(), s.to_owned())),
+                    range,
+                    reason: "指摘".into(),
+                }
+            })
+            .collect();
+        review.finish(&mut editor.buffer, text, Ok(findings));
+        review
     }
 
     #[test]
@@ -474,13 +453,8 @@ mod tests {
         let text = "abcdefghijk";
         let mut editor = Editor::default();
         editor.replace(0, 0, text);
-        let mut review = Review::start(&mut editor, 0..text.len(), Source::OpenAi);
-        finish(
-            &mut review,
-            &mut editor,
-            text,
-            vec![fixture(0, "def", None), fixture(0, "bcdefgh", None), fixture(0, "fghi", None)],
-        );
+        let mut review =
+            lint(&mut editor, text, &[("def", None), ("bcdefgh", None), ("fghi", None)]);
         review.follow_cursor(8);
         review.step(&mut editor, false);
         let mut mark = review.mark_at();
@@ -495,13 +469,7 @@ mod tests {
         let text = "前 abc xyz 後";
         let mut editor = Editor::default();
         editor.replace(0, 0, text);
-        let mut review = Review::start(&mut editor, 0..text.len(), Source::OpenAi);
-        finish(
-            &mut review,
-            &mut editor,
-            text,
-            vec![fixture(0, "abc", Some("ABC")), fixture(0, "xyz", Some("XYZ"))],
-        );
+        let mut review = lint(&mut editor, text, &[("abc", Some("ABC")), ("xyz", Some("XYZ"))]);
         let first = text.find("abc").unwrap();
         let second = text.find("xyz").unwrap();
         editor.set_external_selection(first + 1..first + 1);
@@ -528,18 +496,10 @@ mod tests {
         let text = "**試験公開**\n事前にあらかじめ\n事前にあらかじめ\n\n事前にあらかじめ\n\n参加者を絞ります。";
         let mut editor = Editor::default();
         editor.apply_review_edits(&[(0..0, "", text)]);
-        // Exclude the first finding; reject the repeated quote in the first selected block.
-        let start = text.find('\n').unwrap() + 1;
-        let mut review = Review::start(&mut editor, start..text.len(), Source::OpenAi);
-        finish(
-            &mut review,
+        let mut review = lint(
             &mut editor,
-            &text[start..],
-            vec![
-                fixture(0, "事前にあらかじめ", Some("事前に")),
-                fixture(1, "事前にあらかじめ", Some("事前に")),
-                fixture(2, "参加者を絞ります。", None),
-            ],
+            text,
+            &[("事前にあらかじめ", Some("事前に")), ("参加者を絞ります。", None)],
         );
         assert_eq!(review.marks().len(), 2);
         review.step(&mut editor, false);
@@ -562,15 +522,13 @@ mod tests {
         let text = "**試験公開**\n参加者を絞ります。\n事前にあらかじめ";
         let mut editor = Editor::default();
         editor.replace(0, 0, text);
-        let mut review = Review::start(&mut editor, 0..text.len(), Source::OpenAi);
-        finish(
-            &mut review,
+        let mut review = lint(
             &mut editor,
             text,
-            vec![
-                fixture(0, "**試験公開**", Some("**先行公開**")),
-                fixture(0, "参加者を絞ります。", None),
-                fixture(0, "事前にあらかじめ", Some("事前に")),
+            &[
+                ("**試験公開**", Some("**先行公開**")),
+                ("参加者を絞ります。", None),
+                ("事前にあらかじめ", Some("事前に")),
             ],
         );
         let keys = |editor: &mut Editor, chars: &str| {
@@ -603,21 +561,14 @@ mod tests {
     }
 
     #[test]
-    fn pending_review_rebases_outside_edits_but_rejects_edited_selection() {
+    fn pending_lint_rejects_a_changed_buffer() {
         let mut editor = Editor::default();
-        editor.replace(0, 0, "前\nabc xyz");
-        let scope = "前\n".len()..editor.buffer.text().len();
-        let mut review = Review::start(&mut editor, scope.clone(), Source::OpenAi);
+        let text = "前\nabc xyz";
+        editor.replace(0, 0, text);
+        let mut review = Review::start_lint(&mut editor.buffer);
         assert!(review.marks().is_empty());
         editor.replace(0, 0, "新");
-        finish(&mut review, &mut editor, "abc xyz", vec![fixture(0, "xyz", Some("XYZ"))]);
-        let start = scope.start + "新abc ".len();
-        assert_eq!(review.marks(), vec![(start..start + 3, false)]);
-
-        let mut review =
-            Review::start(&mut editor, scope.start + "新".len()..start + 3, Source::OpenAi);
-        editor.replace(start - 2, start - 1, "Q");
-        finish(&mut review, &mut editor, "abc xyz", vec![fixture(0, "xyz", Some("XYZ"))]);
+        review.finish(&mut editor.buffer, text, Ok(vec![]));
         assert!(review.marks().is_empty());
         assert!(matches!(review.status, super::Status::Changed));
     }

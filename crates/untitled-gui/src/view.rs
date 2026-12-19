@@ -283,40 +283,32 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let main = widths.editor;
     let left = widths.files;
     let terminal = s.terminal.borrow().visible();
-    let mut reviews = s.reviews.borrow_mut();
-    let ed = session.active();
-    let review = reviews
-        .get_mut(ed.buffer.document_id())
-        .filter(|r| r.visible && !terminal);
+    if s.panels.preview {
+        let ed = session.active();
+        let reviews = s.reviews.borrow();
+        let review = reviews.get(ed.buffer.document_id()).filter(|r| r.visible && !terminal);
+        s.previews.borrow_mut().prepare(ed, review);
+    }
     let stacked = session.panes.horizontal();
     let available = (h - DIVIDER).max(0.);
     let min_editor = (line * if stacked { 8. } else { 4. }).min(available * 0.55);
     let max_panel = available - min_editor;
     let min_panel = (3. * line).min(max_panel);
-    let saved = if terminal { session.terminal_height } else { session.review_height };
-    let panel_h = saved.unwrap_or(height * 0.4).clamp(min_panel, max_panel);
-    let bottom = if terminal {
-        Some(s.terminal.borrow_mut().panel(main, panel_h, cell, line, font))
-    } else {
-        review.map(|r| {
-            let ed = session.active();
-            let at_marker = r.follow_cursor(ed.buffer.head()).is_some();
-            let can_navigate = s.preedit.is_empty()
-                && !ed.has_japanese_preedit()
-                && matches!(ed.mode(), Mode::Insert | Mode::Normal | Mode::Select);
-            r.panel(s, &kit, panel_h, m, at_marker, can_navigate)
-        })
-    };
-    drop(reviews);
-    let pane_h = if bottom.is_some() { available - panel_h } else { h };
+    let panel_h = session.terminal_height.unwrap_or(height * 0.4).clamp(min_panel, max_panel);
+    let pane_h = if terminal { available - panel_h } else { h };
     let panes = session.panes;
     s.previews.borrow_mut().sync(&session.tabs);
     let (mut content, status) = if s.panels.preview {
         let ed = session.active();
         let label = if s.previews.borrow().prefix { "Space …" } else { "Preview" };
-        let bar = row().key("status-bar").size(width, line).items_center().clip_soft(0.).pl(5.)
+        let bar = row()
+            .key("status-bar")
+            .size(width, line)
+            .items_center()
+            .clip_soft(0.)
+            .pl(5.)
             .child(rune::text(label).font(m.mono()).color(kit.c.text_muted).grow(1.));
-        (s.embedded_preview(ed, &kit, main), Some(bar))
+        (s.embedded_preview(ed, &kit, main, m), Some(bar))
     } else if panes.tabs().len() == 1 {
         s.pane(&mut session, cx, &kit, 0, m, (left, 0., main, pane_h))
     } else {
@@ -366,20 +358,16 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .fill(paper)
         .child(content)
         .children(overlay);
-    if let Some(bottom) = bottom {
+    if terminal {
+        let bottom = s.terminal.borrow_mut().panel(main, panel_h, cell, line, font);
         let resize = move |s: &mut Workspace, size, tx: &mut Tx| {
-            let session = s.session.get_mut();
-            if terminal {
-                session.terminal_height = size;
-            } else {
-                session.review_height = size;
-            }
+            s.session.get_mut().terminal_height = size;
             s.changed(tx);
         };
         editor = SplitPane::vertical(pane_h / available.max(1.), editor, bottom)
-            .key(if terminal { "terminal-split" } else { "review-split" })
+            .key("terminal-split")
             .handle_key("bottom-resize")
-            .label(if terminal { "Resize terminal" } else { "Resize review" })
+            .label("Resize terminal")
             .divider_width(DIVIDER)
             .min_sizes(min_editor, min_panel)
             .on_change_tx(move |s, ratio, tx| resize(s, Some((1. - ratio) * available), tx))

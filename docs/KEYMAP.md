@@ -303,9 +303,9 @@ This layer is a kludge of mappings, mostly pickers.
 | <kbd>k</kbd> | Show documentation for item under cursor in a [popup](#popup) (**LSP**) | `hover` | × |
 | <kbd>s</kbd> | Open document symbol picker (**LSP**) | `symbol-picker` | △ Markdown table of contents from the current buffer, without LSP. Filter by heading or parent, then press <kbd>Enter</kbd> to jump or <kbd>Esc</kbd> to cancel. |
 | <kbd>S</kbd> | Open workspace symbol picker (**LSP**) | `workspace-symbol-picker` | × |
-| <kbd>d</kbd> | Open document diagnostics picker (**LSP**) | `diagnostics-picker` | × Toggles the [review panel](USAGE.md#review-and-lint) on desktop |
+| <kbd>d</kbd> | Open document diagnostics picker (**LSP**) | `diagnostics-picker` | × Toggles the [review card and markers](USAGE.md#review-and-lint) on desktop |
 | <kbd>D</kbd> | Open workspace diagnostics picker (**LSP**) | `workspace-diagnostics-picker` | × |
-| <kbd>r</kbd> | Rename symbol (**LSP**) | `rename-symbol` | × Sends the selection for [review](USAGE.md#review-and-lint) on desktop |
+| <kbd>r</kbd> | Rename symbol (**LSP**) | `rename-symbol` | × Quotes the selection in [Ed](USAGE.md#desktop-chat) without sending it on desktop |
 | <kbd>a</kbd> | Apply code action (**LSP**) | `code-action` | × |
 | <kbd>h</kbd> | Select symbol references (**LSP**) | `select-references-to-symbol-under-cursor` | × |
 | <kbd>'</kbd> | Open last fuzzy picker | `last-picker` | × |

@@ -18,7 +18,6 @@
 "punctuation.delimiter.json" = "gray-light"
 "review.active" = { bg = "#304e68" }
 "review.mark" = { fg = "#83bed7" }
-"review.panel" = { bg = "#26323d" }
 "input.origin.paste" = { fg = "#ff9b73" }
 "input.origin.paste.end" = { fg = "#c09bfa" }
 "input.origin.review" = { fg = "#82aff9" }

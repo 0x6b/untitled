@@ -71,7 +71,7 @@ pub struct MarkdownView {
     accent: Color,
     ink: Color,
     muted: Color,
-    style: MarkdownStyle,
+    pub style: MarkdownStyle,
     muted_bg: Color,
     border: Color,
     dark: bool,
