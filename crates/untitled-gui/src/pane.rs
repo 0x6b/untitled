@@ -775,7 +775,8 @@ impl Workspace {
                 let old = ed.top;
                 ed.scroll_rows(steps, 1);
                 if old != ed.top {
-                    s.browser.wheel_anchor = Some((ed.buffer.text_version().clone(), ed.buffer.head()));
+                    s.browser.wheel_anchor =
+                        Some((ed.buffer.text_version().clone(), ed.buffer.head()));
                     wheel.motion = Some(Scroll {
                         version: ed.buffer.text_version().clone(),
                         start: Instant::now(),

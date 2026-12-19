@@ -499,7 +499,11 @@ impl Workspace {
                                     moved = true;
                                 }
                             }
-                            if moved { tx.instant(); } else { tx.live_only(); }
+                            if moved {
+                                tx.instant();
+                            } else {
+                                tx.live_only();
+                            }
                         })
                 },
             );

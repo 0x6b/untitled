@@ -45,7 +45,11 @@ fn panels_collapse_in_order_and_restore_without_reflowing_the_manuscript() {
         panel_key(&mut rt, key);
     }
     assert!(rt.state.panels.outline);
-    assert!(rt.find("heading-0").is_some(), "{}", rt.state.session.get_mut().active().buffer.text());
+    assert!(
+        rt.find("heading-0").is_some(),
+        "{}",
+        rt.state.session.get_mut().active().buffer.text()
+    );
     for key in [Key::Escape, Key::Escape, Key::Text(" v".into())] {
         rt.key(KeyEvent { key, mods: rune::Mods::NONE });
         rt.frame(0.2);
@@ -123,12 +127,16 @@ fn outline_tracks_the_viewport_and_keeps_two_neighbours_in_view() {
     let (x, y) = row(&rt, 14);
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
-    for _ in 0..5 { rt.frame(0.2); }
+    for _ in 0..5 {
+        rt.frame(0.2);
+    }
     assert!(rt.find("preview").is_some());
     assert_eq!(rt.state.session.get_mut().active().buffer.head(), src.find("# 14").unwrap());
     assert_eq!(rt.find("active-heading").unwrap().1, row(&rt, 14).1);
     rt.key(KeyEvent { key: Key::End, mods: rune::Mods::NONE });
-    for _ in 0..5 { rt.frame(0.2); }
+    for _ in 0..5 {
+        rt.frame(0.2);
+    }
     assert!(rt.state.session.get_mut().active().top > 150);
     assert!(rt.find("active-heading").is_some());
 }
@@ -907,7 +915,8 @@ fn proposal_shortcuts_navigate_and_decide_in_both_central_modes() {
             ed.set_mode(Mode::Normal);
             ed.reading = reading;
             let changes = [0..3, 5..8].map(|range| ChangeSet {
-                reason: "予報".into(), edits: vec![(range, "晴れ".into())],
+                reason: "予報".into(),
+                edits: vec![(range, "晴れ".into())],
             });
             let review = Review::proposal(&mut ed.buffer, changes.into(), (1, 0));
             s.reviews.get_mut().insert(ed.buffer.document_id().clone(), review);

@@ -26,7 +26,8 @@ pub(super) fn copy(clipboard: &mut RichClipboard, value: String, tx: &mut Tx) {
 impl Workspace {
     pub fn reading(&self) -> bool {
         let session = self.session.borrow();
-        !session.tabs.is_empty() && session.tabs[session.panes.active()].reading
+        !session.tabs.is_empty()
+            && session.tabs[session.panes.active()].reading
             && !self.chat_focused
             && !self.browser_focused
             && !self.terminal.borrow().focused()
@@ -83,7 +84,9 @@ impl Workspace {
             Panel::Outline => self.panels.outline = !self.panels.outline,
             Panel::Files => {
                 self.panels.files = !self.panels.files;
-                if self.panels.files && crate::sidebar::file_path(self.session.get_mut().active()).is_some() {
+                if self.panels.files
+                    && crate::sidebar::file_path(self.session.get_mut().active()).is_some()
+                {
                     self.focus_editor(tx);
                     self.session.get_mut().active().cancel_japanese();
                     self.browser_focused = true;
@@ -390,11 +393,17 @@ impl Workspace {
             key
         };
         let mut binding = PrefixCommand::shortcut(shortcut, mods);
-        if let Some(Gui(cmd @ (GuiCommand::Chat | GuiCommand::ToggleFiles | GuiCommand::ToggleOutline))) = binding {
-            let prompt = self.chat_focused || self.browser_focused && self.browser.editing_filter.is_some()
+        if let Some(Gui(
+            cmd @ (GuiCommand::Chat | GuiCommand::ToggleFiles | GuiCommand::ToggleOutline),
+        )) = binding
+        {
+            let prompt = self.chat_focused
+                || self.browser_focused && self.browser.editing_filter.is_some()
                 || !self.session.get_mut().active().mode().is_editing();
-            if self.terminal.get_mut().focused() || cmd == GuiCommand::Chat && prompt
-                || self.session.get_mut().active().pending() == Pending::Window {
+            if self.terminal.get_mut().focused()
+                || cmd == GuiCommand::Chat && prompt
+                || self.session.get_mut().active().pending() == Pending::Window
+            {
                 binding = None;
             } else {
                 if !tx.key_repeat() {
@@ -477,8 +486,16 @@ impl Workspace {
             {
                 self.gui(cmd, tx);
             } else if mods.is_empty() || mods == Mods::SHIFT {
-                self.previews.get_mut().keyboard_scroll = matches!(key,
-                    K::Char('j' | 'k') | K::Down | K::Up | K::PageDown | K::PageUp | K::Home | K::End);
+                self.previews.get_mut().keyboard_scroll = matches!(
+                    key,
+                    K::Char('j' | 'k')
+                        | K::Down
+                        | K::Up
+                        | K::PageDown
+                        | K::PageUp
+                        | K::Home
+                        | K::End
+                );
                 match key {
                     K::Char(' ') => self.previews.get_mut().prefix = true,
                     K::Esc => self.toggle(Panel::Preview, tx),

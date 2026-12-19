@@ -45,7 +45,9 @@ use crate::tests::repeat_key;
 use crate::{K, Mods, Workspace, palette::prompt_edit, view::Metrics};
 
 pub fn file_path(editor: &Editor) -> Option<&Path> {
-    (!editor.path.as_os_str().is_empty() && editor.ghosttext_source.is_none() && !editor.ghosttext_connected)
+    (!editor.path.as_os_str().is_empty()
+        && editor.ghosttext_source.is_none()
+        && !editor.ghosttext_connected)
         .then_some(&editor.path)
 }
 
@@ -217,7 +219,11 @@ impl Browser {
 
     pub fn folders(&self) -> impl Iterator<Item = &Path> {
         std::iter::once(self.dir.as_path()).filter(|p| !p.as_os_str().is_empty()).chain(
-            self.entries.iter().take_while(|e| e.directory).filter(|e| e.open).map(|e| e.path.as_path()),
+            self.entries
+                .iter()
+                .take_while(|e| e.directory)
+                .filter(|e| e.open)
+                .map(|e| e.path.as_path()),
         )
     }
 
@@ -229,7 +235,8 @@ impl Browser {
             {
                 continue;
             }
-            let kind = metadata(path).ok().filter(|m| m.is_dir() || m.is_file()).map(|m| m.is_dir());
+            let kind =
+                metadata(path).ok().filter(|m| m.is_dir() || m.is_file()).map(|m| m.is_dir());
             let old = self.entries.iter().find(|e| e.path == *path).map(|e| e.directory);
             if old == kind {
                 continue;
@@ -261,7 +268,12 @@ impl Browser {
         };
         let dir = path.parent().unwrap();
         if dir != self.dir || self.active.is_none() {
-            let open: Vec<_> = self.entries.iter().filter(|e| e.open && dir == self.dir).map(|e| e.path.clone()).collect();
+            let open: Vec<_> = self
+                .entries
+                .iter()
+                .filter(|e| e.open && dir == self.dir)
+                .map(|e| e.path.clone())
+                .collect();
             let split = self.split;
             *self = Self::read(dir, order);
             self.split = split;
@@ -731,10 +743,11 @@ impl Browser {
         let files = (state.panels.files && file_path(editor).is_some())
             .then(|| self.files(state, width, metrics, kit));
         let cache = self.outline.borrow();
-        if !state.panels.outline || cache.as_ref().unwrap().1.is_empty() {
+        let Some((version, headings)) =
+            cache.as_ref().filter(|(_, headings)| state.panels.outline && !headings.is_empty())
+        else {
             return files.unwrap();
-        }
-        let (version, headings) = cache.as_ref().unwrap();
+        };
         let head = editor.buffer.head();
         let position = if editor.reading {
             state.previews.borrow().visible_start
@@ -748,23 +761,25 @@ impl Browser {
         let last = self.outline_view.clone();
         let handle = state.handle.clone();
         let line = metrics.line;
-        let mut list = col().key("outline").grow(1.).min_h(0.).scroll(ScrollSpec::default())
-            .on_scroll_offset(move |pos| {
-                let height = pos.viewport[1];
-                let view = Some((current, height, line));
-                if last.replace(view) == view || height <= 0. {
-                    return;
-                }
-                // Keep two full neighbours when possible, without recentering every row.
-                let margin = ((height - line) / 2.).clamp(0., 2. * line);
-                let y = current.saturating_sub(1) as f32 * line;
-                let upper = (y - margin).max(0.);
-                let lower = (y + line + margin - height).min(upper);
-                let target = pos.offset[1].clamp(lower, upper).min(pos.max[1]);
-                if target != pos.offset[1] {
-                    handle.update(move |_, tx| tx.scroll_to_instant("outline", 0., target));
-                }
-            });
+        let mut list =
+            col().key("outline").grow(1.).min_h(0.).scroll(ScrollSpec::default()).on_scroll_offset(
+                move |pos| {
+                    let height = pos.viewport[1];
+                    let view = Some((current, height, line));
+                    if last.replace(view) == view || height <= 0. {
+                        return;
+                    }
+                    // Keep two full neighbours when possible, without recentering every row.
+                    let margin = ((height / line - 1.) / 2.).floor().clamp(0., 2.) * line;
+                    let y = current.saturating_sub(1) as f32 * line;
+                    let upper = (y - margin).max(0.);
+                    let lower = (y + line + margin - height).min(upper);
+                    let target = pos.offset[1].clamp(lower, upper).min(pos.max[1]);
+                    if target != pos.offset[1] {
+                        handle.update(move |_, tx| tx.scroll_to_instant("outline", 0., target));
+                    }
+                },
+            );
         for (i, heading) in headings.iter().enumerate() {
             let at = heading.offset;
             let version = version.clone();
@@ -798,9 +813,12 @@ impl Browser {
                     s.changed(tx);
                 });
             if i + 1 == current {
-                row = row
-                    .fill(kit.c.layer_03)
-                    .child(el().key("active-heading").absolute(0., 0.).size(2., metrics.line).fill(kit.c.border_focus));
+                row = row.fill(kit.c.layer_03).child(
+                    el().key("active-heading")
+                        .absolute(0., 0.)
+                        .size(2., metrics.line)
+                        .fill(kit.c.border_focus),
+                );
             }
             list = list.child(row);
         }
@@ -850,7 +868,14 @@ impl Browser {
             s.session.get_mut().active().cancel_japanese();
             s.browser.focused = true;
         };
-        let mut panel = col().key("file-browser").clip_soft(0.).on_press(focus);
+        let mut panel = col().key("file-browser").clip_soft(0.).on_press(focus).on_mount(
+            |s: &mut Workspace, tx| {
+                let b = &s.browser;
+                if let Some(path) = &b.active {
+                    tx.scroll_into_view_in("files-tree", b.id(path));
+                }
+            },
+        );
         let eye = IconButton::new(&EYE)
             .label("Preview (p)")
             .help("Preview (p)")
@@ -911,8 +936,12 @@ impl Browser {
         .scroll_bar(true)
         .row(|node, row| TreeItem::new(&node.name).icon(node.icon(row.expanded == Some(true))))
         .row_el(move |s, node, _, row| {
-            if node.data.is_some_and(|i| s.browser.active.as_ref() == Some(&s.browser.entries[i].path)) {
-                return row.child(el().key("active-file").absolute(0., 0.).size(2., line).fill(accent));
+            if node
+                .data
+                .is_some_and(|i| s.browser.active.as_ref() == Some(&s.browser.entries[i].path))
+            {
+                return row
+                    .child(el().key("active-file").absolute(0., 0.).size(2., line).fill(accent));
             }
             if s.browser.readable(node) {
                 return row;

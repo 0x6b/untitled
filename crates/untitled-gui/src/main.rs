@@ -205,9 +205,12 @@ impl Workspace {
         }
         session.active().check_image_label();
         let ed = session.active();
-        if self.browser.wheel_anchor.as_ref().is_some_and(|(v, at)| {
-            v != ed.buffer.text_version() || *at != ed.buffer.head()
-        }) {
+        if self
+            .browser
+            .wheel_anchor
+            .as_ref()
+            .is_some_and(|(v, at)| v != ed.buffer.text_version() || *at != ed.buffer.head())
+        {
             self.browser.wheel_anchor = None;
         }
         if let Some(context::Menu::Editor(_, target)) = &self.editor_menu
