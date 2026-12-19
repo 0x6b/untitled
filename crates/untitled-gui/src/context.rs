@@ -3,6 +3,7 @@ use std::process::Command;
 
 use rune::{El, el, row};
 use rune_kit::{Button, ControlSize, Dialog, Kit, MenuItem, PopupRowMetrics, context_menu};
+use untitled_assistant::definitions::Restore;
 use untitled_core::editor::{
     action::Action,
     context::EditContext,
@@ -16,6 +17,7 @@ pub enum Menu {
     PreviewLink(PointerPress, String),
     Tab(PointerPress, usize),
     ConfirmClose(HashSet<DocumentId>),
+    RestoreEd(Restore),
 }
 
 fn item(
@@ -37,6 +39,40 @@ fn item(
 impl Menu {
     pub fn build(&self, session: &Session, kit: &Kit, layer: &mut Vec<El>) {
         let menu = match *self {
+            Self::RestoreEd(ref plan) => {
+                let cancel = |s: &mut Workspace, _: &mut Tx| s.editor_menu = None;
+                let action = if plan.replaces_file() { "Replace" } else { "Create" };
+                let buttons = row()
+                    .gap(6.)
+                    .child(
+                        Button::new("Cancel")
+                            .control_size(ControlSize::Small)
+                            .on_press(cancel)
+                            .build(kit)
+                            .key("cancel-ed-restore"),
+                    )
+                    .child(
+                        Button::new("Restore")
+                            .control_size(ControlSize::Small)
+                            .on_press(|s: &mut Workspace, tx: &mut Tx| {
+                                if let Some(Self::RestoreEd(plan)) = s.editor_menu.take() {
+                                    s.confirm_ed_restore(&plan, tx);
+                                }
+                            })
+                            .build(kit)
+                            .key("confirm-ed-restore"),
+                    );
+                Dialog::new("restore-ed", "Restore Ed defaults?")
+                    .open(true)
+                    .width(410.)
+                    .fit()
+                    .close_button(false)
+                    .description(format!("{action} ED.md in the Ed folder with the bundled version and reload definitions. PREFERENCES.md, skills and chats will stay unchanged."))
+                    .footer(buttons)
+                    .on_close_tx(cancel)
+                    .build(kit, layer);
+                return;
+            }
             Self::ConfirmClose(ref ids) => {
                 let cancel = |s: &mut Workspace, _: &mut Tx| s.editor_menu = None;
                 let buttons = row()

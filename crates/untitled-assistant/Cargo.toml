@@ -9,6 +9,7 @@ imara-diff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml_ng.workspace = true
+tempfile.workspace = true
 unicode-segmentation.workspace = true
 untitled-core.workspace = true
 untitled-markdown.workspace = true
@@ -18,5 +19,4 @@ untitled-tools.workspace = true
 
 [dev-dependencies]
 crossterm.workspace = true
-tempfile.workspace = true
 untitled-core = { workspace = true, features = ["ime"] }

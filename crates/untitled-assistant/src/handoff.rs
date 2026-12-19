@@ -106,6 +106,8 @@ fn render(text: &str, comparison: Option<&str>) -> Result<EditorialBrief, String
 mod tests {
     use std::cell::Cell;
 
+    #[cfg(test)]
+    use tempfile::tempdir;
     use untitled_core::editor::session::Session;
     use untitled_markdown::{Section, reply_sections};
     use untitled_store::chat::{Message, Role};
@@ -203,7 +205,7 @@ mod tests {
     #[test]
     fn only_decided_items_in_the_latest_decided_proposal_include_wording() {
         use untitled_store::chat::{Decision, Edit, ReviewItem, Store};
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempdir().unwrap();
         let path = dir.path().join("chat.sqlite");
         let mut store = Store::open(&path).unwrap();
         let item = |word: &str| ReviewItem {
@@ -227,12 +229,22 @@ mod tests {
         };
         assert!(!send(&store).contains("Review"));
         store
-            .decide(Decision { thread: thread.id, position: 1, item: 0, accepted: true })
+            .decide(Decision {
+                thread: thread.id,
+                position: 1,
+                item: 0,
+                accepted: true,
+            })
             .unwrap();
         assert!(send(&store).contains("after-early"));
         assert!(!send(&store).contains("after-latest"));
         store
-            .decide(Decision { thread: thread.id, position: 2, item: 1, accepted: false })
+            .decide(Decision {
+                thread: thread.id,
+                position: 2,
+                item: 1,
+                accepted: false,
+            })
             .unwrap();
         drop(store);
         let text = send(&Store::open(&path).unwrap());

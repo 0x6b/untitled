@@ -195,7 +195,7 @@ The ring below the message box estimates how much of the model’s context windo
 
 To ask about a passage, select it and press <kbd>Space</kbd> <kbd>r</kbd>, run `:quote`, or right-click and choose **Quote in Ed**. Ed inserts the primary selection into the draft without sending it. Add your question and press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> to send.
 
-Start the draft with `/` to see commands and loaded skills above the input. Type to narrow the list, or type `/ed` for management commands. Select with ↑ or ↓ and press <kbd>Tab</kbd>, or click a row, to complete without running it. With multiple matches and no selection, Tab fills only their common prefix. <kbd>Esc</kbd> closes the list without clearing the draft. <kbd>Enter</kbd> inserts a newline. <kbd>Ctrl</kbd>+<kbd>Enter</kbd> runs the command as typed.
+Start the draft with `/` for commands, `/ed` for management commands, or `$` for loaded skills. Type any part of a name: `/sto` matches `/history` and `$ght` matches `$tighten`. Select with ↑ or ↓ and press <kbd>Tab</kbd>, or click a row, to complete without running it. With multiple matches and no selection, Tab extends a shared prefix but leaves a partial match intact. <kbd>Esc</kbd> closes the list without clearing the draft. <kbd>Enter</kbd> inserts a newline. <kbd>Ctrl</kbd>+<kbd>Enter</kbd> runs the command or skill as typed.
 
 `/new`, `/history`, `/copy`, `/quote` and `/search` run locally. `/search 第三章 結び` opens an editable search across all conversations for the whole phrase, including the space. `/search` alone opens an empty search field.
 
@@ -215,7 +215,13 @@ On any History row, including an ancestor, press `r` to rename locally or Shift+
 
 Use `/ed open-directory` to find Ed’s configuration folder. On first launch, untitled creates `ED.md` only if the folder is absent. Edit that file for writing guidance and optionally add `PREFERENCES.md`. Save your files and run `/ed reload`. If any file fails to load, Ed shows the error and keeps the last working set. Requests already underway keep their original definitions.
 
-To add `/tighten`, create `skills/tighten/SKILL.md` with YAML front matter (`name: tighten` and a `description` of when to use it, between two `---` lines), then write the instructions below. Run `/ed reload` and `/ed skills` to check the listing. `/tighten 会話文はそのままで` selects that skill for one request. Ed can also choose a skill from a plain-language request.
+`/ed restore-defaults` previews the files to create or replace. The only bundled file is `ED.md`. Save or discard any unsaved edits to that file first. Choose **Restore** to write the bundled version and reload definitions, or **Cancel** to leave everything unchanged. Ed keeps `PREFERENCES.md`, custom files, skills and conversations. If the target changes during confirmation, run the command again.
+
+To add `$tighten`, create `skills/tighten/SKILL.md` with YAML front matter (`name: tighten` and a `description` of when to use it, between two `---` lines), then write the instructions below. Run `/ed reload` and `/ed skills` to check the listing. `$tighten 会話文はそのままで` selects that skill for one request. Only a `$name` at the start of the draft invokes a skill explicitly. Ed can also choose a skill from a plain-language request.
+
+Add `argument-hint: '[目標の文字数]'` to the front matter to show what to type after the skill name. The hint appears in `$` completions and `/ed skills`. Tab inserts only the name and a space. You can add instructions even if a skill has no hint.
+
+In `/ed skills`, click a skill or use ↑, ↓ and Enter to open its `SKILL.md` in a tab. Esc returns to the draft. Chat history labels skills you chose **Manual** and skills Ed chose **Auto**. Click the skill name or a **Read** path to open the current definition or resource. History stores the skill name, how it was selected and the paths Ed read, without copying file contents. Links only open files in the loaded definitions.
 
 **Ed sends writing guidance and preferences to OpenAI with each request.** For automatic selection it sends skill names and descriptions first. The active skill supplies its instructions and a list of files under its `references/` and `assets/` folders. Ed can send the contents of those files on demand. Use only UTF-8 text, no links, and keep the definitions and resources together within 1 MiB. Ed does not run skill scripts.
 

@@ -203,7 +203,8 @@ impl Workspace {
         }
         let current = session.active().buffer.document_id().clone();
         let (previous, was_in_chat) = &self.last_focus;
-        if self.preedit.is_empty() && (previous != &current || (self.chat_focused && !was_in_chat)) {
+        if self.preedit.is_empty() && (previous != &current || (self.chat_focused && !was_in_chat))
+        {
             save_on_leave(&mut session.tabs, previous, failure);
         }
         self.last_focus = (current, self.chat_focused);

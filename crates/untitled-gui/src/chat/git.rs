@@ -53,7 +53,9 @@ impl Commit {
             return Err(Error::Changed);
         }
         if let Some(reply) = self.reply.take() {
-            reply.send(Ok(Receipt::Diff(proposal.diff.clone()))).map_err(|_| Error::Changed)?;
+            reply
+                .send(Ok(Receipt::Diff(proposal.diff.clone())))
+                .map_err(|_| Error::Changed)?;
             self.proposal = Some(proposal);
             self.step = Step::Waiting;
         } else {
@@ -243,7 +245,7 @@ impl Workspace {
                 chat.commit = None;
                 chat.notice = notice;
             }
-            Ok(None) if commit.waiting() => chat.sources.push("Git diff".into()),
+            Ok(None) if commit.waiting() => chat.sources.push("Git diff"),
             Ok(None) => (),
             Err(Error::InvalidInput) => chat.notice = Error::InvalidInput.to_string(),
             Err(error) => {

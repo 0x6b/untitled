@@ -211,8 +211,11 @@ fn review_and_receipt_commit_together_and_survive_stream_replacement() -> Result
         };
         2
     ];
-    let mut thread =
-        Thread { document: Some("A".into()), messages: vec![reply], ..Default::default() };
+    let mut thread = Thread {
+        document: Some("A".into()),
+        messages: vec![reply],
+        ..Default::default()
+    };
     store.execute("CREATE TRIGGER fail BEFORE INSERT ON review_items WHEN NEW.item = 1 BEGIN SELECT RAISE(ABORT, 'full'); END;")?;
     assert!(store.save(&mut thread).is_err());
     assert!(store.latest(Some("A"))?.is_none());

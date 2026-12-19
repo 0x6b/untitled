@@ -1,3 +1,5 @@
+#[cfg(test)]
+use std::mem::replace;
 use std::{
     collections::HashMap,
     path::Path,
@@ -19,12 +21,14 @@ use rune::{AppHandle, Tx};
 use tempfile::tempdir;
 use untitled_assistant::{
     definitions::Turn,
-    ed::{self, Action, Document, Receipt, Target, ToolResult},
+    ed::{self, Action, Document, Receipt, Source, Target, ToolResult},
     review::Review,
 };
 use untitled_core::editor::{DocumentId, session::Session};
-use untitled_store::chat::{Message, Role, Store, Thread};
+use untitled_store::chat::{Message, Role, SkillUse, Store, Thread};
 
+#[cfg(test)]
+use crate::GuiCommand;
 #[cfg(test)]
 use crate::tests::editor;
 #[cfg(test)]
@@ -33,7 +37,7 @@ use crate::{Workspace, chat::git::Commit};
 
 enum Update {
     Text(String),
-    Read(String),
+    Read(Source),
     Apply(Action),
 }
 
@@ -69,7 +73,7 @@ fn run(
 pub struct Conversation {
     pub thread: Thread,
     pub sent_selection: bool,
-    pub sources: Vec<String>,
+    pub sources: Vec<&'static str>,
     pub notice: String,
     pub unsaved: bool,
     pub commit: Option<Commit>,
@@ -219,7 +223,7 @@ impl Conversation {
             let awaiting_reply = self.awaiting_reply();
             let request = self.request.as_mut().unwrap();
             match update {
-                Update::Read(source) => {
+                Update::Read(Source::Document(source)) => {
                     if !self.sources.contains(&source) {
                         self.sources.push(source);
                     }
@@ -234,7 +238,7 @@ impl Conversation {
                     match Commit::start(editor, Some(request.confirm.clone())) {
                         Ok(commit) => {
                             if commit.waiting() {
-                                self.sources.push("Git diff".into());
+                                self.sources.push("Git diff");
                             }
                             self.commit = Some(commit);
                         }
@@ -262,6 +266,19 @@ impl Conversation {
                         });
                     let _ = request.confirm.send(result);
                 }
+                Update::Read(Source::Skill(name)) => {
+                    self.thread.messages[request.message.1 - 1].skill =
+                        Some(SkillUse { name, automatic: true, resources: Vec::new() });
+                    changed = true;
+                }
+                Update::Read(Source::Resource(path)) => {
+                    if let Some(skill) = &mut self.thread.messages[request.message.1 - 1].skill
+                        && !skill.resources.contains(&path)
+                    {
+                        skill.resources.push(path);
+                        changed = true;
+                    }
+                }
                 Update::Apply(action) => {
                     let result =
                         ed::apply(action, &request.target, session, reviews, request.message);
@@ -287,7 +304,8 @@ impl Conversation {
                             changed = true;
                         }
                         if proposal {
-                            self.thread.messages[request.message.1].review = reviews[&request.document].snapshot();
+                            self.thread.messages[request.message.1].review =
+                                reviews[&request.document].snapshot();
                             changed = true;
                         }
                         self.notice = notice;
@@ -462,6 +480,72 @@ fn check_git_approval(dirty: bool) {
 }
 
 #[test]
+fn automatic_skill_and_late_resource_link_to_the_original_request() {
+    use std::fs::{create_dir_all, write};
+
+    use untitled_assistant::definitions::Definitions;
+
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("skills/check");
+    create_dir_all(root.join("references")).unwrap();
+    write(dir.path().join("ED.md"), "guidance").unwrap();
+    write(root.join("SKILL.md"), "---\nname: check\ndescription: test\n---\nbody").unwrap();
+    let resource = "references/style.md";
+    write(root.join(resource), "example").unwrap();
+    let mut rt = editor("draft");
+    rt.update(|s, tx| {
+        s.file = dir.path().join("session.sqlite");
+        s.definitions = Some(Definitions::open(dir.path().to_owned()));
+        s.toggle(Panel::Ed, tx);
+        let (chat, store) = s.chat.conversation(0).unwrap();
+        chat.thread.messages.push(Message::new(Role::User, "check this"));
+        chat.persist(store);
+        let id = chat.thread.id;
+        let session = s.session.get_mut();
+        let token = Arc::new(());
+        chat.request = Some(Request {
+            target: Document::capture_tabs(session, s.file.clone(), id).0,
+            document: session.active().buffer.document_id().clone(),
+            message: (id, 1),
+            receipt: false,
+            confirm: channel().0,
+            receiver: unbounded().1,
+            token: token.clone(),
+        });
+        s.ed_updates(
+            id,
+            &token,
+            vec![Update::Read(Source::Skill("check".into())), Update::Text("reply".into())],
+            tx,
+        );
+        for _ in 0..2 {
+            s.ed_updates(id, &token, vec![Update::Read(Source::Resource(resource.into()))], tx);
+        }
+        let (chat, store) = s.chat.conversation(id).unwrap();
+        chat.stop();
+        let saved = store.load(id).unwrap();
+        let skill = saved.messages[0].skill.as_ref().unwrap();
+        assert!(skill.automatic);
+        assert_eq!(skill.resources, [resource]);
+        assert!(saved.messages[1].skill.is_none());
+        tx.instant();
+    });
+    rt.frame(0.05);
+    rt.frame(0.3);
+    assert!(rt.find("Skill: $check · Auto").is_some());
+    let (x, y) = rt.find("Read: references/style.md").unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.05);
+    assert_eq!(
+        rt.state.session.get_mut().active().path,
+        root.join(resource).canonicalize().unwrap(),
+        "click at {x},{y}"
+    );
+}
+
+#[test]
 fn only_a_proposal_for_the_focused_prompt_returns_to_the_editor() {
     use serde_json::json;
 
@@ -549,10 +633,10 @@ fn only_a_proposal_for_the_focused_prompt_returns_to_the_editor() {
             let saved = store.load(id).unwrap();
             assert_eq!(saved.messages[1].content, "Sent suggestions to Review.");
             assert_eq!(saved.messages[1].review[0].edits[0].original, "雨");
-            s.chat_command(crate::GuiCommand::NewChat, tx);
+            s.chat_command(GuiCommand::NewChat, tx);
             // Simulate a failed decision write while another conversation is selected.
             let (_, store) = s.chat.conversation(0).unwrap();
-            let original = std::mem::replace(store, Store::open(Path::new(":memory:")).unwrap());
+            let original = replace(store, Store::open(Path::new(":memory:")).unwrap());
             s.decide_review(true);
             assert_eq!(s.session.get_mut().active().buffer.text(), "朝は晴れ");
             assert!(!s.chat_flush());

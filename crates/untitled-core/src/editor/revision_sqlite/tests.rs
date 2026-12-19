@@ -18,6 +18,8 @@ use store::inspection::timestamps;
 #[cfg(test)]
 use tempfile::tempdir;
 #[cfg(test)]
+use untitled_store::chat::Store;
+#[cfg(test)]
 use uuid::Uuid;
 
 #[cfg(test)]
@@ -694,17 +696,21 @@ fn scratch_reopen_keeps_uuid_and_continues_revision_numbers() -> Result<()> {
 
 #[test]
 fn scratch_with_chat_reopens_empty_and_keeps_identity_on_first_save() -> Result<()> {
-    use crate::editor::named::Builtin;
     use untitled_store::chat::{self, Message, Role, Thread};
+
+    use crate::editor::named::Builtin;
     let dir = tempdir()?;
     let db = dir.path().join("session.sqlite");
-    let mut store = chat::Store::open(&chat::path(&db))?;
+    let mut store = Store::open(&chat::path(&db))?;
     for (index, draft) in ["未送信", "", ""].into_iter().enumerate() {
         let mut session = Session::restore(&db)?;
         session.add(None)?;
         let id = document_id(session.active()).unwrap().to_owned();
-        let mut thread =
-            Thread { document: Some(id.clone()), draft: draft.into(), ..Default::default() };
+        let mut thread = Thread {
+            document: Some(id.clone()),
+            draft: draft.into(),
+            ..Default::default()
+        };
         if index == 1 {
             thread.messages.push(Message::new(Role::User, "相談"));
         }

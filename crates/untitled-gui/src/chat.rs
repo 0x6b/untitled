@@ -1,6 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
+    fmt::Write as _,
     mem::take,
     ops::Range,
     time::{Duration, SystemTime},
@@ -15,7 +16,7 @@ use rune_kit::{
     glyphs::{CLOCK, CLOSE, COPY, SEARCH},
     shell,
 };
-use untitled_assistant::definitions::{Definitions, RESERVED};
+use untitled_assistant::definitions::Definitions;
 use untitled_core::{
     editor::{Editor, Mode, session::Session},
     theme::{Theme, highlight_scopes},
@@ -23,7 +24,7 @@ use untitled_core::{
 use untitled_layout::RowIndex;
 use untitled_markdown::{Section, reply_sections};
 use untitled_store::chat::{
-    Branch, Decision, Message, Role, SearchHit, Store, Thread, ThreadSummary, path,
+    Branch, Decision, Message, Role, SearchHit, SkillUse, Store, Thread, ThreadSummary, path,
 };
 
 use crate::{
@@ -37,6 +38,7 @@ mod completion;
 pub(crate) mod git;
 mod handoff;
 mod history;
+mod skills;
 mod usage;
 use std::sync::Arc;
 
@@ -44,6 +46,7 @@ use completion::{COMMANDS, Completion, MANAGEMENT};
 use git::Commit;
 use handoff::{Link, Pending};
 use history::{History, tree};
+use skills::links;
 use untitled_assistant::ed;
 use untitled_host::open_external;
 use usage::Meter;
@@ -51,13 +54,21 @@ use usage::Meter;
 #[derive(Default)]
 pub struct Chat(Option<Sidebar>);
 
-fn slash(input: &str) -> Option<(&str, &str)> {
+fn local_command(input: &str) -> Option<(&str, &str)> {
+    if input == "$" {
+        return Some(("ed", "skills"));
+    }
     let command = input.strip_prefix('/')?;
     Some(
         command
             .split_once(char::is_whitespace)
             .map_or((command, ""), |(name, rest)| (name, rest.trim())),
     )
+}
+
+fn manual_skill(input: &str) -> Option<&str> {
+    let name = input.strip_prefix('$')?.split(char::is_whitespace).next()?;
+    (!name.is_empty()).then_some(name)
 }
 
 fn manage(definitions: &mut Definitions, arg: &str) -> Result<String, String> {
@@ -68,7 +79,6 @@ fn manage(definitions: &mut Definitions, arg: &str) -> Result<String, String> {
             .collect::<Vec<_>>()
             .join("\n")),
         "reload" => definitions.reload().map(|()| "Ed definitions reloaded".into()),
-        "skills" => definitions.skills(),
         "open-directory" => {
             let directory = definitions.directory()?;
             open_external(directory).map_err(|e| e.to_string())?;
@@ -83,6 +93,10 @@ enum Screen {
     #[default]
     Compose,
     History,
+    Skills {
+        entries: Vec<(String, String)>,
+        selected: usize,
+    },
     Find(Box<Find>),
     Read {
         position: usize,
@@ -153,8 +167,7 @@ impl Sidebar {
         if self.active.unsaved || self.background.values().any(|c| c.unsaved) {
             return false;
         }
-        self.unsaved_decisions
-            .retain(|d| self.store.decide(*d).is_err());
+        self.unsaved_decisions.retain(|d| self.store.decide(*d).is_err());
         self.unsaved_decisions.is_empty()
     }
 
@@ -218,9 +231,8 @@ impl Sidebar {
         if self.handoff.as_ref().is_some_and(|h| h.command != self.prompt.cmd) {
             self.handoff = None;
         }
-        // Don't create a conversation for a local command, even while typing its prefix.
-        let local = slash(&self.prompt.cmd)
-            .is_some_and(|(name, _)| RESERVED.iter().any(|c| c.starts_with(name)));
+        // Local commands and the skill picker don't belong in conversation history.
+        let local = local_command(&self.prompt.cmd).is_some();
         let draft = if local { "" } else { &self.prompt.cmd };
         if self.active.thread.draft != draft {
             self.active.thread.draft = draft.to_owned();
@@ -391,7 +403,9 @@ impl Chat {
             return commit.input_mut();
         }
         match &mut side.screen {
-            Screen::Compose if side.document == side.active.thread.document => Some(&mut side.prompt),
+            Screen::Compose if side.document == side.active.thread.document => {
+                Some(&mut side.prompt)
+            }
             Screen::Find(search) => Some(&mut search.input),
             Screen::History => side.history.input_mut(),
             _ => None,
@@ -491,12 +505,12 @@ impl Workspace {
         }
         if self.panels.ed && !chat.detached() && matches!(chat.screen, Screen::Compose) {
             let messages = ed::messages(&chat.active.thread);
-            let draft = if matches!(slash(&chat.prompt.cmd), Some(("handoff", _))) {
+            let draft = if matches!(local_command(&chat.prompt.cmd), Some(("handoff", _))) {
                 ""
             } else {
                 &chat.prompt.cmd
             };
-            let manual = slash(draft).map(|(name, _)| name);
+            let manual = manual_skill(draft);
             let turn = self.definitions.as_ref().and_then(|defs| defs.turn(manual).ok());
             chat.usage.update(messages, draft, chat.has_selection, turn);
         }
@@ -560,18 +574,11 @@ impl Workspace {
         if chat.handoff.is_some() {
             return;
         }
-        let command = slash(&chat.prompt.cmd);
-        if let Some((name, arg)) = command
-            && (name.is_empty() || RESERVED.contains(&name))
-        {
+        if let Some((name, arg)) = local_command(&chat.prompt.cmd) {
             let result = match name {
-                "" => Ok(format!(
-                    "{}\n/ed · Manage Ed\n{}",
-                    COMMANDS.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(" · "),
-                    self.definitions
-                        .as_ref()
-                        .map_or_default(|d| d.skills().unwrap_or_else(|e| e))
-                )),
+                "" => Ok(COMMANDS.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(" · ")),
+                "ed" if arg == "restore-defaults" => return self.preview_ed_restore(),
+                "ed" if arg == "skills" => return self.list_skills(),
                 "ed" => self
                     .definitions
                     .as_mut()
@@ -612,7 +619,11 @@ impl Workspace {
                         "new" => GuiCommand::NewChat,
                         "history" => GuiCommand::ListChats,
                         "copy" => GuiCommand::CopyChat,
-                        _ => unreachable!(),
+                        _ => {
+                            chat.active.notice =
+                                format!("Unknown command /{name}. Use $ for skills.");
+                            return;
+                        }
                     };
                     chat.clear_command();
                     return self.chat_command(action, tx);
@@ -633,9 +644,9 @@ impl Workspace {
         };
         let sending = !chat.prompt.cmd.trim().is_empty();
         let manual = if sending {
-            command.map(|(name, _)| name)
+            manual_skill(&chat.prompt.cmd)
         } else if chat.active.awaiting_reply() {
-            slash(&chat.active.thread.messages.last().unwrap().content).map(|(name, _)| name)
+            manual_skill(&chat.active.thread.messages.last().unwrap().content)
         } else {
             return;
         };
@@ -647,10 +658,13 @@ impl Workspace {
             }
         };
         if sending {
-            chat.active
-                .thread
-                .messages
-                .push(Message::new(Role::User, chat.prompt.cmd.clone()));
+            let mut message = Message::new(Role::User, chat.prompt.cmd.clone());
+            message.skill = manual.map(|name| SkillUse {
+                name: name.to_owned(),
+                automatic: false,
+                resources: Vec::new(),
+            });
+            chat.active.thread.messages.push(message);
             chat.active.thread.draft.clear();
             chat.prompt.prompt_replace(0..chat.prompt.cmd.len(), "");
             chat.active.persist(&mut chat.store);
@@ -660,8 +674,7 @@ impl Workspace {
         }
         tx.scroll_to_bottom_instant(format!("history-{}", chat.active.thread.id));
         let session = self.session.get_mut();
-        chat.active
-            .start(turn, session, &self.file, self.handle.clone());
+        chat.active.start(turn, session, &self.file, self.handle.clone());
     }
 
     fn copy_chat(&mut self, position: Option<usize>, tx: &mut Tx) {
@@ -799,8 +812,18 @@ impl Workspace {
                 }
             },
             Screen::History => {
-                chat.history_key(key, mods, self.handle.clone(), self.session.get_mut(), tx)
+                chat.history_key(key, mods, self.handle.clone(), self.session.get_mut(), tx);
             }
+            Screen::Skills { entries, selected } => match key {
+                K::Esc => chat.screen = Screen::Compose,
+                K::Up | K::Char('k') => *selected = selected.saturating_sub(1),
+                K::Down | K::Char('j') if *selected + 1 < entries.len() => *selected += 1,
+                K::Enter => {
+                    let name = entries[*selected].0.clone();
+                    self.open_skill(&name, None, tx);
+                }
+                _ => (),
+            },
             Screen::Read { position, editor, search } => match key {
                 K::Esc if search.is_some() => {
                     chat.scroll_top = None;
@@ -1065,6 +1088,9 @@ impl Sidebar {
                 bubble.child(plain(content))
             };
             item = item.child(bubble.self_end());
+            if let Some(skill) = &m.skill {
+                item = item.child(links(skill, kit).key("skill-links"));
+            }
         } else {
             let streaming = chat.running() && i + 1 == messages.len();
             let mut replies = self.replies.borrow_mut();
@@ -1079,23 +1105,16 @@ impl Sidebar {
             item = item.child(reply);
         }
         if !m.review.is_empty() {
-            let accepted = m
-                .review
-                .iter()
-                .filter(|item| item.accepted == Some(true))
-                .count();
-            let declined = m
-                .review
-                .iter()
-                .filter(|item| item.accepted == Some(false))
-                .count();
+            let accepted = m.review.iter().filter(|item| item.accepted == Some(true)).count();
+            let declined = m.review.iter().filter(|item| item.accepted == Some(false)).count();
             let unknown = m.review.len() - accepted - declined;
             let mut summary = format!("Accepted: {accepted} · Declined: {declined}");
             if unknown > 0 {
-                summary.push_str(&format!(" · No decision: {unknown}"));
+                write!(summary, " · No decision: {unknown}").unwrap();
             }
             item = item.child(
                 text(summary)
+                    .key("decisions")
                     .font(kit.ty.ui)
                     .color(kit.c.text_base)
                     .w_full()
@@ -1107,6 +1126,7 @@ impl Sidebar {
         {
             item = item.child(
                 text(format!("Read: {}", chat.sources.join(", ")))
+                    .key("sources")
                     .font(detail)
                     .color(kit.c.text_muted)
                     .w_full()
@@ -1230,6 +1250,31 @@ impl Workspace {
                     panel.header(SidebarHeader::new("Ed · Git").build(kit).fill(kit.c.layer_02));
                 body = commit.body(kit, body, font);
             }
+            Screen::Skills { entries, selected } => {
+                panel = panel.header(
+                    SidebarHeader::new("Skills")
+                        .action(action(&CLOSE, "Close skills", K::Esc, Mods::NONE))
+                        .build(kit)
+                        .h(line)
+                        .pt(0.)
+                        .radius(0.)
+                        .fill(kit.c.layer_02),
+                );
+                let first;
+                (body, first) = viewport(body, *selected, entries.len());
+                for (i, (name, label)) in entries.iter().enumerate().skip(first).take(rows) {
+                    let name = name.clone();
+                    body = body.child(
+                        choice(label.clone(), i == *selected)
+                            .key(format!("skill-{name}"))
+                            .help(label.clone())
+                            .truncate()
+                            .on_press(move |s: &mut Workspace, tx: &mut Tx| {
+                                s.open_skill(&name, None, tx);
+                            }),
+                    );
+                }
+            }
             Screen::Find(search) => {
                 let scope = if search.all { "All chats" } else { "This chat" };
                 let count = search.hits.len();
@@ -1341,13 +1386,17 @@ impl Workspace {
                     actions = actions.child(copy_button(kit, copy, chat.thread.id, None));
                 }
                 panel = panel.header(
-                    SidebarHeader::new(if selection && !side.detached() { "Ed · Selection" } else { "Ed" })
-                        .action(actions)
-                        .build(kit)
-                        .h(line)
-                        .pt(0.)
-                        .radius(0.)
-                        .fill(kit.c.layer_02),
+                    SidebarHeader::new(if selection && !side.detached() {
+                        "Ed · Selection"
+                    } else {
+                        "Ed"
+                    })
+                    .action(actions)
+                    .build(kit)
+                    .h(line)
+                    .pt(0.)
+                    .radius(0.)
+                    .fill(kit.c.layer_02),
                 );
                 body = body
                     .key(format!("history-{}", chat.thread.id))
@@ -1493,7 +1542,7 @@ impl Workspace {
         }
         content = content.child(body);
         if !notice.is_empty() {
-            content = content.child(label(notice).w_full().px(8.).wrap());
+            content = content.child(label(notice).key("ed-notice").w_full().px(8.).wrap());
         }
         panel.body(content.children(bottom)).build(kit).fill(kit.c.layer_01)
     }
@@ -1501,8 +1550,6 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(test)]
-    use std::fs;
     #[cfg(test)]
     use std::fs::create_dir_all;
     #[cfg(test)]
@@ -1576,31 +1623,109 @@ mod tests {
             s.file = dir.path().join("session.sqlite");
             let root = dir.path().join("ed");
             let mut definitions = Definitions::open(root.clone());
-            for name in ["tighten", "title"] {
+            for name in ["tighten", "title", "search"] {
                 let folder = root.join("skills").join(name);
                 create_dir_all(&folder).unwrap();
-                fs::write(
+                let hint = if name == "tighten" { "argument-hint: '[文字数]'\n" } else { "" };
+                write(
                     folder.join("SKILL.md"),
-                    format!("---\nname: {name}\ndescription: test\n---\nbody"),
+                    format!("---\nname: {name}\ndescription: test\n{hint}---\nbody"),
                 )
                 .unwrap();
             }
             definitions.reload().unwrap();
             s.definitions = Some(definitions);
             s.toggle(Panel::Ed, tx);
-            s.chat_paste("/t");
+            for (input, expected) in [
+                ("/sto", "/history"),
+                ("/ed loa", "/ed reload"),
+                ("$ght", "$tighten "),
+                ("$tle", "$title "),
+                ("$ear", "$search "),
+                ("/ear", "/search "),
+                ("$e", "$e"),
+            ] {
+                s.chat_paste(input);
+                s.chat_key(K::Tab, Mods::NONE, tx);
+                assert_eq!(s.chat.prompt().unwrap().cmd, expected);
+                s.chat.0.as_mut().unwrap().clear_command();
+            }
+            s.chat_paste("$t");
             s.chat_key(K::Tab, Mods::NONE, tx);
-            assert_eq!(s.chat.prompt().unwrap().cmd, "/ti");
+            assert_eq!(s.chat.prompt().unwrap().cmd, "$ti");
             s.chat_key(K::Down, Mods::NONE, tx);
             s.chat_key(K::Up, Mods::NONE, tx);
-            assert_eq!(s.chat.prompt().unwrap().cmd, "/ti");
+            assert_eq!(s.chat.prompt().unwrap().cmd, "$ti");
             s.chat_key(K::Tab, Mods::NONE, tx);
-            assert_eq!(s.chat.prompt().unwrap().cmd, "/title ");
+            assert_eq!(s.chat.prompt().unwrap().cmd, "$title ");
             s.chat_paste("第一章");
             s.chat_key(K::Enter, Mods::NONE, tx);
-            assert_eq!(s.chat.prompt().unwrap().cmd, "/title 第一章\n");
+            assert_eq!(s.chat.prompt().unwrap().cmd, "$title 第一章\n");
+            assert_eq!(manual_skill(&s.chat.prompt().unwrap().cmd), Some("title"));
+            assert_eq!(manual_skill("本文 $title"), None);
+            assert_eq!(manual_skill("/title"), None);
             assert!(!s.chat.0.as_ref().unwrap().active.running());
+            s.chat.0.as_mut().unwrap().clear_command();
+            s.chat_paste("/ed skills");
+            s.chat_key(K::Enter, Mods::CONTROL, tx);
+            s.chat_key(K::Down, Mods::NONE, tx);
+            s.chat_key(K::Enter, Mods::NONE, tx);
+            assert!(s.session.get_mut().active().path.ends_with("skills/tighten/SKILL.md"));
+            assert!(!s.chat_focused);
         });
+    }
+
+    #[test]
+    fn restore_requires_confirmation_and_a_clean_tab_even_at_acceptance() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("ED.md");
+        write(&path, "custom").unwrap();
+        let mut rt = tests::editor("draft");
+        let command = "/ed restore-defaults";
+        rt.update(|s, tx| {
+            s.file = dir.path().join("session.sqlite");
+            s.definitions = Some(Definitions::open(dir.path().to_owned()));
+            s.session.get_mut().add(Some(path.clone())).unwrap();
+            s.toggle(Panel::Ed, tx);
+            s.chat_paste(command);
+            s.chat_key(K::Enter, Mods::CONTROL, tx);
+            tx.instant();
+        });
+        let click = |rt: &mut rune::Runtime<Workspace>, key: &str| {
+            rt.frame(0.3);
+            let (x, y) = rt.find(key).unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.3);
+            assert!(rt.state.editor_menu.is_none());
+        };
+        click(&mut rt, "cancel-ed-restore");
+        assert_eq!(rt.state.chat.prompt().unwrap().cmd, command);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "custom");
+        rt.update(|s, tx| {
+            s.chat_key(K::Enter, Mods::CONTROL, tx);
+            let ed = s.session.get_mut().active();
+            ed.set_mode(Mode::Insert);
+            ed.set_external_selection(0..6);
+            ed.replace(0, 6, "unsaved guidance");
+            tx.instant();
+        });
+        click(&mut rt, "confirm-ed-restore");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "custom");
+        rt.update(|s, tx| {
+            s.chat_key(K::Enter, Mods::CONTROL, tx);
+            assert!(s.editor_menu.is_none());
+            assert!(s.chat.0.as_ref().unwrap().active.notice.contains("unsaved"));
+            assert_eq!(s.session.get_mut().active().buffer.text(), "unsaved guidance");
+            s.session.get_mut().active().reload_from_disk();
+            s.chat_key(K::Enter, Mods::CONTROL, tx);
+            tx.instant();
+        });
+        click(&mut rt, "confirm-ed-restore");
+        let restored = std::fs::read_to_string(&path).unwrap();
+        assert_ne!(restored, "custom");
+        assert_eq!(rt.state.session.get_mut().active().buffer.text(), restored);
+        assert!(rt.state.chat.prompt().unwrap().cmd.is_empty());
     }
 
     #[test]
@@ -1615,7 +1740,7 @@ mod tests {
                 s.chat_paste(input);
                 s.chat_key(K::Enter, Mods::CONTROL, tx);
             };
-            for input in ["/ed", "/ed reload", "/ed skills"] {
+            for input in ["/", "$", "/ed", "/ed reload", "/ed skills"] {
                 submit(s, tx, input);
                 let side = s.chat.0.as_ref().unwrap();
                 assert!(!side.active.notice.is_empty());
@@ -1658,7 +1783,7 @@ mod tests {
             s.definitions = Some(Definitions::open(dir.path().join("ed")));
             write(dir.path().join("ed/ED.md"), "").unwrap();
             s.toggle(Panel::Ed, tx);
-            for input in ["/ed reload", "/handoff", "/help", "/se", "/ed restore-defaults"] {
+            for input in ["/ed reload", "/handoff", "/help", "/se", "$unknown", "/ed restore"] {
                 let side = s.chat.0.as_mut().unwrap();
                 side.clear_command();
                 s.chat_paste(input);
@@ -1858,11 +1983,7 @@ mod tests {
         let file = dir.path().join("session.sqlite");
         let mut session = Session::restore(&file).unwrap();
         session.new_scratch();
-        let id = session
-            .active()
-            .persistent_document_id()
-            .unwrap()
-            .to_owned();
+        let id = session.active().persistent_document_id().unwrap().to_owned();
         let mut store = Store::open(&path(&file)).unwrap();
         let mut parent = Thread {
             document: Some(id.clone()),

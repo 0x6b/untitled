@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, fmt::Write as _};
 
 use serde_json::{Value, json};
 use untitled_core::editor::{DocumentId, session::Session};
@@ -10,7 +10,7 @@ pub use untitled_tools::{Action, Document, Receipt, Target, ToolResult};
 
 use crate::{definitions::Turn, review::Review};
 
-pub fn suggest_title(thread: Thread, current: Option<&str>, explicit: bool) -> Option<String> {
+pub fn suggest_title(thread: &Thread, current: Option<&str>, explicit: bool) -> Option<String> {
     if thread.messages.is_empty() {
         return None;
     }
@@ -19,11 +19,17 @@ pub fn suggest_title(thread: Thread, current: Option<&str>, explicit: bool) -> O
     untitled_openai::suggest_title(current, &text)
 }
 
+pub enum Source {
+    Document(&'static str),
+    Skill(String),
+    Resource(String),
+}
+
 pub fn run(
     mut document: Document,
     mut turn: Turn,
     messages: &[Message],
-    mut read: impl FnMut(String),
+    mut read: impl FnMut(Source),
     mut apply: impl FnMut(Action) -> ToolResult<Receipt>,
     delta: impl FnMut(&str) -> bool,
 ) -> Result<(), String> {
@@ -37,15 +43,15 @@ pub fn run(
             if let Some(result) = turn.invoke(name, args) {
                 if result.get("error").is_none() {
                     read(if name == "use_skill" {
-                        format!("/{} (auto)", args["name"].as_str().unwrap())
+                        Source::Skill(args["name"].as_str().unwrap().to_owned())
                     } else {
-                        args["path"].as_str().unwrap().to_owned()
+                        Source::Resource(args["path"].as_str().unwrap().to_owned())
                     });
                 }
                 return result;
             }
             if let Some(source) = read_source(&document, name, args) {
-                read(source.into());
+                read(Source::Document(source));
             }
             document.invoke(name, args, &mut apply)
         },
@@ -131,9 +137,7 @@ pub fn messages(thread: &Thread) -> Vec<Message> {
             if !decisions.is_empty() {
                 let note =
                     json!({"conversation_id": thread.id, "position": position, "items": decisions});
-                message
-                    .content
-                    .push_str(&format!("\n\nWriter's decisions in Review: {note}"));
+                write!(message.content, "\n\nWriter's decisions in Review: {note}").unwrap();
             }
             message
         })
@@ -430,39 +434,44 @@ mod tests {
 
     #[test]
     fn review_words_are_read_on_demand_with_each_edges_decision_cutoff() {
-        use chat::{Decision, Edit, Message, ReviewItem, Role};
+        use chat::{Decision, Edit, ReviewItem};
         let dir = tempdir().unwrap();
         let session = dir.path().join("session.sqlite");
         let path = chat::path(&session);
         let mut store = Store::open(&path).unwrap();
-        let mut reply = Message::new(Role::Assistant, "Sent suggestions to Review.");
+        let mut reply = chat::Message::new(chat::Role::Assistant, "Sent suggestions to Review.");
         let edits = vec![
-            Edit { original: "消す箇所".into(), replacement: String::new() },
+            Edit {
+                original: "消す箇所".into(),
+                replacement: String::new(),
+            },
             Edit {
                 original: String::new(),
                 replacement: format!("{}寂しかった\n\"", "雪".repeat(8200)),
             },
         ];
-        reply
-            .review
-            .push(ReviewItem { edits: edits.clone(), accepted: None });
+        reply.review.push(ReviewItem { edits: edits.clone(), accepted: None });
         let mut root = Thread { messages: vec![reply], ..Default::default() };
         store.save(&mut root).unwrap();
         let a = store.handoff(&root, "原稿", "子A".into()).unwrap();
-        let decision = Decision { thread: root.id, position: 0, item: 0, accepted: false };
+        let decision = Decision {
+            thread: root.id,
+            position: 0,
+            item: 0,
+            accepted: false,
+        };
         store.decide(decision).unwrap();
-        assert!(
-            store
-                .decide(Decision { accepted: true, ..decision })
-                .is_err()
-        );
+        assert!(store.decide(Decision { accepted: true, ..decision }).is_err());
         assert!(store.handoff(&root, "親", "古い判断".into()).is_err());
         let mut root = store.load(root.id).unwrap();
         let b = store.handoff(&root, "原稿", "子B".into()).unwrap();
         let grandchild = store.handoff(&a, "子A", "孫".into()).unwrap();
-        let mut later = Message::new(Role::Assistant, "次");
+        let mut later = chat::Message::new(chat::Role::Assistant, "次");
         later.review.push(ReviewItem {
-            edits: vec![Edit { original: "分岐後".into(), replacement: "追記".into() }],
+            edits: vec![Edit {
+                original: "分岐後".into(),
+                replacement: "追記".into(),
+            }],
             accepted: None,
         });
         root.messages.push(later);

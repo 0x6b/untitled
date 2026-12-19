@@ -1,5 +1,4 @@
 use std::{
-    fmt::Write as _,
     sync::{Arc, Weak},
     thread::spawn,
 };

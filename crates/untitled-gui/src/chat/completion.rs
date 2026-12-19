@@ -8,16 +8,17 @@ pub(super) const COMMANDS: &[(&str, &str)] = &[
     ("/copy", "Copy chat as Markdown"),
     ("/quote", "Quote selection"),
     ("/commit", "Review this file locally before committing"),
+    ("/ed", "Manage Ed"),
 ];
 
 pub(super) const MANAGEMENT: &[(&str, &str)] = &[
     ("/ed reload", "Reload saved definitions"),
     ("/ed skills", "List loaded skills"),
     ("/ed open-directory", "Open Ed folder"),
+    ("/ed restore-defaults", "Preview bundled defaults"),
 ];
 
 struct Item {
-    group: &'static str,
     name: String,
     description: String,
 }
@@ -30,9 +31,14 @@ pub(super) struct Completion {
 }
 
 impl Completion {
+    pub(super) fn dismiss(&mut self) {
+        self.items.clear();
+        self.selected = None;
+    }
+
     pub(super) fn update(&mut self, input: &Editor, definitions: Option<&Definitions>) {
         let cmd = &input.cmd;
-        if !cmd.starts_with('/') || input.prompt_pos() != cmd.len() || cmd.contains('\n') {
+        if !cmd.starts_with(['/', '$']) || input.prompt_pos() != cmd.len() || cmd.contains('\n') {
             *self = Self::default();
             return;
         }
@@ -41,28 +47,34 @@ impl Completion {
         }
         self.query.clone_from(cmd);
         self.dismiss();
-        let mut add = |group, name: &str, description: &str| {
-            if name.starts_with(cmd) {
+        let management = cmd == "/ed" || cmd.starts_with("/ed ");
+        let query = if management { cmd.strip_prefix("/ed ").unwrap_or("") } else { &cmd[1..] };
+        if query.contains(char::is_whitespace) {
+            return;
+        }
+        let mut add = |prefix: &str, name: &str, description: &str, hint: Option<&str>| {
+            if name.contains(query) {
+                let description = description.replace(['\r', '\n'], " ");
                 self.items.push(Item {
-                    group,
-                    name: name.to_owned(),
-                    description: description.replace(['\r', '\n'], " "),
+                    name: format!("{prefix}{name}"),
+                    description: match hint {
+                        Some(hint) => format!("{hint}  {description}"),
+                        None => description,
+                    },
                 });
             }
         };
-        if cmd == "/ed" || cmd.starts_with("/ed ") {
-            for &(name, description) in MANAGEMENT {
-                add("Ed", name, description);
-            }
-        } else if !cmd.contains(char::is_whitespace) {
-            for &(name, description) in COMMANDS {
-                add("Chat", name, description);
-            }
-            add("Settings", "/ed", "Manage Ed");
+        if cmd.starts_with('$') {
             if let Some(definitions) = definitions {
-                for (name, description) in definitions.skill_descriptions() {
-                    add("Skills", &format!("/{name}"), description);
+                for (name, description, hint) in definitions.skill_descriptions() {
+                    add("$", name, description, hint);
                 }
+            }
+        } else {
+            let (prefix, commands) =
+                if management { ("/ed ", MANAGEMENT) } else { ("/", COMMANDS) };
+            for &(name, description) in commands {
+                add(prefix, &name[prefix.len()..], description, None);
             }
         }
     }
@@ -70,7 +82,7 @@ impl Completion {
     fn accept(&mut self, input: &mut Editor, index: usize) {
         let name = &self.items[index].name;
         let mut value = name.clone();
-        if name == "/search" || name == "/ed" || self.items[index].group == "Skills" {
+        if name == "/search" || name == "/ed" || name.starts_with('$') {
             value.push(' ');
         }
         input.prompt_replace(0..input.cmd.len(), &value);
@@ -79,11 +91,6 @@ impl Completion {
         if value != "/ed " {
             self.query = value;
         }
-    }
-
-    pub(super) fn dismiss(&mut self) {
-        self.items.clear();
-        self.selected = None;
     }
 
     pub(super) fn key(&mut self, key: K, input: &mut Editor) -> bool {
@@ -108,7 +115,9 @@ impl Completion {
                         prefix = &prefix[..prefix.len() - 1];
                     }
                 }
-                input.prompt_replace(0..input.cmd.len(), prefix);
+                if prefix.starts_with(&input.cmd) {
+                    input.prompt_replace(0..input.cmd.len(), prefix);
+                }
             }
             _ => return false,
         }
@@ -131,22 +140,11 @@ impl Completion {
             .py(4.)
             .px(4.)
             .radius(8.)
-            .fill(kit.c.layer_01.mix(kit.c.layer_02, 0.32))
-            .border(1., kit.c.border_muted);
+            .fill(kit.c.surface_raised)
+            .border(1., kit.alpha(kit.c.std_border, 0.5));
         let longest = self.items.iter().map(|item| item.name.len()).max().unwrap();
         let column = (longest as f32 * kit.ty.ui.size * 0.6 + 4.).min(width * 0.52);
-        let mut group = "";
         for (i, item) in self.items.iter().enumerate().skip(first).take(limit) {
-            if group != item.group {
-                group = item.group;
-                menu = menu.child(
-                    row().h(line + 2.).px(6.).items_center().child(
-                        text(group)
-                            .font(TextStyle::new(kit.ty.ui_compact.size, 700.))
-                            .color(kit.c.text_muted),
-                    ),
-                );
-            }
             let mut entry = row()
                 .key(format!("complete-{}", item.name))
                 .w_full()
@@ -170,7 +168,9 @@ impl Completion {
                         .truncate(),
                 );
             if self.selected == Some(i) {
-                entry = entry.fill(kit.c.layer_01.mix(kit.c.border_focus, 0.13));
+                entry = entry.fill(kit.c.hover);
+            } else {
+                entry = entry.hover(kit.c.hover);
             }
             menu = menu.child(entry.on_press(move |s: &mut Workspace, tx: &mut Tx| {
                 if !s.composing()
@@ -184,26 +184,16 @@ impl Completion {
                 }
             }));
         }
-        let hint = if width < 330. {
-            "↑↓ Select  Tab Fill  Esc Close"
-        } else {
-            "↑↓ Select    Tab Complete    Esc Close"
-        };
-        let mut footer = row().w_full().h(line + 4.).px(6.).items_center().child(
-            text(hint)
-                .font(kit.ty.ui_compact)
-                .color(kit.c.text_muted)
-                .grow(1.)
-                .truncate(),
-        );
         if self.items.len() > limit {
             let position = self.selected.map_or(first + 1, |i| i + 1);
-            footer = footer.child(
-                text(format!("{position}/{}", self.items.len()))
-                    .font(kit.ty.ui_compact)
-                    .color(kit.c.text_muted),
+            menu = menu.child(
+                row().w_full().px(6.).child(row().grow(1.)).child(
+                    text(format!("{position}/{}", self.items.len()))
+                        .font(kit.ty.ui_compact)
+                        .color(kit.c.text_muted),
+                ),
             );
         }
-        Some(menu.child(footer))
+        Some(menu)
     }
 }

@@ -13,6 +13,7 @@ use toasty::{
     schema::{Load, db::Type},
     sql,
     sql::Query,
+    stmt::Value,
 };
 use toasty_driver_sqlite::Sqlite;
 use tokio::runtime::{Builder, Runtime};
@@ -178,7 +179,8 @@ impl ThreadRow {
         .await?;
         for row in rows {
             let (position, item, edits, accepted) = <(i64, i64, String, Option<i64>)>::load(row)?;
-            let message = messages.get_mut(position as usize)
+            let message = messages
+                .get_mut(position as usize)
                 .filter(|m| m.role == Role::Assistant && m.review.len() == item as usize)
                 .ok_or_else(|| toasty::Error::invalid_statement("Invalid review position"))?;
             message.review.push(ReviewItem {
@@ -197,7 +199,12 @@ impl ThreadRow {
                 message.skill = from_str(&metadata).ok();
             }
         }
-        Ok(Thread { id: self.id, document: self.document, draft: self.draft, messages })
+        Ok(Thread {
+            id: self.id,
+            document: self.document,
+            draft: self.draft,
+            messages,
+        })
     }
 }
 
@@ -638,7 +645,7 @@ pub struct Excerpt {
     pub truncated: bool,
 }
 
-fn read_rows(session: &Path, query: Query) -> Result<Vec<toasty::stmt::Value>> {
+fn read_rows(session: &Path, query: Query) -> Result<Vec<Value>> {
     let mut uri = Url::from_file_path(absolute(path(session))?)
         .map_err(|()| Error::other("Invalid chat database path"))?;
     uri.set_query(Some("mode=ro"));

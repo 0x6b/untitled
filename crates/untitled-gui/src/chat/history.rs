@@ -1,4 +1,4 @@
-use std::{fmt::Write as _, sync::Arc, thread::spawn};
+use std::{sync::Arc, thread::spawn};
 
 use rune::{AppHandle, TextEdit};
 use rune_kit::{Tree, TreeItem, TreeModel, TreeStyle};
@@ -283,7 +283,7 @@ impl Sidebar {
             return;
         };
         spawn(move || {
-            let title = suggest_title(thread, current.as_deref(), explicit);
+            let title = suggest_title(&thread, current.as_deref(), explicit);
             handle.update(move |s, tx| {
                 if let Some(side) = &mut s.chat.0 {
                     side.generated(id, &token, explicit, title);
