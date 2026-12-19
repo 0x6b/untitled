@@ -233,6 +233,7 @@ impl Sidebar {
         key: K,
         mods: Mods,
         handle: AppHandle<Workspace>,
+        session: &mut Session,
         tx: &mut Tx,
     ) {
         if key == K::Esc {
@@ -261,7 +262,7 @@ impl Sidebar {
             K::Enter => {
                 let tree = &self.history.tree;
                 if let Some(Row::Thread(_, via, _)) = tree.cursor().and_then(|key| tree.get(key)) {
-                    self.open_thread(id, *via, tx);
+                    self.open_thread(session, id, *via, tx);
                 }
             }
             _ => (),
@@ -463,7 +464,13 @@ mod tests {
                 .iter()
                 .any(|e| e.text.as_deref() == Some("Handoff to 同名 (1) ↗"))
         );
-        rt.update(|s, tx| s.chat.0.as_mut().unwrap().open_thread(1, None, tx));
+        rt.update(|s, tx| {
+            s.chat
+                .0
+                .as_mut()
+                .unwrap()
+                .open_thread(s.session.get_mut(), 1, None, tx)
+        });
         for _ in 0..5 {
             rt.frame(0.1);
         }

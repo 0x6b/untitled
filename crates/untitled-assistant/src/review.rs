@@ -5,9 +5,9 @@ use std::{
 };
 
 use imara_diff::{Algorithm, Diff, InternedInput};
-use serde_json::{Value, json};
 use unicode_segmentation::UnicodeSegmentation;
 use untitled_core::editor::{Buffer, DocumentId, Editor, TrackedRanges};
+use untitled_store::chat::{Decision, Edit, ReviewItem};
 pub use untitled_tools::ChangeSet;
 
 #[derive(Clone, Copy)]
@@ -226,35 +226,21 @@ impl Review {
         }
     }
 
-    // The active Review owns the receipt. Replacing it retires the previous proposal.
-    pub fn feedback(&self, thread: i64) -> Option<(usize, String)> {
-        let (owner, position) = self.ed_message?;
-        if thread != owner || self.items.iter().any(|item| item.accepted.is_none()) {
-            return None;
-        }
-        let accepted = self.items.iter().filter(|i| i.accepted == Some(true)).count();
-        let declined = self.items.len() - accepted;
-        Some((position, format!("Accepted: {accepted} · Declined: {declined}")))
-    }
-
-    pub fn feedback_context(&self, thread: i64) -> Option<(usize, String)> {
-        let (position, summary) = self.feedback(thread)?;
-        let changes = self
-            .items
+    pub fn snapshot(&self) -> Vec<ReviewItem> {
+        self.items
             .iter()
-            .map(|item| {
-                let edits: Vec<_> = item
+            .map(|item| ReviewItem {
+                edits: item
                     .fixes
                     .iter()
-                    .map(|fix| json!({"original":fix.before,"replacement":fix.after}))
-                    .collect();
-                Some(json!({
-                    "edits": edits,
-                    "decision": if item.accepted? { "accepted" } else { "declined" },
-                }))
+                    .map(|fix| Edit {
+                        original: fix.before.clone(),
+                        replacement: fix.after.clone(),
+                    })
+                    .collect(),
+                accepted: item.accepted,
             })
-            .collect::<Option<Vec<_>>>()?;
-        Some((position, format!("{summary}\n{}", Value::Array(changes))))
+            .collect()
     }
 
     fn pending(&self, ranges: &[Option<Range<usize>>], i: usize) -> bool {
@@ -322,14 +308,14 @@ impl Review {
             .collect()
     }
 
-    pub fn decide(&mut self, editor: &mut Editor, accept: bool) {
+    pub fn decide(&mut self, editor: &mut Editor, accept: bool) -> Option<Decision> {
         if !self.visible || !self.owns(&editor.buffer) {
-            return;
+            return None;
         }
-        let Some(i) = self.follow_cursor(editor.buffer.head()) else { return };
+        let i = self.follow_cursor(editor.buffer.head())?;
         if accept {
             if self.items[i].fixes.is_empty() {
-                return;
+                return None;
             }
             let ranges = self.ranges.borrow();
             let edits: Vec<_> = self.items[i]
@@ -341,10 +327,12 @@ impl Review {
                 .collect();
             drop(ranges);
             if !editor.apply_review_edits(&edits) {
-                return;
+                return None;
             }
         }
         self.items[i].accepted = Some(accept);
+        let (thread, position) = self.ed_message?;
+        Some(Decision { thread, position, item: i, accepted: accept })
     }
 
     pub fn marks(&self) -> Vec<(Range<usize>, bool)> {

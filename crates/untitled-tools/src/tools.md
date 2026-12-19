@@ -36,11 +36,11 @@ Create a separate draft in a background tab. Returns `{created:title}`.
 
 ## search_conversations
 
-Find a literal, case-sensitive phrase in past questions and Ed replies. Excludes this conversation and unsent drafts. `lineage` searches only prior chats in this handoff, nearest first (generation 1 is the parent), excluding briefs and messages after each branch. Use null `kinds` for lineage. `current_document` and `all` search this tab or all documents by last update and respect `kinds`. Returns up to 10 matches: `{output}`. Position is zero-based; role is user or assistant. A null `next_cursor` ends the search.
+Find a literal, case-sensitive phrase in sent messages. `lineage` also searches original and replacement text in Review, starting with this conversation (generation 0), then ancestors as of each handoff, excluding briefs. Use null `kinds` for lineage. Review matches give the item and decision instead of an excerpt. `current_document` and `all` search only message bodies in other chats by last update and respect `kinds`. Returns up to 10 matches: `{output}`. Position is zero-based. A null `next_cursor` ends the search.
 
 ## read_conversation
 
-Read a `search_conversations` hit with `context` messages on each side. Set `lineage` to true for handoff hits and their continuations to stay within the branch; otherwise use null. Returns `{output}` in chronological order, up to 8192 characters per message. For more of one message, pass its position and non-null `next_cursor` as `cursor`. Continuations omit surrounding messages.
+Read a message with `context` neighbors on each side (`review_item`: null). Use `lineage: true` for this conversation and its ancestors as of each handoff. To check earlier Review wording, pass `lineage: true`, the conversation ID, position, and one-based `review_item` with context 0. This returns that item's original and replacement edits as JSON text and its decision. Returns `{output}`, up to 8192 characters per message. Continue with the same identifiers and `next_cursor` as `cursor` until null. Continuations omit neighbors.
 
 ## list_documents
 

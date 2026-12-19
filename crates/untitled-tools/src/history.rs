@@ -5,7 +5,7 @@ use jiff::Timestamp;
 use schemars::JsonSchema;
 use serde::Serialize;
 use untitled_core::editor::archive::{Kind, documents, read, revisions, visit};
-use untitled_store::chat::{Role, context, search, search_lineage};
+use untitled_store::chat::{Role, context, review_detail, search, search_lineage};
 
 use super::{
     Action, Document, ToolResult,
@@ -25,6 +25,8 @@ pub(super) struct ConversationPage {
 #[derive(Serialize, JsonSchema)]
 struct PastMessage {
     position: i64,
+    review_item: Option<i64>,
+    decision: Option<String>,
     #[schemars(with = "String")]
     role: Role,
     text: String,
@@ -34,6 +36,8 @@ struct PastMessage {
 #[derive(Serialize, JsonSchema)]
 pub(super) struct ConversationHit {
     conversation_id: i64,
+    review_item: Option<i64>,
+    decision: Option<String>,
     generation: Option<i64>,
     position: i64,
     #[schemars(with = "String")]
@@ -215,6 +219,8 @@ impl Document {
         .into_iter()
         .map(|row| ConversationHit {
             conversation_id: row.conversation_id,
+            review_item: row.review_item,
+            decision: row.decision,
             generation: row.generation,
             position: row.position,
             role: row.role,
@@ -230,7 +236,8 @@ impl Document {
         args: &ReadConversation,
     ) -> ToolResult<ConversationPage> {
         let id = args.conversation_id;
-        if id <= 0 || id == self.thread {
+        let lineage = args.lineage.unwrap_or_default().then_some(self.thread);
+        if id <= 0 || (id == self.thread && lineage.is_none()) {
             return Err("Expected a past conversation ID");
         }
         if args.position < 0 {
@@ -246,9 +253,15 @@ impl Document {
         const SIZE: i64 = 8192;
         const MISSING: &str = "Past message unavailable; search_conversations again";
         let radius = if cursor == 0 { args.context } else { 0 };
-        let lineage = args.lineage.unwrap_or_default().then_some(self.thread);
-        let rows = context(&self.history, lineage, id, args.position, radius, cursor, SIZE)
-            .map_err(|_| MISSING)?;
+        let rows = if let Some(item) = args.review_item {
+            if lineage.is_none() || item < 1 {
+                return Err("Use lineage: true and a positive review_item");
+            }
+            review_detail(&self.history, self.thread, id, args.position, item, cursor, SIZE)
+        } else {
+            context(&self.history, lineage, id, args.position, radius, cursor, SIZE)
+        }
+        .map_err(|_| MISSING)?;
         if !rows.iter().any(|row| row.position == args.position) {
             return Err(MISSING);
         }
@@ -256,6 +269,8 @@ impl Document {
             .into_iter()
             .map(|row| PastMessage {
                 position: row.position,
+                review_item: row.review_item,
+                decision: row.decision,
                 role: row.role,
                 text: row.text,
                 next_cursor: row.truncated.then(|| cursor + SIZE),

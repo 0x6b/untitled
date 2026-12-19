@@ -145,11 +145,10 @@ impl Conversation {
         turn: Turn,
         session: &mut Session,
         db: &Path,
-        review: Option<&Review>,
         handle: AppHandle<Workspace>,
     ) {
         let id = self.thread.id;
-        let messages = ed::messages(&self.thread, review);
+        let messages = ed::messages(&self.thread);
         self.sent_selection = session.active().external_selections().next().is_some();
         self.sources.clear();
         self.notice.clear();
@@ -285,6 +284,10 @@ impl Conversation {
                             };
                             self.thread.messages.push(Message::new(Role::Assistant, content));
                             request.receipt = true;
+                            changed = true;
+                        }
+                        if proposal {
+                            self.thread.messages[request.message.1].review = reviews[&request.document].snapshot();
                             changed = true;
                         }
                         self.notice = notice;
@@ -499,7 +502,9 @@ fn only_a_proposal_for_the_focused_prompt_returns_to_the_editor() {
             receiver: unbounded().1,
             token: token.clone(),
         });
-        s.ed_updates(id, &token, vec![Update::Text("確認中".into())], tx);
+        if case != "prompt" {
+            s.ed_updates(id, &token, vec![Update::Text("確認中".into())], tx);
+        }
         assert!(s.chat_focused);
         match case {
             "preedit" => s.preedit = "入力中".into(),
@@ -511,6 +516,7 @@ fn only_a_proposal_for_the_focused_prompt_returns_to_the_editor() {
                 s.chat_key(K::Tab, Mods::NONE, tx);
             }
             "other tab" => s.session.get_mut().new_scratch(),
+            "prompt" => (),
             "stale text" => {
                 s.session.get_mut().active().replace(6, 9, "雪");
             }
@@ -535,5 +541,24 @@ fn only_a_proposal_for_the_focused_prompt_returns_to_the_editor() {
         assert_eq!(s.chat_focused, case != "prompt", "{case}");
         assert!(s.panels.ed);
         assert!(s.chat.conversation(id).unwrap().0.running());
+        if case == "prompt" {
+            let (chat, store) = s.chat.conversation(id).unwrap();
+            chat.stop();
+            let saved = store.load(id).unwrap();
+            assert_eq!(saved.messages[1].content, "Sent suggestions to Review.");
+            assert_eq!(saved.messages[1].review[0].edits[0].original, "雨");
+            s.chat_command(crate::GuiCommand::NewChat, tx);
+            // Simulate a failed decision write while another conversation is selected.
+            let (_, store) = s.chat.conversation(0).unwrap();
+            let original = std::mem::replace(store, Store::open(Path::new(":memory:")).unwrap());
+            s.decide_review(true);
+            assert_eq!(s.session.get_mut().active().buffer.text(), "朝は晴れ");
+            assert!(!s.chat_flush());
+            *s.chat.conversation(0).unwrap().1 = original;
+            assert!(s.chat_flush());
+            assert_eq!(s.session.get_mut().active().buffer.text(), "朝は晴れ");
+            let (_, store) = s.chat.conversation(0).unwrap();
+            assert_eq!(store.load(id).unwrap().messages[1].review[0].accepted, Some(true));
+        }
     }
 }

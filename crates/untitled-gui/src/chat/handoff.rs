@@ -12,6 +12,7 @@ use super::*;
 // command invalidates both the network result and any queued UI callback.
 pub(super) struct Pending {
     source: Branch,
+    decisions: usize,
     pub(super) command: String,
 }
 
@@ -19,18 +20,12 @@ impl Workspace {
     pub(super) fn start_handoff(&mut self) {
         let side = self.chat.0.as_mut().unwrap();
         let thread = &side.active.thread;
-        // History can open this conversation from another tab. A pending
-        // proposal in any of its tabs must block the handoff.
-        let review = self
-            .reviews
-            .get_mut()
-            .values()
-            .filter(|r| r.belongs_to(thread.id))
-            .max_by_key(|r| (r.busy(), r.feedback(thread.id).map(|(at, _)| at)));
+        let editor = self.session.get_mut().active();
+        let review = self.reviews.get_mut().get(editor.buffer.document_id());
         let request = match Handoff::prepare(thread, review) {
             Ok(request) => request,
             Err(error) => {
-                side.active.notice = error;
+                side.active.notice = format!("{} · {error}", editor.title());
                 return;
             }
         };
@@ -57,6 +52,7 @@ impl Sidebar {
         let thread = &self.active.thread;
         let pending = self.handoff.insert(Arc::new(Pending {
             source: Branch { thread: thread.id, count: thread.messages.len() },
+            decisions: thread.decision_count(),
             command: self.prompt.cmd.clone(),
         }));
         Arc::downgrade(pending)
@@ -73,6 +69,8 @@ impl Sidebar {
         let parent = &self.active.thread;
         if parent.id != pending.source.thread
             || parent.messages.len() != pending.source.count
+            || parent.decision_count() != pending.decisions
+            || !self.unsaved_decisions.is_empty()
             || self.active.running()
             || self.active.unsaved
             || !matches!(self.screen, Screen::Compose)
@@ -146,7 +144,13 @@ impl Sidebar {
         Ok(row)
     }
 
-    pub(super) fn open_thread(&mut self, id: i64, via: Option<i64>, tx: &mut Tx) {
+    pub(super) fn open_thread(
+        &mut self,
+        session: &mut Session,
+        id: i64,
+        via: Option<i64>,
+        tx: &mut Tx,
+    ) {
         if !self.flush() {
             return;
         }
@@ -154,7 +158,7 @@ impl Sidebar {
             self.active.notice = "Cannot read conversation".into();
             return;
         };
-        self.resume(thread);
+        self.navigate(session, thread);
         let scope = format!("history-{id}");
         if let Some(child) = via {
             tx.release_stick_bottom(&scope);
@@ -210,7 +214,7 @@ impl Link {
                 {
                     return;
                 }
-                side.open_thread(id, via, tx);
+                side.open_thread(s.session.get_mut(), id, via, tx);
                 s.focus_editor(tx);
                 s.chat_focused = true;
                 s.changed(tx);

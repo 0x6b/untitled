@@ -693,6 +693,45 @@ fn scratch_reopen_keeps_uuid_and_continues_revision_numbers() -> Result<()> {
 }
 
 #[test]
+fn scratch_with_chat_reopens_empty_and_keeps_identity_on_first_save() -> Result<()> {
+    use crate::editor::named::Builtin;
+    use untitled_store::chat::{self, Message, Role, Thread};
+    let dir = tempdir()?;
+    let db = dir.path().join("session.sqlite");
+    let mut store = chat::Store::open(&chat::path(&db))?;
+    for (index, draft) in ["未送信", "", ""].into_iter().enumerate() {
+        let mut session = Session::restore(&db)?;
+        session.add(None)?;
+        let id = document_id(session.active()).unwrap().to_owned();
+        let mut thread =
+            Thread { document: Some(id.clone()), draft: draft.into(), ..Default::default() };
+        if index == 1 {
+            thread.messages.push(Message::new(Role::User, "相談"));
+        }
+        store.save(&mut thread)?;
+        close(&mut session, &db)?;
+        drop(session);
+        let mut session = Session::restore(&db)?;
+        if index == 2 {
+            assert!(!store::inspection::contains(&db, &id)?);
+            continue;
+        }
+        session.open_conversation_document(&id)?;
+        assert!(session.active().buffer.text.is_empty());
+        let path = dir.path().join(format!("draft{index}.md"));
+        assert_eq!(session.builtin(Builtin::Write, path.to_str().unwrap()), Outcome::Done);
+        assert_eq!(document_id(session.active()), Some(id.as_str()));
+        assert_eq!(store.latest(document_id(session.active()))?, Some(thread));
+        close(&mut session, &db)?;
+        fs::remove_file(path)?;
+        let count = session.tabs.len();
+        assert!(session.open_conversation_document(&id).is_err());
+        assert_eq!(session.tabs.len(), count);
+    }
+    Ok(())
+}
+
+#[test]
 fn closing_scratch_discards_only_unedited_empty_tabs() -> Result<()> {
     let dir = tempdir()?;
     let db = dir.path().join("session.sqlite");

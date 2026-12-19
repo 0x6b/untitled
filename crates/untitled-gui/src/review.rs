@@ -32,7 +32,11 @@ impl Workspace {
         }
         ed.set_mode(Mode::Normal);
         ed.set_external_selection(marker.start..marker.start);
-        review.decide(ed, accept);
+        if let Some(decision) = review.decide(ed, accept)
+            && !self.chat.record(decision)
+        {
+            ed.msg = "Review decision not saved. Check chat.sqlite.".into();
+        }
         if review.pending_count() == 0 {
             review.visible = false;
         } else if review.active_marker().is_none() {

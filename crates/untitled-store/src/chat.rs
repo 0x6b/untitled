@@ -6,7 +6,7 @@ use std::{
 };
 
 use jiff::Timestamp;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::to_string;
 use toasty::{
     Db, Model, models,
@@ -42,6 +42,7 @@ pub enum Role {
 pub struct Message {
     pub role: Role,
     pub content: String,
+    pub review: Vec<ReviewItem>,
     /// Unix seconds when the message began. Older conversations have no timestamps.
     pub created_at: Option<i64>,
 }
@@ -51,9 +52,30 @@ impl Message {
         Self {
             role,
             content: content.into(),
+            review: Vec::new(),
             created_at: Some(Timestamp::now().as_second()),
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Edit {
+    pub original: String,
+    pub replacement: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewItem {
+    pub edits: Vec<Edit>,
+    pub accepted: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Decision {
+    pub thread: i64,
+    pub position: usize,
+    pub item: usize,
+    pub accepted: bool,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -62,6 +84,16 @@ pub struct Thread {
     pub document: Option<String>,
     pub draft: String,
     pub messages: Vec<Message>,
+}
+
+impl Thread {
+    pub fn decision_count(&self) -> usize {
+        self.messages
+            .iter()
+            .flat_map(|m| &m.review)
+            .filter(|i| i.accepted.is_some())
+            .count()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -114,7 +146,7 @@ struct MessageRow {
 
 impl ThreadRow {
     async fn with_messages(self, db: &mut Db) -> toasty::Result<Thread> {
-        let messages = MessageRow::filter(MessageRow::fields().thread_id().eq(self.id))
+        let mut messages: Vec<_> = MessageRow::filter(MessageRow::fields().thread_id().eq(self.id))
             .order_by(MessageRow::fields().position().asc())
             .exec(db)
             .await?
@@ -122,9 +154,28 @@ impl ThreadRow {
             .map(|m| Message {
                 role: m.role,
                 content: m.body,
+                review: Vec::new(),
                 created_at: m.created_at,
             })
             .collect();
+        let rows = sql::query(
+            "SELECT position, item, edits, accepted FROM review_items
+             WHERE thread_id = ?1 ORDER BY position, item",
+        )
+        .bind(self.id)
+        .exec(db)
+        .await?;
+        for row in rows {
+            let (position, item, edits, accepted) = <(i64, i64, String, Option<i64>)>::load(row)?;
+            let message = messages.get_mut(position as usize)
+                .filter(|m| m.role == Role::Assistant && m.review.len() == item as usize)
+                .ok_or_else(|| toasty::Error::invalid_statement("Invalid review position"))?;
+            message.review.push(ReviewItem {
+                edits: serde_json::from_str(&edits)
+                    .map_err(|_| toasty::Error::invalid_statement("Invalid review edits"))?,
+                accepted: accepted.map(|v| v != 0),
+            });
+        }
         Ok(Thread {
             id: self.id,
             document: self.document,
@@ -139,6 +190,14 @@ pub struct Store {
     runtime: Runtime,
 }
 
+const REVIEWS: &str = "CREATE TABLE review_items (
+    thread_id INTEGER NOT NULL, position INTEGER NOT NULL, item INTEGER NOT NULL,
+    edits TEXT NOT NULL, accepted INTEGER CHECK (accepted IN (0,1)), sequence INTEGER,
+    CHECK ((accepted IS NULL) = (sequence IS NULL)), UNIQUE(thread_id, sequence),
+    PRIMARY KEY (thread_id, position, item),
+    FOREIGN KEY (thread_id, position) REFERENCES messages(thread_id, position)
+)";
+
 // Preserve the existing constraints for new and pre-Toasty databases.
 const CREATE: &[&str] = &[
     "CREATE TABLE threads (
@@ -147,6 +206,7 @@ const CREATE: &[&str] = &[
         title_source TEXT CHECK (title_source IN ('auto', 'manual')),
         replied INTEGER NOT NULL DEFAULT 0,
         parent_thread_id INTEGER REFERENCES threads(id),
+        parent_decisions INTEGER NOT NULL DEFAULT 0,
         parent_message_count INTEGER CHECK ((parent_thread_id IS NULL) = (parent_message_count IS NULL) AND parent_message_count > 0)
     )",
     "CREATE TABLE messages (
@@ -155,6 +215,7 @@ const CREATE: &[&str] = &[
         created_at INTEGER,
         PRIMARY KEY (thread_id, position)
     )",
+    REVIEWS,
 ];
 const MIGRATIONS: &[&[&str]] = &[
     &[
@@ -172,6 +233,7 @@ const MIGRATIONS: &[&[&str]] = &[
         "ALTER TABLE threads ADD COLUMN parent_thread_id INTEGER REFERENCES threads(id)",
         "ALTER TABLE threads ADD COLUMN parent_message_count INTEGER CHECK ((parent_thread_id IS NULL) = (parent_message_count IS NULL) AND parent_message_count > 0)",
     ],
+    &[REVIEWS, "ALTER TABLE threads ADD COLUMN parent_decisions INTEGER NOT NULL DEFAULT 0"],
 ];
 
 impl Store {
@@ -278,9 +340,10 @@ impl Store {
                     let mut tx = self.db.transaction().await?;
                     let rows = sql::query(
                 "INSERT INTO threads (document, draft, updated, title, title_source, replied,
-                                      parent_thread_id, parent_message_count)
-                 SELECT document, '', (SELECT MAX(updated)+1 FROM threads), ?1, 'auto', 1, id, ?2
+                                      parent_thread_id, parent_message_count, parent_decisions)
+                 SELECT document, '', (SELECT MAX(updated)+1 FROM threads), ?1, 'auto', 1, id, ?2, ?8
                  FROM threads WHERE id = ?3 AND document IS ?4 AND draft = ?5
+                 AND (SELECT COUNT(sequence) FROM review_items WHERE thread_id = ?3) = ?8
                  AND (SELECT COUNT(*) FROM messages WHERE thread_id = ?3) = ?2
                  AND EXISTS (SELECT 1 FROM messages WHERE thread_id = ?3
                              AND position = ?2-1 AND body = ?6 AND role = ?7)
@@ -293,6 +356,7 @@ impl Store {
             .bind(&parent.draft)
             .bind(&last.content)
             .bind(match last.role { Role::User => "user", Role::Assistant => "assistant" })
+            .bind(parent.decision_count() as i64)
             .exec(&mut tx).await?;
                     let id: i64 = scalar(rows)?;
                     sql::query(
@@ -322,6 +386,7 @@ impl Store {
             messages: vec![Message {
                 role: Role::Assistant,
                 content,
+                review: Vec::new(),
                 created_at: Some(now),
             }],
         })
@@ -425,6 +490,23 @@ impl Store {
             .collect()
     }
 
+    /// Decisions are immutable. Retrying a failed write never replays the editor operation.
+    pub fn decide(&mut self, decision: Decision) -> Result<()> {
+        let query = sql::query("UPDATE review_items SET accepted = ?4,
+            sequence = COALESCE(sequence, (SELECT COALESCE(MAX(sequence), 0)+1 FROM review_items WHERE thread_id = ?1))
+            WHERE thread_id = ?1 AND position = ?2 AND item = ?3 AND (accepted IS NULL OR accepted = ?4)
+            RETURNING sequence")
+            .bind(decision.thread)
+            .bind(decision.position as i64)
+            .bind(decision.item as i64)
+            .bind(i64::from(decision.accepted));
+        self.runtime
+            .block_on(query.exec(&mut self.db))
+            .and_then(scalar::<i64>)
+            .map(|_| ())
+            .map_err(Error::other)
+    }
+
     pub fn save(&mut self, thread: &mut Thread) -> Result<()> {
         thread.id = self
             .runtime
@@ -434,8 +516,8 @@ impl Store {
                 let rows = sql::query(
                     "INSERT INTO threads (id, document, draft, updated)
                 VALUES (NULLIF(?1, 0), ?2, ?3, (SELECT COALESCE(MAX(updated), 0) + 1 FROM threads))
-                ON CONFLICT(id) DO UPDATE SET document = excluded.document,
-                    draft = excluded.draft, updated = excluded.updated RETURNING id",
+                ON CONFLICT(id) DO UPDATE SET draft = excluded.draft, updated = excluded.updated
+                    WHERE threads.document IS excluded.document RETURNING id",
                 )
                 .bind(thread.id)
                 .bind_typed(thread.document.as_deref(), Type::Text)
@@ -476,6 +558,31 @@ impl Store {
                         .exec(&mut tx)
                         .await?;
                 }
+                // A tool call may arrive after the first chunk of the assistant's reply.
+                for (position, m) in thread.messages.iter().enumerate().skip(start.saturating_sub(1)) {
+                    if m.review.is_empty() {
+                        continue;
+                    }
+                    if position < start {
+                        let existing = sql::query(
+                            "SELECT 1 FROM review_items WHERE thread_id = ?1 AND position = ?2 LIMIT 1",
+                        )
+                        .bind(id).bind(position as i64).exec(&mut tx).await?;
+                        if !existing.is_empty() {
+                            continue;
+                        }
+                    }
+                    for (item, change) in m.review.iter().enumerate() {
+                        sql::query("INSERT INTO review_items(thread_id, position, item, edits)
+                                    VALUES (?1, ?2, ?3, ?4)")
+                            .bind(id)
+                            .bind(position as i64)
+                            .bind(item as i64)
+                            .bind(to_string(&change.edits).unwrap())
+                            .exec(&mut tx)
+                            .await?;
+                    }
+                }
                 tx.commit().await?;
                 Ok::<_, toasty::Error>(id)
             })
@@ -487,14 +594,15 @@ impl Store {
 pub struct Excerpt {
     pub conversation_id: i64,
     pub generation: Option<i64>,
+    pub review_item: Option<i64>,
+    pub decision: Option<String>,
     pub position: i64,
     pub role: Role,
     pub text: String,
     pub truncated: bool,
 }
 
-// Keep the size limit in SQLite so a page never loads entire long replies.
-fn excerpts(session: &Path, query: Query) -> Result<Vec<Excerpt>> {
+fn read_rows(session: &Path, query: Query) -> Result<Vec<toasty::stmt::Value>> {
     let mut uri = Url::from_file_path(absolute(path(session))?)
         .map_err(|()| Error::other("Invalid chat database path"))?;
     uri.set_query(Some("mode=ro"));
@@ -503,38 +611,64 @@ fn excerpts(session: &Path, query: Query) -> Result<Vec<Excerpt>> {
             .build(Sqlite::open(uri.as_str()))
             .await
             .map_err(Error::other)?;
-        let rows = query.exec(&mut db).await.map_err(Error::other)?;
-        rows.into_iter()
-            .map(|row| {
-                let (conversation_id, position, role, text, more, generation) =
-                    <(i64, i64, Role, String, i64, Option<i64>)>::load(row)
-                        .map_err(Error::other)?;
-                Ok(Excerpt {
-                    conversation_id,
-                    generation,
-                    position,
-                    role,
-                    text,
-                    truncated: more != 0,
-                })
-            })
-            .collect()
+        query.exec(&mut db).await.map_err(Error::other)
     })
+}
+
+pub fn has_conversation(session: &Path, document: &str) -> Result<bool> {
+    if !path(session).try_exists()? {
+        return Ok(false);
+    }
+    let query = sql::query(
+        "SELECT 1 FROM threads t WHERE document = ?1 AND
+        (draft != '' OR EXISTS (SELECT 1 FROM messages WHERE thread_id = t.id)) LIMIT 1",
+    )
+    .bind(document);
+    Ok(!read_rows(session, query)?.is_empty())
+}
+
+// Keep the size limit in SQLite so a page never loads entire long replies.
+fn excerpts(session: &Path, query: Query) -> Result<Vec<Excerpt>> {
+    read_rows(session, query)?
+        .into_iter()
+        .map(|row| {
+            let (conversation_id, position, role, text, more, generation, review_item, decision) =
+                <(i64, i64, Role, String, i64, Option<i64>, Option<i64>, Option<String>)>::load(
+                    row,
+                )
+                .map_err(Error::other)?;
+            Ok(Excerpt {
+                conversation_id,
+                generation,
+                review_item,
+                decision,
+                position,
+                role,
+                text,
+                truncated: more != 0,
+            })
+        })
+        .collect()
 }
 
 // Each edge supplies its own exclusive end. Position zero in a child is
 // a generated brief, not evidence of the writer's original words.
-const LINEAGE: &str = "WITH RECURSIVE chain(id, stop, generation, seen) AS (
-    SELECT ?1, 0, 0, printf(',%d,', ?1)
+const LINEAGE: &str = "WITH RECURSIVE chain(id, stop, decisions, generation, seen) AS (
+    SELECT ?1, NULL, NULL, 0, printf(',%d,', ?1)
     UNION ALL
-    SELECT t.parent_thread_id, t.parent_message_count, c.generation + 1,
+    SELECT t.parent_thread_id, t.parent_message_count, t.parent_decisions, c.generation + 1,
            c.seen || t.parent_thread_id || ','
     FROM chain c JOIN threads t ON t.id = c.id
     WHERE t.parent_thread_id IS NOT NULL AND instr(c.seen, printf(',%d,', t.parent_thread_id)) = 0
 ), prior AS (
-    SELECT m.*, c.generation FROM chain c JOIN threads t ON t.id = c.id
+    SELECT m.*, c.generation, c.decisions FROM chain c JOIN threads t ON t.id = c.id
     JOIN messages m ON m.thread_id = c.id
-    WHERE m.position < c.stop AND (t.parent_thread_id IS NULL OR m.position > 0)
+    WHERE (c.stop IS NULL OR m.position < c.stop) AND (t.parent_thread_id IS NULL OR m.position > 0)
+), proposals AS (
+    SELECT p.thread_id, p.position, p.role, p.generation, r.item+1 AS review_item, r.edits,
+        CASE WHEN r.sequence IS NULL OR r.sequence > p.decisions THEN 'unrecorded'
+             WHEN r.accepted THEN 'accepted' ELSE 'declined' END AS decision
+    FROM prior p JOIN review_items r USING (thread_id, position)
 )";
 
 pub fn search_lineage(
@@ -550,13 +684,43 @@ pub fn search_lineage(
             "{LINEAGE}
         SELECT thread_id, position, role,
             substr(body, max(1, min(length(body) - 399, instr(body, ?2) - 120)), 400),
-            length(body) > 400, generation FROM prior WHERE instr(body, ?2) > 0
-        ORDER BY generation, position DESC LIMIT ?4 OFFSET ?3"
+            length(body) > 400, generation, NULL AS review_item, NULL FROM prior WHERE instr(body, ?2) > 0
+        UNION ALL
+        SELECT thread_id, position, role, '', 0, generation, review_item, decision FROM proposals
+        WHERE EXISTS (SELECT 1 FROM json_each(edits) WHERE instr(value ->> 'original', ?2) > 0
+            OR instr(value ->> 'replacement', ?2) > 0)
+        ORDER BY generation, position DESC, review_item LIMIT ?4 OFFSET ?3"
         ))
         .bind(current)
         .bind(query)
         .bind(cursor)
         .bind(limit),
+    )
+}
+
+pub fn review_detail(
+    session: &Path,
+    current: i64,
+    id: i64,
+    position: i64,
+    item: i64,
+    cursor: i64,
+    size: i64,
+) -> Result<Vec<Excerpt>> {
+    excerpts(
+        session,
+        sql::query(format!(
+            "{LINEAGE}
+        SELECT thread_id, position, role, substr(edits, ?5 + 1, ?6), length(edits) - ?5 > ?6,
+            generation, review_item, decision FROM proposals
+        WHERE thread_id = ?2 AND position = ?3 AND review_item = ?4"
+        ))
+        .bind(current)
+        .bind(id)
+        .bind(position)
+        .bind(item)
+        .bind(cursor)
+        .bind(size),
     )
 }
 
@@ -574,7 +738,7 @@ pub fn context(
     excerpts(
         session,
         sql::query(format!(
-            "{prefix} SELECT thread_id, position, role, substr(body, ?5 + 1, ?6), length(body) - ?5 > ?6, {generation}
+            "{prefix} SELECT thread_id, position, role, substr(body, ?5 + 1, ?6), length(body) - ?5 > ?6, {generation}, NULL, NULL
          FROM {table} WHERE thread_id = ?2 AND position BETWEEN ?3 AND ?4 ORDER BY position",
         ))
         .bind(lineage.unwrap_or_default())
@@ -597,7 +761,7 @@ pub fn search(
     excerpts(session, sql::query(
         "SELECT t.id, m.position, m.role,
             substr(m.body, max(1, min(length(m.body) - 399, instr(m.body, ?1) - 120)), 400),
-            length(m.body) > 400, NULL
+            length(m.body) > 400, NULL, NULL, NULL
          FROM threads t JOIN messages m ON m.thread_id = t.id
          WHERE t.id != ?2 AND t.document IN (SELECT value FROM json_each(?3)) AND instr(m.body, ?1) > 0
          ORDER BY t.updated DESC, m.position DESC LIMIT ?5 OFFSET ?4"

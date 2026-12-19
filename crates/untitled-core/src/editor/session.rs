@@ -811,8 +811,19 @@ impl Session {
     /// Reuse a live tab, reopen a bound file, or recover a draft. A missing
     /// file gets a separate scratch so saving cannot recreate the old path.
     pub fn open_archived(&mut self, id: &str) -> Result<()> {
+        self.open_document_id(id, false)
+    }
+
+    /// Conversation navigation must never substitute a different scratch for a missing file.
+    pub fn open_conversation_document(&mut self, id: &str) -> Result<()> {
+        self.open_document_id(id, true)
+    }
+
+    fn open_document_id(&mut self, id: &str, from_chat: bool) -> Result<()> {
+        // Only explicit navigation can select GhostText, just like reopening a closed tab.
+        let check = |editor: &Editor| if from_chat { Ok(()) } else { check_editor(editor) };
         if let Some(index) = self.tabs.iter().position(|e| e.persistent_document_id() == Some(id)) {
-            check_editor(&self.tabs[index])?;
+            check(&self.tabs[index])?;
             self.panes.select(index);
             return Ok(());
         }
@@ -822,15 +833,15 @@ impl Session {
             .ok_or_else(|| Error::other("No SQLite history"))?;
         let doc = untitled_store::checkpoint(db, id)?;
         let editor = decode_editor(&doc.state)?;
-        check_editor(&editor)?;
+        check(&editor)?;
         if editor.path.as_os_str().is_empty() {
             let recovered = recover_document(db, id)?;
-            check_editor(&recovered)?;
+            check(&recovered)?;
             self.add_recovered_tab(recovered);
             return Ok(());
         }
         match editor.path.metadata() {
-            Err(error) if error.kind() == ErrorKind::NotFound => {
+            Err(error) if !from_chat && error.kind() == ErrorKind::NotFound => {
                 self.add(None)?;
                 self.active()
                     .replace_with_origin(0, 0, editor.buffer.text.as_str(), None);

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use untitled_core::editor::{DocumentId, session::Session};
 pub use untitled_openai::Message;
 use untitled_openai::{ChatUsage, chat as stream, function};
@@ -10,13 +10,13 @@ pub use untitled_tools::{Action, Document, Receipt, Target, ToolResult};
 
 use crate::{definitions::Turn, review::Review};
 
-pub fn suggest_title(mut thread: Thread, current: Option<&str>, explicit: bool) -> Option<String> {
+pub fn suggest_title(thread: Thread, current: Option<&str>, explicit: bool) -> Option<String> {
     if thread.messages.is_empty() {
         return None;
     }
     let start = thread.messages.len().saturating_sub(if explicit { 8 } else { 2 });
-    thread.messages.drain(..start);
-    untitled_openai::suggest_title(current, &messages(&thread, None))
+    let text: Vec<_> = thread.messages[start..].iter().map(plain_message).collect();
+    untitled_openai::suggest_title(current, &text)
 }
 
 pub fn run(
@@ -94,22 +94,48 @@ pub fn apply(
     Ok((receipt, title))
 }
 
-pub fn messages(thread: &Thread, review: Option<&Review>) -> Vec<Message> {
-    let mut messages = thread.messages.clone();
-    if let Some((position, feedback)) = review.and_then(|r| r.feedback_context(thread.id))
-        && let Some(message) = messages.get_mut(position)
-    {
-        message.content.push_str("\n\nWriter's decisions in Review: ");
-        message.content.push_str(&feedback);
+fn plain_message(m: &chat::Message) -> Message {
+    Message {
+        role: match m.role {
+            chat::Role::User => untitled_openai::Role::User,
+            chat::Role::Assistant => untitled_openai::Role::Assistant,
+        },
+        content: m.content.clone(),
     }
-    messages
-        .into_iter()
-        .map(|m| Message {
-            role: match m.role {
-                chat::Role::User => untitled_openai::Role::User,
-                chat::Role::Assistant => untitled_openai::Role::Assistant,
-            },
-            content: m.content,
+}
+
+pub fn messages(thread: &Thread) -> Vec<Message> {
+    let latest = thread
+        .messages
+        .iter()
+        .rposition(|m| m.review.iter().any(|i| i.accepted.is_some()));
+    thread
+        .messages
+        .iter()
+        .enumerate()
+        .map(|(position, source)| {
+            let mut message = plain_message(source);
+            let decisions: Vec<_> = source
+                .review
+                .iter()
+                .enumerate()
+                .filter_map(|(i, item)| {
+                    let decision = if item.accepted? { "accepted" } else { "declined" };
+                    let mut record = json!({"review_item": i + 1, "decision": decision});
+                    if Some(position) == latest {
+                        record["edits"] = json!(item.edits);
+                    }
+                    Some(record)
+                })
+                .collect();
+            if !decisions.is_empty() {
+                let note =
+                    json!({"conversation_id": thread.id, "position": position, "items": decisions});
+                message
+                    .content
+                    .push_str(&format!("\n\nWriter's decisions in Review: {note}"));
+            }
+            message
         })
         .collect()
 }
@@ -126,8 +152,8 @@ fn read_source(document: &Document, name: &str, args: &Value) -> Option<&'static
         "read_document" => "tab text",
         "get_outline" => "outline",
         "find" => "matches",
-        "search_conversations" if args["scope"] == "lineage" => "prior chats in this handoff",
-        "read_conversation" if args["lineage"] == true => "prior chats in this handoff",
+        "search_conversations" if args["scope"] == "lineage" => "chat & Review history",
+        "read_conversation" if args["lineage"] == true => "chat & Review history",
         "search_conversations" | "read_conversation" => "past chats",
         "list_documents" | "search_history" | "list_revisions" | "read_revision"
         | "diff_revisions" | "restore_revision" | "open_document" => "history",
@@ -244,7 +270,11 @@ mod tests {
         review.step(editor, true);
         review.decide(editor, false);
         assert_eq!(editor.buffer.text(), "雨と霧");
-        assert_eq!(review.feedback(1).unwrap().1, "Accepted: 1 · Declined: 1");
+        let items = review.snapshot();
+        assert_eq!(items[0].edits[0].replacement, "雪");
+        assert_eq!(items[0].accepted, Some(false));
+        assert_eq!(items[1].edits[0].replacement, "霧");
+        assert_eq!(items[1].accepted, Some(true));
     }
 
     #[test]
@@ -274,12 +304,10 @@ mod tests {
         assert_eq!(editor.buffer.text(), "朝は雨、夜は雪が降った。\n\n明日は晴。");
         review.step(editor, true);
         review.decide(editor, false);
-        let (_, feedback) = review.feedback_context(1).unwrap();
-        let (summary, changes) = feedback.split_once('\n').unwrap();
-        assert_eq!(summary, "Accepted: 1 · Declined: 1");
-        let changes: Value = from_str(changes).unwrap();
-        assert_eq!(changes[0]["edits"].as_array().unwrap().len(), 2);
-        assert_eq!(changes[1]["decision"], "declined");
+        let changes = review.snapshot();
+        assert_eq!(changes[0].edits.len(), 2);
+        assert_eq!(changes[0].accepted, Some(true));
+        assert_eq!(changes[1].accepted, Some(false));
         editor.key_with_register(KeyCode::Char('u'), &mut Vec::new());
         assert_eq!(editor.buffer.text(), text);
         assert!(!review.busy());
@@ -310,6 +338,16 @@ mod tests {
         review.step(&mut editor, true);
         review.decide(&mut editor, true);
         assert_eq!(editor.buffer.text(), "朝\n正午\n晩");
+        assert!(!review.busy());
+        let items = review.snapshot();
+        assert_eq!(items[0].accepted, None);
+        assert_eq!(items[1].accepted, Some(true));
+        let mut reply = chat::Message::new(chat::Role::Assistant, "提案");
+        reply.review = items;
+        let thread = Thread { messages: vec![reply], ..Default::default() };
+        let sent = messages(&thread);
+        assert!(sent[0].content.contains("正午"));
+        assert!(!sent[0].content.contains("午後"));
     }
 
     #[test]
@@ -356,17 +394,16 @@ mod tests {
         assert_eq!(editor.buffer.text(), "春の雨と雨");
         let review = reviews.get_mut(&id).unwrap();
         review.step(editor, true);
-        review.decide(editor, true);
+        let decision = review.decide(editor, true).unwrap();
         assert_eq!(editor.buffer.text(), "春の雨と雪");
-        assert_eq!(review.feedback(1).unwrap().1, "Accepted: 1 · Declined: 0");
+        assert_eq!((decision.thread, decision.accepted), (1, true));
         editor.key_with_register(KeyCode::Char('u'), &mut Vec::new());
         assert_eq!(editor.buffer.text(), "春の雨と雨");
         let other = reviews.get_mut(&other_id).unwrap();
         assert!(!other.visible && other.busy());
         other.step(session.active(), true);
-        other.decide(session.active(), false);
-        assert_eq!(other.feedback(2).unwrap().1, "Accepted: 0 · Declined: 1");
-        assert!(other.feedback(1).is_none());
+        let decision = other.decide(session.active(), false).unwrap();
+        assert_eq!((decision.thread, decision.accepted), (2, false));
         assert_eq!(session.active().buffer.text(), "海");
     }
 
@@ -389,6 +426,90 @@ mod tests {
         assert!(result.get("proposed").is_none());
         assert!(reviews.is_empty());
         assert_eq!(session.active().buffer.text(), "雨と風");
+    }
+
+    #[test]
+    fn review_words_are_read_on_demand_with_each_edges_decision_cutoff() {
+        use chat::{Decision, Edit, Message, ReviewItem, Role};
+        let dir = tempdir().unwrap();
+        let session = dir.path().join("session.sqlite");
+        let path = chat::path(&session);
+        let mut store = Store::open(&path).unwrap();
+        let mut reply = Message::new(Role::Assistant, "Sent suggestions to Review.");
+        let edits = vec![
+            Edit { original: "消す箇所".into(), replacement: String::new() },
+            Edit {
+                original: String::new(),
+                replacement: format!("{}寂しかった\n\"", "雪".repeat(8200)),
+            },
+        ];
+        reply
+            .review
+            .push(ReviewItem { edits: edits.clone(), accepted: None });
+        let mut root = Thread { messages: vec![reply], ..Default::default() };
+        store.save(&mut root).unwrap();
+        let a = store.handoff(&root, "原稿", "子A".into()).unwrap();
+        let decision = Decision { thread: root.id, position: 0, item: 0, accepted: false };
+        store.decide(decision).unwrap();
+        assert!(
+            store
+                .decide(Decision { accepted: true, ..decision })
+                .is_err()
+        );
+        assert!(store.handoff(&root, "親", "古い判断".into()).is_err());
+        let mut root = store.load(root.id).unwrap();
+        let b = store.handoff(&root, "原稿", "子B".into()).unwrap();
+        let grandchild = store.handoff(&a, "子A", "孫".into()).unwrap();
+        let mut later = Message::new(Role::Assistant, "次");
+        later.review.push(ReviewItem {
+            edits: vec![Edit { original: "分岐後".into(), replacement: "追記".into() }],
+            accepted: None,
+        });
+        root.messages.push(later);
+        store.save(&mut root).unwrap();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.load(root.id).unwrap(), root);
+        for (id, status) in [
+            (root.id, "declined"),
+            (a.id, "unrecorded"),
+            (b.id, "declined"),
+            (grandchild.id, "unrecorded"),
+        ] {
+            let (_, mut doc) = Document::capture_tabs(&mut draft(), session.clone(), id);
+            let find = json!({"scope":"lineage","query":"寂しかった"});
+            let page = call(&mut doc, "search_conversations", &find);
+            let hit = &page["results"][0];
+            assert_eq!(hit["decision"], status, "{page}");
+            assert_eq!(hit["review_item"], 1);
+            assert_eq!(hit["excerpt"], "");
+            let mut args = json!({"conversation_id":root.id,"lineage":true,"position":0,"review_item":1,"context":0});
+            let read = call(&mut doc, "read_conversation", &args);
+            let first = &read["messages"][0];
+            assert_eq!(first["decision"], status);
+            assert_eq!(first["next_cursor"], 8192);
+            args["cursor"] = first["next_cursor"].clone();
+            let next = call(&mut doc, "read_conversation", &args);
+            let text = format!(
+                "{}{}",
+                first["text"].as_str().unwrap(),
+                next["messages"][0]["text"].as_str().unwrap()
+            );
+            assert_eq!(from_str::<Vec<Edit>>(&text).unwrap(), edits);
+            if id != root.id {
+                let page = call(
+                    &mut doc,
+                    "search_conversations",
+                    &json!({"scope":"lineage","query":"分岐後"}),
+                );
+                assert_eq!(page["results"], json!([]));
+                args["position"] = json!(1);
+                for cursor in [0, 8192] {
+                    args["cursor"] = json!(cursor);
+                    assert!(call(&mut doc, "read_conversation", &args)["error"].is_string());
+                }
+            }
+        }
     }
 
     #[test]

@@ -28,7 +28,7 @@ Only add a diagram to the draft when the writer explicitly asks for it there.
 
 ## Editing
 
-The writer decides which changes to accept. Use their Review decisions to guide later suggestions. Don't repeat a declined change unless asked to reconsider it.
+Review decisions record choices at the time, not the current draft. Respect later instructions. Don't repeat a declined change unless asked to reconsider it. An unrecorded item has no known decision. Review item numbers are independent of comparison letters. When earlier wording matters, use `read_conversation` with `lineage: true` and the recorded identifiers, or search `lineage` for the passage.
 
 ## Using tools
 

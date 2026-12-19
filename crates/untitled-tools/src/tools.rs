@@ -208,6 +208,8 @@ pub(super) struct SearchConversations {
 pub(super) struct ReadConversation {
     pub lineage: Option<bool>,
     #[schemars(range(min = 1))]
+    pub review_item: Option<i64>,
+    #[schemars(range(min = 1))]
     pub conversation_id: i64,
     #[schemars(range(min = 0))]
     pub position: i64,

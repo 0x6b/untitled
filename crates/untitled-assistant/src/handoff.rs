@@ -26,7 +26,7 @@ impl Handoff {
         if review.is_some_and(|r| r.pending_for(thread.id)) {
             return Err("Finish Review before handing off this conversation.".into());
         }
-        Ok(Self { messages: ed::messages(thread, review) })
+        Ok(Self { messages: ed::messages(thread) })
     }
 
     /// Run on a worker. Cancellation discards the result of an in-flight request.
@@ -124,11 +124,13 @@ mod tests {
                 Message {
                     role: Role::User,
                     content: "結びを変えたい".into(),
+                    review: Vec::new(),
                     created_at: None,
                 },
                 Message {
                     role: Role::Assistant,
                     content: "雪に変えますか？".into(),
+                    review: Vec::new(),
                     created_at: None,
                 },
             ],
@@ -161,7 +163,7 @@ mod tests {
 
     #[test]
     fn waits_for_own_review_and_sends_only_the_conversation_with_decisions() {
-        let thread = source();
+        let mut thread = source();
         let mut session = Session::default();
         session.add(None).unwrap();
         let editor = session.active();
@@ -176,12 +178,13 @@ mod tests {
         let other = Thread { id: 8, ..source() };
         assert!(Handoff::prepare(&other, Some(&review)).is_ok());
         review.decide(editor, false);
+        thread.messages[1].review = review.snapshot();
         let content = Handoff::prepare(&thread, Some(&review))
             .unwrap()
             .run(
                 || false,
                 |messages, _, format| {
-                    assert_eq!(messages, ed::messages(&thread, Some(&review)));
+                    assert_eq!(messages, ed::messages(&thread));
                     assert_eq!(messages.len(), 2);
                     assert!(messages[1].content.contains(r#""decision":"declined""#));
                     assert!(!messages[1].content.contains("原稿の続き"));
@@ -192,7 +195,51 @@ mod tests {
             .unwrap();
         assert_eq!(content.parent_title, "季節の検討");
         assert_eq!(content.content, "雨の結び\n\n**Editorial brief**\n\n雪に変える案は見送り。");
-        assert_eq!(thread, source());
+        assert_eq!(thread.messages[1].content, source().messages[1].content);
+    }
+
+    #[test]
+    fn only_decided_items_in_the_latest_decided_proposal_include_wording() {
+        use untitled_store::chat::{Decision, Edit, ReviewItem, Store};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chat.sqlite");
+        let mut store = Store::open(&path).unwrap();
+        let item = |word: &str| ReviewItem {
+            edits: vec![Edit {
+                original: format!("before-{word}"),
+                replacement: format!("after-{word}"),
+            }],
+            accepted: None,
+        };
+        let mut thread = source();
+        thread.messages[1].review = vec![item("early")];
+        let mut later = Message::new(Role::Assistant, "次の提案");
+        later.review = vec![item("unknown"), item("latest")];
+        thread.messages.push(later);
+        store.save(&mut thread).unwrap();
+        let send = |store: &Store| {
+            let loaded = store.load(thread.id).unwrap();
+            let messages = ed::messages(&loaded);
+            assert_eq!(messages, Handoff::prepare(&loaded, None).unwrap().messages);
+            messages.into_iter().map(|m| m.content).collect::<String>()
+        };
+        assert!(!send(&store).contains("Review"));
+        store
+            .decide(Decision { thread: thread.id, position: 1, item: 0, accepted: true })
+            .unwrap();
+        assert!(send(&store).contains("after-early"));
+        assert!(!send(&store).contains("after-latest"));
+        store
+            .decide(Decision { thread: thread.id, position: 2, item: 1, accepted: false })
+            .unwrap();
+        drop(store);
+        let text = send(&Store::open(&path).unwrap());
+        assert!(!text.contains("early") && !text.contains("unknown"));
+        for expected in
+            ["accepted", "declined", "before-latest", "after-latest", r#""review_item":2"#]
+        {
+            assert!(text.contains(expected), "{text}");
+        }
     }
 
     #[test]

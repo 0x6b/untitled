@@ -166,6 +166,8 @@ impl<'a> ClosedTab<'a> {
             && editor.buffer.text.is_empty()
             && let Some(journal) = &editor.buffer.journal
             && journal.last == 0
+            // If chat.sqlite is unavailable, keep the scratch rather than orphan a conversation.
+            && matches!(store::chat::has_conversation(&journal.database, &journal.document), Ok(false))
         {
             Self::Discard(&journal.document)
         } else {

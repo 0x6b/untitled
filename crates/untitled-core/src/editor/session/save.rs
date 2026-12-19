@@ -96,6 +96,12 @@ impl WrittenSave<'_> {
     fn commit(self) -> Result<()> {
         let editor = self.editor;
         if let Some(fork) = self.fork {
+            // Pending proposals and in-flight tool selections belong to the original document.
+            for weak in editor.buffer.tracked_ranges.drain(..) {
+                if let Some(ranges) = weak.upgrade() {
+                    ranges.borrow_mut().fill(None);
+                }
+            }
             editor.buffer.journal = Some(fork);
         }
         if let Some(text) = self.formatted {

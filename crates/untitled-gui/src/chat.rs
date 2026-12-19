@@ -17,12 +17,14 @@ use rune_kit::{
 };
 use untitled_assistant::definitions::{Definitions, RESERVED};
 use untitled_core::{
-    editor::{Editor, Mode},
+    editor::{Editor, Mode, session::Session},
     theme::{Theme, highlight_scopes},
 };
 use untitled_layout::RowIndex;
 use untitled_markdown::{Section, reply_sections};
-use untitled_store::chat::{Branch, Message, Role, SearchHit, Store, Thread, ThreadSummary, path};
+use untitled_store::chat::{
+    Branch, Decision, Message, Role, SearchHit, Store, Thread, ThreadSummary, path,
+};
 
 use crate::{
     GuiCommand, K, Mods, Workspace,
@@ -117,7 +119,7 @@ struct Sidebar {
     usage: Meter,
     has_selection: bool,
     focused: bool,
-    feedback: Option<(usize, String)>,
+    unsaved_decisions: Vec<Decision>,
 }
 
 impl Sidebar {
@@ -133,7 +135,6 @@ impl Sidebar {
             .remove(&thread.id)
             .unwrap_or_else(|| Conversation::resume(thread));
         self.screen = Screen::Compose;
-        self.feedback = None;
         self.completion = Default::default();
         self.prompt = Editor::default();
         self.prompt.set_mode(Mode::Files);
@@ -149,7 +150,34 @@ impl Sidebar {
         for chat in self.background.values_mut().filter(|c| c.unsaved) {
             chat.persist(&mut self.store);
         }
-        !self.active.unsaved && !self.background.values().any(|c| c.unsaved)
+        if self.active.unsaved || self.background.values().any(|c| c.unsaved) {
+            return false;
+        }
+        self.unsaved_decisions
+            .retain(|d| self.store.decide(*d).is_err());
+        self.unsaved_decisions.is_empty()
+    }
+
+    fn detached(&self) -> bool {
+        self.document != self.active.thread.document
+    }
+
+    fn remember(&mut self) {
+        if let Some(id) = &self.document
+            && !self.detached()
+        {
+            self.selected.insert(id.clone(), self.active.thread.id);
+        }
+    }
+
+    fn navigate(&mut self, session: &mut Session, thread: Thread) {
+        self.remember();
+        if let Some(id) = thread.document.as_deref()
+            && session.open_conversation_document(id).is_ok()
+        {
+            self.document.clone_from(&thread.document);
+        }
+        self.resume(thread);
     }
 
     fn follow(&mut self, doc: Option<&str>) -> bool {
@@ -159,11 +187,7 @@ impl Sidebar {
         if !self.flush() {
             return false;
         }
-        if let Some(id) = &self.document
-            && self.active.thread.document.as_ref() == Some(id)
-        {
-            self.selected.insert(id.clone(), self.active.thread.id);
-        }
+        self.remember();
         let thread = match doc.and_then(|id| self.selected.get(id)) {
             Some(0) => Ok(None),
             Some(&id) => self.store.load(id).map(Some),
@@ -288,7 +312,7 @@ impl Sidebar {
         };
     }
 
-    fn open_result(&mut self) {
+    fn open_result(&mut self, session: &mut Session) {
         let Screen::Find(search) = &self.screen else { return };
         let Some(hit) = search.hits.get(search.selected) else { return };
         let (id, position) = (hit.thread, hit.position);
@@ -310,7 +334,7 @@ impl Sidebar {
         };
         let Screen::Find(find) = take(&mut self.screen) else { unreachable!() };
         if let Some(thread) = other {
-            self.resume(thread);
+            self.navigate(session, thread);
         }
         if let Some(position) = position {
             self.read(position);
@@ -332,6 +356,16 @@ impl Chat {
         self.0.as_ref().is_some_and(|side| side.handoff.is_some())
     }
 
+    pub fn record(&mut self, decision: Decision) -> bool {
+        if let Some((chat, _)) = self.conversation(decision.thread) {
+            chat.thread.messages[decision.position].review[decision.item].accepted =
+                Some(decision.accepted);
+        }
+        let Some(side) = &mut self.0 else { return false };
+        side.unsaved_decisions.push(decision);
+        side.flush()
+    }
+
     pub fn searching(&self) -> bool {
         self.0
             .as_ref()
@@ -344,7 +378,7 @@ impl Chat {
             return commit.input();
         }
         match &side.screen {
-            Screen::Compose => Some(&side.prompt),
+            Screen::Compose if !side.detached() => Some(&side.prompt),
             Screen::Find(search) => Some(&search.input),
             Screen::History => side.history.input(),
             _ => None,
@@ -357,7 +391,7 @@ impl Chat {
             return commit.input_mut();
         }
         match &mut side.screen {
-            Screen::Compose => Some(&mut side.prompt),
+            Screen::Compose if side.document == side.active.thread.document => Some(&mut side.prompt),
             Screen::Find(search) => Some(&mut search.input),
             Screen::History => side.history.input_mut(),
             _ => None,
@@ -415,7 +449,7 @@ impl Workspace {
                 usage: Meter::new(self.handle.clone()),
                 has_selection: false,
                 focused: true,
-                feedback: None,
+                unsaved_decisions: Vec::new(),
             };
             chat.resume(thread.unwrap_or_else(|| Thread { document, ..Default::default() }));
             if let Some(error) = self.definitions.as_ref().and_then(Definitions::load_error) {
@@ -455,10 +489,8 @@ impl Workspace {
         {
             chat.refresh_results();
         }
-        let review = self.reviews.get_mut().get(editor.buffer.document_id());
-        chat.feedback = review.and_then(|r| r.feedback(chat.active.thread.id));
-        if self.panels.ed && matches!(chat.screen, Screen::Compose) {
-            let messages = ed::messages(&chat.active.thread, review);
+        if self.panels.ed && !chat.detached() && matches!(chat.screen, Screen::Compose) {
+            let messages = ed::messages(&chat.active.thread);
             let draft = if matches!(slash(&chat.prompt.cmd), Some(("handoff", _))) {
                 ""
             } else {
@@ -488,6 +520,7 @@ impl Workspace {
         self.show_ed(tx);
         if self.chat_focused
             && let Some(chat) = &mut self.chat.0
+            && !chat.detached()
         {
             chat.screen = Screen::Compose;
             chat.quote(self.session.get_mut().active());
@@ -509,7 +542,7 @@ impl Workspace {
                     search.input.prompt_replace(at..at, value);
                     chat.refresh_results();
                 }
-                Screen::Compose => {
+                Screen::Compose if chat.document == chat.active.thread.document => {
                     chat.insert(value);
                     chat.save();
                 }
@@ -521,7 +554,7 @@ impl Workspace {
     fn send(&mut self, tx: &mut Tx) {
         self.chat_follow();
         let Some(chat) = &mut self.chat.0 else { return };
-        if !self.chat_focused || !chat.flush() {
+        if !self.chat_focused || chat.detached() || !chat.flush() {
             return;
         }
         if chat.handoff.is_some() {
@@ -627,9 +660,8 @@ impl Workspace {
         }
         tx.scroll_to_bottom_instant(format!("history-{}", chat.active.thread.id));
         let session = self.session.get_mut();
-        let review = self.reviews.get_mut().get(session.active().buffer.document_id());
         chat.active
-            .start(turn, session, &self.file, review, self.handle.clone());
+            .start(turn, session, &self.file, self.handle.clone());
     }
 
     fn copy_chat(&mut self, position: Option<usize>, tx: &mut Tx) {
@@ -704,7 +736,10 @@ impl Workspace {
             return true;
         }
         chat.prompt.wrap_cols = chat.cols.get();
-        if matches!(chat.screen, Screen::Compose) && chat.prompt.japanese_key(key, mods) {
+        if matches!(chat.screen, Screen::Compose)
+            && !chat.detached()
+            && chat.prompt.japanese_key(key, mods)
+        {
             chat.save();
             return true;
         }
@@ -751,7 +786,7 @@ impl Workspace {
                 }
                 (K::Up, _) => search.selected = search.selected.saturating_sub(1),
                 (K::Down, _) if search.selected + 1 < search.hits.len() => search.selected += 1,
-                (K::Enter, _) => chat.open_result(),
+                (K::Enter, _) => chat.open_result(self.session.get_mut()),
                 (K::Char('v'), Mods::CONTROL | Mods::SUPER) => {
                     tx.read_clipboard(|s: &mut Workspace, value, _| s.chat_paste(value.text()));
                 }
@@ -763,7 +798,9 @@ impl Workspace {
                     }
                 }
             },
-            Screen::History => chat.history_key(key, mods, self.handle.clone(), tx),
+            Screen::History => {
+                chat.history_key(key, mods, self.handle.clone(), self.session.get_mut(), tx)
+            }
             Screen::Read { position, editor, search } => match key {
                 K::Esc if search.is_some() => {
                     chat.scroll_top = None;
@@ -823,6 +860,9 @@ impl Workspace {
                 _ => (),
             },
             Screen::Compose => {
+                if chat.detached() && !matches!(key, K::Tab | K::Esc) {
+                    return true;
+                }
                 if mods.is_empty()
                     && self.preedit.is_empty()
                     && chat.completion.key(key, &mut chat.prompt)
@@ -870,7 +910,9 @@ impl Workspace {
                         chat.prompt.prompt_key(key, mods);
                     }
                 }
-                chat.save();
+                if !chat.detached() {
+                    chat.save();
+                }
             }
         }
         true
@@ -1036,9 +1078,24 @@ impl Sidebar {
             });
             item = item.child(reply);
         }
-        if let Some((_, summary)) = self.feedback.as_ref().filter(|(at, _)| *at == i) {
+        if !m.review.is_empty() {
+            let accepted = m
+                .review
+                .iter()
+                .filter(|item| item.accepted == Some(true))
+                .count();
+            let declined = m
+                .review
+                .iter()
+                .filter(|item| item.accepted == Some(false))
+                .count();
+            let unknown = m.review.len() - accepted - declined;
+            let mut summary = format!("Accepted: {accepted} · Declined: {declined}");
+            if unknown > 0 {
+                summary.push_str(&format!(" · No decision: {unknown}"));
+            }
             item = item.child(
-                text(summary.clone())
+                text(summary)
                     .font(kit.ty.ui)
                     .color(kit.c.text_base)
                     .w_full()
@@ -1139,8 +1196,13 @@ impl Workspace {
         let mut body = col().w_full().grow(1.).shrink().px(8.).py(4.).clip_soft(0.);
         let mut content = col();
         let mut bottom = None;
-        let mut notice = if chat.unsaved {
+        let mut notice = if chat.unsaved
+            || !side.unsaved_decisions.is_empty()
+            || side.background.values().any(|c| c.unsaved)
+        {
             "Chat not saved".to_owned()
+        } else if side.detached() && matches!(side.screen, Screen::Compose | Screen::Read { .. }) {
+            "Document unavailable · Read only · Ctrl+L for history".into()
         } else if side.handoff.is_some() {
             "Preparing handoff… · Esc or Ctrl+C to stop".into()
         } else {
@@ -1279,7 +1341,7 @@ impl Workspace {
                     actions = actions.child(copy_button(kit, copy, chat.thread.id, None));
                 }
                 panel = panel.header(
-                    SidebarHeader::new(if selection { "Ed · Selection" } else { "Ed" })
+                    SidebarHeader::new(if selection && !side.detached() { "Ed · Selection" } else { "Ed" })
                         .action(actions)
                         .build(kit)
                         .h(line)
@@ -1329,6 +1391,18 @@ impl Workspace {
                 }
                 body = body.scroll_bar(kit);
             }
+        }
+        if side.detached()
+            && matches!(side.screen, Screen::Compose)
+            && !chat.thread.draft.is_empty()
+        {
+            body = body.child(
+                text(format!("Draft: {}", chat.thread.draft))
+                    .font(kit.ty.ui)
+                    .color(kit.c.text_muted)
+                    .w_full()
+                    .wrap_anywhere(),
+            );
         }
         if (chat.commit.is_some() || !matches!(side.screen, Screen::History))
             && let Some(input) = self.chat.prompt()
@@ -1775,6 +1849,77 @@ mod tests {
         rt.key(KeyEvent { key: Key::Down, mods: rune::Mods::NONE });
         rt.frame(0.02);
         assert_eq!(rt.state.chat.0.as_ref().unwrap().scroll_top, None);
+    }
+
+    #[test]
+    fn history_and_search_reopen_the_exact_scratch_and_leave_missing_documents_read_only() {
+        use untitled_core::editor::session::LastTab;
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("session.sqlite");
+        let mut session = Session::restore(&file).unwrap();
+        session.new_scratch();
+        let id = session
+            .active()
+            .persistent_document_id()
+            .unwrap()
+            .to_owned();
+        let mut store = Store::open(&path(&file)).unwrap();
+        let mut parent = Thread {
+            document: Some(id.clone()),
+            draft: "親の下書き".into(),
+            messages: vec![Message::new(Role::User, "構想メモ")],
+            ..Default::default()
+        };
+        store.save(&mut parent).unwrap();
+        let child = store.handoff(&parent, "親", "子\n概要".into()).unwrap();
+        drop(store);
+        session.close_tab(&file, LastTab::NewScratch).unwrap();
+        drop(session);
+        let mut session = Session::restore(&file).unwrap();
+        session.active().replace(0, 0, "別の原稿");
+        let mut rt = app(session, file, None)
+            .headless_runtime((900., 540.), Env { system_dark: false, scale: 1. });
+        let s = &mut rt.state;
+        let tx = &mut Tx::default();
+        s.toggle(Panel::Ed, tx);
+        s.chat_paste("別の下書き");
+        s.chat_key(K::Char('l'), Mods::CONTROL, tx);
+        s.chat_key(K::Down, Mods::NONE, tx);
+        s.chat_key(K::Enter, Mods::NONE, tx);
+        assert_eq!(s.chat.0.as_ref().unwrap().active.thread.id, child.id);
+        assert_eq!(s.session.get_mut().active().persistent_document_id(), Some(id.as_str()));
+        s.close(1, LastTab::NewScratch, tx);
+        s.show_ed(tx);
+        assert_eq!(s.chat.prompt().unwrap().cmd, "別の下書き");
+        s.chat_command(GuiCommand::FindChats, tx);
+        s.chat_paste("構想メモ");
+        s.chat_key(K::Enter, Mods::NONE, tx);
+        s.chat_key(K::Tab, Mods::NONE, tx);
+        assert_eq!(s.chat.prompt().unwrap().cmd, "親の下書き");
+        assert_eq!(s.session.get_mut().active().persistent_document_id(), Some(id.as_str()));
+        s.session.get_mut().panes.select(0);
+        s.chat_follow();
+        assert_eq!(s.chat.prompt().unwrap().cmd, "別の下書き");
+        let side = s.chat.0.as_mut().unwrap();
+        let mut missing = Thread {
+            document: Some("missing".into()),
+            draft: "古い依頼".into(),
+            ..Default::default()
+        };
+        side.store.save(&mut missing).unwrap();
+        side.open_thread(s.session.get_mut(), missing.id, None, tx);
+        s.chat_paste("送らない");
+        s.chat_command(GuiCommand::SendChat, tx);
+        let side = s.chat.0.as_mut().unwrap();
+        assert!(side.detached());
+        assert_eq!(side.active.thread, missing);
+        assert_eq!(s.session.get_mut().active().buffer.text(), "別の原稿");
+        side.open_thread(s.session.get_mut(), parent.id, Some(child.id), tx);
+        assert_eq!(s.session.get_mut().tabs.len(), 2);
+        assert_eq!(s.session.get_mut().active().persistent_document_id(), Some(id.as_str()));
+        s.session.get_mut().panes.select(0);
+        s.chat_follow();
+        assert_eq!(s.chat.prompt().unwrap().cmd, "別の下書き");
     }
 
     #[test]

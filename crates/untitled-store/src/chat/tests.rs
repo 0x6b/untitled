@@ -148,6 +148,59 @@ fn handoff_is_atomic_and_rejects_stale_parents() -> Result<()> {
 }
 
 #[test]
+fn review_migration_does_not_infer_decisions_or_rewrite_briefs() -> Result<()> {
+    let dir = tempdir()?;
+    let db = dir.path().join("chat.sqlite");
+    let mut store = Store::open(&db)?;
+    let mut parent = Thread {
+        document: Some("doc".into()),
+        messages: vec![Message::new(Role::Assistant, "Sent suggestions to Review.")],
+        ..Default::default()
+    };
+    store.save(&mut parent)?;
+    let child = store.handoff(&parent, "原稿", "旧版\n概要".into())?;
+    let edges = store.branches(parent.id)?;
+    store.execute("DROP TABLE review_items")?;
+    store.execute("ALTER TABLE threads DROP COLUMN parent_decisions")?;
+    store.execute("PRAGMA user_version=4")?;
+    drop(store);
+    for _ in 0..2 {
+        let store = Store::open(&db)?;
+        assert_eq!(store.load(parent.id)?, parent);
+        assert_eq!(store.load(child.id)?, child);
+        assert_eq!(store.branches(parent.id)?, edges);
+    }
+    Ok(())
+}
+
+#[test]
+fn review_and_receipt_commit_together_and_survive_stream_replacement() -> Result<()> {
+    let mut store = Store::open(Path::new(":memory:"))?;
+    let mut reply = Message::new(Role::Assistant, "Sent suggestions to Review.");
+    reply.review = vec![
+        ReviewItem {
+            edits: vec![Edit { original: "雨".into(), replacement: "雪".into() }],
+            accepted: None
+        };
+        2
+    ];
+    let mut thread =
+        Thread { document: Some("A".into()), messages: vec![reply], ..Default::default() };
+    store.execute("CREATE TRIGGER fail BEFORE INSERT ON review_items WHEN NEW.item = 1 BEGIN SELECT RAISE(ABORT, 'full'); END;")?;
+    assert!(store.save(&mut thread).is_err());
+    assert!(store.latest(Some("A"))?.is_none());
+    store.execute("DROP TRIGGER fail")?;
+    store.save(&mut thread)?;
+    thread.messages[0].content = "提案しました".into();
+    store.save(&mut thread)?;
+    assert_eq!(store.load(thread.id)?, thread);
+    thread.document = Some("B".into());
+    assert!(store.save(&mut thread).is_err());
+    assert!(store.latest(Some("B"))?.is_none());
+    Ok(())
+}
+
+#[test]
 fn failed_message_write_rolls_back_new_thread() -> Result<()> {
     let mut store = Store::open(Path::new(":memory:"))?;
     store.execute(
