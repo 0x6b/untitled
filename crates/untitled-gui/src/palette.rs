@@ -1,4 +1,4 @@
-use std::{path::MAIN_SEPARATOR, sync::LazyLock};
+use std::path::MAIN_SEPARATOR;
 
 use pane::candidates;
 use rune::{Color, El, Key, KeyEvent, Mods, TextEdit, col, el, row, text};
@@ -14,10 +14,6 @@ use untitled_core::{
 use view::{Metrics, TITLE_HEIGHT, caret_color};
 
 use super::*;
-
-pub const TOGGLE_PREVIEW: &str = "toggle-preview";
-pub static COMMANDS: LazyLock<Vec<&str>> =
-    LazyLock::new(|| [GuiCommand::NAMES, &[TOGGLE_PREVIEW]].concat());
 
 // The editor owns input, including Japanese conversion. Rune only renders the snapshot.
 pub fn prompt_edit(
@@ -250,7 +246,7 @@ pub fn build(
                 }
             });
     } else {
-        let (names, selected) = ed.palette_candidates(&COMMANDS);
+        let (names, selected) = ed.palette_candidates(GuiCommand::NAMES);
         let args = ed.cmd.contains(' ');
         let empty = match ed.cmd.split_once(' ') {
             Some(("open" | "w", _)) => "Tab to complete path",
@@ -269,14 +265,12 @@ pub fn build(
                 let mut item = PopupItem::new(name.to_string(), name.to_string()).height(22.);
                 if !args && width > 280. {
                     let mut caps = row().gap(4.).items_center();
-                    // Rune uses the shared preview shortcut for its embedded pane.
-                    let keys = match name.as_ref() {
-                        TOGGLE_PREVIEW => command_bindings("open-preview", |_| true),
-                        "open-preview" => Vec::new(),
-                        _ => command_bindings(&name, |_| true),
-                    };
-                    for key in keys.iter().take(if width < 420. { 1 } else { 3 }) {
+                    let bindings = command_bindings(&name, |_| true);
+                    for key in bindings.keys.iter().take(if width < 420. { 1 } else { 3 }) {
                         caps = caps.child(Keybind::new(&[key]).keep_case().build(kit));
+                    }
+                    if let Some(condition) = bindings.condition {
+                        caps = caps.child(text(condition).font(kit.ty.ui_compact).color(kit.c.text_muted));
                     }
                     item = item.trailing(caps);
                 }

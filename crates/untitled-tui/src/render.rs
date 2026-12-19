@@ -190,12 +190,15 @@ fn heading_markers_indicate_hidden_rows() {
 fn align_shortcuts(rows: &mut [TerminalRow]) {
     let width = rows.iter().map(|row| row.label.len()).max().unwrap_or(0);
     for row in rows {
-        let keys = command_bindings(&row.label, |cmd| matches!(cmd, PrefixCommand::Workspace(_)));
-        if !keys.is_empty() {
-            let keys = keys.join(" / ");
+        let bindings = command_bindings(&row.label, |cmd| matches!(cmd, PrefixCommand::Workspace(_)));
+        if !bindings.keys.is_empty() {
+            let keys = bindings.keys.join(" / ");
             let start = width + 2;
-            row.binding = Some(start..start + keys.find(" (").unwrap_or(keys.len()));
+            row.binding = Some(start..start + keys.len());
             row.label = format!("{:width$}  {keys}", row.label);
+            if let Some(condition) = bindings.condition {
+                row.label.push_str(&format!(" ({condition})"));
+            }
         }
     }
 }

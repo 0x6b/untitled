@@ -565,14 +565,14 @@ impl Session {
     pub fn workspace_key(&mut self, key: K, mods: KeyModifiers) -> Option<Outcome> {
         self.window_key(key, mods).or_else(|| {
             if mods.is_empty() {
-                self.workspace_picker_key(key)
+                self.workspace_picker_key(key).or_else(|| self.goto_tab(key))
             } else {
                 self.picker_open(key, mods).then_some(Outcome::Done)
             }
         })
     }
 
-    pub fn workspace_shortcut(&mut self, shortcut: PrefixCommand) -> Option<Outcome> {
+    fn workspace_shortcut(&mut self, shortcut: PrefixCommand) -> Option<Outcome> {
         match shortcut {
             PrefixCommand::Workspace(command) => Some(self.run_workspace(command)),
             PrefixCommand::TabNumber(number) => {
@@ -626,7 +626,7 @@ impl Session {
         }
         None
     }
-    pub fn goto_tab(&mut self, key: K) -> Option<Outcome> {
+    fn goto_tab(&mut self, key: K) -> Option<Outcome> {
         if self.active().pending() != Pending::Goto {
             return None;
         }
@@ -1117,6 +1117,20 @@ fn reopens_closed_drafts_in_reverse_close_order_without_a_count_limit() -> Resul
 }
 
 #[test]
+fn goto_tab_consumes_the_prefix_even_with_one_tab() -> Result<()> {
+    let mut s = Session::default();
+    s.add(None)?;
+    for key in ['n', 'p'] {
+        s.active().key(K::Char('g'));
+        assert_eq!(s.workspace_key(K::Char(key), KeyModifiers::CONTROL), None);
+        assert_eq!(s.workspace_key(K::Char(key), KeyModifiers::NONE), Some(Outcome::Done));
+        assert_eq!(s.panes.active(), 0);
+        assert!(s.active().pending() == Pending::None);
+    }
+    Ok(())
+}
+
+#[test]
 fn numbered_tabs_follow_strip_order_in_the_focused_pane() -> Result<()> {
     use KeyModifiers as M;
 
@@ -1348,7 +1362,7 @@ fn command_completion_ranks_prefix_then_substring_then_fuzzy() {
         e.key(K::Char(c));
     }
     let (names, selected) = e.palette_candidates(GuiCommand::NAMES);
-    assert_eq!(&names[..3], &["review", "open-preview", "toggle-review"]);
+    assert_eq!(&names[..4], &["review", "open-preview", "toggle-preview", "toggle-review"]);
     assert_eq!(selected, Some(0));
     assert!(e.completion_key(K::Tab, GuiCommand::NAMES));
     assert_eq!(e.cmd, "review");
@@ -1357,6 +1371,8 @@ fn command_completion_ranks_prefix_then_substring_then_fuzzy() {
     let (names, selected) = e.palette_candidates(GuiCommand::NAMES);
     assert_eq!(names[0], "review");
     assert_eq!(selected, Some(1));
+    assert!(e.completion_key(K::Down, GuiCommand::NAMES));
+    assert_eq!(e.cmd, "toggle-preview");
     assert!(e.completion_key(K::Down, GuiCommand::NAMES));
     assert_eq!(e.cmd, "toggle-review");
 

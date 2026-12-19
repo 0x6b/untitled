@@ -15,8 +15,7 @@ use crossterm::{
 };
 use untitled_core::{
     editor::{
-        Mode,
-        named::{Builtin, ClipboardRequest, Outcome},
+        named::{ClipboardRequest, Outcome},
         session::Session,
     },
     watch::sync,
@@ -213,60 +212,21 @@ impl Input {
             {
                 return Action::None;
             }
-            if let Some(outcome) = session.workspace_key(key.code, key.modifiers) {
+            let mods = if key.modifiers == KeyModifiers::SHIFT {
+                KeyModifiers::NONE
+            } else {
+                key.modifiers
+            };
+            if let Some(outcome) = session.workspace_key(key.code, mods).or_else(|| {
+                session.editor_key(key.code, mods, register, |request| {
+                    clipboard(out, rich_clipboard, request)
+                })
+            }) {
                 return Action::Command(outcome);
             }
-            if session.tabs.len() > 1
-                && let Some(outcome) = session.goto_tab(key.code)
-            {
-                return Action::Command(outcome);
-            }
-        }
-        let ed = session.active();
-        match event {
-            Event::Key(key)
-                if key.kind != KeyEventKind::Release
-                    && ed.modified_key(key.code, key.modifiers) => {}
-            Event::Key(key)
-                if key.kind != KeyEventKind::Release && key.modifiers == KeyModifiers::CONTROL =>
-            {
-                if let KeyCode::Char(c) = key.code {
-                    ed.control(c);
-                }
-            }
-            Event::Key(key)
-                if key.kind != KeyEventKind::Release
-                    && key.modifiers.difference(KeyModifiers::SHIFT) == KeyModifiers::ALT =>
-            {
-                if let KeyCode::Char(c) = key.code {
-                    ed.alt(c);
-                }
-            }
-            Event::Key(key)
-                if key.kind != KeyEventKind::Release
-                    && !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-            {
-                let shortcut = Builtin::space_shortcut(ed.pending(), key.code);
-                if shortcut.is_none()
-                    && ed.space_key(key.code, |request| clipboard(out, rich_clipboard, request))
-                {
-                    return Action::None;
-                }
-                if shortcut.is_none() && (ed.mode() != Mode::Command || key.code != KeyCode::Enter)
-                {
-                    ed.key_with_register(key.code, register);
-                    return Action::None;
-                }
-                let outcome = if let Some(command) = shortcut {
-                    session.builtin(command, "")
-                } else {
-                    session
-                        .submit_command(register, |request| clipboard(out, rich_clipboard, request))
-                };
-                return Action::Command(outcome);
-            }
-            Event::Paste(s) => ed.clipboard_paste(s),
-            _ => {}
+            session.active().key_with_register(key.code, register);
+        } else if let Event::Paste(s) = event {
+            session.active().clipboard_paste(s);
         }
         Action::None
     }

@@ -68,7 +68,8 @@ pub enum ClipboardRequest {
 
 commands!(GuiCommand {
     ReopenClosedTab: "reopen-closed-tab",
-    Preview: "open-preview",
+    OpenPreview: "open-preview",
+    TogglePreview: "toggle-preview",
     Browser: "focus-browser-field",
     ToggleFiles: "toggle-file-browser",
     Chat: "ed" | "chat",
@@ -150,7 +151,7 @@ impl PrefixCommand {
                 ('y', Self::Editor(SpaceCommand::Copy), "Copy selections"),
                 ('p', Self::Editor(SpaceCommand::PasteMarkdown), "Paste as Markdown"),
                 ('R', Self::Editor(SpaceCommand::ReplaceClipboard), "Replace from clipboard"),
-                ('v', Self::Gui(GuiCommand::Preview), "Preview"),
+                ('v', Self::Gui(GuiCommand::TogglePreview), "Preview"),
                 ('r', Self::Gui(GuiCommand::Review), "Review selection"),
                 ('d', Self::Gui(GuiCommand::ToggleReview), "Toggle review"),
             ],
@@ -184,16 +185,6 @@ impl PrefixCommand {
 }
 
 impl Builtin {
-    pub fn space_shortcut(pending: Pending, key: K) -> Option<Self> {
-        if pending == Pending::Space
-            && let Some(PrefixCommand::Builtin(command @ (Self::New | Self::ForceQuit))) =
-                PrefixCommand::bound(pending, key)
-        {
-            Some(command)
-        } else {
-            None
-        }
-    }
     pub fn parse(input: &str) -> Option<(Self, &str)> {
         let (name, arg) = input.trim().split_once(' ').unwrap_or((input.trim(), ""));
         if arg.is_empty() && !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit()) {
@@ -205,16 +196,25 @@ impl Builtin {
     }
 }
 
-pub fn command_bindings(name: &str, supports_shortcut: impl Fn(PrefixCommand) -> bool) -> Vec<String> {
+#[derive(Default)]
+pub struct CommandBindings {
+    pub keys: Vec<String>,
+    pub condition: Option<&'static str>,
+}
+
+pub fn command_bindings(name: &str, supports_shortcut: impl Fn(PrefixCommand) -> bool) -> CommandBindings {
     if let Some(action) = Action::parse(name) {
-        return action.bindings().iter().map(ToString::to_string).collect();
+        return CommandBindings {
+            keys: action.bindings().iter().map(ToString::to_string).collect(),
+            condition: None,
+        };
     }
     let command = Builtin::lookup(name)
         .map(PrefixCommand::Builtin)
         .or_else(|| WorkspaceCommand::lookup(name).map(PrefixCommand::Workspace))
         .or_else(|| SpaceCommand::lookup(name).map(PrefixCommand::Editor))
         .or_else(|| GuiCommand::lookup(name).map(PrefixCommand::Gui));
-    let Some(command) = command else { return Vec::new() };
+    let Some(command) = command else { return CommandBindings::default() };
     let mut keys = Vec::new();
     for (prefix, label) in
         [(Pending::Space, "Space "), (Pending::Window, "Ctrl-w "), (Pending::Goto, "g")]
@@ -245,10 +245,13 @@ pub fn command_bindings(name: &str, supports_shortcut: impl Fn(PrefixCommand) ->
         }
         keys.push(format!("{label}{key}"));
     }
-    if command == PrefixCommand::Builtin(Builtin::ToggleTask) {
-        keys.push("Enter (inside task marker)".into());
-    }
-    keys
+    let condition = if command == PrefixCommand::Builtin(Builtin::ToggleTask) {
+        keys.push("Enter".into());
+        Some("inside task marker")
+    } else {
+        None
+    };
+    CommandBindings { keys, condition }
 }
 
 pub(super) fn names() -> impl Iterator<Item = &'static str> {
@@ -262,6 +265,39 @@ pub(super) fn names() -> impl Iterator<Item = &'static str> {
 }
 
 impl Session {
+    /// After workspace and platform shortcuts, leave only ordinary editing keys
+    /// to the caller so it can navigate a compact Markdown view or the source.
+    pub fn editor_key(
+        &mut self,
+        key: K,
+        mods: KeyModifiers,
+        register: &mut Vec<String>,
+        clipboard: impl FnMut(ClipboardRequest) -> Result<String>,
+    ) -> Option<Outcome> {
+        let ed = self.active();
+        if !mods.is_empty() {
+            if !ed.modified_key(key, mods) && let K::Char(c) = key {
+                if mods == KeyModifiers::CONTROL {
+                    ed.control(c);
+                } else if mods.difference(KeyModifiers::SHIFT) == KeyModifiers::ALT {
+                    ed.alt(if mods.contains(KeyModifiers::SHIFT) && c == 'k' { 'K' } else { c });
+                }
+            }
+            return Some(Outcome::Done);
+        }
+        if key == K::Enter && ed.mode() == Mode::Command {
+            return Some(self.submit_command(register, clipboard));
+        }
+        let bound = PrefixCommand::bound(ed.pending(), key);
+        if let Some(PrefixCommand::Builtin(cmd @ (Builtin::New | Builtin::ForceQuit))) = bound {
+            return Some(self.builtin(cmd, ""));
+        }
+        ed.space_key(key, clipboard).then_some(match bound {
+            Some(PrefixCommand::Gui(cmd)) => Outcome::Gui(cmd),
+            _ => Outcome::Done,
+        })
+    }
+
     pub fn new_scratch(&mut self) {
         self.add(None).unwrap();
         self.active().set_mode(Mode::Insert);
@@ -357,6 +393,7 @@ impl Session {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
+    Gui(GuiCommand),
     OpenExternal(OsString),
     Done,
     Close(LastTab),

@@ -107,6 +107,8 @@ fn command_completion_shows_shortcuts_for_the_active_frontend() {
         ("new", false, "Space n"),
         ("reopen-closed-tab", true, if mac { "Cmd-Shift-t" } else { "Ctrl-Shift-t" }),
         ("chat", true, "F8"),
+        ("open-preview", true, ""),
+        ("toggle-preview", true, "Space v"),
         ("toggle-file-browser", true, "F9"),
         ("toggle-terminal", true, "F12"),
         ("vsplit", true, "Ctrl-w v / Space w v"),
@@ -122,8 +124,8 @@ fn command_completion_shows_shortcuts_for_the_active_frontend() {
         ("paste-as-markdown", true, "Space p"),
         ("paste-as-markdown", false, "Space p"),
     ] {
-        let keys = named::command_bindings(name, |cmd| gui || matches!(cmd, PrefixCommand::Workspace(_)));
-        assert_eq!(keys.join(" / "), expected, "{name}");
+        let bindings = named::command_bindings(name, |cmd| gui || matches!(cmd, PrefixCommand::Workspace(_)));
+        assert_eq!(bindings.keys.join(" / "), expected, "{name}");
     }
 }
 
