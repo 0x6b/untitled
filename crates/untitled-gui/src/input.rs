@@ -387,8 +387,8 @@ impl Workspace {
         if matches!(key, K::Char('+' | '=' | '-')) {
             mods.remove(Mods::SHIFT);
         }
-        let shortcut = if key == K::Char('B') && mods == (Mods::CONTROL | Mods::SHIFT) {
-            K::Char('b')
+        let shortcut = if let K::Char(c) = key && mods == (Mods::CONTROL | Mods::SHIFT) {
+            K::Char(c.to_ascii_lowercase())
         } else {
             key
         };
@@ -397,11 +397,7 @@ impl Workspace {
             cmd @ (GuiCommand::Chat | GuiCommand::ToggleFiles | GuiCommand::ToggleOutline),
         )) = binding
         {
-            let prompt = self.chat_focused
-                || self.browser_focused && self.browser.editing_filter.is_some()
-                || !self.session.get_mut().active().mode().is_editing();
             if self.terminal.get_mut().focused()
-                || cmd == GuiCommand::Chat && prompt
                 || self.session.get_mut().active().pending() == Pending::Window
             {
                 binding = None;

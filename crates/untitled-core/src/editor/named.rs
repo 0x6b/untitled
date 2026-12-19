@@ -104,9 +104,9 @@ impl PrefixCommand {
     const SHORTCUTS: &'static [(K, KeyModifiers, Self)] = {
         use KeyModifiers as M;
         &[
-            (K::Char('e'), M::CONTROL, Self::Gui(GuiCommand::Chat)),
+            (K::Char('e'), M::CONTROL.union(M::SHIFT), Self::Gui(GuiCommand::Chat)),
             (K::Char('b'), M::CONTROL.union(M::SHIFT), Self::Gui(GuiCommand::ToggleFiles)),
-            (K::Char('o'), M::CONTROL, Self::Gui(GuiCommand::ToggleOutline)),
+            (K::Char('o'), M::CONTROL.union(M::SHIFT), Self::Gui(GuiCommand::ToggleOutline)),
             (K::F(12), M::NONE, Self::Gui(GuiCommand::ToggleTerminal)),
             (K::Char('t'), Self::PRIMARY, Self::Builtin(Builtin::New)),
             (K::Char('t'), Self::PRIMARY.union(M::SHIFT), Self::Gui(GuiCommand::ReopenClosedTab)),

@@ -783,18 +783,20 @@ impl Browser {
         for (i, heading) in headings.iter().enumerate() {
             let at = heading.offset;
             let version = version.clone();
+            let mut label = text(heading.title.clone())
+                .font(metrics.compact().mono())
+                .color(kit.c.text_base)
+                .truncate();
+            if i + 1 == current {
+                label = label.key("active-heading");
+            }
             let mut row = rune::row()
                 .key(format!("heading-{at}"))
                 .h(metrics.line)
                 .items_center()
                 .pl(12. + heading.depth as f32 * 12.)
                 .pr(8.)
-                .child(
-                    text(heading.title.clone())
-                        .font(metrics.compact().mono())
-                        .color(kit.c.text_base)
-                        .truncate(),
-                )
+                .child(label)
                 .on_press(move |s: &mut Workspace, tx: &mut Tx| {
                     if s.composing() {
                         return;
@@ -813,12 +815,7 @@ impl Browser {
                     s.changed(tx);
                 });
             if i + 1 == current {
-                row = row.fill(Color::srgb(metrics.theme["ui.cursorline"].bg.unwrap())).child(
-                    el().key("active-heading")
-                        .absolute(0., 0.)
-                        .size(2., metrics.line)
-                        .fill(kit.c.border_focus),
-                );
+                row = row.fill(Color::srgb(metrics.theme["ui.cursorline"].bg.unwrap()));
             }
             list = list.child(row);
         }
@@ -926,7 +923,8 @@ impl Browser {
             TreeStyle::from_kit(kit).label(metrics.mono(), kit.c.text_base, kit.c.text_base);
         style.row_height = line;
         style.selected = Color::srgb(theme["ui.cursorline"].bg.unwrap());
-        let accent = kit.c.border_focus;
+        let active = self.active.as_deref().map(|path| self.id(path));
+        let accent = kit.c.text_accent;
         let tree = Tree::new(
             |s: &Workspace| &s.browser.tree,
             |s: &mut Workspace| &mut s.browser.tree,
@@ -935,15 +933,15 @@ impl Browser {
         .name("Files")
         .style(style)
         .scroll_bar(true)
-        .row(|node, row| TreeItem::new(&node.name).icon(node.icon(row.expanded == Some(true))))
-        .row_el(move |s, node, _, row| {
-            if node
-                .data
-                .is_some_and(|i| s.browser.active.as_ref() == Some(&s.browser.entries[i].path))
-            {
-                return row
-                    .child(el().key("active-file").absolute(0., 0.).size(2., line).fill(accent));
+        .row(move |node, row| {
+            let item = TreeItem::file(node, row);
+            if !row.selected && active.as_deref() == Some(row.id) {
+                item.icon_color(accent)
+            } else {
+                item
             }
+        })
+        .row_el(|s, node, _, row| {
             if s.browser.readable(node) {
                 return row;
             }

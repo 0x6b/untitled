@@ -179,7 +179,7 @@ GROUP BY model, outcome;
 
 ## Desktop chat
 
-Press <kbd>Ctrl</kbd>+<kbd>E</kbd> from the manuscript or run `:ed` (also `:chat`) to show or hide Ed on the right. Set `OPENAI_API_KEY` before launching the GUI. Ed defaults to `gpt-6.1-terra` with `low` reasoning effort. Set `OPENAI_CHAT_MODEL` to choose another model that supports function calling. Other models use their own default reasoning effort.
+Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> or run `:ed` (also `:chat`) to show or hide Ed on the right. Set `OPENAI_API_KEY` before launching the GUI. Ed defaults to `gpt-6.1-terra` with `low` reasoning effort. Set `OPENAI_CHAT_MODEL` to choose another model that supports function calling. Other models use their own default reasoning effort.
 
 To ask about a passage, select it and press <kbd>Space</kbd> <kbd>r</kbd>, run `:quote`, or right-click and choose **Quote in Ed**. Ed inserts the primary selection into the draft without sending it. Add your question and press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> to send.
 
@@ -217,7 +217,7 @@ Drafts and the message reader use the editor's Markdown syntax colors. While you
 | <kbd>h</kbd> / <kbd>j</kbd> / <kbd>k</kbd> / <kbd>l</kbd>, <kbd>w</kbd>, <kbd>b</kbd>, <kbd>e</kbd>, <kbd>v</kbd>, <kbd>x</kbd> | Move, select or extend by line in the read-only message. |
 | <kbd>y</kbd> / <kbd>Y</kbd> | Copy the selection / entire message as plain text to the register and system clipboard. |
 | <kbd>Tab</kbd> or <kbd>Esc</kbd> while reading | Return to the draft. |
-| <kbd>Esc</kbd> in the draft | Focus the manuscript. Press <kbd>Ctrl</kbd>+<kbd>E</kbd> there to hide Ed. In the draft it moves to the end of the line. |
+| <kbd>Esc</kbd> in the draft | Focus the manuscript without hiding Ed. Use <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> to hide Ed directly. |
 
 Ed follows the active tab. Returning to a document restores its selected conversation and unsent draft. After a restart, Ed opens that document’s most recently updated conversation, or a blank one if none exists. Replies in progress continue in their original conversations. You can still open another document’s conversation with <kbd>Ctrl</kbd>+<kbd>L</kbd> without switching tabs. New requests use the active tab.
 
@@ -225,9 +225,9 @@ Ed saves messages and drafts unencrypted in `chat.sqlite` next to the session da
 
 ## Desktop file browser
 
-Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> or run `:toggle-file-browser` to toggle Files. The tree follows the active file’s folder when you switch tabs or save under a new name. A line marks the current file, while the selection background follows keyboard navigation. Expanded folders update when files appear, disappear or change names. Files hides names starting with `.` and lists files that look like UTF-8 text in the first 512 bytes.
+Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> or run `:toggle-file-browser` to toggle Files. The tree follows the active file’s folder when you switch tabs or save under a new name. When you move the selection to another row, the current file’s icon changes color. Expanded folders update when files appear, disappear or change names. Files hides names starting with `.` and lists files that look like UTF-8 text in the first 512 bytes.
 
-Press <kbd>Ctrl</kbd>+<kbd>O</kbd> or run `:toggle-outline` to toggle Outline. It includes unsaved headings and follows the cursor, or the top of the page when scrolling or reading. It keeps two headings on either side of the current section when space permits. Click a heading to jump there without leaving the editor or preview.
+Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> or run `:toggle-outline` to toggle Outline. It includes unsaved headings and follows the cursor, or the top of the page when scrolling or reading. It keeps two headings on either side of the current section when space permits. Click a heading to jump there without leaving the editor or preview.
 
 Files hides on Scratch and GhostText tabs. Outline hides when there are no headings. If both are visible, drag the divider between them to adjust their heights. A single panel uses the full height. If neither is visible, the manuscript gets the space back. Narrowing the window collapses the left column first, then Ed. Widening it restores them in reverse order. Panels you turned off stay off.
 

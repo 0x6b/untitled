@@ -22,7 +22,7 @@ use super::*;
 pub(super) fn panel_key(rt: &mut Runtime<Workspace>, key: char) {
     rt.key(KeyEvent {
         key: Key::Command(key),
-        mods: rune::Mods { ctrl: true, shift: key == 'b', ..rune::Mods::NONE },
+        mods: rune::Mods { ctrl: true, shift: true, ..rune::Mods::NONE },
     });
     rt.frame(0.2);
 }
@@ -488,12 +488,14 @@ fn compact_editor_routes_input_to_the_focused_pane_and_panel() {
     rt.key(KeyEvent { key: Key::Command('b'), mods: rune::Mods::CTRL });
     rt.frame(0.2);
     assert_eq!(rt.state.chat.prompt().unwrap().prompt_pos(), 4);
-    panel_key(&mut rt, 'e');
+    rt.key(KeyEvent { key: Key::Command('e'), mods: rune::Mods::CTRL });
+    rt.frame(0.2);
     assert_eq!(rt.state.chat.prompt().unwrap().prompt_pos(), 5);
     assert!(rt.find("pane-1").is_some());
     assert!(rt.find("prompt").is_some());
     assert_eq!(rt.find("status-bar"), Some(status));
-    rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
+    panel_key(&mut rt, 'E');
+    assert!(rt.find("prompt").is_none());
     panel_key(&mut rt, 'b');
     assert!(rt.state.browser_focused);
     panel_key(&mut rt, 'b');
@@ -584,7 +586,7 @@ fn files_returns_on_save_as_and_reveals_the_active_tab() {
     assert!(path.is_file(), "{}", rt.state.session.get_mut().active().msg);
     rt.frame(0.2);
     assert!(rt.find("files-outline").is_some());
-    let (_, y) = rt.find("active-file").unwrap();
+    let (_, y) = rt.find("\"z.md\"").unwrap();
     assert!((50.0..240.0).contains(&y), "active file at {y}");
     rt.update(|s, tx| {
         s.session.get_mut().new_scratch();
@@ -595,7 +597,7 @@ fn files_returns_on_save_as_and_reveals_the_active_tab() {
     rt.key(KeyEvent { key: Key::Tab, mods: rune::Mods::CTRL });
     rt.frame(0.2);
     rt.frame(0.2);
-    assert!(rt.find("active-file").is_some() && rt.find("outline").is_some());
+    assert!(rt.find("\"z.md\"").is_some() && rt.find("outline").is_some());
 }
 
 #[test]
@@ -641,7 +643,7 @@ fn files_reveals_keyboard_selection_and_previews_the_same_virtual_row() {
     rt.frame(0.1);
     assert!(rt.find("files-tree").is_some());
     assert!(rt.find("\"30.md\"").is_none_or(|(_, y)| y > 420.));
-    assert!(rt.find("active-file").is_some());
+    assert!(rt.find("\"01.md\"").is_some());
     for _ in 1..30 {
         rt.key(KeyEvent { key: Key::Down, mods: rune::Mods::NONE });
         rt.frame(0.02);
