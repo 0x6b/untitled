@@ -7027,10 +7027,12 @@ version = "0.11.0"
 dependencies = [
  "crossterm",
  "imara-diff",
+ "serde",
  "serde_json",
  "tempfile",
  "unicode-segmentation",
  "untitled-core",
+ "untitled-markdown",
  "untitled-openai",
  "untitled-store",
  "untitled-tools",

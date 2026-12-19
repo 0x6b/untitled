@@ -138,14 +138,40 @@ fn continue_chat(
     Ok(true)
 }
 
-fn chat_request(model: &str, messages: &[Message]) -> Value {
-    let mut body = json!({"model": model, "input": messages, "stream": true, "store": false,
-        "include":["reasoning.encrypted_content"], "parallel_tool_calls":false,
-        "instructions":include_str!("ed.md")});
+fn chat_body(model: &str, messages: &[Message], instructions: &str) -> Value {
+    let mut body = json!({"model": model, "input": messages, "store": false,
+        "instructions": instructions});
     if model == DEFAULT_MODEL {
         body["reasoning"] = json!({"effort": "low"});
     }
     body
+}
+
+fn chat_request(model: &str, messages: &[Message]) -> Value {
+    let mut body = chat_body(model, messages, include_str!("ed.md"));
+    body["stream"] = json!(true);
+    body["include"] = json!(["reasoning.encrypted_content"]);
+    body["parallel_tool_calls"] = json!(false);
+    body
+}
+
+fn structured_request(messages: &[Message], instructions: &str, format: Value) -> Value {
+    let mut body = chat_body(&model("OPENAI_CHAT_MODEL", DEFAULT_MODEL), messages, instructions);
+    body["text"] = json!({"format": format});
+    body
+}
+
+/// One tool-free response from Ed's configured chat model.
+pub fn structured_chat(
+    messages: &[Message],
+    instructions: &str,
+    format: Value,
+) -> Result<String, String> {
+    let key = api_key("Ed")?;
+    let body = structured_request(messages, instructions, format);
+    let reply = post(RESPONSES, key.trim(), &body, Duration::from_secs(60))?;
+    let response = reply.json().map_err(|_| "OpenAI returned an invalid response.")?;
+    output_text(&response).map_err(String::from)
 }
 
 #[derive(Deserialize)]
@@ -269,6 +295,19 @@ pub(super) fn post(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn structured_chat_uses_only_the_supplied_instructions_without_tools_or_storage() {
+        let messages = [Message { role: Role::Assistant, content: "雨".into() }];
+        let format = json!({"type": "json_schema"});
+        let body = structured_request(&messages, "summarize", format.clone());
+        assert_eq!(body["input"], json!(messages));
+        assert_eq!(body["instructions"], "summarize");
+        assert_eq!(body["text"]["format"], format);
+        assert_eq!(body["store"], false);
+        assert!(body.get("tools").is_none());
+        assert!(body.get("stream").is_none());
+    }
 
     #[test]
     fn only_terra_uses_low_reasoning_for_chat() {

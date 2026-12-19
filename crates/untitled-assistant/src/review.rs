@@ -176,6 +176,10 @@ impl Review {
         &self.document == buffer.document_id()
     }
 
+    pub(crate) fn pending_for(&self, thread: i64) -> bool {
+        self.ed_message.is_some_and(|(owner, _)| owner == thread) && self.busy()
+    }
+
     pub fn busy(&self) -> bool {
         // Before finish, even an invalidated scope still has a worker in flight.
         let ranges = self.ranges.borrow();

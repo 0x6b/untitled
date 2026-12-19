@@ -44,6 +44,14 @@ pub fn reply_sections(markdown: &str) -> Vec<Section> {
         .collect()
 }
 
+/// The original fence for the last comparison that the reply UI labels A, B, …
+pub fn last_comparison(markdown: &str) -> Option<&str> {
+    let block = split_sections(markdown, true)
+        .into_iter()
+        .rfind(|s| matches!(s.section, Section::Compare(_)))?;
+    Some(&markdown[block.start..block.end])
+}
+
 fn comparison(source: &str) -> Option<Section> {
     let mut lines = source.lines();
     let fence = lines.next()?.trim_end().strip_suffix("compare")?.trim_end();
