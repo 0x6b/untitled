@@ -95,6 +95,7 @@ enum Panel {
     Preview,
     Ed,
     Files,
+    Outline,
 }
 
 struct Workspace {

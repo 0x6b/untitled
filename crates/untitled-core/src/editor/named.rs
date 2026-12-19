@@ -72,6 +72,7 @@ commands!(GuiCommand {
     TogglePreview: "toggle-preview",
     Browser: "focus-browser-field",
     ToggleFiles: "toggle-file-browser",
+    ToggleOutline: "toggle-outline",
     Chat: "ed" | "chat",
     ToggleTerminal: "toggle-terminal",
     Quote: "quote",
@@ -103,8 +104,9 @@ impl PrefixCommand {
     const SHORTCUTS: &'static [(K, KeyModifiers, Self)] = {
         use KeyModifiers as M;
         &[
-            (K::F(8), M::NONE, Self::Gui(GuiCommand::Chat)),
-            (K::F(9), M::NONE, Self::Gui(GuiCommand::ToggleFiles)),
+            (K::Char('e'), M::CONTROL, Self::Gui(GuiCommand::Chat)),
+            (K::Char('b'), M::CONTROL.union(M::SHIFT), Self::Gui(GuiCommand::ToggleFiles)),
+            (K::Char('o'), M::CONTROL, Self::Gui(GuiCommand::ToggleOutline)),
             (K::F(12), M::NONE, Self::Gui(GuiCommand::ToggleTerminal)),
             (K::Char('t'), Self::PRIMARY, Self::Builtin(Builtin::New)),
             (K::Char('t'), Self::PRIMARY.union(M::SHIFT), Self::Gui(GuiCommand::ReopenClosedTab)),

@@ -7,7 +7,7 @@ use rune::{Cx, El, SurfaceFit, TextStyle, WheelEvent, col, color::Color, el, row
 use rune_kit::{
     Button, ControlSize, Dialog, IconButton, IconButtonVariant, KeybindMetrics, Kit, Placement,
     Toast, ToastRegion,
-    glyphs::{CLOSE, EYE, FOLDER, PLUS, SPARKLE},
+    glyphs::{CLOSE, EYE, FILE_TEXT, FOLDER, PLUS, SPARKLE},
     shell::{
         SplitPane, SplitView, TabItem, TabOrientation, TabOverflow::Scroll, TabStrip,
         WindowTitlebar,
@@ -21,7 +21,7 @@ use untitled_core::{
 use super::*;
 
 const DIVIDER: f32 = 1.;
-pub const PANEL_BUTTONS: f32 = 68.;
+pub const PANEL_BUTTONS: f32 = 90.;
 pub const TITLE_HEIGHT: f32 = if cfg!(target_os = "macos") { 34. } else { 28. };
 
 const MIN_ZOOM: i8 = -5;
@@ -225,6 +225,7 @@ impl Metrics {
         let mut bar = row().w(PANEL_BUTTONS).gap(2.).items_center();
         for (key, label, icon, panel) in [
             ("files", "Files", &FOLDER, Panel::Files),
+            ("toggle-outline", "Outline", &FILE_TEXT, Panel::Outline),
             ("native-preview", "Preview", &EYE, Panel::Preview),
             ("ed", "Ed", &SPARKLE, Panel::Ed),
         ] {
@@ -232,7 +233,12 @@ impl Metrics {
                 self.panel_button(icon)
                     .label(label)
                     .help(label)
-                    .pressed(if panel == Panel::Preview { preview } else { state.panels.visible(panel) })
+                    .pressed(match panel {
+                        Panel::Preview => preview,
+                        Panel::Files => state.panels.files,
+                        Panel::Outline => state.panels.outline,
+                        Panel::Ed => state.panels.ed,
+                    })
                     .on_press(move |s: &mut Workspace, tx: &mut Tx| {
                         if s.composing() {
                             return;
@@ -279,7 +285,9 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let tabs = m.tabs(&session, s, cx, &kit);
     let h = (height - TITLE_HEIGHT - line).max(0.);
     let paper = Color::srgb(theme["ui.background"].bg.unwrap());
-    let widths = s.panels.layout(width, &session);
+    let files = s.panels.files && crate::sidebar::file_path(session.active()).is_some();
+    let outline = s.panels.outline && s.browser.has_headings(session.active());
+    let widths = s.panels.layout(width, &session, files || outline);
     let main = widths.editor;
     let left = widths.files;
     let terminal = s.terminal.borrow().visible();
@@ -348,7 +356,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         (content, bar.or(other))
     };
     let visible = (main * 0.3).round();
-    let overlay = (left > 0.)
+    let overlay = (files && left > 0.)
         .then(|| s.browser.overlay(main - visible, pane_h, m, &kit))
         .flatten();
     if overlay.is_some() {
@@ -506,7 +514,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     if let Some(lightbox) = &s.lightbox {
         layer.push(lightbox.overlay(&kit, width, height));
     }
-    if (s.chat_focused && widths.ed == 0.) || (s.browser_focused && left == 0.) {
+    if (s.chat_focused && widths.ed == 0.) || (s.browser_focused && (!files || left == 0.)) {
         layer.push(el().key("collapsed-focus").on_mount(|s: &mut Workspace, tx| {
             s.focus_editor(tx);
             s.changed(tx);

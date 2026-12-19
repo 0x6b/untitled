@@ -19,17 +19,34 @@ use untitled_tools::ChangeSet;
 
 use super::*;
 
+pub(super) fn panel_key(rt: &mut Runtime<Workspace>, key: char) {
+    rt.key(KeyEvent {
+        key: Key::Command(key),
+        mods: rune::Mods { ctrl: true, shift: key == 'b', ..rune::Mods::NONE },
+    });
+    rt.frame(0.2);
+}
+
+fn add_file(session: &mut Session, dir: &std::path::Path) {
+    let path = dir.join("draft.md");
+    write(&path, "# Draft\n").unwrap();
+    session.add(Some(path)).unwrap();
+}
+
 #[test]
 fn panels_collapse_in_order_and_restore_without_reflowing_the_manuscript() {
     let dir = tempdir().unwrap();
     let file = dir.path().join("session.sqlite");
     let mut session = Session::restore(&file).unwrap();
-    session.new_scratch();
+    add_file(&mut session, dir.path());
     let mut rt = app(session, file, None).headless_runtime((1440., 900.), Env::new(true, 1.));
     rt.frame(0.);
-    for key in
-        [Key::Function(9), Key::Function(8), Key::Escape, Key::Escape, Key::Text(" v".into())]
-    {
+    for key in ['b', 'o', 'e'] {
+        panel_key(&mut rt, key);
+    }
+    assert!(rt.state.panels.outline);
+    assert!(rt.find("heading-0").is_some(), "{}", rt.state.session.get_mut().active().buffer.text());
+    for key in [Key::Escape, Key::Escape, Key::Text(" v".into())] {
         rt.key(KeyEvent { key, mods: rune::Mods::NONE });
         rt.frame(0.2);
     }
@@ -45,10 +62,11 @@ fn panels_collapse_in_order_and_restore_without_reflowing_the_manuscript() {
         let [x, _, w, _] = rt.presented("preview").unwrap().0;
         assert_eq!((x, w), (left, if ed { 740. } else { width }));
         assert_eq!(rt.find("files-tree").is_some(), left > 0.);
+        assert_eq!(rt.find("outline").is_some(), left > 0.);
         assert!(rt.find("editor").is_none());
         assert_eq!(rt.find("prompt").is_some(), ed);
     }
-    rt.key(KeyEvent { key: Key::Function(8), mods: rune::Mods::NONE });
+    panel_key(&mut rt, 'e');
     rt.frame(0.2);
     assert!(rt.find("prompt").is_none());
     assert!(rt.find("preview").is_some() && rt.find("files-tree").is_some());
@@ -57,7 +75,7 @@ fn panels_collapse_in_order_and_restore_without_reflowing_the_manuscript() {
         rt.frame(0.2);
         assert!(rt.find("prompt").is_none());
     }
-    rt.key(KeyEvent { key: Key::Function(8), mods: rune::Mods::NONE });
+    panel_key(&mut rt, 'e');
     rt.frame(0.2);
     assert!(rt.state.chat_focused);
     rt.set_viewport((550., 900.), 1.);
@@ -70,7 +88,7 @@ fn panels_collapse_in_order_and_restore_without_reflowing_the_manuscript() {
 fn outline_jumps_to_unsaved_headings_and_skips_fenced_code() {
     let src = "# 原稿\n\n```\n# example\n```\n\n結論\n----\n";
     let mut rt = editor(src);
-    rt.key(KeyEvent { key: Key::Function(9), mods: rune::Mods::NONE });
+    panel_key(&mut rt, 'o');
     rt.frame(0.2);
     assert!(rt.find(&format!("heading-{}", src.find("# example").unwrap())).is_none());
     let at = src.find("結論").unwrap();
@@ -367,7 +385,10 @@ fn compact_editor_routes_input_to_the_focused_pane_and_panel() {
     let dir = tempdir().unwrap();
     let file = dir.path().join("session.sqlite");
     let mut session = Session::restore(&file).unwrap();
-    session.new_scratch();
+    let draft = dir.path().join("empty.md");
+    write(&draft, "").unwrap();
+    session.add(Some(draft)).unwrap();
+    session.active().set_mode(Mode::Insert);
     let mut rt = app(session, file, None)
         .headless_runtime((760., 420.), Env { system_dark: false, scale: 1. });
     rt.frame(0.);
@@ -377,25 +398,19 @@ fn compact_editor_routes_input_to_the_focused_pane_and_panel() {
     let rows = rt.state.session.get_mut().active().rows;
     assert_eq!(rows, 16);
     rt.ime(Ime::Commit("本文".into()));
-    for key in [
-        Key::Escape,
-        Key::Text(":vsplit".into()),
-        Key::Enter,
-        Key::Function(8),
-        Key::Text("draft".into()),
-    ] {
+    for key in [Key::Escape, Key::Text(":vsplit".into()), Key::Enter] {
         rt.key(KeyEvent { key, mods: rune::Mods::NONE });
         rt.frame(0.02);
     }
+    panel_key(&mut rt, 'e');
+    rt.key(KeyEvent { key: Key::Text("draft".into()), mods: rune::Mods::NONE });
     assert!(rt.find("pane-1").is_some());
     assert!(rt.find("prompt").is_some());
     assert_eq!(rt.find("status-bar"), Some(status));
-    for key in [Key::Escape, Key::Function(9)] {
-        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
-        rt.frame(0.02);
-    }
+    rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
+    panel_key(&mut rt, 'b');
     assert!(rt.state.browser_focused);
-    rt.key(KeyEvent { key: Key::Function(9), mods: rune::Mods::NONE });
+    panel_key(&mut rt, 'b');
     rt.ime(Ime::Commit("dd".into()));
     assert_eq!(rt.state.session.get_mut().active().buffer.text(), "本文");
 }
@@ -475,12 +490,12 @@ fn files_returns_from_a_leaf_to_its_folder() {
     write(&root, "root").unwrap();
     let mut rt = editor("");
     rt.state.session.get_mut().add(Some(root)).unwrap();
+    panel_key(&mut rt, 'b');
     let mut press = |key| {
         rt.key(KeyEvent { key, mods: rune::Mods::NONE });
         rt.frame(0.1);
         rt.elements().iter().any(|e| e.text.as_deref() == Some("note.md"))
     };
-    press(Key::Function(9));
     press(Key::Down);
     assert!(press(Key::Text("l".into())));
     press(Key::Text("j".into()));
@@ -504,7 +519,7 @@ fn files_reveals_keyboard_selection_and_previews_the_same_virtual_row() {
         .get_mut()
         .add(Some(dir.path().join("01.md")))
         .unwrap();
-    rt.key(KeyEvent { key: Key::Function(9), mods: rune::Mods::NONE });
+    panel_key(&mut rt, 'b');
     rt.frame(0.1);
     assert!(rt.find("files-tree").is_some());
     assert!(rt.find("\"30.md\"").is_none_or(|(_, y)| y > 420.));
@@ -523,6 +538,8 @@ fn files_reveals_keyboard_selection_and_previews_the_same_virtual_row() {
 #[test]
 fn palette_filters_before_tab_and_waits_for_enter_to_run() {
     let mut rt = editor("one two");
+    let dir = tempdir().unwrap();
+    add_file(rt.state.session.get_mut(), dir.path());
     for key in [Key::Escape, Key::Text(":toggle".into())] {
         rt.key(KeyEvent { key, mods: rune::Mods::NONE });
         rt.frame(0.2);
@@ -1041,7 +1058,9 @@ fn resizing_editor_panes_keeps_the_second_pane_hit_target() {
 #[test]
 fn file_splitter_tracks_window_distance_across_redraws() {
     let mut rt = editor("abc");
-    rt.key(KeyEvent { key: Key::Function(9), mods: rune::Mods::NONE });
+    let dir = tempdir().unwrap();
+    add_file(rt.state.session.get_mut(), dir.path());
+    panel_key(&mut rt, 'b');
     rt.frame(0.02);
     let (x, y) = rt.find("sidebar-resize").unwrap();
     rt.pointer_down(x, y);
@@ -1078,8 +1097,8 @@ fn kana_and_eisuu_route_to_the_active_prompt_and_click_confirms_only_conversion(
         ("palette", vec![Escape, Text(":".into())]),
         ("command", vec![Escape, Text(":open ".into())]),
         ("picker", vec![Escape, Text(" b".into())]),
-        ("filter", vec![Escape, Function(9), Text("/".into())]),
-        ("chat", vec![Escape, Function(8)]),
+        ("filter", vec![Text("/".into())]),
+        ("chat", vec![]),
         ("select", vec![Escape, Text("s".into())]),
     ] {
         let dir = tempdir().unwrap();
@@ -1093,6 +1112,12 @@ fn kana_and_eisuu_route_to_the_active_prompt_and_click_confirms_only_conversion(
             rt.key(KeyEvent { key, mods: rune::Mods::NONE });
             rt.frame(0.02);
         };
+        if name == "filter" {
+            add_file(rt.state.session.get_mut(), dir.path());
+            panel_key(&mut rt, 'b');
+        } else if name == "chat" {
+            panel_key(&mut rt, 'e');
+        }
         for key in keys.into_iter().chain([Function(14), Text("neko ".into())]) {
             press(&mut rt, key);
         }

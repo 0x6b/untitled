@@ -43,6 +43,11 @@ use crate::tests::editor;
 use crate::tests::repeat_key;
 use crate::{K, Mods, Workspace, palette::prompt_edit, view::Metrics};
 
+pub fn file_path(editor: &Editor) -> Option<&Path> {
+    (!editor.path.as_os_str().is_empty() && editor.ghosttext_source.is_none() && !editor.ghosttext_connected)
+        .then_some(&editor.path)
+}
+
 struct BrowserEntry {
     path: PathBuf,
     directory: bool,
@@ -363,7 +368,11 @@ fn held_files_actions_only_repeat_as_filter_text() {
         rt.key(KeyEvent { key, mods: rune::Mods::NONE });
         rt.frame(0.02);
     };
-    press(&mut rt, Key::Function(9));
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("note.md");
+    write(&path, "note").unwrap();
+    rt.state.session.get_mut().add(Some(path)).unwrap();
+    crate::tests::panel_key(&mut rt, 'b');
     press(&mut rt, Key::Text("p".into()));
     repeat_key(&mut rt, PhysicalKeyCode::KeyP, Key::Text("p".into()));
     assert!(rt.state.browser.expanded);
@@ -608,6 +617,14 @@ impl Browser {
         self.focused && self.replace(value, false)
     }
 
+    pub fn has_headings(&self, editor: &mut Editor) -> bool {
+        let mut cache = self.outline.borrow_mut();
+        if cache.as_ref().is_none_or(|(v, _)| v != editor.buffer.text_version()) {
+            *cache = Some((editor.buffer.text_version().clone(), editor.buffer.headings()));
+        }
+        !cache.as_ref().unwrap().1.is_empty()
+    }
+
     pub fn panel(
         &self,
         state: &Workspace,
@@ -616,15 +633,13 @@ impl Browser {
         metrics: Metrics,
         kit: &Kit,
     ) -> El {
-        let files = self.files(state, width, metrics, kit);
-        let mut cache = self.outline.borrow_mut();
-        if cache.as_ref().is_none_or(|(v, _)| v != editor.buffer.text_version()) {
-            *cache = Some((editor.buffer.text_version().clone(), editor.buffer.headings()));
+        let files = (state.panels.files && file_path(editor).is_some())
+            .then(|| self.files(state, width, metrics, kit));
+        let cache = self.outline.borrow();
+        if !state.panels.outline || cache.as_ref().unwrap().1.is_empty() {
+            return files.unwrap();
         }
         let (version, headings) = cache.as_ref().unwrap();
-        if headings.is_empty() {
-            return files;
-        }
         let current = headings.partition_point(|h| h.offset <= editor.buffer.head());
         let mut list = col().key("outline").grow(1.).min_h(0.).scroll(ScrollSpec::default());
         for (i, heading) in headings.iter().enumerate() {
@@ -676,6 +691,7 @@ impl Browser {
                     .fill(kit.c.layer_02),
             )
             .child(list.scroll_bar(kit));
+        let Some(files) = files else { return outline };
         SplitPane::vertical(self.split.unwrap_or(0.55), files, outline)
             .key("files-outline")
             .handle_key("outline-resize")

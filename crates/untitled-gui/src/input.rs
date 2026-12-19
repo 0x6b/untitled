@@ -79,25 +79,25 @@ impl Workspace {
             return;
         }
         self.panels.reset();
-        if self.panels.visible(panel) {
-            if panel == Panel::Files {
-                self.panels.files = false;
-                if self.browser_focused {
+        match panel {
+            Panel::Outline => self.panels.outline = !self.panels.outline,
+            Panel::Files => {
+                self.panels.files = !self.panels.files;
+                if self.panels.files && crate::sidebar::file_path(self.session.get_mut().active()).is_some() {
+                    self.focus_editor(tx);
+                    self.open_browser();
+                } else if self.browser_focused {
                     self.focus_editor(tx);
                 }
-            } else {
+            }
+            Panel::Ed if self.panels.ed => {
                 self.panels.ed = false;
                 if self.chat_focused {
                     self.focus_editor(tx);
                 }
             }
-            return;
-        }
-        if panel == Panel::Files {
-            self.focus_editor(tx);
-            self.open_browser();
-        } else {
-            self.show_ed(tx);
+            Panel::Ed => self.show_ed(tx),
+            Panel::Preview => unreachable!(),
         }
     }
 
@@ -108,6 +108,7 @@ impl Workspace {
             Chat => self.toggle(Panel::Ed, tx),
             Quote => self.quote_in_ed(tx),
             ToggleFiles => self.toggle(Panel::Files, tx),
+            ToggleOutline => self.toggle(Panel::Outline, tx),
             TogglePreview => self.toggle(Panel::Preview, tx),
             OpenPreview => {
                 let ed = session.active();
@@ -369,7 +370,7 @@ impl Workspace {
             Key::End => K::End,
             _ => return false,
         };
-        if tx.key_repeat() && matches!(key, K::F(2 | 8 | 9 | 13 | 14)) {
+        if tx.key_repeat() && matches!(key, K::F(2 | 13 | 14)) {
             return true;
         }
         self.input(key, mods, tx);
@@ -382,9 +383,24 @@ impl Workspace {
         if matches!(key, K::Char('+' | '=' | '-')) {
             mods.remove(Mods::SHIFT);
         }
-        let binding = PrefixCommand::shortcut(key, mods);
-        if let Some(Gui(cmd @ (GuiCommand::Chat | GuiCommand::ToggleFiles))) = binding {
-            return self.gui(cmd, tx);
+        let shortcut = if key == K::Char('B') && mods == (Mods::CONTROL | Mods::SHIFT) {
+            K::Char('b')
+        } else {
+            key
+        };
+        let mut binding = PrefixCommand::shortcut(shortcut, mods);
+        if let Some(Gui(cmd @ (GuiCommand::Chat | GuiCommand::ToggleFiles | GuiCommand::ToggleOutline))) = binding {
+            let prompt = self.chat_focused || self.browser_focused && self.browser.editing_filter.is_some()
+                || !self.session.get_mut().active().mode().is_editing();
+            if self.terminal.get_mut().focused() || cmd == GuiCommand::Chat && prompt
+                || self.session.get_mut().active().pending() == Pending::Window {
+                binding = None;
+            } else {
+                if !tx.key_repeat() {
+                    self.gui(cmd, tx);
+                }
+                return;
+            }
         }
         if self.chat_focused {
             self.chat_key(key, mods, tx);
