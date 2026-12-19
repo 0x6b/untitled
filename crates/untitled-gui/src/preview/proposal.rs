@@ -9,11 +9,16 @@ use untitled_core::editor::Editor;
 use untitled_markdown::{LocatedSection, Section, sections};
 
 use super::Previews;
-use crate::{Workspace, markdown::MarkdownView};
+use crate::{
+    Workspace,
+    markdown::MarkdownView,
+    review::{change_colors, change_frame},
+};
 
 pub(super) struct Proposal {
     pub token: Weak<()>,
     pub active: Option<usize>,
+    pub anchor: usize,
     pub rows: BTreeMap<usize, Change>,
 }
 
@@ -47,11 +52,8 @@ impl Previews {
         }
         let (_, blocks) = self.embedded.as_ref().unwrap();
         let rows = changes(editor.buffer.text(), blocks, &edits).unwrap_or_default();
-        self.proposal = Some(Proposal { token, active, rows });
-    }
-
-    pub fn rich(&self) -> bool {
-        self.proposal.as_ref().is_some_and(|p| !p.rows.is_empty())
+        let anchor = blocks.partition_point(|b| b.start <= edits[0].0.start).saturating_sub(1);
+        self.proposal = Some(Proposal { token, active, anchor, rows });
     }
 }
 
@@ -180,8 +182,7 @@ impl Change {
         view: &MarkdownView,
         block: &LocatedSection,
     ) -> El {
-        let (red, green) = if kit.dark { (0xff7b72, 0x56d364) } else { (0xcf222e, 0x1a7f37) };
-        let (red, green) = (Color::srgb(red), Color::srgb(green));
+        let (red, green) = change_colors(kit);
         match &self.display {
             Display::Inline { value, removed, added } => {
                 let spans = [(removed, red), (added, green)]
@@ -204,12 +205,9 @@ impl Change {
             }
             Display::Blocks { remove, prepend, after } => {
                 let render = |blocks: &[Section], color: Color| {
-                    let frame = col()
-                        .w_full()
-                        .padding(6.)
-                        .fill(color.alpha(0.10))
-                        .border_sides([0., 0., 0., 3.], color);
-                    view.render(frame, blocks, |md, _| md.images(s.preview_images(editor)))
+                    view.render(change_frame(color), blocks, |md, _| {
+                        md.images(s.preview_images(editor))
+                    })
                 };
                 let original = std::slice::from_ref(&block.section);
                 let before = if *remove {

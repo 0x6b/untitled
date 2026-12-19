@@ -2,10 +2,9 @@ use std::{borrow::Cow, fmt::Write as _, sync::Weak, thread::spawn};
 
 use rune::{El, ScrollSpec, Span, TextStyle, Tx, col, color::Color, row, text};
 use rune_kit::{
-    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, ScrollBar,
-    SidebarHeader,
+    Kit, ScrollBar, SidebarHeader,
     diff::{DiffMode, DiffState, DiffView, FileDiff},
-    glyphs::{CHEVRON_DOWN, CHEVRON_UP},
+    glyphs::{CHECK, CHEVRON_DOWN, CHEVRON_UP, CLOSE},
 };
 #[cfg(feature = "textlint")]
 use tokio::runtime::Builder;
@@ -24,17 +23,14 @@ impl Workspace {
     pub fn decide_review(&mut self, accept: bool) {
         let ed = self.session.get_mut().active();
         let Some(review) = self.reviews.get_mut().get_mut(ed.buffer.document_id()) else { return };
-        if self.panels.preview
-            && let Some(edits) = review.proposed_edits()
-        {
-            let Some((first, _)) = edits.first() else { return };
+        if let Some(first) = review.proposal_range() {
             let at = first.start;
             ed.set_mode(Mode::Normal);
             ed.set_external_selection(at..at);
             review.decide(ed, accept);
             if review.pending_count() == 0 {
                 review.visible = false;
-            } else if review.proposed_edits().is_none() {
+            } else if review.proposal_range().is_none() {
                 review.step(ed, true);
             }
         } else {
@@ -134,6 +130,9 @@ impl ReviewDiff {
     }
 
     pub fn sync(&mut self, review: &Review) {
+        if review.proposal_range().is_some() {
+            return;
+        }
         let preview = review.preview();
         let Some(i) = preview.active else { return };
         if self.matches(review, preview.active) {
@@ -167,7 +166,47 @@ fn preview_text(text: &str) -> Cow<'_, str> {
     format!("{body}{}", "↵".repeat(breaks)).into()
 }
 
+pub fn change_colors(kit: &Kit) -> (Color, Color) {
+    let (red, green) = if kit.dark { (0xff7b72, 0x56d364) } else { (0xcf222e, 0x1a7f37) };
+    (Color::srgb(red), Color::srgb(green))
+}
+
+pub fn change_frame(color: Color) -> El {
+    col().w_full().padding(6.).fill(color.alpha(0.10)).border_sides([0., 0., 0., 3.], color)
+}
+
+pub fn source_changes(review: &Review, kit: &Kit) -> El {
+    let (red, green) = change_colors(kit);
+    let mut blocks = col().key("source-changes").w_full().gap(6.);
+    for fix in review.preview().fixes {
+        for (value, color) in [(&fix.before, red), (&fix.after, green)] {
+            if !value.is_empty() {
+                blocks = blocks.child(
+                    change_frame(color).child(
+                        text(preview_text(value).into_owned())
+                            .w_full()
+                            .wrap_anywhere()
+                            .font(kit.ty.mono)
+                            .color(kit.c.text_base)
+                            .selectable(true),
+                    ),
+                );
+            }
+        }
+    }
+    blocks
+}
+
 pub trait ReviewPanel {
+    fn card(
+        &self,
+        state: &Workspace,
+        kit: &Kit,
+        m: Metrics,
+        width: f32,
+        ed: &untitled_core::editor::Editor,
+    ) -> El;
+
     fn panel(
         &self,
         state: &Workspace,
@@ -180,6 +219,26 @@ pub trait ReviewPanel {
 }
 
 impl ReviewPanel for Review {
+    fn card(
+        &self,
+        state: &Workspace,
+        kit: &Kit,
+        m: Metrics,
+        width: f32,
+        ed: &untitled_core::editor::Editor,
+    ) -> El {
+        let enabled =
+            state.preedit.is_empty() && !ed.has_japanese_preedit() && ed.mode().is_editing();
+        let panel = self
+            .panel(state, kit, m.line * 3., m, true, enabled)
+            .key("floating-review")
+            .w(width.min(460.))
+            .radius(11.)
+            .border(1., kit.c.border_muted)
+            .clip_soft(11.);
+        col().w_full().items_end().child(kit.elevate(panel, &kit.elevation.floating))
+    }
+
     fn panel(
         &self,
         state: &Workspace,
@@ -231,10 +290,10 @@ impl ReviewPanel for Review {
             },
         };
         let arrow = |next| {
-            IconButton::new(if next { &CHEVRON_DOWN } else { &CHEVRON_UP })
+            metrics
+                .panel_button(if next { &CHEVRON_DOWN } else { &CHEVRON_UP })
                 .label(if next { "Next" } else { "Previous" })
-                .control_size(ControlSize::Small)
-                .variant(IconButtonVariant::Ghost)
+                .help(if next { "Next (Alt+N)" } else { "Previous (Alt+P)" })
                 .disabled(pending == 0 || !can_navigate)
                 .on_press(move |s: &mut Workspace, tx: &mut Tx| {
                     s.focus_editor(tx);
@@ -250,9 +309,10 @@ impl ReviewPanel for Review {
                 .key(if next { "next" } else { "prev" })
         };
         let decide = |accept| {
-            Button::new(if accept { "Accept" } else { "Decline" })
-                .control_size(ControlSize::Small)
-                .variant(if accept { ButtonVariant::Contrast } else { ButtonVariant::Ghost })
+            metrics
+                .panel_button(if accept { &CHECK } else { &CLOSE })
+                .label(if accept { "Accept" } else { "Decline" })
+                .help(if accept { "Accept (Alt+A)" } else { "Decline (Alt+D)" })
                 .disabled(!at_marker || !can_navigate || (accept && fixes.is_empty()))
                 .on_press(move |s: &mut Workspace, tx: &mut Tx| {
                     s.focus_editor(tx);
@@ -283,14 +343,14 @@ impl ReviewPanel for Review {
             .h(height)
             .fill(Color::srgb(theme["review.panel"].bg.unwrap()))
             .child(header);
-        if state.panels.preview && state.previews.borrow().rich() {
-            return panel.child(
+        if self.proposal_range().is_some() {
+            return panel.fill(kit.c.layer_02).child(
                 col()
                     .key("proposal-reason")
                     .grow(1.)
                     .min_h(0.)
-                    .px(8.)
-                    .py(3.)
+                    .px(10.)
+                    .py(6.)
                     .scroll(ScrollSpec::default())
                     .child(
                         text(reason.to_owned())

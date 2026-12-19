@@ -291,22 +291,19 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     if s.panels.preview {
         s.previews.borrow_mut().prepare(ed, review.as_deref());
     }
-    let rich = s.panels.preview && s.previews.borrow().rich();
     let stacked = session.panes.horizontal();
     let available = (h - DIVIDER).max(0.);
     let min_editor = (line * if stacked { 8. } else { 4. }).min(available * 0.55);
     let max_panel = available - min_editor;
     let min_panel = (3. * line).min(max_panel);
     let saved = if terminal { session.terminal_height } else { session.review_height };
-    let panel_h =
-        if rich { min_panel } else { saved.unwrap_or(height * 0.4).clamp(min_panel, max_panel) };
+    let panel_h = saved.unwrap_or(height * 0.4).clamp(min_panel, max_panel);
     let bottom = if terminal {
         Some(s.terminal.borrow_mut().panel(main, panel_h, cell, line, font))
     } else {
-        review.map(|r| {
+        review.filter(|r| r.proposal_range().is_none()).map(|r| {
             let ed = session.active();
-            let at_marker = (s.panels.preview && r.proposed_edits().is_some())
-                || r.follow_cursor(ed.buffer.head()).is_some();
+            let at_marker = r.follow_cursor(ed.buffer.head()).is_some();
             let can_navigate = s.preedit.is_empty()
                 && !ed.has_japanese_preedit()
                 && matches!(ed.mode(), Mode::Insert | Mode::Normal | Mode::Select);
@@ -327,7 +324,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .clip_soft(0.)
             .pl(5.)
             .child(rune::text(label).font(m.mono()).color(kit.c.text_muted).grow(1.));
-        (s.embedded_preview(ed, &kit, main), Some(bar))
+        (s.embedded_preview(ed, &kit, main, m), Some(bar))
     } else if panes.tabs().len() == 1 {
         s.pane(&mut session, cx, &kit, 0, m, (left, 0., main, pane_h))
     } else {
@@ -377,9 +374,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .fill(paper)
         .child(content)
         .children(overlay);
-    if rich {
-        editor = col().w_full().h_full().child(editor).children(bottom);
-    } else if let Some(bottom) = bottom {
+    if let Some(bottom) = bottom {
         let resize = move |s: &mut Workspace, size, tx: &mut Tx| {
             let session = s.session.get_mut();
             if terminal {

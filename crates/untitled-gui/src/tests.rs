@@ -769,7 +769,8 @@ fn preview_uses_rendered_blocks_but_never_hides_a_link_target_edit() {
     });
     for (name, rich) in [("table", true), ("diagram", true), ("link", false)] {
         rt.frame(0.2);
-        assert_eq!(rt.find("bottom-resize").is_some(), !rich, "{name}");
+        assert!(rt.find("bottom-resize").is_none(), "{name}");
+        assert_eq!(rt.presented("source-changes").is_some(), !rich, "{name}");
         assert_eq!(rt.presented("after-change").is_some(), rich, "{name}");
         rt.key(KeyEvent { key: Key::Text("d".into()), mods: rune::Mods::ALT });
     }
@@ -817,22 +818,73 @@ fn preview_reviews_linked_changes_without_editing_until_accepted() {
     assert_eq!(rt.state.session.get_mut().active().buffer.text(), expected);
     assert!(rt.find("before-change").is_some() && rt.find("after-change").is_some());
     click(&mut rt, "decline");
-    assert!(rt.find("bottom-resize").is_some());
-    assert!(rt.find("proposal-reason").is_none());
+    assert!(rt.find("source-changes").is_some());
+    assert!(rt.find("proposal-reason").is_some());
     click(&mut rt, "decline");
     assert!(rt.find("preview").is_some() && rt.find("accept").is_none());
     assert_eq!(rt.state.session.get_mut().active().buffer.text(), expected);
 }
 
 #[test]
+fn editor_keeps_proposal_below_wrapped_text_and_maps_clicks_past_the_card() {
+    let src = format!("{}雪\n次の行", "朝は雨".repeat(18));
+    let mut rt = editor(&src);
+    rt.update(|s, tx| {
+        let ed = s.session.get_mut().active();
+        ed.set_mode(Mode::Normal);
+        let changes = [6..9, src.find('雪').unwrap()..src.find('雪').unwrap() + 3].map(|range| {
+            ChangeSet { reason: "予報".into(), edits: vec![(range, "晴れ".into())] }
+        });
+        let review = Review::proposal(&mut ed.buffer, changes.into(), (1, 0));
+        s.reviews.get_mut().insert(ed.buffer.document_id().clone(), review);
+        s.changed(tx);
+    });
+    rt.frame(0.2);
+    assert!(rt.find("bottom-resize").is_none());
+    let (_, first) = rt.find("text-0-1").unwrap();
+    let (_, change) = rt.find("source-changes").unwrap();
+    let (_, card) = rt.find("floating-review").unwrap();
+    let (_, next) = rt.find("text-0-2").unwrap();
+    assert!(first < change && change < card && card < next);
+    rt.pointer_down(15., next);
+    rt.pointer_up(15., next);
+    rt.frame(0.2);
+    assert_eq!(rt.state.session.get_mut().active().buffer.head(), src.find('次').unwrap());
+    rt.key(KeyEvent { key: Key::Text("a".into()), mods: rune::Mods::ALT });
+    rt.frame(0.2);
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), src);
+    let (x, y) = rt.find("next").unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.2);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.2);
+    assert_eq!(rt.state.session.get_mut().active().buffer.head(), src.find('雪').unwrap());
+    assert!(rt.state.session.get_mut().active().mode() == Mode::Normal);
+    rt.key(KeyEvent { key: Key::Text("a".into()), mods: rune::Mods::ALT });
+    rt.frame(0.2);
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), src.replace('雪', "晴れ"));
+    rt.key(KeyEvent { key: Key::Text("d".into()), mods: rune::Mods::ALT });
+    rt.frame(0.2);
+    assert!(rt.find("floating-review").is_none());
+}
+
+#[test]
 fn review_buttons_navigate_and_apply_only_the_selected_edit() {
+    use untitled_assistant::review::{Finding, Graphemes, Source};
     let mut rt = editor("朝は雨、夜は雪");
     let ed = rt.state.session.get_mut().active();
-    let changes = [6..9, 18..21].map(|range| ChangeSet {
-        reason: "天気".into(),
-        edits: vec![(range, "晴れ".into())],
+    let src = ed.buffer.text().to_owned();
+    let boundaries = Graphemes::new(&src);
+    let changes = [6..9, 18..21].map(|range| {
+        let range = boundaries.exact(range).unwrap();
+        Finding {
+            range: range.clone(), reason: "天気".into(), fix: Some((range, "晴れ".into()))
+        }
     });
-    let review = Review::proposal(&mut ed.buffer, changes.into(), (1, 0));
+    let mut review = Review::start(ed, 0..src.len(), Source::OpenAi);
+    review.finish(&mut ed.buffer, &src, Ok(changes.into()));
+    review.step(ed, true);
     let id = ed.buffer.document_id().clone();
     rt.state.reviews.get_mut().insert(id, review);
     rt.state.changed(&mut Tx::default());

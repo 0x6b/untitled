@@ -270,7 +270,9 @@ In the live preview, click a task checkbox to edit the original Markdown. Undo i
 
 Use <kbd>j</kbd> and <kbd>k</kbd> or the mouse wheel to scroll. Press <kbd>Esc</kbd> to return to the source near the current section. Double-click prose to edit at that character. For complex blocks, the editor jumps to the start of the block. Double-click a proposed change to jump to the original edit location.
 
-The live preview shows the selected Ed proposal without changing the document. Plain text uses red strikethrough for deletions and green for additions. For code, diagrams and tables, the original appears above the replacement. If a change would be invisible, such as a link destination, Review shows the source diff instead. Use the arrows to move between proposals. Accept (<kbd>Alt</kbd>+<kbd>a</kbd>) applies the selected proposal, including its linked edits. Decline (<kbd>Alt</kbd>+<kbd>d</kbd>) leaves the document unchanged.
+The live preview shows the selected Ed proposal without changing the document. Plain text uses red strikethrough for deletions and green for additions. For code, diagrams and tables, the original appears above the replacement. When the rendered text would hide an edit, such as a link destination, the same two blocks show the Markdown source.
+
+In both the editor and preview, a card below the change explains Ed’s suggestion. Hover over the icons to see the shortcuts. The arrows move between proposals, ✓ accepts all linked edits, and × declines them. In the editor, the original line stays editable above the two source blocks. Scroll within the blocks to read long changes.
 
 The browser preview renders common GitHub-style HTML, including `<details>`, `<ruby>`, and `<kbd>`. For saved documents, it loads PNG, JPEG, WebP, and GIF images up to 16 MiB from relative paths within the document’s directory, such as `![](./images/photo.png)`. It blocks remote images and videos, hides HTML comments outside code, and strips unsupported attributes. Copying formatted HTML still escapes raw HTML from the document.
 
@@ -307,8 +309,8 @@ Each tab keeps its own review, including pending requests, your place and whethe
 | <kbd>Space</kbd> <kbd>r</kbd> / `:review` | GUI | Send the primary selection to OpenAI for review. |
 | `:lint` | GUI (`textlint` feature) | Check the current Markdown buffer locally and show the findings in the review panel. |
 | Move the primary cursor onto a review marker | GUI, review panel open | Show the finding and its diff. |
-| <kbd>Alt</kbd>+<kbd>n</kbd> / `:goto-next-finding`, <kbd>Alt</kbd>+<kbd>p</kbd> / `:goto-previous-finding` | GUI, Normal or Select | Jump to the next / previous pending finding and show its reason and per-character diff in the lower panel. |
-| <kbd>Alt</kbd>+<kbd>a</kbd> / <kbd>Alt</kbd>+<kbd>d</kbd> | GUI, Normal or Select, review panel open | Accept the replacement (one <kbd>u</kbd> step), or decline or mark as seen. Only acts on a pending marker under the primary cursor. |
+| <kbd>Alt</kbd>+<kbd>n</kbd> / `:goto-next-finding`, <kbd>Alt</kbd>+<kbd>p</kbd> / `:goto-previous-finding` | GUI, Normal, Select or preview | Jump to the next / previous pending finding and show its reason and diff. |
+| <kbd>Alt</kbd>+<kbd>a</kbd> / <kbd>Alt</kbd>+<kbd>d</kbd> | GUI, review open | Accept (one <kbd>u</kbd> step) or decline. In Normal or Select mode, move the primary cursor onto a pending marker first. In preview, the shortcuts act on the selected Ed proposal even when its card is offscreen. |
 | <kbd>Space</kbd> <kbd>d</kbd> / `:toggle-review` | GUI | Show or hide the current review without losing your place. |
 
 **Review.** Set `OPENAI_API_KEY` in the GUI process environment. Review defaults to `gpt-6.1-terra` with `low` reasoning effort. Set `OPENAI_MODEL` to choose another Responses API model that supports Structured Outputs. The request starts immediately, with response storage disabled, and leaves the editor usable while waiting. Editing the submitted text before the response arrives discards the result. Afterward, edits, including Undo and Redo, remove only findings they touch; the remaining findings follow the text. Removed findings do not return on Undo. The lower panel is shared with the terminal without stopping its shell.

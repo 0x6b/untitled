@@ -47,7 +47,13 @@ use untitled_core::editor::{DocumentId, Editor, TextVersion};
 use untitled_markdown::{HtmlTarget, LocatedSection, Section};
 use uuid::Uuid;
 
-use crate::{Workspace, inline_images::read_local, markdown::MarkdownView};
+use crate::{
+    Workspace,
+    inline_images::read_local,
+    markdown::MarkdownView,
+    review::{ReviewPanel, source_changes},
+    view::Metrics,
+};
 
 struct Page {
     document: PathBuf,
@@ -321,12 +327,12 @@ impl Workspace {
         }
     }
 
-    pub fn embedded_preview(&self, editor: &Editor, kit: &Kit, width: f32) -> El {
+    pub fn embedded_preview(&self, editor: &Editor, kit: &Kit, width: f32, m: Metrics) -> El {
         let mut previews = self.previews.borrow_mut();
         let position = (editor.buffer.document_id().clone(), editor.top);
         let moved = previews.editor_position.as_ref() != Some(&position);
         previews.editor_position = Some(position);
-        let follow = Cell::new(moved && !previews.rich());
+        let follow = Cell::new(moved && previews.proposal.is_none());
         let scroll = previews.scroll.clone();
         if moved {
             scroll.set(None);
@@ -394,7 +400,7 @@ impl Workspace {
         let kit_for_row = kit.clone();
         let sections =
             col().key("sections").w_full().gap(16.).growth(GrowthSpec::default()).virtual_rows(
-                blocks.len(),
+                blocks.len().max(usize::from(previews.proposal.is_some())),
                 56.,
                 |_: &Workspace, i| format!("section-{i}").into(),
                 move |s, i| {
@@ -402,13 +408,26 @@ impl Workspace {
                     let editor = &session.tabs[session.panes.active()];
                     let cache = s.previews.borrow();
                     let (_, blocks) = cache.embedded.as_ref().unwrap();
-                    let content = match cache.proposal.as_ref().and_then(|p| p.rows.get(&i)) {
-                        Some(change) => change.render(s, editor, &kit_for_row, &view, &blocks[i]),
-                        None => s.preview_section(editor, &kit_for_row, &view, i, &blocks[i]),
-                    };
-                    col()
-                        .w_full()
-                        .child(content)
+                    let mut section = col().w_full().gap(10.);
+                    if let Some(block) = blocks.get(i) {
+                        let content = match cache.proposal.as_ref().and_then(|p| p.rows.get(&i)) {
+                            Some(change) => change.render(s, editor, &kit_for_row, &view, block),
+                            None => s.preview_section(editor, &kit_for_row, &view, i, block),
+                        };
+                        section = section.child(content);
+                    }
+                    if let Some(p) = &cache.proposal
+                        && p.anchor == i
+                    {
+                        let reviews = s.reviews.borrow();
+                        let review = &reviews[editor.buffer.document_id()];
+                        if p.rows.is_empty() {
+                            section = section.child(source_changes(review, &kit_for_row));
+                        }
+                        section =
+                            section.child(review.card(s, &kit_for_row, m, width - 16., editor));
+                    }
+                    section
                         .on_press(|s: &mut Workspace, tx: &mut Tx| {
                             if !s.composing() && !s.reading() {
                                 s.focus_editor(tx);
@@ -428,6 +447,7 @@ impl Workspace {
                                 && !composing
                                 && let Some(progress) = cache.scroll.take()
                                 && let Some((_, blocks)) = &cache.embedded
+                                && i < blocks.len()
                             {
                                 let ed = s.session.get_mut().active();
                                 let (start, rows) = section_rows(ed, blocks, i);
@@ -452,9 +472,8 @@ impl Workspace {
                 },
             );
         let mut panel = panel;
-        if let Some(p) = &previews.proposal
-            && let Some((&i, _)) = p.rows.first_key_value()
-        {
+        if let Some(p) = &previews.proposal {
+            let i = p.anchor;
             panel = panel.child(
                 col()
                     .absolute(0., 0.)

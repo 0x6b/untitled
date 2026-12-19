@@ -429,6 +429,14 @@ impl Workspace {
             && !self.terminal.get_mut().visible()
         {
             if !tx.key_repeat() {
+                // In source mode the caret, not a potentially offscreen card, selects the edit.
+                let ed = self.session.get_mut().active();
+                if !self.panels.preview
+                    && let Some(review) = self.reviews.get_mut().get_mut(ed.buffer.document_id())
+                    && review.follow_cursor(ed.buffer.head()).is_none()
+                {
+                    return;
+                }
                 self.decide_review(key == K::Char('a'));
             }
             return;

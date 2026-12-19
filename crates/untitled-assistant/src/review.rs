@@ -301,13 +301,18 @@ impl Review {
         }
     }
 
-    /// The preview follows the selected Ed proposal, even when the source caret
-    /// is elsewhere. Use tracked offsets, not the offsets from the tool call.
-    pub fn proposed_edits(&self) -> Option<Vec<(Range<usize>, &str)>> {
+    /// Anchor the selected Ed proposal at its first tracked change, not the caret.
+    pub fn proposal_range(&self) -> Option<Range<usize>> {
         self.ed_message?;
         let ranges = self.ranges.borrow();
         let i = self.active.filter(|&i| self.visible && self.pending(&ranges, i))?;
-        self.items[i]
+        ranges[self.items[i].fixes.first()?.range].clone()
+    }
+
+    pub fn proposed_edits(&self) -> Option<Vec<(Range<usize>, &str)>> {
+        self.proposal_range()?;
+        let ranges = self.ranges.borrow();
+        self.items[self.active?]
             .fixes
             .iter()
             .map(|fix| Some((ranges[fix.range].clone()?, fix.after.as_str())))
