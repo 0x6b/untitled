@@ -24,7 +24,7 @@ use untitled_markdown::{Section, reply_sections};
 use untitled_store::chat::{Message, Role, SearchHit, Store, Thread, ThreadSummary, path};
 
 use crate::{
-    K, Mods, Workspace,
+    GuiCommand, K, Mods, Workspace,
     ed::Conversation,
     markdown::MarkdownView,
     view::{Metrics, caret_color, wheel_steps},
@@ -438,6 +438,59 @@ impl Workspace {
         chat.active.start(session, &self.file, review, self.handle.clone());
     }
 
+    fn copy_chat(&mut self, position: Option<usize>, tx: &mut Tx) {
+        let Some(side) = &mut self.chat.0 else { return };
+        let messages = &side.active.thread.messages;
+        if messages.is_empty() {
+            side.active.notice = "No messages".into();
+            return;
+        }
+        let value = match position {
+            Some(i) => messages[i].content.clone(),
+            None => transcript(messages),
+        };
+        self.register = vec![value.clone()];
+        tx.copy(value);
+        side.active.notice = "Copied Markdown".into();
+        tx.instant();
+    }
+
+    pub(super) fn chat_command(&mut self, command: GuiCommand, tx: &mut Tx) {
+        use GuiCommand::*;
+        let Some(chat) = &mut self.chat.0 else { return };
+        let latest = chat.active.thread.messages.len().saturating_sub(1);
+        match command {
+            CopyChat => self.copy_chat(None, tx),
+            CopyMessage => {
+                let i =
+                    if let Screen::Read { position, .. } = chat.screen { position } else { latest };
+                self.copy_chat(Some(i), tx);
+            }
+            ReadChat => chat.read(latest),
+            FindChat | FindChats => chat.find(command == FindChats),
+            StopChat => chat.active.stop(),
+            SendChat => {
+                chat.screen = Screen::Compose;
+                self.send();
+            }
+            NewChat | ListChats => {
+                if chat.active.running() {
+                    chat.active.notice = "Reply in progress".into();
+                } else if chat.flush() {
+                    if command == ListChats {
+                        chat.history();
+                    } else {
+                        chat.resume(Thread {
+                            document: chat.document.clone(),
+                            ..Default::default()
+                        });
+                    }
+                }
+            }
+            _ => unreachable!(),
+        }
+    }
+
     pub fn chat_key(&mut self, key: K, mods: Mods, tx: &mut Tx) -> bool {
         self.chat_follow();
         let Some(chat) = &mut self.chat.0 else {
@@ -466,32 +519,22 @@ impl Workspace {
         if matches!(key, K::Char('f' | 'F'))
             && (mods == Mods::SUPER || mods == (Mods::CONTROL | Mods::SHIFT))
         {
-            chat.find(matches!(chat.screen, Screen::History { .. }));
+            let all = matches!(chat.screen, Screen::History { .. });
+            self.chat_command(if all { GuiCommand::FindChats } else { GuiCommand::FindChat }, tx);
             return true;
         }
-        if mods == Mods::CONTROL {
-            match key {
-                K::Char('c') => {
-                    chat.active.stop();
-                    return true;
-                }
-                K::Char('l' | 'n') => {
-                    if chat.active.running() {
-                        chat.active.notice = "Reply in progress".into();
-                    } else if chat.flush() {
-                        if key == K::Char('l') {
-                            chat.history();
-                        } else {
-                            chat.resume(Thread {
-                                document: chat.document.clone(),
-                                ..Default::default()
-                            });
-                        }
-                    }
-                    return true;
-                }
-                _ => (),
-            }
+        if mods == Mods::CONTROL
+            && let K::Char(c @ ('c' | 'l' | 'n')) = key
+        {
+            self.chat_command(
+                match c {
+                    'c' => GuiCommand::StopChat,
+                    'l' => GuiCommand::ListChats,
+                    _ => GuiCommand::NewChat,
+                },
+                tx,
+            );
+            return true;
         }
         if matches!(key, K::Char('j' | 'k') | K::Down | K::Up) {
             chat.scroll_top = None;
@@ -596,7 +639,7 @@ impl Workspace {
                     (K::Tab, _) => chat.read(chat.active.thread.messages.len().saturating_sub(1)),
                     (K::Enter, Mods::CONTROL) => {
                         if !tx.key_repeat() {
-                            self.send();
+                            self.chat_command(GuiCommand::SendChat, tx);
                         }
                         return true;
                     }
@@ -698,14 +741,7 @@ fn copy_button(kit: &Kit, button: IconButton, id: i64, position: Option<usize>) 
             if thread.id != id {
                 return;
             }
-            let value = match position {
-                Some(i) => thread.messages[i].content.clone(),
-                None => transcript(&thread.messages),
-            };
-            s.register = vec![value.clone()];
-            tx.copy(value);
-            side.active.notice = "Copied Markdown".into();
-            tx.instant();
+            s.copy_chat(position, tx);
         })
         .build(kit)
         .key(position.map_or_else(|| "copy-chat".to_owned(), |i| format!("copy-message-{i}")))
@@ -1280,6 +1316,15 @@ mod tests {
             rt.pointer_down(x, y);
             rt.pointer_up(x, y);
             rt.frame(0.02);
+            assert_eq!(rt.state.register, [expected]);
+        }
+        for (name, expected) in
+            [("copy-chat-message", "`犬`\n"), ("copy-chat", "## You\n\n**猫**\n\n## Ed\n\n`犬`\n")]
+        {
+            for key in [Key::Escape, Key::Escape, Key::Text(format!(":{name}")), Key::Enter] {
+                rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+                rt.frame(0.02);
+            }
             assert_eq!(rt.state.register, [expected]);
         }
     }

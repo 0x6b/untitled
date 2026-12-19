@@ -367,6 +367,7 @@ impl Workspace {
     pub(super) fn submit_browser_field(&mut self) {
         let editor = self.session.get_mut().active();
         let Some(field) = self.ghosttext.fields.get(editor.buffer.document_id()) else {
+            editor.msg = "GhostText: no connected browser field for this tab".into();
             return;
         };
         editor.msg = if !field.can_submit {

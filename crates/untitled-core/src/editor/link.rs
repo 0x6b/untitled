@@ -159,6 +159,22 @@ fn parse_target(raw: &str, source: &Path) -> Result<Target> {
 }
 
 impl Editor {
+    pub fn code_at_cursor(&self) -> Option<String> {
+        let mut events = Parser::new(&self.buffer.text).into_offset_iter();
+        events.find(|(event, range)| {
+            matches!(event, Event::Start(Tag::CodeBlock(_))) && range.contains(&self.buffer.head())
+        })?;
+        let mut code = String::new();
+        for (event, _) in events {
+            match event {
+                Event::Text(text) => code.push_str(&text),
+                Event::End(TagEnd::CodeBlock) => break,
+                _ => (),
+            }
+        }
+        Some(code)
+    }
+
     /// Return the innermost destination before path resolution, and whether it's an image.
     pub fn link_at(&self, byte: usize) -> Option<(String, bool)> {
         Parser::new(&self.buffer.text)
@@ -226,6 +242,17 @@ impl Session {
                 Ok(Outcome::OpenExternal(path.canonicalize()?.into_os_string()))
             }
         }
+    }
+}
+
+#[test]
+fn copy_code_uses_only_the_block_under_the_cursor() {
+    let text = "```\nfirst\n```\n\ntext\n\n```rs\n  猫\ndog\n```\n";
+    let mut e = Editor::from_text(text.into());
+    for (needle, code) in [("text", None), ("猫", Some("  猫\ndog\n"))] {
+        let at = text.find(needle).unwrap();
+        e.set_external_selection(at..at);
+        assert_eq!(e.code_at_cursor().as_deref(), code);
     }
 }
 

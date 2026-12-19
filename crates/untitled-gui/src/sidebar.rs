@@ -48,7 +48,7 @@ use crate::tests::editor;
 use crate::tests::panel_key;
 #[cfg(test)]
 use crate::tests::repeat_key;
-use crate::{K, Mods, Workspace, palette::prompt_edit, view::Metrics};
+use crate::{GuiCommand, K, Mods, Workspace, palette::prompt_edit, view::Metrics};
 
 pub fn file_path(editor: &Editor) -> Option<&Path> {
     (!editor.path.as_os_str().is_empty()
@@ -643,22 +643,10 @@ impl Workspace {
                     }
                     return true;
                 }
-                K::Char('o') if !repeat => {
-                    if let Some(folder) = b.selected_folder()
-                        && let Err(err) = open_external(folder)
-                    {
-                        self.session.get_mut().active().msg = format!("Files: {err}");
-                    }
-                }
-                K::Char('p') if !repeat => b.expanded = !b.expanded,
-                K::Char('s') if !repeat => {
-                    b.sort(match b.order {
-                        FileOrder::Name => FileOrder::Modified,
-                        FileOrder::Modified => FileOrder::Created,
-                        FileOrder::Created => FileOrder::Name,
-                    });
-                    self.session.get_mut().file_browser_order = b.order;
-                }
+                K::Char('o') if !repeat => self.file_command(GuiCommand::OpenFolder),
+                K::Char('p') if !repeat => self.file_command(GuiCommand::FilePreview),
+                K::Char('s') if !repeat => self.file_command(GuiCommand::SortFiles),
+                K::Char('/') => self.file_command(GuiCommand::FilterFiles),
                 K::Esc if b.expanded => b.expanded = false,
                 K::Esc if b.filter.is_empty() => {
                     b.blur();
@@ -667,17 +655,40 @@ impl Workspace {
                     self.panels.reset();
                 }
                 K::Esc => b.filter.clear(),
-                K::Char('/') => {
-                    let mut prompt = Box::<Editor>::default();
-                    prompt.set_mode(Mode::Files);
-                    prompt.rows = 12;
-                    prompt.cmd.clone_from(&b.filter);
-                    b.editing_filter = Some(prompt);
-                }
                 _ => return true,
             }
         }
         true
+    }
+
+    pub(super) fn file_command(&mut self, command: GuiCommand) {
+        let b = &mut self.browser;
+        match command {
+            GuiCommand::OpenFolder => {
+                if let Some(folder) = b.selected_folder()
+                    && let Err(err) = open_external(folder)
+                {
+                    self.session.get_mut().active().msg = format!("Files: {err}");
+                }
+            }
+            GuiCommand::FilePreview => b.expanded = !b.expanded,
+            GuiCommand::SortFiles => {
+                b.sort(match b.order {
+                    FileOrder::Name => FileOrder::Modified,
+                    FileOrder::Modified => FileOrder::Created,
+                    FileOrder::Created => FileOrder::Name,
+                });
+                self.session.get_mut().file_browser_order = b.order;
+            }
+            GuiCommand::FilterFiles => {
+                let mut prompt = Box::<Editor>::default();
+                prompt.set_mode(Mode::Files);
+                prompt.rows = 12;
+                prompt.cmd.clone_from(&b.filter);
+                b.editing_filter = Some(prompt);
+            }
+            _ => unreachable!(),
+        }
     }
 }
 
@@ -904,7 +915,7 @@ impl Browser {
             .pressed(self.expanded)
             .on_press(move |s: &mut Workspace, tx: &mut Tx| {
                 focus(s, tx);
-                s.browser.expanded = !s.browser.expanded;
+                s.file_command(GuiCommand::FilePreview);
             })
             .build(kit);
         let sort = Button::new(format!("{:?}", self.order))

@@ -60,6 +60,7 @@ impl Workspace {
         if let Err(e) = session.close_tab_at(index, &self.file, last) {
             session.active().msg = e.to_string();
         } else {
+            self.tab_order.remove(&id);
             self.reviews.get_mut().remove(&id);
             if session.tabs.is_empty() {
                 tx.quit();
@@ -105,9 +106,70 @@ impl Workspace {
     }
 
     pub(super) fn gui(&mut self, command: GuiCommand, tx: &mut Tx) {
+        self.gui_command(command, "", tx);
+    }
+
+    fn gui_command(&mut self, command: GuiCommand, arg: &str, tx: &mut Tx) {
         use GuiCommand::*;
         let session = self.session.get_mut();
         match command {
+            MoveTab => match arg.parse::<usize>() {
+                Ok(n) if (1..=session.tabs.len()).contains(&n) => self.move_tab(None, n - 1),
+                _ => {
+                    session.active().msg = format!("Use :move-tab N (1 to {})", session.tabs.len());
+                }
+            },
+            CloseOthers | CloseAll | CopyPath | CopyRelative | RevealFile => {
+                let i = session.panes.active();
+                self.tab_command(command, i, tx);
+            }
+            CopyCode => {
+                let ed = session.active();
+                if let Some(code) = ed.code_at_cursor() {
+                    tx.copy(code);
+                } else {
+                    ed.msg = "No code block at cursor".into();
+                }
+            }
+            CopyImage | CopyLink | CopyImagePath => {
+                let ed = session.active();
+                match ed.link_at(ed.buffer.head()) {
+                    Some((address, true)) if command == CopyImage => self.copy_image(&address),
+                    Some((address, image)) if image == (command != CopyLink) => tx.copy(address),
+                    _ => ed.msg = "No matching link or image at cursor".into(),
+                }
+            }
+            SubmitBrowser => self.submit_browser_field(),
+            AcceptReview | DeclineReview => {
+                let ed = session.active();
+                if !self.terminal.get_mut().visible()
+                    && (ed.reading
+                        || self
+                            .reviews
+                            .get_mut()
+                            .get_mut(ed.buffer.document_id())
+                            .is_some_and(|review| review.follow_cursor(ed.buffer.head()).is_some()))
+                {
+                    self.decide_review(command == AcceptReview);
+                }
+            }
+            NewChat | ListChats | FindChat | FindChats | SendChat | StopChat | CopyChat
+            | CopyMessage | ReadChat => {
+                self.show_ed(tx);
+                self.chat_command(command, tx);
+            }
+            SortFiles | FilePreview | FilterFiles | OpenFolder => {
+                if file_path(session.active()).is_none() {
+                    session.active().msg = "Files requires a file-backed tab".into();
+                    return;
+                }
+                self.focus_editor(tx);
+                self.panels.files = true;
+                self.panels.reset();
+                self.browser_focused = true;
+                self.changed(tx);
+                self.file_command(command);
+            }
             Chat => self.toggle(Panel::Ed, tx),
             Quote => self.quote_in_ed(tx),
             ToggleFiles => self.toggle(Panel::Files, tx),
@@ -451,23 +513,23 @@ impl Workspace {
             return;
         }
         let preview = self.session.get_mut().active().reading;
-        if mods == Mods::ALT
-            && matches!(key, K::Char('a' | 'd'))
-            && (preview
-                || matches!(self.session.get_mut().active().mode(), Mode::Normal | Mode::Select))
-            && !self.terminal.get_mut().visible()
-        {
-            if !tx.key_repeat() {
-                // In source mode the caret, not a potentially offscreen card, selects the edit.
-                let ed = self.session.get_mut().active();
-                if !preview
-                    && let Some(review) = self.reviews.get_mut().get_mut(ed.buffer.document_id())
-                    && review.follow_cursor(ed.buffer.head()).is_none()
-                {
-                    return;
+        if let Some(Gui(cmd @ (GuiCommand::AcceptReview | GuiCommand::DeclineReview))) = binding {
+            if preview
+                || matches!(self.session.get_mut().active().mode(), Mode::Normal | Mode::Select)
+            {
+                if !tx.key_repeat() {
+                    self.gui(cmd, tx);
                 }
-                self.decide_review(key == K::Char('a'));
+                return;
             }
+            binding = None; // Alt+D deletes a word in Insert mode.
+        }
+        if matches!(binding, Some(PrefixCommand::TabNumber(_))) && !self.tab_order.is_empty() {
+            let tabs = self.displayed_tabs(&self.session.borrow());
+            self.previews.get_mut().prefix = false;
+            let session = self.session.get_mut();
+            session.workspace_key(key, mods);
+            session.panes.select(tabs[session.panes.active()]);
             return;
         }
         if preview && self.session.get_mut().active().mode() != Mode::Command {
@@ -520,15 +582,15 @@ impl Workspace {
             }
             return;
         }
-        if key == K::Enter
-            && mods == Mods::CONTROL
-            && self.session.get_mut().active().ghosttext_connected
-            && self.session.get_mut().active().mode().is_editing()
-        {
-            if !tx.key_repeat() {
-                self.submit_browser_field();
+        if binding == Some(Gui(GuiCommand::SubmitBrowser)) {
+            let ed = self.session.get_mut().active();
+            if ed.ghosttext_connected && ed.mode().is_editing() {
+                if !tx.key_repeat() {
+                    self.gui(GuiCommand::SubmitBrowser, tx);
+                }
+                return;
             }
-            return;
+            binding = None;
         }
         self.session.get_mut().active().enable_palette_ime();
         if self.suggestion_key(key, mods, tx.key_repeat())
@@ -568,11 +630,16 @@ impl Workspace {
             if ed.palette_key(key, GuiCommand::NAMES) {
                 return;
             }
-            if key == K::Enter
-                && let Some(cmd) = GuiCommand::lookup(ed.cmd.trim())
-            {
-                ed.finish_command();
-                return self.gui(cmd, tx);
+            if key == K::Enter {
+                let input = ed.cmd.trim();
+                let (name, arg) = input.split_once(' ').unwrap_or((input, ""));
+                if let Some(cmd) = GuiCommand::lookup(name)
+                    && (arg.is_empty() || cmd == GuiCommand::MoveTab)
+                {
+                    let arg = arg.trim().to_owned();
+                    ed.finish_command();
+                    return self.gui_command(cmd, &arg, tx);
+                }
             }
         }
         let clipboard = |request| match request {

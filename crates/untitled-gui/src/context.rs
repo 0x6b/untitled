@@ -95,33 +95,14 @@ impl Menu {
         let mut menu = context_menu("tab-context", el(), Some(point)).label("Tab");
         let path = &session.tabs[i].path;
         if path.parent().is_some() {
-            menu = menu
-                .item(item("Copy File Path", "", move |s, tx| {
-                    tx.copy(s.session.get_mut().tabs[i].path.display().to_string());
-                }))
-                .item(item("Copy Relative Path", "", move |s, tx| {
-                    let ed = &s.session.get_mut().tabs[i];
-                    if let Some(path) = ed.project_relative_path() {
-                        tx.copy(path.display().to_string());
-                    }
-                }))
-                .item(item("Reveal in File Manager", "", move |s, _| {
-                    let path = &s.session.get_mut().tabs[i].path;
-                    #[cfg(windows)]
-                    let result = Command::new("explorer.exe")
-                        .arg("/select,")
-                        .arg(path)
-                        .spawn()
-                        .map(drop);
-                    #[cfg(target_os = "macos")]
-                    let result = Command::new("open").arg("-R").arg(path).spawn().map(drop);
-                    #[cfg(not(any(windows, target_os = "macos")))]
-                    let result = open_external(path.parent().unwrap());
-                    if let Err(e) = result {
-                        s.session.get_mut().active().msg = e.to_string();
-                    }
-                }))
-                .separator();
+            for (label, cmd) in [
+                ("Copy File Path", GuiCommand::CopyPath),
+                ("Copy Relative Path", GuiCommand::CopyRelative),
+                ("Reveal in File Manager", GuiCommand::RevealFile),
+            ] {
+                menu = menu.item(item(label, "", move |s, tx| s.tab_command(cmd, i, tx)));
+            }
+            menu = menu.separator();
         }
         for (label, cmd) in
             [("Split Right", WorkspaceCommand::Vsplit), ("Split Down", WorkspaceCommand::Hsplit)]
@@ -136,9 +117,11 @@ impl Menu {
             .separator()
             .item(item("Close", "", move |s, tx| s.close(i, LastTab::NewScratch, tx)));
         if session.tabs.len() > 1 {
-            menu = menu.item(item("Close Others", "", move |s, tx| s.request_close(Some(i), tx)));
+            menu = menu.item(item("Close Others", "", move |s, tx| {
+                s.tab_command(GuiCommand::CloseOthers, i, tx);
+            }));
         }
-        menu.item(item("Close All", "", |s, tx| s.request_close(None, tx)))
+        menu.item(item("Close All", "", |s, tx| s.gui(GuiCommand::CloseAll, tx)))
             .item(item("Reopen Closed Tab", "", |s, tx| s.gui(GuiCommand::ReopenClosedTab, tx)))
     }
     fn markdown_items(mut menu: rune_kit::Menu, target: &EditContext) -> rune_kit::Menu {
@@ -241,6 +224,45 @@ impl Menu {
 }
 
 impl Workspace {
+    pub(super) fn tab_command(&mut self, cmd: GuiCommand, i: usize, tx: &mut Tx) {
+        use GuiCommand::*;
+        if matches!(cmd, CloseOthers | CloseAll) {
+            return self.request_close((cmd == CloseOthers).then_some(i), tx);
+        }
+        let session = self.session.get_mut();
+        let ed = &session.tabs[i];
+        let Some(path) = ed.path.parent().map(|_| &ed.path) else {
+            session.active().msg = "No file for this tab".into();
+            return;
+        };
+        match cmd {
+            CopyPath => tx.copy(path.display().to_string()),
+            CopyRelative => {
+                if let Some(relative) = ed.project_relative_path() {
+                    tx.copy(relative.display().to_string());
+                } else {
+                    session.active().msg = "File outside project".into();
+                }
+            }
+            RevealFile => {
+                #[cfg(windows)]
+                let result = Command::new("explorer.exe")
+                    .arg("/select,")
+                    .arg(path)
+                    .spawn()
+                    .map(drop);
+                #[cfg(target_os = "macos")]
+                let result = Command::new("open").arg("-R").arg(path).spawn().map(drop);
+                #[cfg(not(any(windows, target_os = "macos")))]
+                let result = open_external(path.parent().unwrap());
+                if let Err(e) = result {
+                    session.active().msg = e.to_string();
+                }
+            }
+            _ => unreachable!(),
+        }
+    }
+
     fn request_close(&mut self, keep: Option<usize>, tx: &mut Tx) {
         let targets = self.session.get_mut().close_targets(keep);
         if targets.unsaved > 0 {

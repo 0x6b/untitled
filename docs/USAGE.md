@@ -56,6 +56,10 @@ In either file picker, <kbd>Ctrl</kbd>+<kbd>s</kbd> opens the selection below th
 
 ## Tabs
 
+On desktop, drag a tab or run `:move-tab N` to move the active tab to a display position, starting at 1. Dragging can also move a background tab. This order lasts until you close the window. Clicking a tab and the numbered shortcuts use the displayed order. Neither pane changes documents when you reorder tabs. The terminal, tab cycling and the session on disk keep their original document order.
+
+Use `:close-other-tabs` to keep the active tab or `:close-all-tabs` to leave one empty draft. Both desktop commands ask before discarding unsaved changes. Unlike `:qa`, they keep the window open. For a file-backed tab, `:copy-file-path`, `:copy-relative-path` and `:reveal-in-file-manager` act on the active file. The tab menu acts on the clicked tab instead.
+
 <kbd>Ctrl</kbd>+<kbd>Tab</kbd> and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> switch to the next and previous editor tabs, like <kbd>g</kbd> <kbd>n</kbd> and <kbd>g</kbd> <kbd>p</kbd>. In the terminal frontend these shortcuts require a terminal that sends modified Tab keys distinctly.
 
 <kbd>Ctrl</kbd>+<kbd>1</kbd> through <kbd>Ctrl</kbd>+<kbd>8</kbd> select tabs from left to right in the focused pane. <kbd>Ctrl</kbd>+<kbd>9</kbd> always selects the rightmost tab, as does any number greater than the tab count. Use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd> on macOS. These shortcuts also work in Insert mode and in terminals that report the modifier separately.
@@ -179,6 +183,8 @@ GROUP BY model, outcome;
 
 ## Desktop chat
 
+From the manuscript, `:new-chat`, `:list-chats`, `:search-chat`, `:search-all-chats` and `:read-chat` open Ed at a new conversation, the conversation list, either search scope or the latest message. `:copy-chat` copies the conversation as Markdown. `:copy-chat-message` copies the message in the reader or the latest message. **`:send-chat` sends the current draft or retries a pending request** with the same access to open documents as Ctrl+Enter. `:stop-chat` stops the reply.
+
 Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> or run `:ed` (also `:chat`) to show or hide Ed on the right. Set `OPENAI_API_KEY` before launching the GUI. Ed defaults to `gpt-6.1-terra` with `low` reasoning effort. Set `OPENAI_CHAT_MODEL` to choose another model that supports function calling. Other models use their own default reasoning effort.
 
 To ask about a passage, select it and press <kbd>Space</kbd> <kbd>r</kbd>, run `:quote`, or right-click and choose **Quote in Ed**. Ed inserts the primary selection into the draft without sending it. Add your question and press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> to send.
@@ -225,6 +231,8 @@ Ed saves messages and drafts unencrypted in `chat.sqlite` next to the session da
 
 ## Desktop file browser
 
+Use `:cycle-file-sort`, `:toggle-file-preview`, `:filter-files` or `:open-files-folder` to focus Files and change the sort order, preview the selected file, edit the filter or open the selected folder in the system file manager.
+
 Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> or run `:toggle-file-browser` to toggle Files. The tree follows the active file’s folder when you switch tabs or save under a new name. When you move the selection to another row, the current file’s icon changes color. Expanded folders update when files appear, disappear or change names. Files hides names starting with `.` and lists files that look like UTF-8 text in the first 512 bytes.
 
 Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> or run `:toggle-outline` to toggle Outline. It includes unsaved headings and follows the cursor, or the top of the page when scrolling or reading. It keeps two headings on either side of the current section when space permits. Click a heading to jump there without leaving the editor or preview.
@@ -268,6 +276,8 @@ With a single cursor, paste starts Insert mode inside `[]`. Type alt text and pr
 
 ## Markdown preview and editing
 
+In either frontend, `:format-table` and `:collapse-table` affect only the table at the cursor. On desktop, `:copy-image`, `:copy-image-path`, `:copy-link-address` and `:copy-code-block` use the source cursor. Copying code omits the fences. In the preview, the button or menu targets the clicked block or link instead.
+
 Press <kbd>Space</kbd> <kbd>v</kbd> or run `:toggle-preview` to switch the center between source and preview at the current reading position. Each tab remembers its own view. Files, Outline and Ed stay independent. In either view, use <kbd>Alt</kbd>+<kbd>N</kbd> / <kbd>Alt</kbd>+<kbd>P</kbd> to visit the next or previous proposal and <kbd>Alt</kbd>+<kbd>A</kbd> / <kbd>Alt</kbd>+<kbd>D</kbd> to accept or decline it.
 
 In the live preview, click a task checkbox to edit the original Markdown. Undo it in the editor with <kbd>u</kbd>. Click a link to follow it, or right-click to copy its address. The copy button beside a code block copies the code without the fences.
@@ -298,13 +308,15 @@ The browser preview renders common GitHub-style HTML, including `<details>`, `<r
 |---|---|---|
 | GhostText extension button | Browser field | Connect the field and bring its dedicated editor tab forward, subject to OS focus rules. Bringing an already connected field's editor tab forward again requires the patched extension. |
 | **Browser ↗** / `:focus-browser-field` | GUI, GhostText tab with patched extension | Return to the connected field in the browser. |
-| <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | GUI, GhostText tab with patched extension | Request submission of the associated HTML form with the current editor text. |
+| <kbd>Ctrl</kbd>+<kbd>Enter</kbd> / `:submit-browser-field` | GUI, GhostText tab with patched extension | Request submission of the associated HTML form with the current editor text. |
 
 **GhostText.** The GUI listens on `localhost:4001`. If the port is unavailable, it warns and continues without GhostText. Multiple fields sync independently, including across browser tabs. The editor tabs show the browser host when available; closing one disconnects its field. The loopback protocol does not authenticate the peer, so use a trusted extension.
 
 The standard extension sends the browser selection on connection and text input. The patched extension also syncs selection-only changes in native text fields. Sync uses one range and does not send selection direction or secondary editor selections. See the [Chrome and Firefox setup guide](ghosttext/README.md) for the patch and form submission limits.
 
 ## Review and lint
+
+Use `:accept-finding` or `:decline-finding` in place of Alt+A or Alt+D. In source view the cursor must be on a pending marker. In preview the selected finding is the target.
 
 The editor marks each pending finding. The preview marks paragraphs with pending findings along their left edge. Both show one card below the selected finding. If there is no suggested fix, the card shows the reason without a diff or an accept button. Accepting or declining advances to the next finding. The card closes after the last decision.
 

@@ -8,6 +8,15 @@ For untitled's own shortcuts and features, see the [usage guide](USAGE.md).
 
 ## Desktop panels
 
+The desktop command palette also covers [tab display order and file actions](USAGE.md#tabs), [Ed](USAGE.md#desktop-chat), [Files](USAGE.md#desktop-file-browser), [Markdown copying](USAGE.md#markdown-preview-and-editing), [GhostText](USAGE.md#ghosttext) and [review decisions](USAGE.md#review-and-lint). These commands do not appear in the terminal palette. Both frontends support `:format-table` and `:collapse-table`.
+
+Some interactions have no separate `:` command:
+
+- Pointer coordinates, drag selection, scrolling, panel sizes, focus, image enlargement and hover details depend on the current layout. Clicking an Outline entry or search result supplies the destination directly.
+- Ed's message and match navigation, search scope switch, Files tree navigation and picker selection operate on the current panel or prompt. Enter and Escape confirm or cancel that local interaction. Confirmation dialogs require an answer for the specific pending operation.
+- IME candidates, phrase predictions and next edit suggestions belong to the current composition or insertion point. Entering command mode would end that context. The settings have separate commands.
+- Cut combines `:yank-to-clipboard` and `:delete-selection`. A menu can supply a different target than the cursor without defining a separate command for every target.
+
 | Key | Action | Command |
 |---|---|---|
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> | Toggle Files for file-backed tabs | `:toggle-file-browser` |

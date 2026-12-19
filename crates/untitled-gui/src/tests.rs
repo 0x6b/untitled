@@ -13,6 +13,8 @@ use rune::WheelEvent;
 use rune::{Env, Ime, Key, KeyEvent, PhysicalInput, PhysicalKeyCode, Runtime};
 #[cfg(test)]
 use tempfile::tempdir;
+#[cfg(test)]
+use untitled_core::editor::named::WorkspaceCommand;
 #[cfg(all(feature = "ime", test))]
 use untitled_core::editor::panes::Panes::Split;
 #[cfg(test)]
@@ -547,6 +549,66 @@ pub(super) fn editor(text: &str) -> Runtime<Workspace> {
 }
 
 #[test]
+fn moving_displayed_tabs_preserves_panes_and_document_navigation() {
+    let mut rt = editor("one");
+    let session = rt.state.session.get_mut();
+    for text in ["two", "three"] {
+        session.new_scratch();
+        session.active().replace(0, 0, text);
+        session.active().set_mode(Mode::Normal);
+    }
+    session.run_workspace(WorkspaceCommand::Vsplit);
+    session.panes.select(1);
+    rt.frame(0.2);
+    for arg in ["1", "0", "4"] {
+        for key in [Key::Text(format!(":move-tab {arg}")), Key::Enter] {
+            rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+            rt.frame(0.2);
+        }
+        let session = rt.state.session.borrow();
+        assert_eq!(rt.state.displayed_tabs(&session), [1, 0, 2]);
+        assert_eq!(session.panes.tabs(), &[2, 1]);
+        assert_eq!(session.panes.active(), 1);
+        assert_eq!(
+            session.tabs.iter().map(|e| e.buffer.text()).collect::<Vec<_>>(),
+            ["one", "two", "three"]
+        );
+    }
+    assert!(rt.find("t-1").unwrap().0 < rt.find("t-0").unwrap().0);
+    for (keys, tab) in [("gn", 2), ("gp", 1)] {
+        rt.key(KeyEvent {
+            key: Key::Text(keys.into()),
+            mods: rune::Mods::NONE,
+        });
+        rt.frame(0.2);
+        assert_eq!(rt.state.session.borrow().panes.tabs(), &[2, tab]);
+    }
+    let (x, y) = rt.find("t-0").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.2);
+    assert_eq!(rt.state.session.borrow().panes.tabs(), &[2, 0]);
+    let mut mods = rune::Mods::NONE;
+    mods.logo = cfg!(target_os = "macos");
+    mods.ctrl = !mods.logo;
+    rt.key(KeyEvent { key: Key::Command('1'), mods });
+    rt.frame(0.2);
+    assert_eq!(rt.state.session.borrow().panes.tabs(), &[2, 1]);
+    let (x, y) = rt.find("t-2").unwrap();
+    let (dest, _) = rt.find("t-0").unwrap();
+    rt.pointer_down(x, y);
+    rt.frame(0.02);
+    rt.pointer_move(dest, y);
+    rt.frame(0.02);
+    rt.pointer_up(dest, y);
+    rt.frame(0.2);
+    let session = rt.state.session.borrow();
+    assert_eq!(rt.state.displayed_tabs(&session), [1, 2, 0]);
+    assert_eq!(session.panes.tabs(), &[2, 1]);
+    assert_eq!(session.panes.active(), 1);
+}
+
+#[test]
 fn window_prefix_takes_priority_over_paste_and_zoom() {
     use untitled_core::editor::panes::{Axis, Panes};
 
@@ -927,6 +989,17 @@ fn tab_context_menu_splits_a_background_tab_and_confirms_dirty_closes() {
     rt.frame(0.2);
     assert!(rt.state.editor_menu.is_none());
     assert_eq!(rt.state.session.get_mut().tabs[1].buffer.text(), "unsaved");
+    for (name, count) in [("close-other-tabs", 1), ("close-all-tabs", 2)] {
+        for key in [Key::Escape, Key::Text(format!(":{name}")), Key::Enter] {
+            rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+            rt.frame(0.2);
+        }
+        let Some(context::Menu::ConfirmClose(ids)) = &rt.state.editor_menu else { panic!() };
+        assert_eq!(ids.len(), count);
+        rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
+        rt.frame(0.2);
+        assert_eq!(rt.state.session.get_mut().tabs[1].buffer.text(), "unsaved");
+    }
 }
 
 #[test]
@@ -967,7 +1040,7 @@ fn precise_wheels_accumulate_separately_for_tabs_and_zoom() {
 
 #[test]
 fn proposal_shortcuts_navigate_and_decide_in_both_central_modes() {
-    for reading in [false, true] {
+    for (reading, named) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut rt = editor("雨\n\n雪");
         rt.update(|s, tx| {
             let ed = s.session.get_mut().active();
@@ -982,8 +1055,19 @@ fn proposal_shortcuts_navigate_and_decide_in_both_central_modes() {
             s.changed(tx);
         });
         rt.frame(0.2);
-        for key in ['n', 'p', 'a', 'd'] {
-            rt.key(KeyEvent { key: Key::Command(key), mods: rune::Mods::ALT });
+        for (key, name) in [
+            ('n', "goto-next-finding"),
+            ('p', "goto-previous-finding"),
+            ('a', "accept-finding"),
+            ('d', "decline-finding"),
+        ] {
+            if named {
+                for key in [Key::Text(format!(":{name}")), Key::Enter] {
+                    rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+                }
+            } else {
+                rt.key(KeyEvent { key: Key::Command(key), mods: rune::Mods::ALT });
+            }
             rt.frame(0.2);
             assert_eq!(rt.find("preview").is_some(), reading);
         }
