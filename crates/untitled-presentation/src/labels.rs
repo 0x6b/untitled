@@ -20,7 +20,7 @@ pub fn mode_badge(mode: Mode) -> Option<(&'static str, &'static str)> {
     }
 }
 
-pub fn cursor_details(status: CursorStatus, cols: usize, crlf: bool) -> String {
+pub fn cursor_details(status: &CursorStatus, cols: usize, crlf: bool) -> String {
     let CursorStatus { selections, row, column, percent } = status;
     let mut details = format!("{selections} sel  {row}:{column}  {percent}%");
     if cols >= 52 {

@@ -15,9 +15,9 @@ use timing::{caret_remaining, scroll_remaining};
 use unicode_width::UnicodeWidthStr;
 use untitled_assistant::prediction::Suggestion;
 use untitled_core::editor::{Editor, InputOrigin, MenuRow, TextVersion};
-use untitled_presentation::{cursor_details, mode_badge};
 use untitled_host::startup;
 use untitled_layout::{candidate_panel, whitespace_mark};
+use untitled_presentation::{cursor_details, mode_badge};
 use view::{Metrics, PANEL_BUTTONS, caret_color, wheel_steps};
 
 use super::*;
@@ -980,7 +980,11 @@ impl Workspace {
             && !ed.disk_conflict
             && cols >= 30
         {
-            details.push_str(&cursor_details(ed.cursor_status(&head, &original), cols, ed.buffer.has_crlf()));
+            details.push_str(&cursor_details(
+                &ed.cursor_status(&head, &original),
+                cols,
+                ed.buffer.has_crlf(),
+            ));
         }
         bar = bar.child(
             text(status)

@@ -464,10 +464,7 @@ impl Workspace {
             binding = None;
         }
         if tx.key_repeat()
-            && matches!(
-                binding,
-                Some(PrefixCommand::Builtin(Builtin::New) | PrefixCommand::Tab(_))
-            )
+            && matches!(binding, Some(PrefixCommand::Builtin(Builtin::New) | PrefixCommand::Tab(_)))
         {
             return;
         }
@@ -601,7 +598,9 @@ impl Workspace {
             if ed.palette_key(key, GuiCommand::NAMES) {
                 return;
             }
-            if key == K::Enter && let Some(cmd) = GuiCommand::lookup(ed.cmd.trim()) {
+            if key == K::Enter
+                && let Some(cmd) = GuiCommand::lookup(ed.cmd.trim())
+            {
                 ed.finish_command();
                 return self.gui(cmd, tx);
             }

@@ -18,6 +18,7 @@ use untitled_core::{
     editor::Editor,
     theme::{Appearance, Theme},
 };
+use untitled_presentation::tab_title;
 
 use super::*;
 use crate::sidebar::file_path;
@@ -103,7 +104,7 @@ impl Metrics {
             .key("new");
         let items = state.tab_order.displayed(session).into_iter().map(|i| {
             let ed = &session.tabs[i];
-            let mut title = untitled_presentation::tab_title(ed);
+            let mut title = tab_title(ed);
             let avatar = if ed.ghosttext_source.is_some() && !ed.ghosttext_connected {
                 title.drain(..title.len() - title.trim_start_matches('👻').len());
                 el().size(16., 16.)

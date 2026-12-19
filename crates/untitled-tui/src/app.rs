@@ -60,7 +60,8 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
             execute!(out, SetTitle(title))?;
         }
         checkpoint.update(&mut session, &file);
-        let frame = renderer.draw(&mut session, &input.tab_order, &mut out, system_dark, weather.line())?;
+        let frame =
+            renderer.draw(&mut session, &input.tab_order, &mut out, system_dark, weather.line())?;
         let clock_deadline = frame.clock_deadline;
         if clock_deadline.is_some() && matches!(weather, Weather::Idle) {
             weather = Weather::Fetching(spawn(fetch_weather));

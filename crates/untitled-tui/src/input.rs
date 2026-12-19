@@ -338,7 +338,11 @@ fn commands_work_without_modified_keys_and_only_plain_y_discards() {
         input.handle(
             Event::Key(KeyEvent::new(code, mods)),
             session,
-            Frame { tab_hits: Vec::new(), text_rects: [None, None], clock_deadline: None },
+            Frame {
+                tab_hits: Vec::new(),
+                text_rects: [None, None],
+                clock_deadline: None,
+            },
             &mut sink(),
             &mut checkpoint,
         )
@@ -385,7 +389,11 @@ fn tab_shortcuts_keep_candidates_and_live_input_separate() {
         input.handle(
             Event::Key(KeyEvent::new(code, mods)),
             session,
-            Frame { tab_hits: Vec::new(), text_rects: [None, None], clock_deadline: None },
+            Frame {
+                tab_hits: Vec::new(),
+                text_rects: [None, None],
+                clock_deadline: None,
+            },
             &mut sink(),
             &mut checkpoint,
         );
@@ -443,7 +451,11 @@ fn kitty_alternate_letters_use_the_held_shift_keys() {
         input.handle(
             Event::Key(KeyEvent::new_with_kind(code, mods, kind)),
             &mut session,
-            Frame { tab_hits: Vec::new(), text_rects: [None, None], clock_deadline: None },
+            Frame {
+                tab_hits: Vec::new(),
+                text_rects: [None, None],
+                clock_deadline: None,
+            },
             &mut sink(),
             &mut checkpoint,
         );

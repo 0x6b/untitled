@@ -25,8 +25,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 use untitled_core::{
     editor::{
-        Editor, KeyHelp, MenuRow, Mode, Pending, PickerPage, PickerRow, TextVersion,
-        is_json,
+        Editor, KeyHelp, MenuRow, Mode, Pending, PickerPage, PickerRow, TextVersion, is_json,
         named::{PrefixCommand, command_bindings},
         panes::Panes,
         session::Session,
@@ -599,7 +598,8 @@ fn draw(
             let style = theme[style];
             used = label.len().min(w);
             if ed.msg.is_empty() && ed.pending() != Pending::Reload {
-                let details = cursor_details(ed.cursor_status(head, &original), w, ed.buffer.has_crlf());
+                let details =
+                    cursor_details(&ed.cursor_status(head, &original), w, ed.buffer.has_crlf());
                 if let Some(padding) = w.checked_sub(used + status.width() + details.width()) {
                     status.push_str(&" ".repeat(padding));
                     details_start = Some(status.len());

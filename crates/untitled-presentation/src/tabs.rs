@@ -15,7 +15,10 @@ impl TabOrder {
         let mut tabs: Vec<_> = (0..session.tabs.len()).collect();
         if !self.ranks.is_empty() {
             tabs.sort_by_key(|&i| {
-                self.ranks.get(session.tabs[i].buffer.document_id()).copied().unwrap_or(usize::MAX)
+                self.ranks
+                    .get(session.tabs[i].buffer.document_id())
+                    .copied()
+                    .unwrap_or(usize::MAX)
             });
         }
         tabs

@@ -23,12 +23,15 @@ fn item(
     shortcut: &str,
     action: impl Fn(&mut Workspace, &mut Tx) + 'static,
 ) -> MenuItem {
-    MenuItem::new(label).key(label).shortcut(shortcut).on_select_tx(move |s: &mut Workspace, tx| {
-        s.editor_menu = None;
-        s.focus_editor(tx);
-        action(s, tx);
-        s.changed(tx);
-    })
+    MenuItem::new(label)
+        .key(label)
+        .shortcut(shortcut)
+        .on_select_tx(move |s: &mut Workspace, tx| {
+            s.editor_menu = None;
+            s.focus_editor(tx);
+            action(s, tx);
+            s.changed(tx);
+        })
 }
 
 impl Menu {
@@ -131,7 +134,7 @@ impl Menu {
         }
         menu.item(item("Close All", "", move |s, tx| s.tab_command(TabCommand::CloseAll, i, tx)))
             .item(item("Reopen Closed Tab", "", move |s, tx| {
-                s.tab_command(TabCommand::ReopenClosedTab, i, tx)
+                s.tab_command(TabCommand::ReopenClosedTab, i, tx);
             }))
     }
     fn markdown_items(mut menu: rune_kit::Menu, target: &EditContext) -> rune_kit::Menu {
@@ -242,7 +245,11 @@ impl Workspace {
             return;
         };
         #[cfg(windows)]
-        let result = Command::new("explorer.exe").arg("/select,").arg(path).spawn().map(drop);
+        let result = Command::new("explorer.exe")
+            .arg("/select,")
+            .arg(path)
+            .spawn()
+            .map(drop);
         #[cfg(target_os = "macos")]
         let result = Command::new("open").arg("-R").arg(path).spawn().map(drop);
         #[cfg(not(any(windows, target_os = "macos")))]

@@ -44,6 +44,7 @@ use std::time;
 use std::{cell::Cell, sync::Mutex};
 
 pub use checkpoint::CheckpointSchedule;
+use named::TabCommand;
 
 use super::{
     archive::check_editor,
@@ -578,7 +579,7 @@ impl Session {
                 }
                 let last = self.tabs.len() - 1;
                 let index = if number == 9 { last } else { usize::from(number - 1).min(last) };
-                Some(Outcome::Tab(named::TabCommand::SelectTab, index))
+                Some(Outcome::Tab(TabCommand::SelectTab, index))
             }
             _ => None,
         }
@@ -1125,8 +1126,8 @@ fn goto_tab_consumes_the_prefix_even_with_one_tab() -> Result<()> {
 
 #[test]
 fn numbered_shortcuts_request_display_positions_without_switching_documents() -> Result<()> {
-    use named::TabCommand::SelectTab;
     use KeyModifiers as M;
+    use named::TabCommand::SelectTab;
 
     let primary = if cfg!(target_os = "macos") { M::SUPER } else { M::CONTROL };
     let mut s = Session::default();

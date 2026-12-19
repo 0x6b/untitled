@@ -91,6 +91,7 @@ use untitled_host::{
     startup::{Weather, fetch_weather},
     watch::DiskWatch,
 };
+use untitled_presentation::TabOrder;
 use view::TITLE_HEIGHT;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -128,7 +129,7 @@ struct Workspace {
     help_due: std::cell::Cell<Option<SystemTime>>,
     zoom_scroll: f32,
     tab_scroll: f32,
-    tab_order: untitled_presentation::TabOrder,
+    tab_order: TabOrder,
     tab_drag: TabDragState,
     endpoint: Option<Endpoint>,
     watch: Option<DiskWatch>,
