@@ -69,6 +69,7 @@ In the desktop editor, <kbd>Ctrl</kbd>+<kbd>T</kbd> (<kbd>Cmd</kbd>+<kbd>T</kbd>
 | Tab bar (GUI and terminal) | Left-click a tab | Show that tab in the focused pane. |
 | Tab bar (GUI and terminal) | Scroll up or down | Switch to the previous or next tab, wrapping at either end. |
 | Tab bar (GUI) | Scroll horizontally | Reveal off-screen tabs without switching buffers. Switching tabs also brings the selected tab into view. |
+| Tab bar (GUI) | Right-click a tab | Copy its full or project-relative path, reveal the file, split right or down, close tabs, or reopen a closed tab. Closing multiple tabs asks for confirmation if any have unsaved edits. |
 
 ## Mouse controls
 
@@ -81,6 +82,8 @@ In the desktop editor, clicking the indentation before a wrapped continuation pl
 | Window (GUI) | Drop files from a file manager | Open each file in a tab, reusing existing tabs. The last file opened becomes active. Directories are ignored. |
 | Document (GUI and terminal) | Left-click | Focus the pane and place a single cursor at the clicked position. |
 | Document (GUI and terminal) | Left-drag | Select from the pressed character through the character under the pointer. |
+| Document (GUI) | Right-click a selection | Cut, copy, search, quote in Ed without sending, or send the selection for review. |
+| Markdown (GUI) | Right-click a link, image, task or table | Open or copy the target, toggle the task, or format or collapse just that table. **Copy Image** copies the full-size color image, while **Copy Image Path** copies its Markdown destination. |
 | Document (GUI and terminal) | Double-click / triple-click | Select the word (<kbd>m</kbd> <kbd>i</kbd> <kbd>w</kbd>) / the logical line, including its line ending if present. |
 | Markdown task marker (GUI and terminal) | Left-click inside the brackets | Toggle that task without changing modes in Insert mode. Clicking a bracket or the label only places the cursor. |
 | Document (GUI and terminal) | Scroll up or down | Scroll the text under the pointer. If the cursor would leave the viewport, it moves to the nearest visible row. |
@@ -260,6 +263,7 @@ The browser preview renders common GitHub-style HTML, including `<details>`, `<r
 | **Preview ↗** | GUI status line, tab with a live preview | Reopen the same preview URL. |
 | `:format-with-tables` | GUI or terminal | Like `:fmt`, but also formats Markdown tables. Ordinary formatting and saving leave tables as written. |
 | `:collapse-tables` | GUI or terminal | Compact only Markdown tables without saving. Keep one space on each side of each cell, without padding to match column widths. Keep alignment markers and use one dash per delimiter cell. |
+| `:add-column-right` | Markdown table | Insert an empty column to the right of the current cell. In the GUI, right-click a cell and choose **Add Column Right**. Undo removes the entire new column in one step. |
 | <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> | Insert mode in a Markdown table | Select the next / previous cell's contents, including in header and alignment rows. Type to replace, or press <kbd>←</kbd> / <kbd>→</kbd> to edit from the start / end. Padding and pipes are preserved. Empty cells get a caret; advancing from the last cell adds a body row. Clicking still places a caret. |
 | `:toggle-task` | GUI or terminal | Toggle each Markdown task on the selected lines once. |
 | <kbd>Enter</kbd> | Inside a Markdown task marker, Normal, Select, or Insert mode | Toggle that task in place. |

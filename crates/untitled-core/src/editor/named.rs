@@ -32,6 +32,7 @@ commands!(Builtin {
     Format: "format" | "fmt",
     FormatAll: "format-with-tables",
     CollapseTables: "collapse-tables",
+    AddColumnRight: "add-column-right",
     ToggleTask: "toggle-task",
     Write: "w",
     WriteQuit: "wq",
@@ -373,6 +374,7 @@ impl Editor {
                 Err(_) => self.msg = "Use :goto N (starting at 1)".into(),
             },
             CollapseTables => self.collapse_tables(),
+            AddColumnRight => self.add_column_right(self.buffer.head()),
             ToggleTask => self.toggle_tasks(false),
             Version => self.msg = concat!("Untitled ", env!("CARGO_PKG_VERSION")).into(),
             Open if arg.is_empty() => self.msg = "Use :open PATH".into(),
@@ -427,12 +429,16 @@ impl Editor {
                 self.reload_from_disk();
             }
             ReplaceClipboard => self.replace_clipboard(clipboard(ClipboardRequest::ReadText)),
-            PasteMarkdown => match clipboard(ClipboardRequest::ReadMarkdown) {
-                Ok(text) if text.is_empty() => self.msg = "Clipboard is empty".into(),
-                Ok(text) => self.clipboard_paste(text),
-                Err(e) => self.msg = format!("Clipboard: {e}"),
-            },
+            PasteMarkdown => self.paste_markdown(clipboard(ClipboardRequest::ReadMarkdown)),
             Copy => self.copy_selections(|text| clipboard(ClipboardRequest::Write(text)).map(drop)),
+        }
+    }
+
+    pub fn paste_markdown(&mut self, value: Result<String>) {
+        match value {
+            Ok(text) if text.is_empty() => self.msg = "Clipboard is empty".into(),
+            Ok(text) => self.clipboard_paste(text),
+            Err(e) => self.msg = format!("Clipboard: {e}"),
         }
     }
 

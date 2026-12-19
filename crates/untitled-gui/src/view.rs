@@ -1,10 +1,10 @@
 use std::f32::consts::FRAC_PI_4;
 
-use inline_images::{paste, paste_png};
+use inline_images::paste_png;
 use palette::build;
 use pane::candidates;
 use rune::{
-    Cx, El, PointerPress, ScrollSpec, SurfaceFit, TextStyle, WheelEvent, col, color::Color, el, row,
+    Cx, El, ScrollSpec, SurfaceFit, TextStyle, WheelEvent, col, color::Color, el, row,
 };
 use rune_kit::{
     Button, ControlSize, Dialog, IconButton, IconButtonVariant, KeybindMetrics, Kit, Markdown,
@@ -21,7 +21,6 @@ use untitled_core::{
 };
 
 use super::*;
-use crate::input::copy;
 
 const DIVIDER: f32 = 1.;
 pub const PANEL_BUTTONS: f32 = 68.;
@@ -126,7 +125,12 @@ impl Metrics {
                     {
                         pill.children.retain(|child| child.key_ref() != Some("avatar"));
                     }
-                    slot
+                    slot.on_secondary_press(move |s: &mut Workspace, point, tx| {
+                        if !s.composing() {
+                            s.editor_menu = Some(context::Menu::Tab(point, i));
+                            s.changed(tx);
+                        }
+                    })
                 })
         });
         let active = session.panes.active().to_string();
@@ -229,49 +233,6 @@ impl Metrics {
         }
         bar
     }
-}
-
-fn editor_menu(point: PointerPress, kit: &Kit, layer: &mut Vec<El>) {
-    use rune_kit::{MenuItem, context_menu};
-    use untitled_core::editor::action::Action;
-    let item = |label: &str, shortcut: &str, action: fn(&mut Workspace, &mut Tx)| {
-        MenuItem::new(label)
-            .shortcut(shortcut)
-            .on_select_tx(move |s: &mut Workspace, tx| {
-                s.editor_menu = None;
-                s.focus_editor(tx);
-                action(s, tx);
-                s.changed(tx);
-            })
-    };
-    context_menu("editor-context", el(), Some(point))
-        .label("Editor")
-        .padding(3.)
-        .item(item("Copy", "Space y", |s, tx| {
-            let ed = s.session.get_mut().active();
-            ed.copy_selections(|text| {
-                copy(&mut s.clipboard, text, tx);
-                Ok(())
-            });
-        }))
-        .item(item("Paste", "", |s, _| {
-            s.before_suggestion_input();
-            paste(s.session.get_mut().active());
-        }))
-        .item(item("Select All", "%", |s, _| {
-            let ed = s.session.get_mut().active();
-            ed.set_external_selection(0..ed.buffer.text().len());
-        }))
-        .separator()
-        .item(item("Find", "/", |s, _| {
-            let ed = s.session.get_mut().active();
-            if ed.mode() == Mode::Insert {
-                ed.key_with_register(K::Esc, &mut s.register);
-            }
-            ed.run_action(Action::Search, &mut s.register);
-        }))
-        .on_close(|s: &mut Workspace| s.editor_menu = None)
-        .build_overlay(kit, layer);
 }
 
 pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
@@ -460,8 +421,8 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .on_close_tx(cancel)
             .build(&kit, &mut layer);
     }
-    if let Some(point) = s.editor_menu {
-        editor_menu(point, &kit, &mut layer);
+    if let Some(menu) = &s.editor_menu {
+        menu.build(&session, &kit, &mut layer);
     }
     let target = if s.chat_focused {
         s.chat.prompt().map(|ed| (ed, "prompt", Placement::TopStart))

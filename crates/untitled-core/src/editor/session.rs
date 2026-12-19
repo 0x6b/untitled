@@ -1275,6 +1275,21 @@ fn project_search_updates_for_literal_queries_and_visits_live_text() -> Result<(
 }
 
 #[test]
+fn open_link_at_uses_clicked_destination_without_selecting_it() -> Result<()> {
+    let text = "先頭 [![猫](cat.png)](https://example.org/)";
+    let mut s = Session::default();
+    s.tabs.push(Editor::from_text(text.into()));
+    let selection = s.active().buffer.primary_range();
+    assert_eq!(s.active().link_at(text.find('猫').unwrap()), Some(("cat.png".into(), true)));
+    let byte = text.find("https").unwrap();
+    assert_eq!(s.active().link_at(byte), Some(("https://example.org/".into(), false)));
+    assert_eq!(s.open_link_at(byte)?, Outcome::OpenExternal("https://example.org/".into()));
+    assert!(s.open_link_at(0).is_err());
+    assert_eq!(s.active().buffer.primary_range(), selection);
+    Ok(())
+}
+
+#[test]
 fn open_link_reuses_tabs_and_jumps_to_decoded_headings() -> Result<()> {
     let dir = tempdir()?;
     let source = dir.path().join("source.md");

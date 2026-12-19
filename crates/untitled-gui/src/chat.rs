@@ -10,7 +10,7 @@ use untitled_layout::RowIndex;
 use untitled_store::chat::{Message, Role, Store, Thread, ThreadSummary, path};
 
 use crate::{
-    K, Mods, Workspace,
+    K, Mods, Panel, Workspace,
     ed::{self, Conversation},
     view::{Metrics, caret_color, wheel_steps},
 };
@@ -249,6 +249,17 @@ impl Workspace {
 
     pub fn chat_flush(&mut self) -> bool {
         self.chat.0.as_mut().is_none_or(Sidebar::flush)
+    }
+
+    pub fn quote_in_ed(&mut self, tx: &mut Tx) {
+        self.toggle(Panel::Ed, tx);
+        if self.chat_focused
+            && let Some(chat) = &mut self.chat.0
+        {
+            chat.screen = Screen::Compose;
+            chat.quote(self.session.get_mut().active());
+            chat.save();
+        }
     }
 
     pub fn chat_paste(&mut self, value: &str) {

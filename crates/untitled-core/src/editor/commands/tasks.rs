@@ -23,6 +23,22 @@ impl Markdown {
 }
 
 impl Editor {
+    /// Match the line-based ToggleTask command, not just a click inside the checkbox.
+    pub fn task_at(&self, byte: usize) -> bool {
+        let text = self.buffer.text.as_str();
+        if byte >= text.len() {
+            return false;
+        }
+        let doc = self.buffer.document();
+        let line = doc.byte_to_line(byte);
+        let start = doc.line_to_byte(line);
+        let end = doc.line_to_byte(line + 1);
+        let mut markdown = Markdown::default();
+        text[start..end]
+            .match_indices('[')
+            .any(|(offset, _)| markdown.task_at(text, start + offset + 1).is_some())
+    }
+
     pub(crate) fn toggle_tasks(&mut self, at_cursor: bool) {
         let doc = self.buffer.document();
         let sel = self.buffer.selection(&doc);
@@ -56,4 +72,14 @@ impl Editor {
             self.apply(doc, sel, &tx, Placement::Transaction);
         }
     }
+}
+
+#[test]
+fn task_lookup_requires_a_marker_on_the_clicked_line() {
+    let text = "> - [X] 猫\n\n```\n- [ ] code\n```\n[ ] link";
+    let e = Editor::from_text(text.into());
+    assert!(e.task_at(text.find('猫').unwrap()));
+    assert!(!e.task_at(text.find("code").unwrap()));
+    assert!(!e.task_at(text.find("link").unwrap()));
+    assert!(!e.task_at(text.len()));
 }
