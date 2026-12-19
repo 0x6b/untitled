@@ -89,7 +89,7 @@ impl History {
         } else if self.rename.is_some() {
             "Enter save · Esc cancel"
         } else {
-            "← → lineage · Enter open · r/R rename"
+            "← → lineage · Enter open · r rename · R suggest"
         }
     }
 
@@ -301,6 +301,9 @@ impl Sidebar {
                 return;
             }
             h.waiting = None;
+            if h.selected().is_none_or(|t| t.id != id) {
+                return;
+            }
             if let Some(title) = title {
                 h.edit(id, title);
             } else {
@@ -359,7 +362,9 @@ pub(super) fn tree(state: &Workspace, kit: &Kit, metrics: Metrics) -> El {
         s.changed(tx);
     })
     .on_rename_cancel(|s, _, tx| {
-        s.chat.0.as_mut().unwrap().history.rename = None;
+        let side = s.chat.0.as_mut().unwrap();
+        side.history.rename = None;
+        side.active.notice.clear();
         tx.instant();
     })
     .on_rename(|s, key, value, tx| {
@@ -501,6 +506,9 @@ mod tests {
         side.history.automatic.insert(2, token.clone());
         side.generated(2, &token, false, Some("自動".into()));
         assert_eq!(side.history.selected().unwrap().title, "最初の依頼");
+        side.history.waiting = Some(token.clone());
+        side.generated(2, &token, true, Some("別の行への提案".into()));
+        assert!(side.history.rename.is_none());
         press(&mut rt, Key::Up);
         let side = rt.state.chat.0.as_mut().unwrap();
         assert_eq!(side.history.selected().unwrap().title, "自動");

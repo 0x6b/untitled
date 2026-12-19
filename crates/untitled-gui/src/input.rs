@@ -429,7 +429,9 @@ impl Workspace {
         {
             if tx.focused() == Some("chat-usage") {
                 tx.focus("workspace", false);
-                if matches!(key, K::Tab | K::BackTab | K::Esc) {
+                if matches!(key, K::Tab | K::BackTab)
+                    || (key == K::Esc && !self.chat.handing_off())
+                {
                     return true;
                 }
             } else if key == K::BackTab {

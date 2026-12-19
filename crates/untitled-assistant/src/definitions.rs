@@ -69,17 +69,22 @@ impl Definitions {
         Ok(())
     }
 
-    pub fn skills(&self) -> Result<String, String> {
-        let catalog = self.catalog.as_ref().map_err(Clone::clone)?;
-        if catalog.skills.is_empty() {
-            return Ok("No skills loaded".into());
-        }
-        Ok(catalog
-            .skills
+    pub fn skill_descriptions(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.catalog
             .iter()
-            .map(|(name, skill)| format!("/{name} · {}", skill.description))
-            .collect::<Vec<_>>()
-            .join("\n"))
+            .flat_map(|c| &c.skills)
+            .map(|(name, skill)| (name.as_str(), skill.description.as_str()))
+    }
+
+    pub fn skills(&self) -> Result<String, String> {
+        if let Some(error) = self.load_error() {
+            return Err(error.to_owned());
+        }
+        let lines = self
+            .skill_descriptions()
+            .map(|(name, description)| format!("/{name} · {description}"))
+            .collect::<Vec<_>>();
+        Ok(if lines.is_empty() { "No skills loaded".into() } else { lines.join("\n") })
     }
 
     pub fn turn(&self, manual: Option<&str>) -> Result<Turn, String> {

@@ -31,11 +31,13 @@ use crate::{
     view::{Metrics, caret_color, wheel_steps},
 };
 
+mod completion;
 mod handoff;
 mod history;
 mod usage;
 use std::sync::Arc;
 
+use completion::{COMMANDS, Completion, MANAGEMENT};
 use handoff::{Link, Pending};
 use history::{History, tree};
 use untitled_assistant::ed;
@@ -56,7 +58,11 @@ fn slash(input: &str) -> Option<(&str, &str)> {
 
 fn manage(definitions: &mut Definitions, arg: &str) -> Result<String, String> {
     match arg {
-        "" => Ok("/ed reload · Reload saved definitions\n/ed skills · List skills\n/ed open-directory · Open Ed folder".into()),
+        "" => Ok(MANAGEMENT
+            .iter()
+            .map(|(name, description)| format!("{name} · {description}"))
+            .collect::<Vec<_>>()
+            .join("\n")),
         "reload" => definitions.reload().map(|()| "Ed definitions reloaded".into()),
         "skills" => definitions.skills(),
         "open-directory" => {
@@ -104,6 +110,7 @@ struct Sidebar {
     scroll_top: Option<usize>,
     wheel: f32,
     prompt: Editor,
+    completion: Completion,
     cols: Cell<usize>,
     usage: Meter,
     has_selection: bool,
@@ -125,6 +132,7 @@ impl Sidebar {
             .unwrap_or_else(|| Conversation::resume(thread));
         self.screen = Screen::Compose;
         self.feedback = None;
+        self.completion = Default::default();
         self.prompt = Editor::default();
         self.prompt.set_mode(Mode::Files);
         self.prompt.rows = 12;
@@ -318,6 +326,10 @@ impl Sidebar {
 }
 
 impl Chat {
+    pub fn handing_off(&self) -> bool {
+        self.0.as_ref().is_some_and(|side| side.handoff.is_some())
+    }
+
     pub fn searching(&self) -> bool {
         self.0
             .as_ref()
@@ -390,6 +402,7 @@ impl Workspace {
                 scroll_top: None,
                 wheel: 0.,
                 prompt: Editor::default(),
+                completion: Default::default(),
                 cols: Cell::new(40),
                 usage: Meter::new(self.handle.clone()),
                 has_selection: false,
@@ -421,6 +434,11 @@ impl Workspace {
         chat.focused = self.chat_focused;
         if !self.panels.ed || !chat.focused || !matches!(chat.screen, Screen::Compose) {
             chat.handoff = None;
+        }
+        chat.completion.update(&chat.prompt, self.definitions.as_ref());
+        // Ctrl+Enter submits even when the slash menu is still open. Esc must stop the worker.
+        if chat.handoff.is_some() {
+            chat.completion.dismiss();
         }
         // Modifier-only IME commits can update the prompt outside chat_key.
         chat.history.sync_input();
@@ -504,7 +522,8 @@ impl Workspace {
         {
             let result = match name {
                 "" => Ok(format!(
-                    "/new · /history · /search · /copy · /quote\n/handoff · Continue in a new chat\n/ed · Manage Ed\n{}",
+                    "{}\n/ed · Manage Ed\n{}",
+                    COMMANDS.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(" · "),
                     self.definitions
                         .as_ref()
                         .map_or_default(|d| d.skills().unwrap_or_else(|e| e))
@@ -777,6 +796,13 @@ impl Workspace {
                 _ => (),
             },
             Screen::Compose => {
+                if mods.is_empty()
+                    && self.preedit.is_empty()
+                    && chat.completion.key(key, &mut chat.prompt)
+                {
+                    chat.save();
+                    return true;
+                }
                 match (key, mods) {
                     (K::Esc, _) if chat.handoff.take().is_some() => {
                         chat.active.notice = "Stopped".into();
@@ -1335,7 +1361,15 @@ impl Workspace {
             if finding {
                 content = content.child(field.pt(6.).child(prompt));
             } else {
-                bottom = Some(field.gap(4.).pb(4.).child(prompt).child(side.usage.view(kit)));
+                let mut field = field.pb(4.).gap(4.);
+                if side.focused
+                    && marked.is_empty()
+                    && !input.has_japanese_preedit()
+                    && let Some(menu) = side.completion.panel(kit, line, rows, width)
+                {
+                    field = field.child(menu);
+                }
+                bottom = Some(field.child(prompt).child(side.usage.view(kit)));
             }
         }
         content = content.child(body);
@@ -1349,6 +1383,10 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     #[cfg(test)]
+    use std::fs;
+    #[cfg(test)]
+    use std::fs::create_dir_all;
+    #[cfg(test)]
     use std::fs::write;
 
     #[cfg(test)]
@@ -1357,6 +1395,8 @@ mod tests {
     use rune::Key;
     #[cfg(test)]
     use rune::KeyEvent;
+    #[cfg(test)]
+    use rune::Runtime;
     #[cfg(test)]
     use rune::WheelEvent;
     #[cfg(test)]
@@ -1370,6 +1410,79 @@ mod tests {
     use crate::app;
     #[cfg(test)]
     use crate::tests;
+
+    #[test]
+    fn completion_never_runs_a_choice_or_takes_focus_from_the_draft() {
+        let dir = tempdir().unwrap();
+        let mut rt = tests::editor("abc");
+        rt.update(|s, tx| {
+            s.file = dir.path().join("session.sqlite");
+            s.toggle(Panel::Ed, tx);
+        });
+        let press = |rt: &mut Runtime<Workspace>, key| {
+            rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+            rt.frame(0.02);
+        };
+        press(&mut rt, Key::Text("/".into()));
+        assert!(rt.find("complete-/search").unwrap().1 < rt.find("prompt").unwrap().1);
+        press(&mut rt, Key::Escape);
+        assert!(rt.state.chat_focused);
+        assert!(rt.find("ed-completion").is_none());
+        assert_eq!(rt.state.chat.prompt().unwrap().cmd, "/");
+        press(&mut rt, Key::Text("se".into()));
+        assert!(rt.find("complete-/search").is_some());
+        assert!(rt.find("complete-/new").is_none());
+        press(&mut rt, Key::Tab);
+        assert_eq!(rt.state.chat.prompt().unwrap().cmd, "/search ");
+        assert!(rt.find("ed-completion").is_none());
+        assert!(!rt.state.chat.searching());
+        rt.state.chat.0.as_mut().unwrap().clear_command();
+        press(&mut rt, Key::Text("/ed".into()));
+        assert!(rt.find("complete-/search").is_none());
+        let (x, y) = rt.find("complete-/ed reload").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        assert_eq!(rt.state.chat.prompt().unwrap().cmd, "/ed reload");
+        assert!(rt.find("ed-completion").is_none());
+        let side = rt.state.chat.0.as_ref().unwrap();
+        assert!(side.active.thread.messages.is_empty() && !side.active.running());
+    }
+
+    #[test]
+    fn skill_completion_uses_the_common_prefix_until_a_row_is_selected() {
+        let dir = tempdir().unwrap();
+        let mut rt = tests::editor("abc");
+        rt.update(|s, tx| {
+            s.file = dir.path().join("session.sqlite");
+            let root = dir.path().join("ed");
+            let mut definitions = Definitions::open(root.clone());
+            for name in ["tighten", "title"] {
+                let folder = root.join("skills").join(name);
+                create_dir_all(&folder).unwrap();
+                fs::write(
+                    folder.join("SKILL.md"),
+                    format!("---\nname: {name}\ndescription: test\n---\nbody"),
+                )
+                .unwrap();
+            }
+            definitions.reload().unwrap();
+            s.definitions = Some(definitions);
+            s.toggle(Panel::Ed, tx);
+            s.chat_paste("/t");
+            s.chat_key(K::Tab, Mods::NONE, tx);
+            assert_eq!(s.chat.prompt().unwrap().cmd, "/ti");
+            s.chat_key(K::Down, Mods::NONE, tx);
+            s.chat_key(K::Up, Mods::NONE, tx);
+            assert_eq!(s.chat.prompt().unwrap().cmd, "/ti");
+            s.chat_key(K::Tab, Mods::NONE, tx);
+            assert_eq!(s.chat.prompt().unwrap().cmd, "/title ");
+            s.chat_paste("第一章");
+            s.chat_key(K::Enter, Mods::NONE, tx);
+            assert_eq!(s.chat.prompt().unwrap().cmd, "/title 第一章\n");
+            assert!(!s.chat.0.as_ref().unwrap().active.running());
+        });
+    }
 
     #[test]
     fn local_commands_never_create_messages_or_search_their_own_query() {

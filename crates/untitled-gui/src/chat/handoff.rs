@@ -220,10 +220,42 @@ impl Link {
 
 #[cfg(test)]
 mod tests {
+    use rune::{Key, KeyEvent};
     use tempfile::tempdir;
 
     use super::*;
     use crate::{Panel, tests::editor};
+
+    #[test]
+    fn escape_stops_handoff_even_with_the_meter_focused() {
+        let dir = tempdir().unwrap();
+        let mut rt = editor("原稿");
+        rt.update(|s, tx| {
+            s.file = dir.path().join("session.sqlite");
+            s.toggle(Panel::Ed, tx);
+            let side = s.chat.0.as_mut().unwrap();
+            side.insert("/handoff");
+            side.begin_handoff();
+            s.changed(tx);
+        });
+        rt.frame(0.1);
+        rt.key(KeyEvent {
+            key: Key::Tab,
+            mods: rune::Mods { shift: true, ..rune::Mods::NONE },
+        });
+        rt.frame(0.1);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.focused && e.key.as_deref() == Some("chat-usage"))
+        );
+        assert!(rt.state.chat.handing_off());
+        rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
+        rt.frame(0.1);
+        assert!(!rt.state.chat.handing_off());
+        assert!(rt.state.chat_focused);
+        assert_eq!(rt.state.chat.prompt().unwrap().cmd, "/handoff");
+    }
 
     #[test]
     fn only_the_current_request_can_publish_a_brief() {
@@ -246,6 +278,14 @@ mod tests {
                     content: "子\n概要".into(),
                 })
             };
+            let cancelled = side.begin_handoff();
+            s.chat_follow();
+            s.chat_key(K::Esc, Mods::NONE, tx);
+            let side = s.chat.0.as_mut().unwrap();
+            assert!(side.handoff.is_none());
+            assert_eq!(side.active.notice, "Stopped");
+            side.finish_handoff(&cancelled, brief(), false);
+            assert_eq!(side.store.summaries().unwrap().len(), 1);
             let cancelled = side.begin_handoff();
             s.chat_key(K::Char('c'), Mods::CONTROL, tx);
             let side = s.chat.0.as_mut().unwrap();
