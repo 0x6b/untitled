@@ -84,7 +84,7 @@ use untitled_core::{
         named::{Builtin, ClipboardRequest, GuiCommand, Outcome, PrefixCommand, TabCommand},
         session::{CheckpointSchedule, LastTab, Session, session_path},
     },
-    watch::{refresh, sync},
+    watch::{refresh, save_on_leave, sync},
 };
 use untitled_host::{
     clipboard::RichClipboard,
@@ -106,6 +106,7 @@ enum Panel {
 
 struct Workspace {
     session: RefCell<Session>,
+    last_focus: (DocumentId, bool),
     file: PathBuf,
     handle: AppHandle<Self>,
     register: Vec<String>,
@@ -200,6 +201,12 @@ impl Workspace {
         if session.tabs.is_empty() {
             return;
         }
+        let current = session.active().buffer.document_id().clone();
+        let (previous, was_in_chat) = &self.last_focus;
+        if self.preedit.is_empty() && (previous != &current || (self.chat_focused && !was_in_chat)) {
+            save_on_leave(&mut session.tabs, previous, failure);
+        }
+        self.last_focus = (current, self.chat_focused);
         let order = session.file_browser_order;
         let path = file_path(session.active()).filter(|_| self.panels.files);
         self.browser.follow(path, order, self.browser_focused);
@@ -453,6 +460,7 @@ fn app(session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<Works
     let ready = handle.clone();
     app.args(Vec::new())
         .init(move || Workspace {
+            last_focus: (session.tabs[session.panes.active()].buffer.document_id().clone(), false),
             session: RefCell::new(session),
             file,
             handle,

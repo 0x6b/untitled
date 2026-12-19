@@ -11,7 +11,7 @@ A minimal Markdown editor, just for my needs.
 - Markdown formats on save, including fenced JSON blocks. Lists, task markers, and tables have editing shortcuts, and <kbd>Space</kbd> <kbd>y</kbd> copies Markdown selections as rich text. Standalone `.json` and `.jsonc` have syntax highlighting and format only on request with `:fmt`.
 - [Paste a URL over selected text](docs/USAGE.md#markdown-paste) to make a Markdown link.
 - Both editors share a local SQLite session that restores open tabs, splits, cursor positions, and unnamed drafts. When a tab resumes from its saved state, undo and redo pick up where you left off within the editor's usual history limit. SQLite also retains older revisions and branches left behind when you undo and then edit. The editor has no branch browser, and redo follows only the active branch.
-- Files save on focus loss (with terminal focus reporting) and reload on external changes when there are no unsaved edits.
+- Files save when you switch documents, focus Ed, or leave the window (with terminal focus reporting). External changes reload when there are no unsaved edits.
 - Every empty scratch tab shows the local date, time, and current weather in Celsius. [wttr.in](https://wttr.in) estimates the location from the connection's IP address; no document text or device location is sent. If weather is unavailable, only the clock is shown.
 - Built-in [light](assets/themes/warpnine-odyssey.toml) and [dark](assets/themes/warpnine-odyssey-dark.toml) Warpnine Odyssey themes. The desktop editor embeds Warpnine Mono and uses native emoji on macOS and bundled Noto Color Emoji elsewhere; the terminal editor uses the terminal's font.
 - The tab bar and each pane's status bar stay visible in Insert mode.

@@ -16,7 +16,7 @@ use untitled_core::{
         named::Outcome,
         session::{LastTab, Session},
     },
-    watch::refresh,
+    watch::{refresh, save_on_leave},
 };
 use untitled_host::{
     open_external, runtime_log,
@@ -103,7 +103,12 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
                 continue 'screen;
             }
         };
-        match input.handle(event, &mut session, frame, &mut out, &mut checkpoint) {
+        let previous = session.active().buffer.document_id().clone();
+        let action = input.handle(event, &mut session, frame, &mut out, &mut checkpoint);
+        if session.active().buffer.document_id() != &previous {
+            save_on_leave(&mut session.tabs, &previous, failure);
+        }
+        match action {
             Action::None | Action::Command(Outcome::Done | Outcome::Gui(_)) => (),
             Action::Command(Outcome::Tab(..) | Outcome::CycleTab { .. }) => {
                 unreachable!("tab commands handled by input")

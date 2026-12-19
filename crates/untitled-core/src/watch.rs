@@ -1,6 +1,6 @@
 use std::{collections::HashSet, io::Error, path::PathBuf};
 
-use crate::editor::Editor;
+use crate::editor::{DocumentId, Editor};
 
 #[derive(Default)]
 pub struct SyncResult {
@@ -25,6 +25,15 @@ pub fn sync<'a>(
         }
     }
     result
+}
+
+pub fn save_on_leave(tabs: &mut [Editor], id: &DocumentId, failure: fn(&'static str, &Error)) {
+    if let Some(ed) = tabs.iter_mut().find(|ed| ed.buffer.document_id() == id)
+        && ed.buffer.is_dirty()
+        && !ed.has_japanese_preedit()
+    {
+        sync([ed], true, failure);
+    }
 }
 
 pub fn refresh(

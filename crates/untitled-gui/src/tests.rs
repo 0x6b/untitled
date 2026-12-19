@@ -518,7 +518,7 @@ fn compact_editor_routes_input_to_the_focused_pane_and_panel() {
     assert!(rt.state.browser_focused);
     panel_key(&mut rt, 'b');
     rt.ime(Ime::Commit("dd".into()));
-    assert_eq!(rt.state.session.get_mut().active().buffer.text(), "本文");
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), "本文\n");
 }
 
 #[test]
@@ -546,6 +546,42 @@ pub(super) fn editor(text: &str) -> Runtime<Workspace> {
         .headless_runtime((760., 420.), Env { system_dark: false, scale: 1. });
     rt.frame(0.);
     rt
+}
+
+#[test]
+fn leaving_a_document_saves_only_that_file_and_respects_external_edits() {
+    use std::fs::read_to_string;
+
+    let dir = tempdir().unwrap();
+    let first = dir.path().join("first.txt");
+    let second = dir.path().join("second.txt");
+    let mut session = Session::default();
+    for path in [&first, &second] {
+        write(path, "original").unwrap();
+        session.add(Some(path.clone())).unwrap();
+        session.active().apply_format("edited");
+        session.active().set_mode(Mode::Normal);
+    }
+    let mut rt = app(session, dir.path().join("session.sqlite"), None)
+        .headless_runtime((1100., 720.), Env::new(false, 1.));
+    rt.frame(0.1);
+    assert!(rt.state.session.get_mut().active().buffer.is_dirty());
+    for key in [Key::Text(":select-tab 1".into()), Key::Enter] {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.1);
+    }
+    assert_eq!(rt.state.session.borrow().panes.active(), 0);
+    assert_eq!(read_to_string(&second).unwrap(), "edited\n");
+    assert_eq!(read_to_string(&first).unwrap(), "original");
+    panel_key(&mut rt, 'e');
+    assert!(rt.state.chat_focused);
+    assert_eq!(read_to_string(&first).unwrap(), "edited\n");
+    panel_key(&mut rt, 'e');
+    rt.state.session.get_mut().active().apply_format("local");
+    write(&first, "external").unwrap();
+    panel_key(&mut rt, 'e');
+    assert_eq!(read_to_string(&first).unwrap(), "external");
+    assert!(rt.state.session.get_mut().active().buffer.is_dirty());
 }
 
 #[test]
@@ -664,7 +700,6 @@ fn file_picker_shortcuts_take_priority_over_save_and_paste() {
 
     let dir = tempdir().unwrap();
     write(dir.path().join("paper.md"), "preview text").unwrap();
-    let source = dir.path().join("source.md");
     let ctrl = |key| KeyEvent {
         key: Key::Command(key),
         mods: rune::Mods {
@@ -674,6 +709,7 @@ fn file_picker_shortcuts_take_priority_over_save_and_paste() {
         },
     };
     for (key, axis) in [('s', Axis::Horizontal), ('v', Axis::Vertical)] {
+        let source = dir.path().join(format!("source-{key}.md"));
         let mut rt = editor("unsaved");
         let ed = rt.state.session.get_mut().active();
         ed.path = source.clone();
@@ -700,12 +736,13 @@ fn file_picker_shortcuts_take_priority_over_save_and_paste() {
                 .preview
                 .is_empty()
         );
+        assert!(!source.exists());
         rt.key(ctrl(key));
         rt.frame(0.);
         let session = rt.state.session.get_mut();
         assert!(matches!(session.panes, Panes::Split { axis: a, .. } if a == axis));
         assert_eq!(session.active().buffer.text(), "preview text");
-        assert!(!source.exists());
+        assert_eq!(std::fs::read_to_string(&source).unwrap(), "unsaved\n");
     }
 }
 

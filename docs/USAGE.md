@@ -56,6 +56,8 @@ In either file picker, <kbd>Ctrl</kbd>+<kbd>s</kbd> opens the selection below th
 
 ## Tabs
 
+Switching to another document in either editor or focusing Ed on desktop saves the file you leave, including Markdown formatting. Reordering tabs alone does not save. Untitled drafts stay in the session. If the file changed on disk or text conversion is still in progress, the editor keeps your unsaved edits.
+
 In either editor, `:select-tab N` focuses the tab at position N and `:move-tab N` moves the active tab there. Positions start at 1. On desktop you can also drag a tab, including a background tab. Reordering changes only the current window's tab strip. Both panes keep their documents. The buffer picker (`Space b`) and saved sessions keep the original document order.
 
 `gn` (`:goto-next-buffer`) and `gp` (`:goto-previous-buffer`) follow the displayed order, just like scrolling vertically over the tabs. They wrap at either end and change only the focused pane. For example, with tabs B A C and B active, `gn` goes to A and `gp` or `2gn` goes to C.

@@ -396,16 +396,18 @@ fn check_git_approval(dirty: bool) {
     let file = root.join("session.sqlite");
     let mut session = Session::restore(&file).unwrap();
     session.add(Some(path.clone())).unwrap();
-    if dirty {
-        session.active().apply_format("new\n");
-    }
-    session.active().set_external_selection(0..1);
     let mut rt = app(session, file, None).headless_runtime((1280., 820.), Env::new(false, 1.));
     let token = Arc::new(());
     let (confirm, replies) = channel();
     let s = &mut rt.state;
     let tx = &mut Tx::default();
     s.toggle(Panel::Ed, tx);
+    s.changed(tx);
+    let editor = s.session.get_mut().active();
+    if dirty {
+        editor.apply_format("new\n");
+    }
+    editor.set_external_selection(0..1);
     let (chat, store) = s.chat.conversation(0).unwrap();
     chat.thread.messages.push(Message::new(Role::User, "commit"));
     chat.persist(store);
