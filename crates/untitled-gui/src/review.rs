@@ -21,6 +21,27 @@ use crate::textlint::lint;
 use crate::{Mode, Workspace, view::Metrics};
 
 impl Workspace {
+    pub fn decide_review(&mut self, accept: bool) {
+        let ed = self.session.get_mut().active();
+        let Some(review) = self.reviews.get_mut().get_mut(ed.buffer.document_id()) else { return };
+        if self.panels.preview
+            && let Some(edits) = review.proposed_edits()
+        {
+            let Some((first, _)) = edits.first() else { return };
+            let at = first.start;
+            ed.set_mode(Mode::Normal);
+            ed.set_external_selection(at..at);
+            review.decide(ed, accept);
+            if review.pending_count() == 0 {
+                review.visible = false;
+            } else if review.proposed_edits().is_none() {
+                review.step(ed, true);
+            }
+        } else {
+            review.decide(ed, accept);
+        }
+    }
+
     pub fn review_command(&mut self, cmd: GuiCommand) {
         let editor = self.session.get_mut().active();
         let reviews = self.reviews.get_mut();
@@ -235,11 +256,8 @@ impl ReviewPanel for Review {
                 .disabled(!at_marker || !can_navigate || (accept && fixes.is_empty()))
                 .on_press(move |s: &mut Workspace, tx: &mut Tx| {
                     s.focus_editor(tx);
-                    let ed = s.session.get_mut().active();
-                    ed.set_mode(Mode::Normal);
-                    if let Some(review) = s.reviews.get_mut().get_mut(ed.buffer.document_id()) {
-                        review.decide(ed, accept);
-                    }
+                    s.session.get_mut().active().set_mode(Mode::Normal);
+                    s.decide_review(accept);
                     s.changed(tx);
                 })
                 .build(kit)
@@ -265,6 +283,25 @@ impl ReviewPanel for Review {
             .h(height)
             .fill(Color::srgb(theme["review.panel"].bg.unwrap()))
             .child(header);
+        if state.panels.preview && state.previews.borrow().rich() {
+            return panel.child(
+                col()
+                    .key("proposal-reason")
+                    .grow(1.)
+                    .min_h(0.)
+                    .px(8.)
+                    .py(3.)
+                    .scroll(ScrollSpec::default())
+                    .child(
+                        text(reason.to_owned())
+                            .font(kit.ty.ui)
+                            .color(kit.c.text_base)
+                            .w_full()
+                            .wrap(),
+                    )
+                    .scroll_bar(kit),
+            );
+        }
         // Linked replacements are separate fragments of the same document, not a single hunk.
         if fixes.len() == 1 && state.review_diff.matches(self, preview.active) {
             return panel

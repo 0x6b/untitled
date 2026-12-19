@@ -237,12 +237,18 @@ fn preview_command_completes_and_toggles_the_same_pane_as_space_v() {
     assert_eq!(rt.state.session.get_mut().active().cmd, "toggle-preview");
     assert!(rt.find("command-palette-option-toggle-preview").is_some());
     assert!(rt.find("preview").is_none());
-    for (key, open) in [(Key::Enter, true), (Key::Text(" v".into()), false)] {
+    for (key, open) in [
+        (Key::Enter, true),
+        (Key::Text(" v".into()), false),
+        (Key::Text(" v".into()), true),
+        (Key::Text(":toggle-preview".into()), true),
+        (Key::Enter, false),
+    ] {
         rt.key(KeyEvent { key, mods: rune::Mods::NONE });
         rt.frame(0.2);
         assert_eq!(rt.find("preview").is_some(), open);
-        assert!(rt.state.session.get_mut().active().mode() == Mode::Normal);
     }
+    assert!(rt.state.session.get_mut().active().mode() == Mode::Normal);
 }
 
 #[test]
@@ -283,7 +289,10 @@ fn embedded_preview_updates_alerts_when_the_marker_changes() {
         s.changed(tx);
     });
     rt.frame(0.2);
-    assert_eq!(rt.state.session.get_mut().active().buffer.text(), "> [!WARNING]\n> Save your work.");
+    assert_eq!(
+        rt.state.session.get_mut().active().buffer.text(),
+        "> [!WARNING]\n> Save your work."
+    );
     assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Warning")));
     assert!(!rt.elements().iter().any(|e| e.text.as_deref() == Some("Note")));
 }
@@ -707,6 +716,112 @@ fn precise_wheels_accumulate_separately_for_tabs_and_zoom() {
         rt.state.session.get_mut().active().msg
     );
     assert_eq!(rt.state.session.get_mut().active().buffer.text(), "");
+}
+
+#[test]
+fn preview_reveals_offscreen_proposals_when_navigating() {
+    let src = format!("冒頭\n\n{}末尾", "段落\n\n".repeat(150));
+    let mut rt = editor(&src);
+    rt.update(|s, tx| {
+        s.toggle(Panel::Preview, tx);
+        let ed = s.session.get_mut().active();
+        let changes = [src.len() - 6..src.len(), 0..6]
+            .map(|range| ChangeSet {
+                reason: "修正".into(), edits: vec![(range, "更新".into())]
+            });
+        let review = Review::proposal(&mut ed.buffer, changes.into(), (1, 0));
+        s.reviews.get_mut().insert(ed.buffer.document_id().clone(), review);
+        s.changed(tx);
+    });
+    for expected in ["末尾更新", "冒頭更新"] {
+        for _ in 0..4 {
+            rt.frame(0.2);
+        }
+        assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(expected)), "{expected}");
+        let (x, y) = rt.find("next").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+    }
+}
+
+#[test]
+fn preview_uses_rendered_blocks_but_never_hides_a_link_target_edit() {
+    let src = "| 状態 |\n| --- |\n| 完了 |\n\n```mermaid\nflowchart TD\nA --> B\n```\n\n詳細は[こちら](old.md)";
+    let mut rt = editor(src);
+    rt.update(|s, tx| {
+        s.toggle(Panel::Preview, tx);
+        let ed = s.session.get_mut().active();
+        let edit = |word: &str, after: &str| {
+            let at = src.find(word).unwrap();
+            (at..at + word.len(), after.to_owned())
+        };
+        let changes = vec![
+            ChangeSet { reason: "表".into(), edits: vec![edit("完了", "未完了")] },
+            ChangeSet { reason: "図".into(), edits: vec![edit("A --> B", "A --> C")] },
+            ChangeSet {
+                reason: "参照".into(),
+                edits: vec![edit("詳細", "仕様"), edit("old.md", "new.md")],
+            },
+        ];
+        let review = Review::proposal(&mut ed.buffer, changes, (1, 0));
+        s.reviews.get_mut().insert(ed.buffer.document_id().clone(), review);
+        s.changed(tx);
+    });
+    for (name, rich) in [("table", true), ("diagram", true), ("link", false)] {
+        rt.frame(0.2);
+        assert_eq!(rt.find("bottom-resize").is_some(), !rich, "{name}");
+        assert_eq!(rt.presented("after-change").is_some(), rich, "{name}");
+        rt.key(KeyEvent { key: Key::Text("d".into()), mods: rune::Mods::ALT });
+    }
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), src);
+}
+
+#[test]
+fn preview_reviews_linked_changes_without_editing_until_accepted() {
+    let src = "# 天気\n\n朝は雨、夜は雪。\n\n```txt\n雨\n```\n\n末尾";
+    let mut rt = editor(src);
+    let edit = |word: &str, after: &str| {
+        let at = src.find(word).unwrap();
+        (at..at + word.len(), after.to_owned())
+    };
+    rt.update(|s, tx| {
+        s.toggle(Panel::Preview, tx);
+        let ed = s.session.get_mut().active();
+        let review = Review::proposal(
+            &mut ed.buffer,
+            vec![
+                ChangeSet {
+                    reason: "予報".into(),
+                    edits: vec![edit("雨", "晴れ"), edit("雪", "曇り")],
+                },
+                ChangeSet { reason: "例".into(), edits: vec![edit("txt\n雨", "txt\n晴れ")] },
+                ChangeSet { reason: "強調".into(), edits: vec![edit("末尾", "**末尾**")] },
+            ],
+            (1, 0),
+        );
+        s.reviews.get_mut().insert(ed.buffer.document_id().clone(), review);
+        s.changed(tx);
+    });
+    rt.frame(0.2);
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("朝は雨晴れ、夜は雪曇り。")));
+    assert!(rt.find("proposal-reason").is_some());
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), src);
+    let click = |rt: &mut Runtime<Workspace>, key| {
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.2);
+    };
+    click(&mut rt, "accept");
+    let expected = src.replace("朝は雨、夜は雪", "朝は晴れ、夜は曇り");
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), expected);
+    assert!(rt.find("before-change").is_some() && rt.find("after-change").is_some());
+    click(&mut rt, "decline");
+    assert!(rt.find("bottom-resize").is_some());
+    assert!(rt.find("proposal-reason").is_none());
+    click(&mut rt, "decline");
+    assert!(rt.find("preview").is_some() && rt.find("accept").is_none());
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), expected);
 }
 
 #[test]

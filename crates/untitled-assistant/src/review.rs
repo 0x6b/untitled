@@ -301,6 +301,19 @@ impl Review {
         }
     }
 
+    /// The preview follows the selected Ed proposal, even when the source caret
+    /// is elsewhere. Use tracked offsets, not the offsets from the tool call.
+    pub fn proposed_edits(&self) -> Option<Vec<(Range<usize>, &str)>> {
+        self.ed_message?;
+        let ranges = self.ranges.borrow();
+        let i = self.active.filter(|&i| self.visible && self.pending(&ranges, i))?;
+        self.items[i]
+            .fixes
+            .iter()
+            .map(|fix| Some((ranges[fix.range].clone()?, fix.after.as_str())))
+            .collect()
+    }
+
     pub fn decide(&mut self, editor: &mut Editor, accept: bool) {
         if !self.visible || !self.owns(&editor.buffer) {
             return;

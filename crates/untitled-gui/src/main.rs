@@ -216,7 +216,9 @@ impl Workspace {
         if let Some(review) = self.reviews.get_mut().get_mut(ed.buffer.document_id())
             && review.visible
         {
-            review.follow_cursor(ed.buffer.head());
+            if !self.panels.preview || review.proposed_edits().is_none() {
+                review.follow_cursor(ed.buffer.head());
+            }
             self.review_diff.sync(review);
         }
         tx.scroll_into_view(format!("t-{}", session.panes.active()));

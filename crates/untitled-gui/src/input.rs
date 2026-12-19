@@ -25,7 +25,10 @@ pub(super) fn copy(clipboard: &mut RichClipboard, value: String, tx: &mut Tx) {
 
 impl Workspace {
     pub fn reading(&self) -> bool {
-        self.panels.preview && !self.chat_focused && !self.browser_focused && !self.terminal.borrow().focused()
+        self.panels.preview
+            && !self.chat_focused
+            && !self.browser_focused
+            && !self.terminal.borrow().focused()
     }
 
     pub fn composing(&self) -> bool {
@@ -419,31 +422,40 @@ impl Workspace {
             self.terminal_key(key, mods);
             return;
         }
-        if self.panels.preview {
+        if mods == Mods::ALT
+            && matches!(key, K::Char('a' | 'd'))
+            && (self.panels.preview
+                || matches!(self.session.get_mut().active().mode(), Mode::Normal | Mode::Select))
+            && !self.terminal.get_mut().visible()
+        {
+            if !tx.key_repeat() {
+                self.decide_review(key == K::Char('a'));
+            }
+            return;
+        }
+        if self.panels.preview && self.session.get_mut().active().mode() != Mode::Command {
             if take(&mut self.previews.get_mut().prefix) {
                 match key {
                     K::Char('v') => self.toggle(Panel::Preview, tx),
                     K::Char('d') => self.gui(GuiCommand::ToggleReview, tx),
                     _ => (),
                 }
-            } else if let Some(Gui(cmd @ (GuiCommand::NextReview | GuiCommand::PreviousReview | GuiCommand::ZoomIn | GuiCommand::ZoomOut))) = binding {
+            } else if let Some(Gui(
+                cmd @ (GuiCommand::NextReview
+                | GuiCommand::PreviousReview
+                | GuiCommand::ZoomIn
+                | GuiCommand::ZoomOut),
+            )) = binding
+            {
                 self.gui(cmd, tx);
-            } else if mods == Mods::ALT && matches!(key, K::Char('a' | 'd')) {
-                if !tx.key_repeat() && !self.terminal.get_mut().visible() {
-                    let ed = self.session.get_mut().active();
-                    if let Some(review) = self.reviews.get_mut().get_mut(ed.buffer.document_id()) {
-                        review.decide(ed, key == K::Char('a'));
-                    }
-                }
             } else if mods.is_empty() || mods == Mods::SHIFT {
                 match key {
                     K::Char(' ') => self.previews.get_mut().prefix = true,
-                    K::Esc | K::Char(':') => {
-                        self.toggle(Panel::Preview, tx);
-                        if key == K::Char(':') {
-                            self.session.get_mut().active().set_mode(Mode::Normal);
-                            self.input(key, mods, tx);
-                        }
+                    K::Esc => self.toggle(Panel::Preview, tx),
+                    K::Char(':') => {
+                        let ed = self.session.get_mut().active();
+                        ed.set_mode(Mode::Normal);
+                        ed.key_with_register(key, &mut self.register);
                     }
                     K::Char('j') | K::Down => tx.scroll_by_f64("preview", None, Some(48.)),
                     K::Char('k') | K::Up => tx.scroll_by_f64("preview", None, Some(-48.)),
@@ -485,19 +497,6 @@ impl Workspace {
             return self.gui(cmd, tx);
         }
         let session = self.session.get_mut();
-        let ed = session.active();
-        if mods == Mods::ALT
-            && matches!(key, K::Char('a' | 'd'))
-            && matches!(ed.mode(), Mode::Normal | Mode::Select)
-            && !self.terminal.get_mut().visible()
-        {
-            if !tx.key_repeat()
-                && let Some(review) = self.reviews.get_mut().get_mut(ed.buffer.document_id())
-            {
-                review.decide(ed, key == K::Char('a'));
-            }
-            return;
-        }
         if mods == Mods::SHIFT {
             mods = Mods::NONE;
         }

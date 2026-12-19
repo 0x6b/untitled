@@ -227,7 +227,7 @@ Press <kbd>F9</kbd> or run `:toggle-file-browser` to show or hide Files on the l
 
 When the active document has Markdown headings, Outline appears under Files and highlights the current section. Click a heading to jump to it. Drag the divider between Files and Outline to change their heights.
 
-Files, the live preview and Ed toggle independently. As you narrow the window, the editor keeps the manuscript width by hiding Files first, then the live preview, then Ed. Widening the window restores those panels. Panels you closed stay closed.
+The live preview replaces the manuscript in the center, leaving Files and Ed in place. As you narrow the window, the editor preserves the manuscript width by hiding Files first, then Ed. Widening the window restores those panels. Panels you closed stay closed.
 
 | Key or gesture | Action |
 |---|---|
@@ -268,13 +268,15 @@ With a single cursor, paste starts Insert mode inside `[]`. Type alt text and pr
 
 In the live preview, click a task checkbox to edit the original Markdown. Undo it in the editor with <kbd>u</kbd>. Click a link to follow it, or right-click to copy its address. The copy button beside a code block copies the code without the fences.
 
-Scrolling either pane moves the other to the corresponding section. Within a section, the preview estimates the position from the fraction of its height scrolled. Images and wrapped text can shift the alignment.
+Use <kbd>j</kbd> and <kbd>k</kbd> or the mouse wheel to scroll. Press <kbd>Esc</kbd> to return to the source near the current section. Double-click prose to edit at that character. For complex blocks, the editor jumps to the start of the block. Double-click a proposed change to jump to the original edit location.
+
+The live preview shows the selected Ed proposal without changing the document. Plain text uses red strikethrough for deletions and green for additions. For code, diagrams and tables, the original appears above the replacement. If a change would be invisible, such as a link destination, Review shows the source diff instead. Use the arrows to move between proposals. Accept (<kbd>Alt</kbd>+<kbd>a</kbd>) applies the selected proposal, including its linked edits. Decline (<kbd>Alt</kbd>+<kbd>d</kbd>) leaves the document unchanged.
 
 The browser preview renders common GitHub-style HTML, including `<details>`, `<ruby>`, and `<kbd>`. For saved documents, it loads PNG, JPEG, WebP, and GIF images up to 16 MiB from relative paths within the document’s directory, such as `![](./images/photo.png)`. It blocks remote images and videos, hides HTML comments outside code, and strips unsupported attributes. Copying formatted HTML still escapes raw HTML from the document.
 
 | Key or command | Where | Action |
 |---|---|---|
-| <kbd>Space</kbd> <kbd>v</kbd> (Normal or Select) / `:toggle-preview` | GUI | Toggle the live Markdown preview in the right half of the editor area. Double-click the divider to restore an equal split. |
+| <kbd>Space</kbd> <kbd>v</kbd> (Normal or Select) / `:toggle-preview` | GUI | Switch between the source and the live Markdown preview in the same area. |
 | `:open-preview` | GUI | Open a live Markdown preview of this tab in the default browser, including unsaved edits. Closing the editor tab ends its preview. |
 | **Preview ↗** | GUI status line, tab with a live preview | Reopen the same preview URL. |
 | `:format-with-tables` | GUI or terminal | Like `:fmt`, but also formats Markdown tables. Ordinary formatting and saving leave tables as written. |
