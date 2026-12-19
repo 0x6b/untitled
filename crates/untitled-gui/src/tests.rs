@@ -1,0 +1,749 @@
+#[cfg(test)]
+use std::fs::create_dir;
+#[cfg(test)]
+use std::fs::write;
+#[cfg(test)]
+use std::time::SystemTime;
+
+#[cfg(test)]
+use rune::PointerButton;
+#[cfg(test)]
+use rune::WheelEvent;
+use rune::{Env, Ime, Key, KeyEvent, PhysicalInput, PhysicalKeyCode, Runtime};
+#[cfg(test)]
+use tempfile::tempdir;
+#[cfg(all(feature = "ime", test))]
+use untitled_core::editor::panes::Panes::Split;
+#[cfg(test)]
+use untitled_tools::ChangeSet;
+
+use super::*;
+
+pub(super) fn repeat_key(rt: &mut Runtime<Workspace>, code: PhysicalKeyCode, key: Key) {
+    let mods = rune::Mods::NONE;
+    rt.physical_with_fallback(
+        PhysicalInput::Key {
+            key: code,
+            mods,
+            pressed: true,
+            repeat: true,
+            text: None,
+            consumed_mods: mods,
+        },
+        Some(KeyEvent { key, mods }),
+    );
+    rt.frame(0.02);
+}
+
+#[test]
+#[cfg(feature = "ime")]
+fn releasing_ctrl_first_does_not_turn_a_chord_into_a_shift_tap() {
+    let mut rt = editor("");
+    let s = &mut rt.state;
+    let mut tx = Tx::default();
+    let ed = s.session.get_mut().active();
+    ed.japanese_key(K::F(2), Mods::NONE);
+    for c in "GitHub to".chars() {
+        ed.japanese_key(K::Char(c), Mods::NONE);
+    }
+    let shift = rune::Mods { shift: true, ..rune::Mods::NONE };
+    for m in [shift, rune::Mods { ctrl: true, ..shift }, shift, rune::Mods::NONE] {
+        s.modifiers(m, &mut tx);
+    }
+    assert_eq!(s.session.get_mut().active().japanese_preedit().as_deref(), Some("to"));
+    s.modifiers(shift, &mut tx);
+    s.modifiers(rune::Mods::NONE, &mut tx);
+    assert_eq!(s.session.get_mut().active().buffer.text(), "GitHub to");
+}
+
+#[test]
+fn only_y_confirms_reload_and_other_keys_are_consumed() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("draft.md");
+    write(&path, "disk").unwrap();
+    let mut rt = editor("");
+    let session = rt.state.session.get_mut();
+    session.add(Some(path)).unwrap();
+    session.active().set_external_selection(4..4);
+    session.active().replace(4, 4, "!");
+    session.active().set_mode(Mode::Normal);
+    for answer in ["z", "i", "n", "y"] {
+        for c in [" ", "l", answer] {
+            rt.key(KeyEvent { key: Key::Text(c.into()), mods: rune::Mods::NONE });
+            rt.frame(0.02);
+            if c == "l" {
+                assert!(rt.state.session.get_mut().active().pending() == Pending::Reload);
+            }
+        }
+        let ed = rt.state.session.get_mut().active();
+        assert!(ed.pending() == Pending::None);
+        assert!(ed.mode() == Mode::Normal);
+        assert_eq!(ed.buffer.text(), if answer == "y" { "disk" } else { "disk!" });
+    }
+}
+
+#[test]
+fn held_tab_moves_through_markdown_cells() {
+    let text = "| 猫 | 色 | 数 |\n| --- | --- | --- |\n";
+    let mut rt = editor(text);
+    rt.state.session.get_mut().active().set_external_selection(2..2);
+    rt.key(KeyEvent { key: Key::Tab, mods: rune::Mods::NONE });
+    rt.frame(0.02);
+    assert_eq!(rt.state.session.get_mut().active().buffer.head(), text.find('色').unwrap());
+    repeat_key(&mut rt, PhysicalKeyCode::Tab, Key::Tab);
+    assert_eq!(rt.state.session.get_mut().active().buffer.head(), text.find('数').unwrap());
+}
+
+#[test]
+fn same_width_edits_refresh_text_and_keep_unchanged_rows_clickable() {
+    let mut rt = editor("\n東京\nabc");
+    let ed = rt.state.session.get_mut().active();
+    ed.replace(1, 7, "大阪");
+    ed.set_external_selection(0..0);
+    rt.frame(0.02);
+    let elements = rt.elements();
+    assert!(elements.iter().any(|e| e.text.as_deref() == Some("大阪")));
+    assert!(!elements.iter().any(|e| e.text.as_deref() == Some("東京")));
+    let y = rt.find("tabs").unwrap().1 * 2. + 55.;
+    rt.pointer_down(61., y);
+    rt.pointer_up(61., y);
+    rt.frame(0.02);
+    assert_eq!(rt.state.session.get_mut().active().buffer.head(), "\n大阪\na".len());
+}
+
+#[test]
+fn clicks_and_drags_below_text_keep_the_column_on_the_last_row() {
+    let mut rt = editor("abc\ndefg");
+    rt.pointer_down(61., 250.);
+    rt.pointer_up(61., 250.);
+    rt.frame(0.02);
+    assert_eq!(rt.state.session.get_mut().active().buffer.head(), 5);
+    rt.pointer_down(50., 39.);
+    rt.pointer_move(70., 270.);
+    rt.pointer_up(70., 270.);
+    rt.frame(0.02);
+    let ed = rt.state.session.get_mut().active();
+    assert_eq!(&ed.buffer.text()[ed.external_selection()], "abc\ndef");
+}
+
+#[test]
+fn mixed_text_stays_on_the_click_grid_after_zoom() {
+    let prefix = "東京abc京都".repeat(5);
+    for (zoom, cw, line) in [(0, 9., 22.), (1, 10.125, 25.)] {
+        let mut rt = editor(&format!("\n{prefix}駅\n"));
+        rt.state.session.get_mut().zoom_steps = zoom;
+        rt.frame(0.02);
+        let x = 13. + (4. + 5. * 11. + 0.25) * cw;
+        let y = rt.find("tabs").unwrap().1 * 2. + 1.5 * line;
+        let hit = rt.text_at_in("pane-0", x, y, false).unwrap();
+        assert_eq!(hit.offset(), prefix.len());
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        assert_eq!(rt.state.session.get_mut().active().buffer.head(), 1 + prefix.len());
+    }
+}
+
+#[test]
+fn preview_command_completes_and_toggles_the_same_pane_as_space_v() {
+    let mut rt = editor("# Draft");
+    for key in [Key::Escape, Key::Text(":toggle-pre".into()), Key::Tab] {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.2);
+    }
+    assert_eq!(rt.state.session.get_mut().active().cmd, "toggle-preview");
+    assert!(rt.find("command-palette-option-toggle-preview").is_some());
+    assert!(rt.find("preview").is_none());
+    for (key, open) in [(Key::Enter, true), (Key::Text(" v".into()), false)] {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.2);
+        assert_eq!(rt.find("preview").is_some(), open);
+        assert!(rt.state.session.get_mut().active().mode() == Mode::Normal);
+    }
+}
+
+#[test]
+fn space_v_toggles_the_embedded_preview_from_the_editor() {
+    let mut rt = editor("# 見出し");
+    rt.state.session.get_mut().active().set_mode(Mode::Normal);
+    for open in [true, false] {
+        for c in [" ", "v"] {
+            rt.key(KeyEvent { key: Key::Text(c.into()), mods: rune::Mods::NONE });
+            rt.frame(0.02);
+        }
+        assert_eq!(rt.find("preview").is_some(), open);
+        rt.frame(0.3);
+        let y = rt.find("status-bar").unwrap().1;
+        for key in ["files", "native-preview", "ed"] {
+            let (x, button_y) = rt.find(key).unwrap();
+            assert!((760. - view::PANEL_BUTTONS..760.).contains(&x), "{key} x={x}, open={open}");
+            assert!((button_y - y).abs() <= 1., "{key} y={button_y}");
+        }
+        assert_eq!(rt.state.session.get_mut().active().buffer.text(), "# 見出し");
+    }
+}
+
+#[test]
+fn compact_editor_routes_input_to_the_focused_pane_and_panel() {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("session.sqlite");
+    let mut session = Session::restore(&file).unwrap();
+    session.new_scratch();
+    let mut rt = app(session, file, None)
+        .headless_runtime((760., 420.), Env { system_dark: false, scale: 1. });
+    rt.frame(0.);
+    assert!(rt.find("preview").is_none());
+    let status = rt.find("status-bar").unwrap();
+    assert_eq!(status, (380., 409.));
+    let rows = rt.state.session.get_mut().active().rows;
+    assert_eq!(rows, 16);
+    rt.ime(Ime::Commit("本文".into()));
+    for key in [
+        Key::Escape,
+        Key::Text(":vsplit".into()),
+        Key::Enter,
+        Key::Function(8),
+        Key::Text("draft".into()),
+    ] {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.02);
+    }
+    assert!(rt.find("pane-1").is_some());
+    assert!(rt.find("prompt").is_some());
+    assert_eq!(rt.find("status-bar"), Some(status));
+    for key in [Key::Escape, Key::Function(9)] {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.02);
+    }
+    assert!(rt.state.browser_focused);
+    rt.key(KeyEvent { key: Key::Function(9), mods: rune::Mods::NONE });
+    rt.ime(Ime::Commit("dd".into()));
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), "本文");
+}
+
+#[test]
+fn wheel_down_moves_the_viewport_toward_the_end_of_the_document() {
+    let mut rt = editor(&"行\n".repeat(40));
+    rt.wheel_event(WheelEvent::new(0., -22.).at(120., 110.));
+    rt.frame(0.02);
+    assert_eq!(rt.state.session.get_mut().active().top, 1);
+    rt.wheel_event(WheelEvent::new(0., 22.).at(120., 110.));
+    rt.frame(0.02);
+    assert_eq!(rt.state.session.get_mut().active().top, 0);
+    let mut notch = WheelEvent::new(0., -100.).at(120., 110.);
+    notch.ticks = Some(-1.);
+    rt.wheel_event(notch);
+    rt.frame(0.02);
+    assert_eq!(rt.state.session.get_mut().active().top, 3);
+}
+
+pub(super) fn editor(text: &str) -> Runtime<Workspace> {
+    let mut session = Session::default();
+    session.new_scratch();
+    session.active().replace(0, 0, text);
+    session.active().set_external_selection(0..0);
+    let mut rt = app(session, PathBuf::new(), None)
+        .headless_runtime((760., 420.), Env { system_dark: false, scale: 1. });
+    rt.frame(0.);
+    rt
+}
+
+#[test]
+fn file_picker_shortcuts_take_priority_over_save_and_paste() {
+    use untitled_core::editor::panes::{Axis, Panes};
+
+    let dir = tempdir().unwrap();
+    write(dir.path().join("paper.md"), "preview text").unwrap();
+    let source = dir.path().join("source.md");
+    let ctrl = |key| KeyEvent {
+        key: Key::Command(key),
+        mods: rune::Mods { ctrl: true, cmd: !cfg!(target_os = "macos"), ..rune::Mods::NONE },
+    };
+    for (key, axis) in [('s', Axis::Horizontal), ('v', Axis::Vertical)] {
+        let mut rt = editor("unsaved");
+        let ed = rt.state.session.get_mut().active();
+        ed.path = source.clone();
+        ed.start_picker(false).unwrap();
+        rt.frame(0.);
+        rt.key(KeyEvent { key: Key::Text("p".into()), mods: rune::Mods::NONE });
+        rt.frame(0.);
+        assert_eq!(rt.state.session.get_mut().active().cmd, "p");
+        rt.key(ctrl('p'));
+        rt.frame(0.);
+        assert_eq!(
+            rt.state.session.get_mut().active().picker_page().unwrap().preview,
+            ["preview text"]
+        );
+        rt.key(ctrl('t'));
+        rt.frame(0.);
+        assert!(rt.state.session.get_mut().active().picker_page().unwrap().preview.is_empty());
+        rt.key(ctrl(key));
+        rt.frame(0.);
+        let session = rt.state.session.get_mut();
+        assert!(matches!(session.panes, Panes::Split { axis: a, .. } if a == axis));
+        assert_eq!(session.active().buffer.text(), "preview text");
+        assert!(!source.exists());
+    }
+}
+
+#[test]
+fn files_returns_from_a_leaf_to_its_folder() {
+    let dir = tempdir().unwrap();
+    let folder = dir.path().join("drafts");
+    create_dir(&folder).unwrap();
+    write(folder.join("note.md"), "draft").unwrap();
+    let root = dir.path().join("root.md");
+    write(&root, "root").unwrap();
+    let mut rt = editor("");
+    rt.state.session.get_mut().add(Some(root)).unwrap();
+    let mut press = |key| {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.1);
+        rt.elements().iter().any(|e| e.text.as_deref() == Some("note.md"))
+    };
+    press(Key::Function(9));
+    press(Key::Down);
+    assert!(press(Key::Text("l".into())));
+    press(Key::Text("j".into()));
+    assert!(!press(Key::Text("h".into())));
+    assert!(press(Key::Enter));
+    press(Key::Down);
+    assert!(!press(Key::Left));
+    assert!(rt.state.browser_focused);
+}
+
+#[test]
+fn files_reveals_keyboard_selection_and_previews_the_same_virtual_row() {
+    let dir = tempdir().unwrap();
+    write(dir.path().join("00.bin"), b"\0").unwrap();
+    for i in 1..=80 {
+        write(dir.path().join(format!("{i:02}.md")), format!("note {i}")).unwrap();
+    }
+    let mut rt = editor("");
+    rt.state
+        .session
+        .get_mut()
+        .add(Some(dir.path().join("01.md")))
+        .unwrap();
+    rt.key(KeyEvent { key: Key::Function(9), mods: rune::Mods::NONE });
+    rt.frame(0.1);
+    assert!(rt.find("files-tree").is_some());
+    assert!(rt.find("\"30.md\"").is_none_or(|(_, y)| y > 420.));
+    for _ in 0..30 {
+        rt.key(KeyEvent { key: Key::Down, mods: rune::Mods::NONE });
+        rt.frame(0.02);
+    }
+    rt.frame(0.3);
+    let (_, y) = rt.find("\"30.md\"").unwrap();
+    assert!((51.0..398.0).contains(&y));
+    rt.key(KeyEvent { key: Key::Text("p".into()), mods: rune::Mods::NONE });
+    rt.frame(0.1);
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("note 30")));
+}
+
+#[test]
+fn palette_filters_before_tab_and_waits_for_enter_to_run() {
+    let mut rt = editor("one two");
+    for key in [Key::Escape, Key::Text(":toggle".into())] {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.2);
+    }
+    assert_eq!(rt.state.session.get_mut().active().cmd, "toggle");
+    assert!(rt.find("command-palette-option-toggle-file-browser").is_some());
+    rt.key(KeyEvent { key: Key::Down, mods: rune::Mods::NONE });
+    rt.frame(0.2);
+    assert_eq!(rt.state.session.get_mut().active().cmd, "toggle-file-browser");
+    assert!(rt.state.panel.is_none());
+    rt.key(KeyEvent { key: Key::Enter, mods: rune::Mods::NONE });
+    rt.frame(0.2);
+    assert!(rt.state.panel == Some(Panel::Files));
+}
+
+#[test]
+fn picker_click_uses_the_filtered_page_instead_of_the_visible_row_number() {
+    let mut rt = editor("# Skip\n");
+    let session = rt.state.session.get_mut();
+    for i in 0..10 {
+        session.new_scratch();
+        session.active().replace(0, 0, &format!("# Note {i}"));
+    }
+    for key in [Key::Escape, Key::Text(" b".into()), Key::Home, Key::PageDown] {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.2);
+    }
+    let (x, y) = rt.find("picker-option-9").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.2);
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), "# Note 8");
+    assert!(rt.find("picker-option-9").is_none());
+}
+
+#[test]
+fn key_help_waits_once_and_leaves_the_editor_in_control() {
+    let mut rt = editor("one two");
+    let start = SystemTime::now();
+    rt.set_wall_time(start);
+    let press = |rt: &mut Runtime<Workspace>, key| {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.02);
+    };
+    press(&mut rt, Key::Escape);
+    press(&mut rt, Key::Text("m".into()));
+    assert!(rt.find("key-hints").is_none());
+    rt.set_wall_time(start + Duration::from_millis(200));
+    rt.frame(0.2);
+    let (x, y) = rt.find("key-hints").unwrap();
+    let (cx, cy) = rt.find("hint-caret").unwrap();
+    assert!(x > cx && x < cx + 150. && y > cy && y < cy + 120.);
+    press(&mut rt, Key::Text("i".into()));
+    for key in ["w", "W", "Closest surround"] {
+        assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(key)));
+    }
+    press(&mut rt, Key::Text("w".into()));
+    assert_eq!(rt.state.session.get_mut().active().external_selection(), 0..3);
+    assert!(rt.find("key-hints").is_none());
+    press(&mut rt, Key::Text(" ".into()));
+    press(&mut rt, Key::Escape);
+    rt.set_wall_time(start + Duration::from_secs(1));
+    rt.frame(0.8);
+    assert!(rt.find("key-hints").is_none());
+}
+
+#[test]
+fn pointer_selects_word_line_and_backwards_through_wide_characters() {
+    let mut rt = editor("one two\nあいうえ\n");
+    let y = rt.find("tabs").unwrap().1 * 2. + 11.;
+    for expected in [5..5, 4..7, 0..8] {
+        rt.pointer_down(98., y);
+        rt.pointer_up(98., y);
+        rt.frame(0.02);
+        assert_eq!(rt.state.session.get_mut().active().external_selection(), expected);
+    }
+    rt.pointer_down(94., y + 22.);
+    rt.pointer_move(51., y + 22.);
+    rt.pointer_up(51., y + 22.);
+    rt.frame(0.02);
+    assert_eq!(rt.state.session.get_mut().active().external_selection(), 8..17);
+}
+
+#[test]
+fn releasing_outside_the_document_does_not_toggle_a_task() {
+    let mut rt = editor("- [ ] task\n");
+    let y = rt.find("tabs").unwrap().1 * 2. + 11.;
+    rt.pointer_down(80., y);
+    rt.pointer_up(80., 415.);
+    rt.frame(0.02);
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), "- [ ] task\n");
+    rt.pointer_down(77., y + 6.);
+    rt.pointer_up(77., y + 6.);
+    rt.frame(0.02);
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), "- [x] task\n");
+}
+
+#[test]
+fn preedit_blocks_navigation_and_empty_commit_preserves_the_selection() {
+    let mut rt = editor("abcd");
+    rt.state.session.get_mut().active().set_external_selection(1..3);
+    rt.ime(Ime::Preedit("東京".into(), Some((0, 6)), Default::default()));
+    rt.frame(0.02);
+    assert_eq!(rt.state.preedit, "東京");
+    rt.key(KeyEvent { key: Key::Enter, mods: rune::Mods::NONE });
+    rt.frame(0.02);
+    assert_eq!(rt.state.preedit, "東京");
+    rt.ime(Ime::Commit(String::new()));
+    rt.frame(0.02);
+    assert!(rt.state.preedit.is_empty());
+    let ed = rt.state.session.get_mut().active();
+    assert_eq!(ed.buffer.text(), "abcd");
+    assert_eq!(ed.external_selection(), 1..3);
+}
+
+#[test]
+fn precise_wheels_accumulate_separately_for_tabs_and_zoom() {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("session.sqlite");
+    let mut session = Session::restore(&file).unwrap();
+    session.new_scratch();
+    session.active().replace(0, 0, "abc");
+    session.new_scratch();
+    let mut rt = app(session, file, None)
+        .headless_runtime((760., 420.), Env { system_dark: false, scale: 1. });
+    rt.frame(0.02);
+    let (x, y) = rt.find("t-0").unwrap();
+    for step in [0, 1] {
+        rt.wheel_event(WheelEvent::new(0., 11.).at(x, y).precise(true));
+        rt.frame(0.02);
+        assert_eq!(rt.state.session.get_mut().panes.active(), 1 - step);
+        let mut zoom = WheelEvent::new(0., 11.).at(120., 110.).precise(true);
+        zoom.mods.ctrl = true;
+        rt.wheel_event(zoom);
+        rt.frame(0.02);
+        assert_eq!(rt.state.session.get_mut().zoom_steps, step as i8);
+    }
+    let (x, y) = rt.find("t-0").unwrap();
+    rt.button_down(x, y, PointerButton::Middle);
+    rt.frame(0.02);
+    rt.button_up(x, y, PointerButton::Middle);
+    rt.frame(0.02);
+    assert_eq!(
+        rt.state.session.get_mut().tabs.len(),
+        1,
+        "{}",
+        rt.state.session.get_mut().active().msg
+    );
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), "");
+}
+
+#[test]
+fn review_buttons_navigate_and_apply_only_the_selected_edit() {
+    let mut rt = editor("朝は雨、夜は雪");
+    let ed = rt.state.session.get_mut().active();
+    let changes = [6..9, 18..21].map(|range| ChangeSet {
+        reason: "天気".into(),
+        edits: vec![(range, "晴れ".into())],
+    });
+    let review = Review::proposal(&mut ed.buffer, changes.into(), (1, 0));
+    let id = ed.buffer.document_id().clone();
+    rt.state.reviews.get_mut().insert(id, review);
+    rt.state.changed(&mut Tx::default());
+    rt.frame(0.02);
+    let (x, y) = rt.find("bottom-resize").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_move(x, y - 16.);
+    rt.frame(0.02);
+    rt.pointer_move(x, y - 44.);
+    rt.pointer_up(x, y - 44.);
+    rt.frame(0.02);
+    assert!((rt.find("bottom-resize").unwrap().1 - (y - 44.)).abs() < 1.);
+    let session = rt.state.session.get_mut();
+    assert!((session.review_height.unwrap() - 212.).abs() < 1.);
+    assert_eq!(session.terminal_height, None);
+    for key in ["next", "accept", "prev", "decline"] {
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+    }
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), "朝は雨、夜は晴れ");
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("All findings reviewed."))
+    );
+}
+
+#[test]
+fn file_splitter_tracks_window_distance_across_redraws() {
+    let mut rt = editor("abc");
+    rt.key(KeyEvent { key: Key::Function(9), mods: rune::Mods::NONE });
+    rt.frame(0.02);
+    let (x, y) = rt.find("sidebar-resize").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_move(x - 30., y);
+    rt.frame(0.02);
+    rt.pointer_move(x - 80., y);
+    rt.pointer_up(x - 80., y);
+    rt.frame(0.02);
+    assert!((rt.find("sidebar-resize").unwrap().0 - (x - 80.)).abs() < 1.);
+
+    let select = |rt: &mut Runtime<Workspace>, key: &str| {
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        rt.find("sidebar-resize").unwrap()
+    };
+    let (preview, y) = select(&mut rt, "native-preview");
+    rt.pointer_down(preview, y);
+    rt.pointer_move(preview + 40., y);
+    rt.pointer_up(preview + 40., y);
+    rt.frame(0.02);
+    assert_eq!(select(&mut rt, "files").0, x - 80.);
+    assert_eq!(select(&mut rt, "native-preview").0, preview + 40.);
+}
+
+#[cfg(feature = "ime")]
+#[test]
+fn kana_and_eisuu_route_to_the_active_prompt_and_click_confirms_only_conversion() {
+    use Key::{Escape, Function, Text};
+    for (name, keys) in [
+        ("document", vec![Escape]),
+        ("search", vec![Escape, Text("/".into())]),
+        ("palette", vec![Escape, Text(":".into())]),
+        ("command", vec![Escape, Text(":open ".into())]),
+        ("picker", vec![Escape, Text(" b".into())]),
+        ("filter", vec![Escape, Function(9), Text("/".into())]),
+        ("chat", vec![Escape, Function(8)]),
+        ("select", vec![Escape, Text("s".into())]),
+    ] {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("session.sqlite");
+        let mut session = Session::restore(&file).unwrap();
+        session.new_scratch();
+        let mut rt = app(session, file, None)
+            .headless_runtime((760., 420.), Env { system_dark: false, scale: 1. });
+        rt.frame(0.);
+        let press = |rt: &mut Runtime<Workspace>, key| {
+            rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+            rt.frame(0.02);
+        };
+        for key in keys.into_iter().chain([Function(14), Text("neko ".into())]) {
+            press(&mut rt, key);
+        }
+        let mode =
+            |rt: &Runtime<Workspace>, expected: &str| {
+                assert!(
+                    rt.elements().iter().any(|e| e.key.as_deref() == Some("ime-mode")
+                        && e.text.as_deref() == Some(expected)),
+                    "{name}: {expected}"
+                );
+            };
+        mode(&rt, "あ");
+        let (x, y) = rt.find("ime-option-2").unwrap_or_else(|| panic!("{name}"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        assert!(rt.find("ime-option-2").is_none(), "{name}");
+        mode(&rt, "あ");
+        press(&mut rt, Function(13));
+        mode(&rt, "A");
+        if name == "palette" {
+            assert!(rt.state.session.get_mut().active().buffer.text().is_empty());
+            press(&mut rt, Function(2));
+            mode(&rt, "あ");
+            press(&mut rt, Function(2));
+            mode(&rt, "A");
+        }
+        for (key, expected) in [(PhysicalKeyCode::Lang1, "あ"), (PhysicalKeyCode::Lang2, "A")] {
+            rt.physical_input(PhysicalInput::Key {
+                key,
+                mods: rune::Mods::NONE,
+                pressed: true,
+                repeat: false,
+                text: None,
+                consumed_mods: rune::Mods::NONE,
+            });
+            rt.frame(0.02);
+            mode(&rt, expected);
+        }
+        let ed = match name {
+            "chat" => rt.state.chat.prompt().unwrap(),
+            "filter" => rt.state.browser.editing_filter.as_deref().unwrap(),
+            _ => rt.state.session.get_mut().active(),
+        };
+        let value = if name == "document" { ed.buffer.text() } else { &ed.cmd };
+        assert!(!value.is_ascii(), "{name}: {value}");
+    }
+}
+
+#[cfg(feature = "ime")]
+#[test]
+fn conversion_survives_tab_and_pane_round_trips() {
+    use untitled_core::editor::panes::{Axis, Side};
+
+    for split in [false, true] {
+        let mut rt = editor("other");
+        let session = rt.state.session.get_mut();
+        session.new_scratch();
+        if split {
+            session.panes = Split {
+                tabs: [0, 1],
+                focus: Side::Second,
+                axis: Axis::Vertical,
+            };
+        }
+        for key in [Key::Function(2), Key::Text("toukyou  ".into())] {
+            rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+            rt.frame(0.02);
+        }
+        let expected = rt
+            .state
+            .session
+            .get_mut()
+            .active()
+            .japanese_preedit()
+            .unwrap()
+            .into_owned();
+        for i in [0, 1] {
+            if split {
+                let (x, y) = rt.find(&format!("pane-{i}")).unwrap();
+                rt.pointer_down(x, y);
+                rt.pointer_up(x, y);
+            } else {
+                let (x, y) = rt.find("t-0").unwrap();
+                rt.wheel_event(WheelEvent::new(0., 22.).at(x, y).precise(true));
+            }
+            rt.frame(0.02);
+            assert_eq!(rt.state.session.get_mut().panes.active(), i);
+            assert_eq!(
+                rt.elements()
+                    .iter()
+                    .any(|e| e.key.as_deref() == Some("ime-option-2") && e.item_selected),
+                i == 1
+            );
+        }
+        rt.key(KeyEvent { key: Key::Enter, mods: rune::Mods::NONE });
+        rt.frame(0.02);
+        let tabs = &rt.state.session.get_mut().tabs;
+        assert_eq!(tabs[0].buffer.text(), "other");
+        assert_eq!(tabs[1].buffer.text(), expected);
+    }
+}
+
+#[cfg(feature = "ime")]
+#[test]
+fn conversion_menu_follows_the_clause_and_keeps_terminal_closed() {
+    let mut rt = editor("abc");
+    rt.state.session.get_mut().active().set_external_selection(3..3);
+    for key in [Key::Function(2), Key::Text("toukyou".into()), Key::Text(" ".into())] {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.02);
+    }
+    let (x, y) = rt.find("ime-option-1").unwrap();
+    assert!(x > 76. && x < 220. && y < 80.);
+    assert_eq!(rt.find("ime-option-2").unwrap().1 - y, 22.);
+    rt.key(KeyEvent { key: Key::Function(12), mods: rune::Mods::NONE });
+    rt.frame(0.02);
+    assert!(!rt.state.terminal.get_mut().visible());
+    rt.key(KeyEvent { key: Key::Text(" ".into()), mods: rune::Mods::NONE });
+    rt.frame(0.02);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("ime-option-2") && e.item_selected)
+    );
+    rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
+    rt.frame(0.02);
+    assert!(rt.find("ime-option-1").is_none());
+    let ed = rt.state.session.get_mut().active();
+    assert_eq!(ed.buffer.text(), "abc");
+    assert_eq!(ed.japanese_preedit().as_deref(), Some("とうきょう"));
+}
+
+#[cfg(feature = "ime")]
+#[test]
+fn clicking_a_clipped_candidate_page_commits_the_displayed_number() {
+    let prefix = "\n".repeat(8);
+    let mut rt = editor(&prefix);
+    rt.state.session.get_mut().active().set_external_selection(8..8);
+    for key in [Key::Function(2), Key::Text(format!("hashi{}", " ".repeat(9)))] {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.02);
+    }
+    assert!(rt.find("ime-option-1").is_none());
+    let (x, y) = rt.find("ime-option-2").unwrap();
+    assert!(y < rt.find("ime-option-9").unwrap().1);
+    let expected = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("ime-option-2"))
+        .unwrap()
+        .accessible_name
+        .unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    assert!(rt.find("ime-option-2").is_none());
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), format!("{prefix}{expected}"));
+}

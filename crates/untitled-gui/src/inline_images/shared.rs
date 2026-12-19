@@ -8,6 +8,7 @@ use std::{
     time::Duration,
 };
 
+use ThumbnailError::{Code, Http};
 use image::{DynamicImage, ImageReader, Limits, RgbaImage, guess_format};
 use jiff::ZonedDateTime;
 use percent_encoding::percent_decode_str;
@@ -20,7 +21,6 @@ use tokio::{
 use untitled_core::editor::{Editor, is_markdown};
 
 use super::ReadyImage;
-use ThumbnailError::{Code, Http};
 
 pub const HEIGHT: usize = 2;
 const MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -51,7 +51,9 @@ fn save_image(editor: &mut Editor, image: &DynamicImage, stamp: &str) -> io::Res
     let dir = editor.path.with_file_name("images");
     create_dir_all(&dir)?;
     let mut file = NamedTempFile::new_in(&dir)?;
-    image.write_to(file.as_file_mut(), image::ImageFormat::Png).map_err(io::Error::other)?;
+    image
+        .write_to(file.as_file_mut(), image::ImageFormat::Png)
+        .map_err(io::Error::other)?;
     editor.paste_image(file.into_temp_path(), stamp)
 }
 
@@ -193,6 +195,7 @@ impl Display for ThumbnailError {
 
 #[cfg(test)]
 use std::env::current_dir;
+
 #[cfg(test)]
 use tempfile::tempdir;
 #[cfg(test)]
@@ -230,8 +233,13 @@ fn remote_allowed(url: &Url) -> bool {
     url.scheme() == "https" && url.username().is_empty() && url.password().is_none()
 }
 
-pub(super) static IMAGE_RUNTIME: LazyLock<Option<Runtime>> =
-    LazyLock::new(|| Builder::new_multi_thread().worker_threads(1).enable_all().build().ok());
+pub(super) static IMAGE_RUNTIME: LazyLock<Option<Runtime>> = LazyLock::new(|| {
+    Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .ok()
+});
 
 async fn fetch_remote(url: Url) -> Result<Vec<u8>, ThumbnailError> {
     static CONCURRENT: Semaphore = Semaphore::const_new(4);
@@ -252,8 +260,13 @@ async fn fetch_remote(url: Url) -> Result<Vec<u8>, ThumbnailError> {
     let request_error =
         |err: reqwest::Error| Code(if err.is_timeout() { "ETIMEDOUT" } else { "NETERR" });
     let _permit = CONCURRENT.acquire().await.map_err(|_| Code("EIO"))?;
-    let mut response =
-        CLIENT.as_ref().ok_or(Code("EIO"))?.get(url).send().await.map_err(request_error)?;
+    let mut response = CLIENT
+        .as_ref()
+        .ok_or(Code("EIO"))?
+        .get(url)
+        .send()
+        .await
+        .map_err(request_error)?;
     if !response.status().is_success() {
         return Err(Http(response.status()));
     }
@@ -309,7 +322,11 @@ impl Thumbnail {
         limits.max_image_height = Some(4096);
         limits.max_alloc = Some(128 * 1024 * 1024);
         reader.limits(limits);
-        let rgba = reader.decode().map_err(|_| Code("EINVAL"))?.thumbnail(512, 256).into_rgba8();
+        let rgba = reader
+            .decode()
+            .map_err(|_| Code("EINVAL"))?
+            .thumbnail(512, 256)
+            .into_rgba8();
         Ok(rgba)
     }
 }
@@ -379,8 +396,12 @@ impl ImageRows {
 #[test]
 fn reversing_scroll_keeps_the_visible_part_of_an_image() {
     let row = 20_000_000;
-    let rows =
-        ImageRows(vec![InlineImage { row, left: 0., width: 80., state: ThumbnailState::Loading }]);
+    let rows = ImageRows(vec![InlineImage {
+        row,
+        left: 0.,
+        width: 80.,
+        state: ThumbnailState::Loading,
+    }]);
     let (top, clipped) = rows.scroll_frame(row, 0., row + 1, 0.5);
     assert_eq!((top, clipped), (row, 1.5));
     assert_eq!(rows.scroll_frame(top, clipped, row, 1.), (row, 1.5));

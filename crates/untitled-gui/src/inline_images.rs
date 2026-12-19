@@ -1,79 +1,146 @@
 mod shared;
 
-use std::{io, sync::Arc};
+use std::{collections::HashMap, io::Error, mem::take};
 
-#[cfg(windows)]
 use arboard::Clipboard;
-use gpui::{App, Asset, ClipboardEntry, ClipboardItem, RenderImage};
-#[cfg(windows)]
-use image::RgbaImage;
-use image::{DynamicImage, Frame};
+use image::{Pixel, RgbaImage};
+use rune::{
+    AppHandle, El, Pixels, SurfaceFit,
+    clipboard::{clipboard_available_formats, clipboard_read_format},
+    color::Color,
+    el, text,
+};
 pub use shared::*;
-use untitled_core::editor::Editor;
+use shared::{IMAGE_RUNTIME, decode_clipboard, paste_image};
+use tokio::sync::Semaphore;
+use untitled_core::{editor::Editor, theme::Theme};
 
-pub fn paste(editor: &mut Editor, item: Option<ClipboardItem>) {
-    if let Some(text) = item.as_ref().and_then(ClipboardItem::text) {
+use crate::Workspace;
+
+pub fn paste_png(editor: &mut Editor, bytes: &[u8]) {
+    paste_image(editor, || decode_clipboard(bytes));
+}
+
+pub fn paste(editor: &mut Editor) {
+    let mut clipboard = match Clipboard::new() {
+        Ok(clipboard) => clipboard,
+        Err(err) => {
+            editor.msg = format!("Paste: {err}");
+            return;
+        }
+    };
+    if let Ok(text) = clipboard.get_text() {
         editor.clipboard_paste(text);
         return;
     }
-    shared::paste_image(editor, || clipboard_image(item));
-}
-
-fn clipboard_image(item: Option<ClipboardItem>) -> io::Result<DynamicImage> {
-    if let Some(ClipboardEntry::Image(image)) = item.and_then(|i| i.into_entries().next()) {
-        return shared::decode_clipboard(image.bytes());
-    }
-    // GPUI handles encoded images but not Windows bitmap-only (DIB) clipboards.
-    #[cfg(windows)]
-    if let Ok(data) = Clipboard::new().and_then(|mut c| c.get_image())
-        && let Some(rgba) =
-            RgbaImage::from_raw(data.width as u32, data.height as u32, data.bytes.into_owned())
-    {
-        return Ok(rgba.into());
-    }
-    Err(io::Error::other("No clipboard image"))
-}
-
-#[test]
-fn failed_image_paste_does_not_insert_a_broken_link() -> io::Result<()> {
-    let root = tempfile::tempdir()?;
-    let mut editor = Editor::default();
-    let mut bytes = io::Cursor::new(Vec::new());
-    DynamicImage::new_rgba8(3, 2).write_to(&mut bytes, image::ImageFormat::Png).unwrap();
-    let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes.into_inner());
-    paste(&mut editor, Some(ClipboardItem::new_image(&image)));
-    assert!(editor.msg.contains("Save as Markdown"));
-    assert!(editor.buffer.text().is_empty());
-
-    editor.path = root.path().join("note.md");
-    std::fs::write(root.path().join("images"), "existing file")?;
-    paste(&mut editor, Some(ClipboardItem::new_image(&image)));
-    assert!(editor.msg.starts_with("Paste image:"));
-    assert!(editor.buffer.text().is_empty());
-    assert_eq!(std::fs::read_to_string(root.path().join("images"))?, "existing file");
-    Ok(())
-}
-
-type ReadyImage = Arc<RenderImage>;
-
-impl Asset for Thumbnail {
-    type Source = ImageSource;
-    type Output = Result<ReadyImage, ThumbnailError>;
-
-    fn load(
-        source: ImageSource,
-        _: &mut App,
-    ) -> impl Future<Output = Self::Output> + Send + 'static {
-        Self::render(source)
-    }
-}
-
-impl Thumbnail {
-    async fn render(source: ImageSource) -> Result<ReadyImage, ThumbnailError> {
-        let mut rgba = Self::load_source(source).await?;
-        for pixel in rgba.as_chunks_mut::<4>().0 {
-            pixel.swap(0, 2); // GPUI expects BGRA.
+    paste_image(editor, || {
+        let formats = clipboard_available_formats();
+        for mime in ["image/png", "image/jpeg", "image/webp"] {
+            if formats.iter().any(|f| f == mime)
+                && let Some(bytes) = clipboard_read_format(mime)
+            {
+                return decode_clipboard(&bytes);
+            }
         }
-        Ok(Arc::new(RenderImage::new([Frame::new(rgba)])))
+        // Bitmap-only clipboards (notably Windows DIB) need native conversion.
+        let data = clipboard
+            .get_image()
+            .map_err(|_| Error::other("No clipboard image"))?;
+        if data.bytes.len() > 128 * 1024 * 1024 {
+            return Err(Error::other("Clipboard image too large"));
+        }
+        RgbaImage::from_raw(data.width as u32, data.height as u32, data.bytes.into_owned())
+            .map(Into::into)
+            .ok_or_else(|| Error::other("Invalid clipboard image"))
+    });
+}
+
+type ReadyImage = Pixels;
+
+#[derive(Default)]
+pub struct Images {
+    cache: HashMap<ImageSource, (bool, ThumbnailState)>,
+}
+
+impl Images {
+    pub fn thumbnail(
+        &mut self,
+        source: &ImageSource,
+        handle: &AppHandle<Workspace>,
+    ) -> ThumbnailState {
+        let (seen, state) = self.cache.entry(source.clone()).or_insert_with(|| {
+            let Some(runtime) = IMAGE_RUNTIME.as_ref() else {
+                return (true, ThumbnailState::Failed(ThumbnailError::Code("EIO")));
+            };
+            let handle = handle.clone();
+            let source = source.clone();
+            runtime.spawn(async move {
+                // Bound blocking reads and decodes as well as network requests.
+                static LOADS: Semaphore = Semaphore::const_new(4);
+                let _permit = LOADS.acquire().await.unwrap();
+                let target = source.clone();
+                let result = runtime
+                    .spawn_blocking(move || runtime.block_on(Thumbnail::load_source(target)))
+                    .await
+                    .unwrap_or(Err(ThumbnailError::Code("EIO")));
+                let state = match result {
+                    Ok(mut rgba) => {
+                        // Rune's CPU renderer does not apply the grayscale filter to Pixels.
+                        for pixel in rgba.pixels_mut() {
+                            let gray = pixel.to_luma()[0];
+                            pixel.0[..3].fill(gray);
+                        }
+                        ThumbnailState::Ready(Pixels::from_rgba(
+                            rgba.width(),
+                            rgba.height(),
+                            rgba.into_raw(),
+                        ))
+                    }
+                    Err(err) => ThumbnailState::Failed(err),
+                };
+                handle.update(move |workspace, tx| {
+                    if let Some((_, slot)) = workspace.images.get_mut().cache.get_mut(&source) {
+                        *slot = state;
+                        tx.instant();
+                    }
+                });
+            });
+            (true, ThumbnailState::Loading)
+        });
+        *seen = true;
+        state.clone()
+    }
+
+    // Call once after rendering all panes. Keep in-flight requests deduplicated.
+    pub fn finish_frame(&mut self) {
+        self.cache
+            .retain(|_, (seen, state)| take(seen) || matches!(state, ThumbnailState::Loading));
+    }
+}
+
+impl ThumbnailState {
+    pub fn width(&self, height: f32, cell_width: f32) -> f32 {
+        match self {
+            Self::Ready(pixels) => {
+                let (w, h) = pixels.size();
+                height * w as f32 / h as f32
+            }
+            Self::Failed(_) => 11. * cell_width,
+            Self::Loading => 21. * cell_width,
+        }
+    }
+
+    pub fn render(&self, width: f32, height: f32, theme: &Theme) -> El {
+        let frame = el().size(width, height);
+        let label = match self {
+            Self::Ready(pixels) => return frame.pixels_fit(pixels, SurfaceFit::Fit),
+            Self::Failed(err) => err.to_string(),
+            Self::Loading => "Loading image…".into(),
+        };
+        frame
+            .center()
+            .clip_soft(0.)
+            .fill(Color::srgb(theme["ui.menu"].bg.unwrap()))
+            .child(text(label).color(Color::srgb(theme["ui.menu"].fg.unwrap())))
     }
 }

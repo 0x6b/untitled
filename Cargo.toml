@@ -20,8 +20,6 @@ resolver = "3"
 exclude = ["vendor/simdutf"]
 
 [patch.crates-io]
-# GPUI pulls in 2.0.1 via stacksafe. Use upstream PR #14 until the E0365 fix ships.
-proc-macro-error2 = { git = "https://github.com/GnomedDev/proc-macro-error-2", rev = "53ff94b61c678593158db1a3d50269c6f0de0db7" }
 # rio-vt and V8 both bundle simdutf. Give rio-vt's copy its own C++ namespace.
 simdutf = { path = "vendor/simdutf" }
 
@@ -58,7 +56,6 @@ dprint-plugin-json = "=0.23.0"
 dprint-plugin-markdown-ja = { git = "https://github.com/0x6b/dprint-plugin-markdown-ja", rev = "0c6b68f944f46365b235ec3db7b3646a666863c2" }
 embed-resource = "3"
 flate2 = "1"
-gpui = "0.2.2"
 grep-matcher = "0.1"
 grep-regex = "0.1"
 grep-searcher = "0.1"
@@ -71,17 +68,17 @@ interprocess = "2.4.11"
 jiff = "1.1"
 notify = "9"
 nucleo-matcher = "0.3"
-objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSEvent", "block2"] }
 open = "5"
 percent-encoding = "2"
 portable-pty = "0.9"
 pulldown-cmark = { version = "0.13", default-features = false }
-raw-window-handle = "0.6"
 regex = "1"
 regex-cursor = "0.1.5"
 reqwest = { package = "zed-reqwest", version = "=0.12.15-zed", default-features = false, features = ["rustls-tls-native-roots"] }
 rio-vt = { version = "0.5.32", default-features = false }
+rune = { git = "https://github.com/anomalyco/rune", rev = "d72137dd89095dedbe59e677477ad34992bc52a0" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "d72137dd89095dedbe59e677477ad34992bc52a0", default-features = false, features = ["markdown", "syntax"] }
 schemars = "1.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -105,7 +102,6 @@ unicode-width = "0.2"
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 widestring = "1"
-windows-sys = { version = "0.101", features = ["Win32_UI_Input_Ime", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.dist]
 inherits = "release"

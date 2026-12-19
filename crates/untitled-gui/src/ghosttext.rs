@@ -1,0 +1,387 @@
+use std::{
+    collections::HashMap,
+    io::Cursor,
+    ops::Range,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use async_channel::{Receiver, Sender, TryRecvError, TrySendError};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use image::{ImageFormat, ImageReader, Limits};
+use rune::{Image, ImageCache, Tx, task::spawn_after};
+use tokio::{
+    runtime::{Builder, Runtime},
+    sync::oneshot::channel,
+};
+use untitled_core::editor::{DocumentId, Editor, GhostTextSource, Mode};
+use untitled_ghosttext::{
+    Bridge, BrowserUpdate, Connection, EditorUpdate,
+    EditorUpdate::{State, Submit},
+    MAX_RECONNECT_ATTEMPTS, Selection, SubmitResult,
+};
+use untitled_host::runtime_log::failure;
+use uuid::Uuid;
+
+use super::Workspace;
+
+#[derive(Default)]
+pub(super) struct GhostText {
+    listener: Option<(Runtime, Arc<Bridge>)>,
+    fields: HashMap<DocumentId, GhostField>,
+    reconnect: HashMap<DocumentId, Instant>,
+    images: Option<ImageCache>,
+    polling: bool,
+}
+
+impl GhostText {
+    pub(super) fn favicon(&self, e: &Editor) -> Option<Image> {
+        self.fields.get(e.buffer.document_id())?.favicon.clone()
+    }
+
+    pub(super) fn can_focus(&self, e: &Editor) -> bool {
+        self.fields.get(e.buffer.document_id()).is_some_and(|f| f.can_focus)
+    }
+
+    pub(super) fn reconnecting(&self, e: &Editor) -> bool {
+        self.reconnect.contains_key(e.buffer.document_id())
+    }
+}
+
+struct GhostField {
+    incoming: Receiver<BrowserUpdate>,
+    outgoing: Sender<EditorUpdate>,
+    last: Arc<String>,
+    last_selection: Range<usize>,
+    can_focus: bool,
+    can_submit: bool,
+    favicon: Option<Image>,
+}
+
+fn ghosttext_favicon(encoded: &str, images: &mut Option<ImageCache>) -> Option<Image> {
+    if encoded.len() > 8192 {
+        return None;
+    }
+    let png = STANDARD.decode(encoded).ok()?;
+    let mut reader = ImageReader::with_format(Cursor::new(png), ImageFormat::Png);
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(32);
+    limits.max_image_height = Some(32);
+    limits.max_alloc = Some(1024 * 1024);
+    reader.limits(limits);
+    let rgba = reader.decode().ok()?.into_rgba8();
+    let cache = images.get_or_insert_with(|| ImageCache::new(Arc::new(|| {})));
+    Some(cache.rgba(rgba.width(), rgba.height(), rgba.into_raw()))
+}
+
+impl Workspace {
+    pub(super) fn start_ghosttext(&mut self) {
+        if self.ghosttext.listener.is_some() {
+            return;
+        }
+        let listener = Bridge::start().and_then(|bridge| {
+            let runtime = Builder::new_multi_thread().worker_threads(1).build()?;
+            Ok((runtime, Arc::new(bridge)))
+        });
+        let (runtime, bridge) = match listener {
+            Ok(listener) => listener,
+            Err(err) => {
+                failure("ghosttext.listen_failed", &err);
+                self.session.get_mut().active().msg = format!("GhostText could not listen: {err}");
+                return;
+            }
+        };
+        // Keep the bridge alive on the UI thread until the listener task has stopped.
+        let listener = bridge.clone();
+        let handle = self.handle.clone();
+        runtime.spawn(async move {
+            while let Some(connection) = listener.accept().await {
+                let (tx, rx) = channel();
+                handle.update(move |v, ui| {
+                    v.connect_ghosttext(connection, ui);
+                    let _ = tx.send(());
+                });
+                if rx.await.is_err() {
+                    break;
+                }
+            }
+        });
+        self.ghosttext.listener = Some((runtime, bridge));
+    }
+
+    fn activate_ghosttext_tab(&mut self, index: usize, tx: &mut Tx) {
+        if self.composing() {
+            return;
+        }
+        self.session.get_mut().panes.select(index);
+        self.focus_editor(tx);
+        self.handle.focus();
+    }
+
+    fn connect_ghosttext(&mut self, connection: Connection, tx: &mut Tx) {
+        if self.composing() && !connection.resume {
+            return;
+        }
+        let Connection {
+            text,
+            selection,
+            host,
+            page_url,
+            field_id,
+            resume,
+            resume_attempt,
+            tab_appearance,
+            can_focus,
+            can_submit,
+            incoming,
+            outgoing,
+        } = connection;
+        let field_id = match field_id {
+            Some(id) => match Uuid::parse_str(&id) {
+                Ok(id) if page_url.is_some() => Some(id),
+                _ => return,
+            },
+            None if !resume => None,
+            None => return,
+        };
+        let session = self.session.get_mut();
+        let existing = field_id.and_then(|id| {
+            session
+                .tabs
+                .iter()
+                .position(|e| e.ghosttext_source.as_ref().is_some_and(|s| s.field_id == Some(id)))
+        });
+        let attempt =
+            resume_attempt.map_or_else(String::new, |n| format!(" ({n}/{MAX_RECONNECT_ATTEMPTS})"));
+        let index = if resume {
+            let Some(index) = existing else { return };
+            let editor = &mut session.tabs[index];
+            if editor.ghosttext_connected
+                || editor.ghosttext_source.as_ref().unwrap().page_url != page_url
+            {
+                return;
+            }
+            // A reconnect does not establish which side has the newer text.
+            if editor.buffer.text() != text {
+                editor.msg = format!("GhostText reconnect{attempt}: draft text differs");
+                if resume_attempt == Some(MAX_RECONNECT_ATTEMPTS) {
+                    self.ghosttext.reconnect.remove(editor.buffer.document_id());
+                }
+                return;
+            }
+            index
+        } else {
+            if existing.is_some() {
+                return;
+            }
+            session.add(None).unwrap();
+            session.panes.active()
+        };
+        let editor = &mut session.tabs[index];
+        editor.ghosttext_connected = true;
+        if !resume {
+            editor.ghosttext_source = Some(GhostTextSource { host, page_url, field_id });
+            editor.set_mode(Mode::Insert);
+            editor.accept_disk_text(text);
+            if let Some(selection) = selection {
+                editor.set_external_selection(selection.to_bytes(editor.buffer.text()));
+            }
+        }
+        editor.msg = if resume {
+            format!("GhostText reconnected{attempt}")
+        } else {
+            "GhostText connected".into()
+        };
+        let document = editor.buffer.document_id().clone();
+        self.ghosttext.reconnect.remove(&document);
+        let favicon = tab_appearance.as_ref().and_then(|a| {
+            ghosttext_favicon(a.get("favicon")?.as_str()?, &mut self.ghosttext.images)
+        });
+        if field_id.is_some() {
+            let _ = outgoing.try_send(EditorUpdate::Accept);
+        }
+        self.ghosttext.fields.insert(
+            document,
+            GhostField {
+                incoming,
+                outgoing,
+                last: editor.buffer.snapshot(),
+                last_selection: editor.external_selection(),
+                can_focus,
+                can_submit,
+                favicon,
+            },
+        );
+        if !resume {
+            self.activate_ghosttext_tab(index, tx);
+        }
+        self.changed(tx);
+    }
+
+    pub(super) fn sync_ghosttext(&mut self) {
+        let session = self.session.get_mut();
+        self.ghosttext.fields.retain(|id, _| {
+            session
+                .tabs
+                .iter()
+                .any(|e| e.ghosttext_connected && e.buffer.document_id() == id)
+        });
+        if self.ghosttext.polling || self.ghosttext.fields.is_empty() {
+            return;
+        }
+        let handle = self.handle.clone();
+        self.ghosttext.polling = spawn_after("ghosttext", Duration::from_millis(40), move || {
+            handle.update_if(|v, tx| {
+                v.ghosttext.polling = false;
+                let changed = v.poll_ghosttext(tx);
+                v.sync_ghosttext();
+                changed
+            });
+        })
+        .is_ok();
+    }
+
+    fn poll_ghosttext(&mut self, tx: &mut Tx) -> bool {
+        let session = self.session.get_mut();
+        let mut activate = None;
+        let mut changed = false;
+        let mut draft_changed = false;
+        let mut disconnected = false;
+        for (index, editor) in session.tabs.iter_mut().enumerate() {
+            let document = editor.buffer.document_id();
+            let Some(field) = self.ghosttext.fields.get_mut(document) else {
+                continue;
+            };
+            match field.incoming.try_recv() {
+                Ok(update) => {
+                    changed = true;
+                    if let Some(can_submit) = update.can_submit {
+                        field.can_submit = can_submit;
+                    }
+                    if let Some(source) = &mut editor.ghosttext_source
+                        && let Some(current) = &source.page_url
+                        && let Some(url) = update.redirected_page_url(current)
+                    {
+                        source.page_url = Some(url.to_owned());
+                        draft_changed = true;
+                    }
+                    if let Some(text) = update.text {
+                        if text != editor.buffer.text() {
+                            editor.accept_disk_text(text);
+                            editor.msg = "GhostText updated from browser".into();
+                            draft_changed = true;
+                        }
+                        field.last = editor.buffer.snapshot();
+                    }
+                    if let Some(selection) = update.selections.first() {
+                        editor.set_external_selection(selection.to_bytes(editor.buffer.text()));
+                        field.last_selection = editor.external_selection();
+                    }
+                    if let Some(result) = update.submit_result {
+                        editor.msg = match result {
+                            SubmitResult::Requested => "GhostText: form submission requested",
+                            SubmitResult::Unavailable => {
+                                "GhostText: no unambiguous form submission available"
+                            }
+                        }
+                        .into();
+                    }
+                    if update.activate {
+                        activate = Some(index);
+                    }
+                }
+                Err(TryRecvError::Closed) => {
+                    changed = true;
+                    editor.ghosttext_connected = false;
+                    editor.msg = "GhostText disconnected".into();
+                    disconnected |= !session.panes.tabs().contains(&index);
+                    if editor.ghosttext_source.as_ref().is_some_and(|s| s.field_id.is_some()) {
+                        let start = Instant::now();
+                        self.ghosttext.reconnect.insert(document.clone(), start);
+                        let handle = self.handle.clone();
+                        // Allow the extension's five attempts and exponential backoff.
+                        let _ =
+                            spawn_after("ghosttext-resume", Duration::from_secs(32), move || {
+                                handle.update_if(move |v, _| {
+                                    let pending = &mut v.ghosttext.reconnect;
+                                    let count = pending.len();
+                                    pending.retain(|_, since| *since > start);
+                                    pending.len() != count
+                                });
+                            });
+                    }
+                }
+                Err(TryRecvError::Empty) => {
+                    let selection = editor.external_selection();
+                    let text = editor.buffer.snapshot();
+                    let text_changed = text != field.last;
+                    if (text_changed || selection != field.last_selection)
+                        && field
+                            .outgoing
+                            .try_send(State {
+                                text: text_changed.then(|| text.clone()),
+                                selection: Selection::from_bytes(&text, selection.clone()),
+                            })
+                            .is_ok()
+                    {
+                        field.last = text;
+                        field.last_selection = selection;
+                    }
+                }
+            }
+        }
+        if disconnected {
+            session.active().msg = "GhostText disconnected".into();
+        }
+        if let Some(index) = activate {
+            self.activate_ghosttext_tab(index, tx);
+        }
+        if draft_changed || activate.is_some() {
+            self.changed(tx);
+        } else if changed {
+            self.update_suggestions();
+        }
+        changed
+    }
+
+    pub(super) fn focus_browser_field(&mut self, tab: usize) {
+        let editor = &mut self.session.get_mut().tabs[tab];
+        let field = self.ghosttext.fields.get(editor.buffer.document_id());
+        if let Some(field) = field.filter(|field| field.can_focus) {
+            let outgoing = field.outgoing.clone();
+            if let Some((runtime, _)) = &self.ghosttext.listener {
+                runtime.spawn(async move {
+                    let _ = outgoing.send(EditorUpdate::Focus).await;
+                });
+            }
+        } else {
+            editor.msg = if field.is_some() {
+                "GhostText: returning to the browser requires the patched extension"
+            } else {
+                "GhostText: no connected browser field for this tab"
+            }
+            .into();
+        }
+    }
+
+    pub(super) fn submit_browser_field(&mut self) {
+        let editor = self.session.get_mut().active();
+        let Some(field) = self.ghosttext.fields.get(editor.buffer.document_id()) else {
+            return;
+        };
+        editor.msg = if !field.can_submit {
+            "GhostText: this connection does not support form submission"
+        } else if !self.preedit.is_empty() || editor.has_japanese_preedit() {
+            "GhostText: finish composing before submitting"
+        } else {
+            let text = editor.buffer.snapshot();
+            let selection = Selection::from_bytes(&text, editor.external_selection());
+            match field.outgoing.try_send(Submit { text, selection }) {
+                Ok(()) => "GhostText: requesting form submission…",
+                Err(TrySendError::Full(_)) => "GhostText: connection busy; try again",
+                Err(TrySendError::Closed(_)) => "GhostText disconnected",
+            }
+        }
+        .into();
+    }
+}
