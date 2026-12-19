@@ -1,6 +1,6 @@
 use rune::{
-    Cursor, El, Family, Icon, Image, SurfaceFit, TextStyle, Tx, col, color::Color, el, icon, row,
-    text,
+    Cursor, El, Family, GrowthSpec, Icon, Image, SurfaceFit, TextStyle, Tx, col, color::Color, el,
+    icon, row, text,
 };
 use rune_kit::{Kit, Markdown, MarkdownStyle, mermaid};
 use untitled_markdown::{Alert, Section, alert_title};
@@ -158,6 +158,7 @@ impl MarkdownView {
             let render = |src: &str| {
                 let md = Markdown::new(src)
                     .key(format!("block-{index}"))
+                    .windowed(true)
                     .selectable(true)
                     .diagram_frame(|card, frame| {
                         Lightbox::Diagram(frame.source.to_owned()).attach(card)
@@ -169,13 +170,28 @@ impl MarkdownView {
             panel = panel.child(match block {
                 Section::Markdown(src) => render(src),
                 Section::Table(src) => {
-                    let table = Markdown::new(src).selectable(true);
+                    let table =
+                        configure(Markdown::new(src).selectable(true), index + 1 == blocks.len());
                     if let Some(plan) = table.table_plan(0, &self.style) {
                         let mut rows = col().child(plan.render_header());
-                        for i in 0..plan.body_row_count() {
-                            let row = plan.render_body_row(i);
-                            rows =
-                                rows.child(if i % 2 == 1 { row.fill(self.muted_bg) } else { row });
+                        let body_plan = plan.clone();
+                        let stripe = self.muted_bg;
+                        let render_row = move |i| {
+                            let row = body_plan.render_body_row(i);
+                            if i % 2 == 1 { row.fill(stripe) } else { row }
+                        };
+                        let count = plan.body_row_count();
+                        if count > 32 {
+                            rows = rows.child(
+                                col().key("body").growth(GrowthSpec::default()).virtual_rows(
+                                    count,
+                                    body.line_height + if self.compact { 6. } else { 12. },
+                                    |_: &Workspace, i| format!("row-{i}").into(),
+                                    move |_, i| render_row(i),
+                                ),
+                            );
+                        } else {
+                            rows = rows.children((0..count).map(render_row));
                         }
                         plan.wrap_rows(rows).key(format!("block-{index}"))
                     } else {

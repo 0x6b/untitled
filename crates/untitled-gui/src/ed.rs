@@ -14,22 +14,13 @@ use rune::{AppHandle, Tx};
 #[cfg(test)]
 use tempfile::tempdir;
 use untitled_assistant::{ed, review::Review};
-use untitled_core::editor::{DocumentId, Editor, session::Session};
+use untitled_core::editor::{DocumentId, session::Session};
 use untitled_store::chat::{Message, Role, Store, Thread};
 use untitled_tools::{Action, Document, Receipt, Target, ToolResult};
 
 #[cfg(test)]
 use crate::app;
 use crate::{Panel, Workspace};
-
-pub fn label(editor: &Editor) -> String {
-    let title = editor.title();
-    if editor.external_selections().next().is_none() {
-        title
-    } else {
-        format!("Selection · {title}")
-    }
-}
 
 enum Update {
     Text(String),
@@ -68,7 +59,7 @@ fn run(
 #[derive(Default)]
 pub struct Conversation {
     pub thread: Thread,
-    pub target: String,
+    pub sent_selection: bool,
     pub sources: Vec<&'static str>,
     pub notice: String,
     pub unsaved: bool,
@@ -147,7 +138,7 @@ impl Conversation {
     ) {
         let id = self.thread.id;
         let messages = ed::messages(&self.thread, review);
-        self.target = label(session.active());
+        self.sent_selection = session.active().external_selections().next().is_some();
         self.sources.clear();
         self.notice.clear();
         let (target, document) = Document::capture_tabs(session, db.to_owned(), id);

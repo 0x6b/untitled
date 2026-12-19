@@ -76,7 +76,7 @@ impl Workspace {
                 self.browser_focused = true;
                 self.open_browser();
             }
-            Panel::Preview => (),
+            Panel::Preview => self.previews.get_mut().editor_position = None,
         }
     }
 

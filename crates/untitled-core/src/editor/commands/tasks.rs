@@ -13,10 +13,7 @@ impl Markdown {
             b"[x]" | b"[X]" => " ",
             _ => return None,
         };
-        let node = self
-            .tree(text)
-            .root_node()
-            .named_descendant_for_byte_range(at, at + 1)?;
+        let node = self.tree(text).root_node().named_descendant_for_byte_range(at, at + 1)?;
         matches!(node.kind(), "task_list_marker_checked" | "task_list_marker_unchecked")
             .then_some(replacement)
     }
@@ -37,6 +34,13 @@ impl Editor {
         text[start..end]
             .match_indices('[')
             .any(|(offset, _)| markdown.task_at(text, start + offset + 1).is_some())
+    }
+
+    pub fn toggle_task_at(&mut self, at: usize) {
+        let Some(value) = self.buffer.markdown.task_at(&self.buffer.text, at) else { return };
+        let doc = self.buffer.document();
+        let changes = BTreeMap::from([(doc.byte_to_char(at), value)]);
+        self.apply_tasks(doc, changes);
     }
 
     pub(crate) fn toggle_tasks(&mut self, at_cursor: bool) {
@@ -63,7 +67,12 @@ impl Editor {
                 }
             }
         }
+        self.apply_tasks(doc, changes);
+    }
+
+    fn apply_tasks(&mut self, doc: Rope, changes: BTreeMap<usize, &'static str>) {
         if !changes.is_empty() {
+            let sel = self.buffer.selection(&doc);
             let tx = Transaction::change(
                 &doc,
                 changes.into_iter().map(|(pos, s)| (pos, pos + 1, Some(s.into()))),

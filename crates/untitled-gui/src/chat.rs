@@ -5,19 +5,23 @@ use std::{
     ops::Range,
 };
 
-use rune::{El, ScrollSpec, Span, TextStyle, Tx, col, color::Color, el, row, text};
-use rune_kit::{Kit, MissingImage, ScrollBar, SidebarHeader, shell};
+use rune::{El, GrowthSpec, ScrollSpec, Span, TextStyle, Tx, col, color::Color, el, row, text};
+use rune_kit::{
+    ControlSize, IconButton, IconButtonVariant, Kit, MissingImage, ScrollBar, SidebarHeader,
+    glyphs::{CLOCK, CLOSE, COPY, SEARCH},
+    shell,
+};
 use untitled_core::{
     editor::{Editor, Mode},
     theme::{Theme, highlight_scopes},
 };
 use untitled_layout::RowIndex;
 use untitled_markdown::{Section, sections};
-use untitled_store::chat::{Message, Role, Store, Thread, ThreadSummary, path};
+use untitled_store::chat::{Message, Role, SearchHit, Store, Thread, ThreadSummary, path};
 
 use crate::{
     K, Mods, Panel, Workspace,
-    ed::{self, Conversation},
+    ed::Conversation,
     markdown::MarkdownView,
     view::{Metrics, caret_color, wheel_steps},
 };
@@ -34,10 +38,21 @@ enum Screen {
         selected: usize,
         related: usize,
     },
+    Find(Box<Find>),
     Read {
         position: usize,
         editor: Box<Editor>,
+        search: Option<Box<Find>>,
     },
+}
+
+#[derive(Default)]
+struct Find {
+    input: Editor,
+    all: bool,
+    query: String,
+    hits: Vec<SearchHit>,
+    selected: usize,
 }
 
 struct Sidebar {
@@ -52,7 +67,7 @@ struct Sidebar {
     wheel: f32,
     prompt: Editor,
     cols: Cell<usize>,
-    label: String,
+    has_selection: bool,
     focused: bool,
     feedback: Option<(usize, String)>,
     disclose: bool,
@@ -64,10 +79,8 @@ impl Sidebar {
         if self.active.running() {
             self.background.insert(self.active.thread.id, take(&mut self.active));
         }
-        self.active = self
-            .background
-            .remove(&thread.id)
-            .unwrap_or_else(|| Conversation::resume(thread));
+        self.active =
+            self.background.remove(&thread.id).unwrap_or_else(|| Conversation::resume(thread));
         self.screen = Screen::Compose;
         self.feedback = None;
         self.prompt = Editor::default();
@@ -105,10 +118,12 @@ impl Sidebar {
         };
         let Ok(thread) = thread else { return false };
         self.document = doc.map(str::to_owned);
-        self.resume(thread.unwrap_or_else(|| Thread {
-            document: self.document.clone(),
-            ..Default::default()
-        }));
+        self.resume(
+            thread.unwrap_or_else(|| Thread {
+                document: self.document.clone(),
+                ..Default::default()
+            }),
+        );
         true
     }
 
@@ -162,24 +177,114 @@ impl Sidebar {
             self.wheel = 0.;
             // Snapshot the text so a partial reply cannot move the reader's selection.
             let editor = Box::new(Editor::from_text(message.content.clone()));
-            self.screen = Screen::Read { position, editor };
+            self.screen = Screen::Read { position, editor, search: None };
+        }
+    }
+
+    fn find(&mut self, all: bool) {
+        let mut search = Box::<Find>::default();
+        search.input.set_mode(Mode::Files);
+        search.input.rows = 12;
+        search.all = all;
+        self.screen = Screen::Find(search);
+        self.wheel = 0.;
+        self.scroll_top = None;
+    }
+
+    fn refresh_results(&mut self) {
+        let Screen::Find(search) = &mut self.screen else { return };
+        self.scroll_top = None;
+        search.selected = 0;
+        search.query.clone_from(&search.input.cmd);
+        let query = &search.query;
+        let thread = &self.active.thread;
+        search.hits = if query.is_empty() {
+            Vec::new()
+        } else if search.all {
+            self.store.find(query).unwrap_or_else(|_| {
+                self.active.notice = "Cannot search conversations".into();
+                Vec::new()
+            })
+        } else {
+            // Include the live tail, even when it has not yet reached SQLite.
+            thread
+                .messages
+                .iter()
+                .enumerate()
+                .map(|(i, m)| (Some(i), &m.content))
+                .chain([(None, &thread.draft)])
+                .filter_map(|(position, body)| {
+                    let at = body.find(query)?;
+                    Some(SearchHit {
+                        thread: thread.id,
+                        position,
+                        preview: body[at..].chars().take(80).collect(),
+                    })
+                })
+                .collect()
+        };
+    }
+
+    fn open_result(&mut self) {
+        let Screen::Find(search) = &self.screen else { return };
+        let Some(hit) = search.hits.get(search.selected) else { return };
+        let (id, position) = (hit.thread, hit.position);
+        let other = if self.active.thread.id != id {
+            if self.active.running() {
+                self.active.notice = "Reply in progress".into();
+                return;
+            }
+            if !self.flush() {
+                return;
+            }
+            let Ok(thread) = self.store.load(id) else {
+                self.active.notice = "Cannot read conversation".into();
+                return;
+            };
+            Some(thread)
+        } else {
+            None
+        };
+        let Screen::Find(find) = take(&mut self.screen) else { unreachable!() };
+        if let Some(thread) = other {
+            self.resume(thread);
+        }
+        if let Some(position) = position {
+            self.read(position);
+            if let Screen::Read { editor, search, .. } = &mut self.screen {
+                let query = &find.input.cmd;
+                if let Some(at) = editor.buffer.text().find(query) {
+                    editor.set_external_selection(at..at + query.len());
+                }
+                *search = Some(find);
+            }
+        } else if let Some(at) = self.prompt.cmd.find(&find.input.cmd) {
+            self.prompt.prompt_replace(at..at, "");
         }
     }
 }
 
 impl Chat {
+    pub fn searching(&self) -> bool {
+        self.0.as_ref().is_some_and(|side| matches!(side.screen, Screen::Find(_)))
+    }
+
     pub fn prompt(&self) -> Option<&Editor> {
-        self.0
-            .as_ref()
-            .filter(|c| matches!(c.screen, Screen::Compose))
-            .map(|c| &c.prompt)
+        let side = self.0.as_ref()?;
+        match &side.screen {
+            Screen::Compose => Some(&side.prompt),
+            Screen::Find(search) => Some(&search.input),
+            _ => None,
+        }
     }
 
     pub fn prompt_mut(&mut self) -> Option<&mut Editor> {
-        self.0
-            .as_mut()
-            .filter(|c| matches!(c.screen, Screen::Compose))
-            .map(|c| &mut c.prompt)
+        let side = self.0.as_mut()?;
+        match &mut side.screen {
+            Screen::Compose => Some(&mut side.prompt),
+            Screen::Find(search) => Some(&mut search.input),
+            _ => None,
+        }
     }
 
     pub fn can_leave_prompt(&self, id: i64) -> bool {
@@ -226,7 +331,7 @@ impl Workspace {
                 wheel: 0.,
                 prompt: Editor::default(),
                 cols: Cell::new(40),
-                label: String::new(),
+                has_selection: false,
                 focused: true,
                 feedback: None,
                 disclose: true,
@@ -248,8 +353,14 @@ impl Workspace {
             chat.active.notice = "Cannot switch conversations. Check chat.sqlite.".into();
             self.chat_focused = false;
         }
-        chat.label = ed::label(editor);
+        chat.has_selection = editor.external_selections().next().is_some();
         chat.focused = self.chat_focused;
+        // Modifier-only IME commits can update the prompt outside chat_key.
+        if let Screen::Find(search) = &chat.screen
+            && search.input.cmd != search.query
+        {
+            chat.refresh_results();
+        }
         chat.feedback = self
             .reviews
             .get_mut()
@@ -275,10 +386,19 @@ impl Workspace {
     pub fn chat_paste(&mut self, value: &str) {
         if self.chat_focused
             && let Some(chat) = &mut self.chat.0
-            && matches!(chat.screen, Screen::Compose)
         {
-            chat.insert(value);
-            chat.save();
+            match &mut chat.screen {
+                Screen::Find(search) => {
+                    let at = search.input.prompt_pos();
+                    search.input.prompt_replace(at..at, value);
+                    chat.refresh_results();
+                }
+                Screen::Compose => {
+                    chat.insert(value);
+                    chat.save();
+                }
+                _ => (),
+            }
         }
     }
 
@@ -289,10 +409,10 @@ impl Workspace {
             return;
         }
         if !chat.prompt.cmd.trim().is_empty() {
-            chat.active.thread.messages.push(Message {
-                role: Role::User,
-                content: take(&mut chat.active.thread.draft),
-            });
+            chat.active
+                .thread
+                .messages
+                .push(Message { role: Role::User, content: take(&mut chat.active.thread.draft) });
             chat.prompt.prompt_replace(0..chat.prompt.cmd.len(), "");
             chat.active.persist(&mut chat.store);
         }
@@ -319,7 +439,23 @@ impl Workspace {
             chat.save();
             return true;
         }
+        if let Screen::Find(search) = &mut chat.screen {
+            search.input.wrap_cols = chat.cols.get();
+            if search.input.japanese_key(key, mods) {
+                if search.input.cmd != search.query {
+                    chat.refresh_results();
+                }
+                return true;
+            }
+        }
         chat.active.notice.clear();
+        // Plain Ctrl+F remains the prompt's forward-character command.
+        if matches!(key, K::Char('f' | 'F'))
+            && (mods == Mods::SUPER || mods == (Mods::CONTROL | Mods::SHIFT))
+        {
+            chat.find(matches!(chat.screen, Screen::History { .. }));
+            return true;
+        }
         if mods == Mods::CONTROL {
             match key {
                 K::Char('c') => {
@@ -348,7 +484,28 @@ impl Workspace {
             chat.scroll_top = None;
         }
         match &mut chat.screen {
+            Screen::Find(search) => match (key, mods) {
+                (K::Esc, _) => chat.screen = Screen::Compose,
+                (K::Tab, _) => {
+                    search.all = !search.all;
+                    chat.refresh_results();
+                }
+                (K::Up, _) => search.selected = search.selected.saturating_sub(1),
+                (K::Down, _) if search.selected + 1 < search.hits.len() => search.selected += 1,
+                (K::Enter, _) => chat.open_result(),
+                (K::Char('v'), Mods::CONTROL | Mods::SUPER) => {
+                    tx.read_clipboard(|s: &mut Workspace, value, _| s.chat_paste(value.text()));
+                }
+                (K::Char(c), Mods::NONE | Mods::SHIFT) => self.chat_paste(&c.to_string()),
+                _ => {
+                    search.input.prompt_key(key, mods);
+                    if search.input.cmd != search.query {
+                        chat.refresh_results();
+                    }
+                }
+            },
             Screen::History { threads, selected, .. } => match key {
+                K::Char('/') => chat.find(true),
                 K::Char('j') | K::Down if *selected + 1 < threads.len() => *selected += 1,
                 K::Char('k') | K::Up => *selected = selected.saturating_sub(1),
                 K::Enter if !threads.is_empty() => match chat.store.load(threads[*selected].id) {
@@ -358,8 +515,29 @@ impl Workspace {
                 K::Esc => chat.screen = Screen::Compose,
                 _ => (),
             },
-            Screen::Read { position, editor } => match key {
+            Screen::Read { position, editor, search } => match key {
+                K::Esc if search.is_some() => {
+                    chat.scroll_top = None;
+                    chat.screen = Screen::Find(search.take().unwrap());
+                }
                 K::Esc | K::Tab => chat.screen = Screen::Compose,
+                K::Char('n' | 'N') if search.is_some() => {
+                    let query = &search.as_ref().unwrap().input.cmd;
+                    let text = editor.buffer.text();
+                    let range = editor.buffer.primary_range();
+                    let next = if key == K::Char('N') || mods.contains(Mods::SHIFT) {
+                        text[..range.start].rfind(query).or_else(|| text.rfind(query))
+                    } else {
+                        text[range.end..]
+                            .find(query)
+                            .map(|i| i + range.end)
+                            .or_else(|| text.find(query))
+                    };
+                    if let Some(at) = next {
+                        editor.set_external_selection(at..at + query.len());
+                        chat.scroll_top = None;
+                    }
+                }
                 K::Char('[' | ']') => {
                     let next = if key == K::Char('[') {
                         position.saturating_sub(1)
@@ -479,6 +657,130 @@ fn styled(
         .spans(spans)
 }
 
+fn transcript(messages: &[Message]) -> String {
+    let mut value = String::new();
+    for message in messages {
+        if !value.is_empty() {
+            value.push_str("\n\n");
+        }
+        value.push_str(match message.role {
+            Role::User => "## You\n\n",
+            Role::Assistant => "## Ed\n\n",
+        });
+        value.push_str(&message.content);
+    }
+    value
+}
+
+fn copy_button(kit: &Kit, id: i64, position: Option<usize>) -> El {
+    IconButton::new(&COPY)
+        .label(if position.is_some() {
+            "Copy message as Markdown"
+        } else {
+            "Copy conversation as Markdown"
+        })
+        .control_size(ControlSize::Small)
+        .variant(IconButtonVariant::Ghost)
+        .on_press(move |s: &mut Workspace, tx: &mut Tx| {
+            let Some(side) = &mut s.chat.0 else { return };
+            let thread = &side.active.thread;
+            if thread.id != id {
+                return;
+            }
+            let value = match position {
+                Some(i) => thread.messages[i].content.clone(),
+                None => transcript(&thread.messages),
+            };
+            s.register = vec![value.clone()];
+            tx.copy(value);
+            side.active.notice = "Copied Markdown".into();
+            tx.instant();
+        })
+        .build(kit)
+        .key(position.map_or_else(|| "copy-chat".to_owned(), |i| format!("copy-message-{i}")))
+}
+
+impl Sidebar {
+    fn message(&self, i: usize, kit: &Kit, markdown: &MarkdownView, width: f32, font: f32) -> El {
+        let chat = &self.active;
+        let messages = &chat.thread.messages;
+        let m = &messages[i];
+        let content = m.content.trim_matches(['\r', '\n']);
+        let copy = copy_button(kit, chat.thread.id, Some(i));
+        let mut item = col().w_full();
+        if m.role == Role::User {
+            let bubble = col()
+                .max_w(width * 0.8)
+                .px(9.)
+                .py(4.)
+                .radius(10.)
+                .fill(kit.c.layer_01.mix(kit.c.layer_03, 0.4));
+            let style = kit.ty.ui;
+            let ink = kit.c.text_base;
+            let plain = move |s: &str| {
+                text(s.to_owned()).font(style).color(ink).wrap_anywhere().selectable(true)
+            };
+            let bubble = if content.len() > 4096 {
+                // Keep byte ranges, not a second copy of every offscreen line.
+                let mut offset = m.content.len() - m.content.trim_start_matches(['\r', '\n']).len();
+                let lines: Vec<_> = content
+                    .split_inclusive('\n')
+                    .map(|line| {
+                        let start = offset;
+                        offset += line.len();
+                        start..start + line.trim_end_matches(['\r', '\n']).len()
+                    })
+                    .collect();
+                bubble.w(width * 0.8).child(
+                    col().key("lines").w_full().growth(GrowthSpec::default()).virtual_rows(
+                        lines.len(),
+                        font * 1.4,
+                        |_: &Workspace, line| line.to_string().into(),
+                        move |s: &Workspace, line| {
+                            let messages = &s.chat.0.as_ref().unwrap().active.thread.messages;
+                            plain(&messages[i].content[lines[line].clone()])
+                                .w_full()
+                                .min_h(font * 1.4)
+                        },
+                    ),
+                )
+            } else {
+                bubble.child(plain(content))
+            };
+            item = item.child(row().self_end().child(copy).child(bubble));
+        } else {
+            let streaming = chat.running() && i + 1 == messages.len();
+            let mut replies = self.replies.borrow_mut();
+            let blocks = if streaming {
+                &sections(content)
+            } else {
+                replies.entry(i).or_insert_with(|| sections(content))
+            };
+            let reply = markdown.render(col().grow(1.).shrink(), blocks, |md, last| {
+                md.missing_image(MissingImage::AltText).streaming(streaming && last)
+            });
+            item = item.child(row().w_full().child(reply).child(copy));
+        }
+        if let Some((_, summary)) = self.feedback.as_ref().filter(|(at, _)| *at == i) {
+            item = item.child(
+                text(summary.clone()).font(kit.ty.ui).color(kit.c.text_base).w_full().wrap(),
+            );
+        }
+        if i + (if chat.awaiting_reply() { 1 } else { 2 }) == messages.len()
+            && !chat.sources.is_empty()
+        {
+            item = item.child(
+                text(format!("Read: {}", chat.sources.join(", ")))
+                    .font(TextStyle::new(font * (10. / 14.), 400.).mono())
+                    .color(kit.c.text_muted)
+                    .w_full()
+                    .wrap(),
+            );
+        }
+        item
+    }
+}
+
 impl Chat {
     pub fn panel(&self, kit: &Kit, width: f32, height: f32, metrics: Metrics, marked: &str) -> El {
         let Metrics { theme, font, line, .. } = metrics;
@@ -505,13 +807,12 @@ impl Chat {
         let cell = font * (9. / 16.);
         let cols = ((width - 30.) / cell).max(4.) as usize;
         side.cols.set(cols);
-        let rows = ((height / line) as usize).saturating_sub(3).max(1);
+        let finding = self.searching();
+        let rows = ((height / line) as usize).saturating_sub(if finding { 4 } else { 3 }).max(1);
         let viewport = |body: El, cursor: usize, count: usize| {
             let last = count.saturating_sub(rows);
-            let first = side
-                .scroll_top
-                .unwrap_or_else(|| cursor.saturating_sub(rows / 2))
-                .min(last);
+            let first =
+                side.scroll_top.unwrap_or_else(|| cursor.saturating_sub(rows / 2)).min(last);
             let body = body.on_wheel(move |s: &mut Workspace, w, tx| {
                 if w.mods.ctrl || w.dy == 0. || s.composing() {
                     return false;
@@ -528,11 +829,91 @@ impl Chat {
             (body, first)
         };
         let mut body = col().w_full().grow(1.).shrink().px(8.).py(4.).clip_soft(0.);
-        let mut bottom = col().w_full();
+        let mut content = col();
+        let mut bottom = None;
         let mut notice =
             if chat.unsaved { "Chat not saved".to_owned() } else { chat.notice.clone() };
+        let action = |icon, label: &'static str, key, mods| {
+            IconButton::new(icon)
+                .label(label)
+                .control_size(ControlSize::Small)
+                .variant(IconButtonVariant::Ghost)
+                .on_press(move |s: &mut Workspace, tx: &mut Tx| {
+                    if s.composing() || s.chat.prompt().is_some_and(Editor::has_japanese_preedit) {
+                        return;
+                    }
+                    s.chat_focused = true;
+                    s.terminal.get_mut().blur();
+                    s.chat_key(key, mods, tx);
+                    s.changed(tx);
+                })
+                .build(kit)
+                .key(label)
+        };
         match &side.screen {
+            Screen::Find(search) => {
+                let scope = if search.all { "All chats" } else { "This chat" };
+                let count = search.hits.len();
+                panel = panel.header(
+                    SidebarHeader::new(format!("{scope} · {count}"))
+                        .action(
+                            row()
+                                .child(action(&CLOCK, "Switch scope (Tab)", K::Tab, Mods::NONE))
+                                .child(action(&CLOSE, "Close search", K::Esc, Mods::NONE)),
+                        )
+                        .build(kit)
+                        .h(line)
+                        .pt(0.)
+                        .radius(0.)
+                        .fill(kit.c.layer_02),
+                );
+                if count == 0 && !search.input.cmd.is_empty() {
+                    body = body.child(title("No matches".into()));
+                }
+                let first;
+                (body, first) = viewport(body, search.selected, count);
+                for (i, hit) in search.hits.iter().enumerate().skip(first).take(rows) {
+                    let position =
+                        hit.position.map_or_else(|| "draft".into(), |p| (p + 1).to_string());
+                    let preview = hit.preview.replace(['\r', '\n'], " ");
+                    body = body.child(
+                        choice(
+                            format!("{}:{position}  {preview}", hit.thread),
+                            i == search.selected,
+                        )
+                        .truncate()
+                        .key(format!("hit-{i}"))
+                        .on_press(move |s: &mut Workspace, tx: &mut Tx| {
+                            if s.composing() {
+                                return;
+                            }
+                            if let Some(Sidebar { screen: Screen::Find(search), .. }) =
+                                &mut s.chat.0
+                                && !search.input.has_japanese_preedit()
+                            {
+                                search.selected = i;
+                                s.chat_focused = true;
+                                s.terminal.get_mut().blur();
+                                s.chat_key(K::Enter, Mods::NONE, tx);
+                                s.changed(tx);
+                            }
+                        }),
+                    );
+                }
+                if notice.is_empty() {
+                    notice = "Tab scope · ↑↓ select · Enter open".into();
+                }
+            }
             Screen::History { threads, selected, related } => {
+                panel = panel.header(
+                    SidebarHeader::new("History")
+                        .action(action(&SEARCH, "Search all chats (/)", K::Char('/'), Mods::NONE))
+                        .build(kit)
+                        .h(line)
+                        .pt(0.)
+                        .radius(0.)
+                        .fill(kit.c.layer_02),
+                );
                 if threads.is_empty() {
                     body = body.child(title("No conversations yet".into()));
                 }
@@ -567,7 +948,7 @@ impl Chat {
                     );
                 }
             }
-            Screen::Read { position, editor } => {
+            Screen::Read { position, editor, search } => {
                 let layout = editor.buffer.layout(cols);
                 let cursor = layout.at(editor.buffer.head());
                 let first;
@@ -585,12 +966,28 @@ impl Chat {
                         .h(line),
                     );
                 }
+                if search.is_some() && notice.is_empty() {
+                    notice = "n/N match · Esc results · Tab chat".into();
+                }
                 notice = format!("{}/{}  {notice}", position + 1, messages.len());
             }
             Screen::Compose => {
-                let target = if chat.running() { &chat.target } else { &side.label };
+                let selection =
+                    if chat.running() { chat.sent_selection } else { side.has_selection };
+                let mut actions = row()
+                    .child(action(&CLOCK, "History (Ctrl+L)", K::Char('l'), Mods::CONTROL))
+                    .child(action(
+                        &SEARCH,
+                        "Search chat (Ctrl+Shift+F)",
+                        K::Char('f'),
+                        Mods::CONTROL | Mods::SHIFT,
+                    ));
+                if !messages.is_empty() {
+                    actions = actions.child(copy_button(kit, chat.thread.id, None));
+                }
                 panel = panel.header(
-                    SidebarHeader::new(format!("Ed · {target}"))
+                    SidebarHeader::new(if selection { "Ed · Selection" } else { "Ed" })
+                        .action(actions)
                         .build(kit)
                         .h(line)
                         .pt(0.)
@@ -599,120 +996,110 @@ impl Chat {
                 );
                 body = body
                     .key(format!("history-{}", chat.thread.id))
-                    .gap(10.)
+                    .gap(6.)
                     .scroll(ScrollSpec { stick_bottom: true });
                 if messages.is_empty() {
                     body = body.child(title("Ask Ed".into()))
                         .child(label("Ask about this draft or select a passage to focus on. You approve edits in Review.".into()).w_full().wrap());
                 }
-                let markdown = MarkdownView::new(kit, width, Some(font));
-                let mut replies = side.replies.borrow_mut();
-                for (i, m) in messages.iter().enumerate() {
-                    let content = m.content.trim_matches(['\r', '\n']);
-                    body = body.child(if m.role == Role::User {
+                if !messages.is_empty() {
+                    let markdown = MarkdownView::new(kit, width - 24., Some(font));
+                    let kit = kit.clone();
+                    body = body.child(
                         col()
-                            .key(format!("request-{i}"))
-                            .self_end()
-                            .max_w(width * 0.8)
-                            .px(10.)
-                            .py(6.)
-                            .radius(12.)
-                            .fill(kit.c.layer_01.mix(kit.c.layer_03, 0.4))
-                            .child(
-                                text(content.to_owned())
-                                    .font(kit.ty.ui)
-                                    .color(kit.c.text_base)
-                                    .wrap_anywhere()
-                                    .selectable(true),
-                            )
-                    } else {
-                        let streaming = chat.running() && i + 1 == messages.len();
-                        let blocks = if streaming {
-                            &sections(content)
-                        } else {
-                            replies.entry(i).or_insert_with(|| sections(content))
-                        };
-                        let reply = col().key(format!("reply-{i}")).w_full();
-                        markdown.render(reply, blocks, |md, last| {
-                            md.missing_image(MissingImage::AltText).streaming(streaming && last)
-                        })
-                    });
-                    if let Some((_, summary)) = side.feedback.as_ref().filter(|(at, _)| *at == i) {
-                        body = body.child(title(summary.clone()));
-                    }
-                    if i + (if chat.awaiting_reply() { 1 } else { 2 }) == messages.len()
-                        && !chat.sources.is_empty()
-                    {
-                        body = body.child(
-                            label(format!("Read: {}", chat.sources.join(", "))).w_full().wrap(),
-                        );
-                    }
+                            .key("messages")
+                            .w_full()
+                            .gap(6.)
+                            .growth(GrowthSpec::default())
+                            .virtual_rows(
+                                messages.len(),
+                                line * 4.,
+                                |_: &Workspace, i| format!("message-{i}").into(),
+                                move |s: &Workspace, i| {
+                                    s.chat
+                                        .0
+                                        .as_ref()
+                                        .unwrap()
+                                        .message(i, &kit, &markdown, width, font)
+                                },
+                            ),
+                    );
                 }
                 if side.disclose {
                     body = body.child(text("Ed can send unsaved text from all tabs, saved versions, closed drafts, GhostText and past chats to OpenAI.").font(kit.ty.ui).color(kit.c.text_muted).w_full().wrap());
                 }
-                let mut value = side.prompt.cmd.clone();
-                let mut caret = side.prompt.prompt_pos();
-                if side.focused {
-                    let local = side.prompt.japanese_preedit();
-                    let preedit = local.as_deref().unwrap_or(marked);
-                    value.insert_str(caret, preedit);
-                    caret += preedit.len();
-                }
-                let layout = RowIndex::default().layout(&value, cols);
-                let cursor = layout.at(caret);
-                // Keep the core prompt's grapheme cursor, conversion menu and IME anchor.
-                let mut prompt = col()
-                    .key("prompt")
-                    .label("Ask Ed")
-                    .w_full()
-                    .px(8.)
-                    .py(5.)
-                    .radius(8.)
-                    .fill(kit.c.layer_01)
-                    .border(1., if side.focused { kit.c.border_focus } else { kit.c.border_muted })
-                    .on_press(|s: &mut Workspace, tx: &mut Tx| {
-                        if s.composing() {
-                            return;
-                        }
-                        s.chat_focused = true;
-                        s.terminal.get_mut().blur();
-                        s.changed(tx);
-                    });
-                let first = cursor.row.saturating_sub(5);
-                for i in first..=(first + 5).min(layout.last_row()) {
-                    let content = if value.is_empty() {
-                        let hint = if !chat.running() {
-                            "Ask Ed…  Ctrl+Enter to send"
-                        } else if chat.awaiting_reply() {
-                            "Thinking…  Ctrl+C to stop"
-                        } else {
-                            "Streaming…  Ctrl+C to stop"
-                        };
-                        text(hint).font(kit.ty.ui).color(kit.c.text_muted).pl(3.).truncate()
-                    } else {
-                        styled(&value, layout.visible_bytes(i, 1), None, theme, font)
-                    };
-                    let mut line_view = row().h(line).w_full().items_center().child(content);
-                    if side.focused && cursor.row == i {
-                        line_view = line_view.child(
-                            el().size(2., line)
-                                .ime_cursor()
-                                .fill(caret_color(theme, side.prompt.japanese_enabled()))
-                                .absolute(cursor.col as f32 * cell, 0.),
-                        );
-                    }
-                    prompt = prompt.child(line_view);
-                }
                 body = body.scroll_bar(kit);
-                bottom = bottom.px(6.).pb(6.).child(prompt);
             }
         }
-        let mut content = col().child(body);
+        if let Some(input) = self.prompt() {
+            let mut value = input.cmd.clone();
+            let mut caret = input.prompt_pos();
+            if side.focused {
+                let local = input.japanese_preedit();
+                let preedit = local.as_deref().unwrap_or(marked);
+                value.insert_str(caret, preedit);
+                caret += preedit.len();
+            }
+            let layout = RowIndex::default().layout(&value, cols);
+            let cursor = layout.at(caret);
+            // Keep the core prompt's grapheme cursor, conversion menu and IME anchor.
+            let mut prompt = col()
+                .key("prompt")
+                .label(if finding { "Search chats" } else { "Ask Ed" })
+                .w_full()
+                .px(8.)
+                .py(5.)
+                .radius(8.)
+                .fill(kit.c.layer_01)
+                .border(1., if side.focused { kit.c.border_focus } else { kit.c.border_muted })
+                .on_press(|s: &mut Workspace, tx: &mut Tx| {
+                    if s.composing() {
+                        return;
+                    }
+                    s.chat_focused = true;
+                    s.terminal.get_mut().blur();
+                    s.changed(tx);
+                });
+            let extra = if finding { 0 } else { 5 };
+            let first = cursor.row.saturating_sub(extra);
+            for i in first..=(first + extra).min(layout.last_row()) {
+                let content = if value.is_empty() {
+                    let hint = if finding {
+                        "Search messages and drafts…"
+                    } else if !chat.running() {
+                        "Ask Ed…  Ctrl+Enter to send"
+                    } else if chat.awaiting_reply() {
+                        "Thinking…  Ctrl+C to stop"
+                    } else {
+                        "Streaming…  Ctrl+C to stop"
+                    };
+                    text(hint).font(kit.ty.ui).color(kit.c.text_muted).pl(3.).truncate()
+                } else {
+                    styled(&value, layout.visible_bytes(i, 1), None, theme, font)
+                };
+                let mut line_view = row().h(line).w_full().items_center().child(content);
+                if side.focused && cursor.row == i {
+                    line_view = line_view.child(
+                        el().size(2., line)
+                            .ime_cursor()
+                            .fill(caret_color(theme, input.japanese_enabled()))
+                            .absolute(cursor.col as f32 * cell, 0.),
+                    );
+                }
+                prompt = prompt.child(line_view);
+            }
+            let field = col().w_full().px(6.);
+            if finding {
+                content = content.child(field.pt(6.).child(prompt));
+            } else {
+                bottom = Some(field.pb(6.).child(prompt));
+            }
+        }
+        content = content.child(body);
         if !notice.is_empty() {
             content = content.child(label(notice).w_full().px(8.).wrap());
         }
-        panel.body(content.child(bottom)).build(kit).fill(kit.c.layer_01)
+        panel.body(content.children(bottom)).build(kit).fill(kit.c.layer_01)
     }
 }
 
@@ -739,6 +1126,113 @@ mod tests {
     use crate::tests;
 
     #[test]
+    fn search_opens_exact_matches_and_keeps_queries_out_of_drafts() {
+        let dir = tempdir().unwrap();
+        let mut rt = tests::editor("abc");
+        rt.update(|s, tx| {
+            s.file = dir.path().join("session.sqlite");
+            s.toggle(Panel::Ed, tx);
+            let chat = s.chat.0.as_mut().unwrap();
+            chat.store
+                .save(&mut Thread {
+                    messages: vec![Message { role: Role::Assistant, content: "古い猫".into() }],
+                    ..Default::default()
+                })
+                .unwrap();
+            chat.active
+                .thread
+                .messages
+                .push(Message { role: Role::User, content: "猫と猫".into() });
+            chat.insert("pending");
+            chat.save();
+            tx.instant();
+        });
+        rt.frame(0.02);
+        let (x, y) = rt.find("Search chat (Ctrl+Shift+F)").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        rt.key(KeyEvent { key: Key::Text("猫".into()), mods: rune::Mods::NONE });
+        rt.frame(0.02);
+        let field = rt.find("prompt").unwrap().1;
+        assert!(rt.find("Close search").unwrap().1 < field);
+        assert!(field < rt.find("hit-0").unwrap().1);
+        let mut tx = Tx::default();
+        let s = &mut rt.state;
+        let side = s.chat.0.as_ref().unwrap();
+        let Screen::Find(search) = &side.screen else { panic!() };
+        assert_eq!(search.hits.len(), 1);
+        assert_eq!(side.active.thread.draft, "pending");
+        s.chat_key(K::Enter, Mods::NONE, &mut tx);
+        s.chat_key(K::Char('n'), Mods::NONE, &mut tx);
+        let Screen::Read { editor, .. } = &s.chat.0.as_ref().unwrap().screen else { panic!() };
+        assert_eq!(editor.buffer.primary_range(), 6..9);
+        s.chat_key(K::Esc, Mods::NONE, &mut tx);
+        s.chat_key(K::Tab, Mods::NONE, &mut tx);
+        s.chat_key(K::Down, Mods::NONE, &mut tx);
+        s.chat_key(K::Enter, Mods::NONE, &mut tx);
+        let Screen::Read { editor, .. } = &s.chat.0.as_ref().unwrap().screen else { panic!() };
+        assert_eq!(editor.buffer.text(), "古い猫");
+        assert_eq!(editor.buffer.primary_range(), 6..9);
+    }
+
+    #[test]
+    fn copy_buttons_preserve_markdown_and_exclude_the_draft() {
+        let dir = tempdir().unwrap();
+        let mut rt = tests::editor("abc");
+        rt.update(|s, tx| {
+            s.file = dir.path().join("session.sqlite");
+            s.toggle(Panel::Ed, tx);
+            let chat = s.chat.0.as_mut().unwrap();
+            chat.disclose = false;
+            chat.active.thread.messages = vec![
+                Message { role: Role::User, content: "**猫**".into() },
+                Message { role: Role::Assistant, content: "`犬`\n".into() },
+            ];
+            chat.insert("unsent");
+            chat.save();
+            tx.instant();
+        });
+        for (key, expected) in [
+            ("copy-message-0", "**猫**"),
+            ("copy-message-1", "`犬`\n"),
+            ("copy-chat", "## You\n\n**猫**\n\n## Ed\n\n`犬`\n"),
+        ] {
+            rt.frame(0.02);
+            let (x, y) = rt.find(key).unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.02);
+            assert_eq!(rt.state.register, [expected]);
+        }
+    }
+
+    #[test]
+    fn long_history_builds_only_the_window_around_the_latest_messages() {
+        let dir = tempdir().unwrap();
+        let mut rt = tests::editor("abc");
+        rt.update(|s, tx| {
+            s.file = dir.path().join("session.sqlite");
+            s.toggle(Panel::Ed, tx);
+            let chat = s.chat.0.as_mut().unwrap();
+            chat.disclose = false;
+            let messages = &mut chat.active.thread.messages;
+            messages.resize(500, Message { role: Role::Assistant, content: "reply".into() });
+            messages.push(Message { role: Role::User, content: "long line\n".repeat(1000) });
+            tx.instant();
+        });
+        for _ in 0..5 {
+            rt.frame(0.02);
+        }
+        assert!(rt.find("copy-message-500").is_some());
+        assert!(rt.find("copy-message-0").is_none());
+        assert!(rt.state.chat.0.as_ref().unwrap().replies.borrow().len() < 100);
+        assert!(
+            rt.elements().iter().filter(|e| e.text.as_deref() == Some("long line")).count() < 100
+        );
+    }
+
+    #[test]
     fn reader_wheel_preserves_selection_until_keyboard_navigation() {
         let dir = tempdir().unwrap();
         let mut rt = tests::editor("abc");
@@ -748,6 +1242,7 @@ mod tests {
             let chat = s.chat.0.as_mut().unwrap();
             chat.screen = Screen::Read {
                 position: 0,
+                search: None,
                 editor: Box::new(Editor::from_text(
                     (0..40).map(|i| format!("line{i}\n")).collect(),
                 )),
@@ -786,10 +1281,7 @@ mod tests {
         chat.quote(s.session.get_mut().active());
         chat.save();
         let first = chat.active.thread.id;
-        chat.resume(Thread {
-            document: chat.document.clone(),
-            ..Default::default()
-        });
+        chat.resume(Thread { document: chat.document.clone(), ..Default::default() });
         chat.insert("second");
         chat.save();
         assert!(!s.chat.can_leave_prompt(first));

@@ -450,7 +450,8 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         menu.build(&session, &kit, &mut layer);
     }
     let target = if s.chat_focused {
-        s.chat.prompt().map(|ed| (ed, "prompt", Placement::TopStart))
+        let placement = if s.chat.searching() { Placement::BottomStart } else { Placement::TopStart };
+        s.chat.prompt().map(|ed| (ed, "prompt", placement))
     } else if s.browser_focused {
         s.browser
             .editing_filter
