@@ -71,7 +71,7 @@ fn resolve(text: &str, messages: Vec<LintMessage>) -> Vec<Finding> {
             let end = bytes.get(end)?.unwrap_or_else(|| bytes[end + 1].unwrap());
             Some(Finding {
                 range: graphemes.covering(start..end),
-                reason: message.message,
+                reason: format!("{} · {}", message.message, message.rule_id),
                 fix: message.fix.and_then(|fix| Some((exact(fix.range)?, fix.text))),
             })
         })

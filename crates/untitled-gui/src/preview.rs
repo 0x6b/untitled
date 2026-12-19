@@ -51,7 +51,7 @@ use crate::{
     Workspace,
     inline_images::read_local,
     markdown::MarkdownView,
-    review::{ReviewPanel, source_changes},
+    review::{ReviewCard, source_changes},
     view::Metrics,
 };
 
@@ -414,6 +414,22 @@ impl Workspace {
                             Some(change) => change.render(s, editor, &kit_for_row, &view, block),
                             None => s.preview_section(editor, &kit_for_row, &view, i, block),
                         };
+                        let content = if let Some(&selected) =
+                            cache.proposal.as_ref().and_then(|p| p.markers.get(&i))
+                        {
+                            let ink = rune::Color::srgb(m.theme["review.mark"].fg.unwrap());
+                            col()
+                                .key(format!("review-mark-{i}"))
+                                .w_full()
+                                .pl(7.)
+                                .border_sides(
+                                    [0., 0., 0., 3.],
+                                    if selected { ink } else { ink.alpha(0.52) },
+                                )
+                                .child(content)
+                        } else {
+                            content
+                        };
                         section = section.child(content);
                     }
                     if let Some(p) = &cache.proposal
@@ -421,7 +437,7 @@ impl Workspace {
                     {
                         let reviews = s.reviews.borrow();
                         let review = &reviews[editor.buffer.document_id()];
-                        if p.rows.is_empty() {
+                        if p.rows.is_empty() && !review.preview().fixes.is_empty() {
                             section = section.child(source_changes(review, &kit_for_row));
                         }
                         section =

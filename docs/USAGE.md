@@ -302,20 +302,22 @@ The standard extension sends the browser selection on connection and text input.
 
 ## Review and lint
 
-Each tab keeps its own review, including pending requests, your place and whether the panel is visible. You can leave a proposal pending in one tab and review another. Starting `:review` or `:lint` replaces only that tab’s review. Ed waits for you to finish any pending review in the target tab before it can offer another proposal. Closing a tab discards its review.
+The editor marks each pending finding. The preview marks paragraphs with pending findings along their left edge. Both show one card below the selected finding. If there is no suggested fix, the card shows the reason without a diff or an accept button. Accepting or declining advances to the next finding. The card closes after the last decision.
+
+Each tab keeps its own review, including pending requests, your place and whether the card is visible. Starting `:review` or `:lint` replaces only that tab’s review. Ed waits for you to finish any pending review in the target tab before it can offer another proposal. Closing a tab discards its review.
 
 | Key or command | Where | Action |
 |---|---|---|
 | <kbd>Space</kbd> <kbd>r</kbd> / `:review` | GUI | Send the primary selection to OpenAI for review. |
-| `:lint` | GUI (`textlint` feature) | Check the current Markdown buffer locally and show the findings in the review panel. |
-| Move the primary cursor onto a review marker | GUI, review panel open | Show the finding and its diff. |
+| `:lint` | GUI (`textlint` feature) | Check the current Markdown buffer locally. |
+| Move the primary cursor onto a review marker | GUI, review visible | Show the finding and any suggested fix. |
 | <kbd>Alt</kbd>+<kbd>n</kbd> / `:goto-next-finding`, <kbd>Alt</kbd>+<kbd>p</kbd> / `:goto-previous-finding` | GUI, Normal, Select or preview | Jump to the next / previous pending finding and show its reason and diff. |
-| <kbd>Alt</kbd>+<kbd>a</kbd> / <kbd>Alt</kbd>+<kbd>d</kbd> | GUI, review open | Accept (one <kbd>u</kbd> step) or decline. In Normal or Select mode, move the primary cursor onto a pending marker first. In preview, the shortcuts act on the selected Ed proposal even when its card is offscreen. |
+| <kbd>Alt</kbd>+<kbd>a</kbd> / <kbd>Alt</kbd>+<kbd>d</kbd> | GUI, review open | Accept (one <kbd>u</kbd> step) or decline. In Normal or Select mode, move the primary cursor onto a pending marker first. In preview, the shortcuts act on the selected finding even when its card is offscreen. |
 | <kbd>Space</kbd> <kbd>d</kbd> / `:toggle-review` | GUI | Show or hide the current review without losing your place. |
 
-**Review.** Set `OPENAI_API_KEY` in the GUI process environment. Review defaults to `gpt-6.1-terra` with `low` reasoning effort. Set `OPENAI_MODEL` to choose another Responses API model that supports Structured Outputs. The request starts immediately, with response storage disabled, and leaves the editor usable while waiting. Editing the submitted text before the response arrives discards the result. Afterward, edits, including Undo and Redo, remove only findings they touch; the remaining findings follow the text. Removed findings do not return on Undo. The lower panel is shared with the terminal without stopping its shell.
+**Review.** Set `OPENAI_API_KEY` in the GUI process environment. Review defaults to `gpt-6.1-terra` with `low` reasoning effort. Set `OPENAI_MODEL` to choose another Responses API model that supports Structured Outputs. The request starts immediately, with response storage disabled, and leaves the editor usable while waiting. Editing the submitted text before the response arrives discards the result. Afterward, edits, including Undo and Redo, remove only findings they touch; the remaining findings follow the text. Removed findings do not return on Undo.
 
-**Lint.** The GUI enables the embedded textlint rules by default. Lint checks unsaved text without sending it to OpenAI; it needs no API key, Node.js, or configuration file. Lint and Review share the panel and keys; only findings with a fix can be accepted. The Windows ZIP includes the embedded dependency notices in `docs/licenses/windows-arm64/THIRD_PARTY_NOTICES.txt`. Build with `--no-default-features --features ime` to omit textlint and keep Japanese input.
+**Lint.** The GUI enables the embedded textlint rules by default. Lint checks unsaved text without sending it to OpenAI; it needs no API key, Node.js, or configuration file. The card includes the rule ID. The Windows ZIP includes the embedded dependency notices in `docs/licenses/windows-arm64/THIRD_PARTY_NOTICES.txt`. Build with `--no-default-features --features ime` to omit textlint and keep Japanese input.
 
 ## Desktop panels and input origins
 
@@ -324,6 +326,6 @@ Each tab keeps its own review, including pending requests, your place and whethe
 | `:toggle-suggestions` | GUI | Toggle [next edit suggestions](#next-edit-suggestions), including automatic requests and local logging. |
 | `:toggle-input-origins` | GUI | Show or hide input origins in every mode: orange–violet for pastes, blue–teal for accepted review fixes and next edit suggestions. |
 | <kbd>F12</kbd> / `:toggle-terminal` | GUI | Show or hide the terminal panel without ending the shell. If the shell has exited, start a new one. The shortcut also works inside the terminal. |
-| Drag the line above Review, Lint, or Terminal | GUI, lower panel open | Resize the panel. Review and Lint share one saved height; Terminal has its own. The editor restores both heights after restarting. |
+| Drag the line above Terminal | GUI, terminal open | Resize the terminal. The editor restores its height after restarting. |
 
 **Input origins.** `T67%` means the display is on and 67% of the non-whitespace characters of known origin in the current session were typed directly or committed via IME. Marks follow edits and Undo/Redo but are not saved.

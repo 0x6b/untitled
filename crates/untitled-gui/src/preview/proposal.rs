@@ -19,6 +19,7 @@ pub(super) struct Proposal {
     pub token: Weak<()>,
     pub active: Option<usize>,
     pub anchor: usize,
+    pub markers: BTreeMap<usize, bool>,
     pub rows: BTreeMap<usize, Change>,
 }
 
@@ -41,7 +42,7 @@ impl Previews {
             self.heights.clear();
             self.proposal = None;
         }
-        let Some((review, edits)) = review.and_then(|r| Some((r, r.proposed_edits()?))) else {
+        let Some(review) = review else {
             self.proposal = None;
             return;
         };
@@ -51,9 +52,17 @@ impl Previews {
             return;
         }
         let (_, blocks) = self.embedded.as_ref().unwrap();
-        let rows = changes(editor.buffer.text(), blocks, &edits).unwrap_or_default();
-        let anchor = blocks.partition_point(|b| b.start <= edits[0].0.start).saturating_sub(1);
-        self.proposal = Some(Proposal { token, active, anchor, rows });
+        let section = |at| blocks.partition_point(|b| b.start <= at).saturating_sub(1);
+        let anchor = section(review.active_marker().map_or(editor.buffer.head(), |r| r.start));
+        let mut markers = BTreeMap::new();
+        for (range, selected) in review.marks() {
+            *markers.entry(section(range.start)).or_default() |= selected;
+        }
+        let rows = review
+            .proposed_edits()
+            .and_then(|edits| changes(editor.buffer.text(), blocks, &edits))
+            .unwrap_or_default();
+        self.proposal = Some(Proposal { token, active, anchor, markers, rows });
     }
 }
 

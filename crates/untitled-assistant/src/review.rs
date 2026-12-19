@@ -301,16 +301,23 @@ impl Review {
         }
     }
 
-    /// Anchor the selected Ed proposal at its first tracked change, not the caret.
-    pub fn proposal_range(&self) -> Option<Range<usize>> {
-        self.ed_message?;
+    /// An edit can invalidate the selected finding without moving the caret to another one.
+    pub fn select_pending(&mut self) {
+        let ranges = self.ranges.borrow();
+        if self.active.is_none_or(|i| !self.pending(&ranges, i)) {
+            self.active = (0..self.items.len()).find(|&i| self.pending(&ranges, i));
+        }
+    }
+
+    /// Lint can mark a smaller range than its fix, or have no fix at all.
+    pub fn active_marker(&self) -> Option<Range<usize>> {
         let ranges = self.ranges.borrow();
         let i = self.active.filter(|&i| self.visible && self.pending(&ranges, i))?;
-        ranges[self.items[i].fixes.first()?.range].clone()
+        ranges[self.items[i].markers.start].clone()
     }
 
     pub fn proposed_edits(&self) -> Option<Vec<(Range<usize>, &str)>> {
-        self.proposal_range()?;
+        self.active_marker()?;
         let ranges = self.ranges.borrow();
         self.items[self.active?]
             .fixes
@@ -325,6 +332,9 @@ impl Review {
         }
         let Some(i) = self.follow_cursor(editor.buffer.head()) else { return };
         if accept {
+            if self.items[i].fixes.is_empty() {
+                return;
+            }
             let ranges = self.ranges.borrow();
             let edits: Vec<_> = self.items[i]
                 .fixes

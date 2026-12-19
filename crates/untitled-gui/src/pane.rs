@@ -359,10 +359,10 @@ impl Workspace {
             .filter(|r| r.visible && !self.terminal.borrow().visible());
         if focused
             && display.is_none()
-            && rows >= 7
+            && rows >= 6
             && let Some(review) = review
-            && let Some(range) = review.proposal_range()
         {
+            let range = review.active_marker().unwrap_or(head.at..head.at);
             let start = cells.at(to_display(range.start)).row;
             // Don't split a wrapped line at the end of the changed phrase.
             let end = to_display(range.end);
@@ -644,14 +644,16 @@ impl Workspace {
             let review = review.unwrap();
             let y = (images.text_top(at) + 1 - y0 + offset) as f32 - clipped;
             let w = (width - left - 10.).max(1.);
-            let diff = col()
-                .key(format!("ed-diff-{:?}", review.preview().active))
-                .w_full()
-                .grow(1.)
-                .min_h(0.)
-                .scroll(rune::ScrollSpec::default())
-                .child(review::source_changes(review, kit))
-                .scroll_bar(kit);
+            let diff = (!review.preview().fixes.is_empty()).then(|| {
+                col()
+                    .key(format!("ed-diff-{:?}", review.preview().active))
+                    .w_full()
+                    .grow(1.)
+                    .min_h(0.)
+                    .scroll(rune::ScrollSpec::default())
+                    .child(review::source_changes(review, kit))
+                    .scroll_bar(kit)
+            });
             page = page.child(
                 col()
                     .key("editor-proposal")
@@ -659,7 +661,7 @@ impl Workspace {
                     .absolute(left, y * line)
                     .py(6.)
                     .gap(8.)
-                    .child(diff)
+                    .children(diff)
                     .child(review.card(self, kit, m, w, ed)),
             );
         }

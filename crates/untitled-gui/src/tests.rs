@@ -884,22 +884,12 @@ fn review_buttons_navigate_and_apply_only_the_selected_edit() {
     });
     let mut review = Review::start(ed, 0..src.len(), Source::OpenAi);
     review.finish(&mut ed.buffer, &src, Ok(changes.into()));
-    review.step(ed, true);
     let id = ed.buffer.document_id().clone();
     rt.state.reviews.get_mut().insert(id, review);
     rt.state.changed(&mut Tx::default());
     rt.frame(0.02);
-    let (x, y) = rt.find("bottom-resize").unwrap();
-    rt.pointer_down(x, y);
-    rt.pointer_move(x, y - 16.);
-    rt.frame(0.02);
-    rt.pointer_move(x, y - 44.);
-    rt.pointer_up(x, y - 44.);
-    rt.frame(0.02);
-    assert!((rt.find("bottom-resize").unwrap().1 - (y - 44.)).abs() < 1.);
-    let session = rt.state.session.get_mut();
-    assert!((session.review_height.unwrap() - 212.).abs() < 1.);
-    assert_eq!(session.terminal_height, None);
+    assert!(rt.find("bottom-resize").is_none());
+    assert!(rt.find("floating-review").is_some());
     for key in ["next", "accept", "prev", "decline"] {
         let (x, y) = rt.find(key).unwrap();
         rt.pointer_down(x, y);
@@ -907,11 +897,66 @@ fn review_buttons_navigate_and_apply_only_the_selected_edit() {
         rt.frame(0.02);
     }
     assert_eq!(rt.state.session.get_mut().active().buffer.text(), "朝は雨、夜は晴れ");
-    assert!(
-        rt.elements()
-            .iter()
-            .any(|e| e.text.as_deref() == Some("All findings reviewed."))
-    );
+    assert!(rt.find("floating-review").is_none());
+}
+
+#[test]
+fn lint_marks_both_paragraphs_but_only_offers_a_fix_for_the_second() {
+    use untitled_assistant::review::{Finding, Graphemes, Source};
+    let src = "雪\n\n雨";
+    let mut rt = editor(src);
+    let ed = rt.state.session.get_mut().active();
+    ed.set_mode(Mode::Normal);
+    let mut review = Review::start(ed, 0..src.len(), Source::Textlint);
+    let boundaries = Graphemes::new(src);
+    let findings = [0..3, 5..8].map(|bytes| {
+        let range = boundaries.exact(bytes.clone()).unwrap();
+        Finding {
+            fix: (bytes.start == 5).then(|| (range.clone(), "晴れ".into())),
+            range,
+            reason: "天気".into(),
+        }
+    });
+    review.finish(&mut ed.buffer, src, Ok(findings.into()));
+    rt.state.reviews.get_mut().insert(ed.buffer.document_id().clone(), review);
+    rt.state.changed(&mut Tx::default());
+    rt.frame(0.2);
+    assert!(rt.find("accept").is_none());
+    assert!(rt.find("source-changes").is_none());
+    rt.update(|s, tx| s.toggle(Panel::Preview, tx));
+    rt.frame(0.2);
+    assert!(rt.find("review-mark-0").is_some());
+    assert!(rt.find("review-mark-1").is_some());
+    assert_eq!(rt.elements().iter().filter(|e| e.text.as_deref() == Some("天気")).count(), 1);
+    for (key, can_accept) in [("a", false), ("d", true), ("a", false)] {
+        rt.key(KeyEvent { key: Key::Text(key.into()), mods: rune::Mods::ALT });
+        rt.frame(0.2);
+        assert_eq!(rt.find("accept").is_some(), can_accept);
+    }
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), "雪\n\n晴れ");
+    assert!(rt.find("floating-review").is_none());
+}
+
+#[test]
+fn review_without_findings_can_be_closed_in_place() {
+    use untitled_assistant::review::Source;
+    for (result, message) in
+        [(Ok(vec![]), "No findings in this selection."), (Err("Offline".into()), "Offline")]
+    {
+        let mut rt = editor("雪");
+        let ed = rt.state.session.get_mut().active();
+        let mut review = Review::start(ed, 0..3, Source::OpenAi);
+        review.finish(&mut ed.buffer, "雪", result);
+        rt.state.reviews.get_mut().insert(ed.buffer.document_id().clone(), review);
+        rt.update(|s, tx| s.changed(tx));
+        rt.frame(0.2);
+        assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(message)));
+        let (x, y) = rt.find("close-review").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.2);
+        assert!(rt.find("floating-review").is_none());
+    }
 }
 
 #[test]

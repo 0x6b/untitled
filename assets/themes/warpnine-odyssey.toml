@@ -20,7 +20,6 @@ inherits = "papercolor-light"
 "diff.plus" = { bg = "green-lightest" }
 "review.active" = { bg = "#c9e5f8" }
 "review.mark" = { fg = "#527b9b" }
-"review.panel" = { bg = "#e8e8e8" }
 "input.origin.paste" = { fg = "#a13e22" }
 "input.origin.paste.end" = { fg = "#714098" }
 "input.origin.review" = { fg = "#255294" }

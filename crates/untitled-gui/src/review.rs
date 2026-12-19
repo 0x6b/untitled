@@ -1,19 +1,15 @@
-use std::{borrow::Cow, fmt::Write as _, sync::Weak, thread::spawn};
+use std::{borrow::Cow, fmt::Write as _, thread::spawn};
 
-use rune::{El, ScrollSpec, Span, TextStyle, Tx, col, color::Color, row, text};
+use rune::{El, ScrollSpec, Span, Tx, col, color::Color, row, text};
 use rune_kit::{
     Kit, ScrollBar, SidebarHeader,
-    diff::{DiffMode, DiffState, DiffView, FileDiff},
     glyphs::{CHECK, CHEVRON_DOWN, CHEVRON_UP, CLOSE},
 };
 #[cfg(feature = "textlint")]
 use tokio::runtime::Builder;
 use unicode_segmentation::UnicodeSegmentation;
-use untitled_assistant::review::{Fix, Review, Source, Status, changes, resolve_openai};
-use untitled_core::{
-    editor::named::GuiCommand,
-    theme::{Theme, highlight_scopes},
-};
+use untitled_assistant::review::{Review, Source, Status, changes, resolve_openai};
+use untitled_core::editor::{Editor, named::GuiCommand};
 
 #[cfg(feature = "textlint")]
 use crate::textlint::lint;
@@ -23,18 +19,17 @@ impl Workspace {
     pub fn decide_review(&mut self, accept: bool) {
         let ed = self.session.get_mut().active();
         let Some(review) = self.reviews.get_mut().get_mut(ed.buffer.document_id()) else { return };
-        if let Some(first) = review.proposal_range() {
-            let at = first.start;
-            ed.set_mode(Mode::Normal);
-            ed.set_external_selection(at..at);
-            review.decide(ed, accept);
-            if review.pending_count() == 0 {
-                review.visible = false;
-            } else if review.proposal_range().is_none() {
-                review.step(ed, true);
-            }
-        } else {
-            review.decide(ed, accept);
+        let Some(marker) = review.active_marker() else { return };
+        if accept && review.preview().fixes.is_empty() {
+            return;
+        }
+        ed.set_mode(Mode::Normal);
+        ed.set_external_selection(marker.start..marker.start);
+        review.decide(ed, accept);
+        if review.pending_count() == 0 {
+            review.visible = false;
+        } else if review.active_marker().is_none() {
+            review.step(ed, true);
         }
     }
 
@@ -77,6 +72,7 @@ impl Workspace {
         }
         let selected = editor.buffer.text()[scope.clone()].to_owned();
         let review = Review::start(editor, scope, source);
+        let selection = editor.external_selection();
         let token = review.token();
         reviews.insert(id, review);
         if self.terminal.get_mut().visible() {
@@ -109,50 +105,18 @@ impl Workspace {
                         s.session.get_mut().tabs.iter_mut().find(|e| review.owns(&e.buffer))
                 {
                     review.finish(&mut editor.buffer, &selected, result);
+                    if review.visible
+                        && editor.mode() == Mode::Normal
+                        && editor.external_selection() == selection
+                        && s.preedit.is_empty()
+                        && !editor.has_japanese_preedit()
+                    {
+                        review.step(editor, true);
+                    }
                     s.changed(tx);
                 }
             });
         });
-    }
-}
-
-#[derive(Default)]
-pub struct ReviewDiff {
-    state: DiffState,
-    finding: Option<(Weak<()>, usize)>,
-}
-
-impl ReviewDiff {
-    fn matches(&self, review: &Review, active: Option<usize>) -> bool {
-        self.finding.as_ref().is_some_and(|(token, index)| {
-            token.ptr_eq(&review.token()) && Some(*index) == active
-        })
-    }
-
-    pub fn sync(&mut self, review: &Review) {
-        if review.proposal_range().is_some() {
-            return;
-        }
-        let preview = review.preview();
-        let Some(i) = preview.active else { return };
-        if self.matches(review, preview.active) {
-            return;
-        }
-        let [fix] = preview.fixes else {
-            return;
-        };
-        self.state.set_mode(DiffMode::Unified);
-        self.state.set_wrap(true);
-        // These are fragments, not files. Only actual trailing line breaks get a ↵ marker.
-        let fragment = |value: &str| {
-            if value.is_empty() { String::new() } else { format!("{}\n", preview_text(value)) }
-        };
-        self.state.set_files(vec![FileDiff::from_texts(
-            "",
-            &fragment(&fix.before),
-            &fragment(&fix.after),
-        )]);
-        self.finding = Some((review.token(), i));
     }
 }
 
@@ -179,11 +143,19 @@ pub fn source_changes(review: &Review, kit: &Kit) -> El {
     let (red, green) = change_colors(kit);
     let mut blocks = col().key("source-changes").w_full().gap(6.);
     for fix in review.preview().fixes {
-        for (value, color) in [(&fix.before, red), (&fix.after, green)] {
+        let before = preview_text(&fix.before);
+        let after = preview_text(&fix.after);
+        let (removed, added) = changes(&before, &after);
+        for (value, color, ranges) in [(before, red, removed), (after, green, added)] {
             if !value.is_empty() {
+                let spans = ranges
+                    .into_iter()
+                    .map(|r| Span::new(r.start, r.end).color(color))
+                    .collect::<Vec<_>>();
                 blocks = blocks.child(
                     change_frame(color).child(
-                        text(preview_text(value).into_owned())
+                        text(value.into_owned())
+                            .spans(spans)
                             .w_full()
                             .wrap_anywhere()
                             .font(kit.ty.mono)
@@ -197,59 +169,14 @@ pub fn source_changes(review: &Review, kit: &Kit) -> El {
     blocks
 }
 
-pub trait ReviewPanel {
-    fn card(
-        &self,
-        state: &Workspace,
-        kit: &Kit,
-        m: Metrics,
-        width: f32,
-        ed: &untitled_core::editor::Editor,
-    ) -> El;
-
-    fn panel(
-        &self,
-        state: &Workspace,
-        kit: &Kit,
-        height: f32,
-        metrics: Metrics,
-        at_marker: bool,
-        can_navigate: bool,
-    ) -> El;
+pub trait ReviewCard {
+    fn card(&self, state: &Workspace, kit: &Kit, m: Metrics, width: f32, ed: &Editor) -> El;
 }
 
-impl ReviewPanel for Review {
-    fn card(
-        &self,
-        state: &Workspace,
-        kit: &Kit,
-        m: Metrics,
-        width: f32,
-        ed: &untitled_core::editor::Editor,
-    ) -> El {
-        let enabled =
+impl ReviewCard for Review {
+    fn card(&self, state: &Workspace, kit: &Kit, metrics: Metrics, width: f32, ed: &Editor) -> El {
+        let can_navigate =
             state.preedit.is_empty() && !ed.has_japanese_preedit() && ed.mode().is_editing();
-        let panel = self
-            .panel(state, kit, m.line * 3., m, true, enabled)
-            .key("floating-review")
-            .w(width.min(460.))
-            .radius(11.)
-            .border(1., kit.c.border_muted)
-            .clip_soft(11.);
-        col().w_full().items_end().child(kit.elevate(panel, &kit.elevation.floating))
-    }
-
-    fn panel(
-        &self,
-        state: &Workspace,
-        kit: &Kit,
-        height: f32,
-        metrics: Metrics,
-        at_marker: bool,
-        can_navigate: bool,
-    ) -> El {
-        let theme: &Theme = metrics.theme;
-        let font = metrics.font;
         let line = metrics.line;
         let preview = self.preview();
         let fixes = preview.fixes;
@@ -274,7 +201,9 @@ impl ReviewPanel for Review {
                 Source::Textlint => "Running textlint…",
             },
             Status::Changed => match preview.source {
-                Source::OpenAi => "Selection changed during review. Select text and run Review again.",
+                Source::OpenAi => {
+                    "Selection changed during review. Select text and run Review again."
+                }
                 Source::Textlint => "Buffer changed during linting. Run :lint again.",
             },
             Status::Failed(message) => message.as_str(),
@@ -313,7 +242,7 @@ impl ReviewPanel for Review {
                 .panel_button(if accept { &CHECK } else { &CLOSE })
                 .label(if accept { "Accept" } else { "Decline" })
                 .help(if accept { "Accept (Alt+A)" } else { "Decline (Alt+D)" })
-                .disabled(!at_marker || !can_navigate || (accept && fixes.is_empty()))
+                .disabled(!can_navigate)
                 .on_press(move |s: &mut Workspace, tx: &mut Tx| {
                     s.focus_editor(tx);
                     s.session.get_mut().active().set_mode(Mode::Normal);
@@ -323,28 +252,43 @@ impl ReviewPanel for Review {
                 .build(kit)
                 .key(if accept { "accept" } else { "decline" })
         };
+        let mut actions = row().items_center().gap(4.);
+        if pending == 0 {
+            actions = actions.child(
+                metrics
+                    .panel_button(&CLOSE)
+                    .label("Close")
+                    .help("Hide review (Space d)")
+                    .on_press(|s: &mut Workspace, tx: &mut Tx| {
+                        s.review_command(GuiCommand::ToggleReview);
+                        s.changed(tx);
+                    })
+                    .build(kit)
+                    .key("close-review"),
+            );
+        } else {
+            actions = actions.child(arrow(false)).child(arrow(true)).child(decide(false));
+            if !fixes.is_empty() {
+                actions = actions.child(decide(true));
+            }
+        }
         let header = SidebarHeader::new(title)
-            .action(
-                row()
-                    .items_center()
-                    .gap(4.)
-                    .child(arrow(false))
-                    .child(arrow(true))
-                    .child(decide(false))
-                    .child(decide(true)),
-            )
+            .action(actions)
             .build(kit)
             .h(line)
             .pt(0.)
             .radius(0.)
             .fill(kit.c.layer_01);
         let panel = col()
-            .w_full()
-            .h(height)
-            .fill(Color::srgb(theme["review.panel"].bg.unwrap()))
-            .child(header);
-        if self.proposal_range().is_some() {
-            return panel.fill(kit.c.layer_02).child(
+            .key("floating-review")
+            .w(width.min(460.))
+            .h(line * 3.)
+            .radius(11.)
+            .border(1., kit.c.border_muted)
+            .clip_soft(11.)
+            .fill(kit.c.layer_02)
+            .child(header)
+            .child(
                 col()
                     .key("proposal-reason")
                     .grow(1.)
@@ -361,90 +305,6 @@ impl ReviewPanel for Review {
                     )
                     .scroll_bar(kit),
             );
-        }
-        // Linked replacements are separate fragments of the same document, not a single hunk.
-        if fixes.len() == 1 && state.review_diff.matches(self, preview.active) {
-            return panel
-                .child(
-                    col()
-                        .w_full()
-                        .max_h((height - line) * 0.5)
-                        .px(8.)
-                        .py(3.)
-                        .scroll(ScrollSpec::default())
-                        .child(
-                            text(reason.to_owned())
-                                .font(kit.ty.ui)
-                                .color(kit.c.text_base)
-                                .w_full()
-                                .wrap(),
-                        )
-                        .scroll_bar(kit),
-                )
-                .child(
-                    DiffView::new(
-                        |s: &Workspace| &s.review_diff.state,
-                        |s: &mut Workspace| &mut s.review_diff.state,
-                    )
-                    .key(format!("finding-{:?}", preview.active))
-                    .header_height(0.)
-                    .scroll_bar(true)
-                    .code_font(TextStyle { size: font, line_height: line, ..kit.ty.mono })
-                    .build(state, kit),
-                );
-        }
-        let ink = Color::srgb(theme["ui.text"].fg.unwrap());
-        let label = |value| text(value).font(TextStyle::new(font, 400.).mono()).color(ink);
-        let mut body = col()
-            .key(format!("review-body-{:?}", preview.active))
-            .w_full()
-            .grow(1.)
-            .shrink()
-            .px(8.)
-            .py(3.)
-            .scroll(ScrollSpec { stick_bottom: false })
-            .child(label(reason.to_owned()).w_full().wrap());
-        for Fix { before, after, .. } in fixes {
-            let before = preview_text(before);
-            let after = preview_text(after);
-            let (removed, added) = changes(&before, &after);
-            for (prefix, value, ranges, scope) in
-                [("−", before, removed, "diff.minus"), ("+", after, added, "diff.plus")]
-            {
-                let tint = Color::srgb(theme[scope].bg.unwrap());
-                let syntax = highlight_scopes(&value, 0..value.len());
-                let spans = value
-                    .grapheme_indices(true)
-                    .map(|(at, g)| {
-                        let mut span = Span::new(at, at + g.len());
-                        if let Some((_, index)) =
-                            syntax.get(syntax.partition_point(|(r, _)| r.end <= at))
-                        {
-                            let style = theme.syntax[*index];
-                            span.color = style.fg.map(Color::srgb);
-                            if style.bold {
-                                span = span.bold();
-                            }
-                        }
-                        if ranges.binary_search_by_key(&at, |r| r.start).is_ok() {
-                            span = span.bold().bg(tint, 0.);
-                        }
-                        span
-                    })
-                    .collect::<Vec<_>>();
-                let mut diff = label(value.into_owned()).spans(spans);
-                if scope == "diff.minus" {
-                    diff = diff.strikes(ranges.iter().map(|r| (r.start, r.end, None)));
-                }
-                body = body.child(
-                    row()
-                        .w_full()
-                        .fill(tint.alpha(0.45))
-                        .child(label(prefix.into()).w(font))
-                        .child(diff.grow(1.).shrink().wrap()),
-                );
-            }
-        }
-        panel.child(body.scroll_bar(kit))
+        col().w_full().items_end().child(kit.elevate(panel, &kit.elevation.floating))
     }
 }

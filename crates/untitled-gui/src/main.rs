@@ -63,7 +63,7 @@ use pane::{Caret, Wheel};
 use prediction::Prediction;
 use presentation::MarkdownPresentation;
 use preview::Previews;
-use review::{ReviewDiff, ReviewPanel};
+use review::ReviewCard;
 #[cfg(all(target_os = "macos", feature = "ime"))]
 use rune::Key;
 #[cfg(all(target_os = "macos", feature = "ime"))]
@@ -110,7 +110,6 @@ struct Workspace {
     chat_focused: bool,
     browser_focused: bool,
     reviews: RefCell<HashMap<DocumentId, Review>>,
-    review_diff: ReviewDiff,
     terminal: RefCell<Terminal>,
     browser: Browser,
     ghosttext: GhostText,
@@ -216,10 +215,10 @@ impl Workspace {
         if let Some(review) = self.reviews.get_mut().get_mut(ed.buffer.document_id())
             && review.visible
         {
-            if !self.panels.preview || review.proposal_range().is_none() {
+            if !self.panels.preview {
                 review.follow_cursor(ed.buffer.head());
             }
-            self.review_diff.sync(review);
+            review.select_pending();
         }
         tx.scroll_into_view(format!("t-{}", session.panes.active()));
         if let Some(title) = session.active().changed_window_title(&mut self.title) {
@@ -437,7 +436,6 @@ fn app(session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<Works
             chat_focused: false,
             browser_focused: false,
             reviews: Default::default(),
-            review_diff: Default::default(),
             terminal: Default::default(),
             browser: Default::default(),
             ghosttext: Default::default(),
