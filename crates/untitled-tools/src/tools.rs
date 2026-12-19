@@ -13,6 +13,25 @@ const KINDS: &str = "Use null for saved files and scratch drafts. List specific 
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct GitDiff {}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CommitMessage {
+    message: String,
+}
+
+impl Document {
+    fn propose_git_commit(&self, args: CommitMessage) -> ToolResult<Action> {
+        if args.message.trim().is_empty() || args.message.chars().any(char::is_control) {
+            return Err("Expected a one-line subject");
+        }
+        Ok(Action::CommitMessage(args.message))
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(super) struct ReadDocument {
     #[schemars(description = DOCUMENT)]
     pub document_id: Option<String>,
@@ -265,6 +284,7 @@ macro_rules! tools {
      actions { $( $action:ident($args:ty), )* }) => {
         pub fn tools(selected: bool) -> Vec<Tool> {
             let mut tools = vec![
+                definition::<GitDiff>("read_git_diff", selected, ""),
                 $(definition::<$input>(stringify!($read), selected, &shape(&schema::<$output>(SchemaSettings::default().for_serialize()))),)*
                 $(definition::<$args>(stringify!($action), selected, ""),)*
             ];
@@ -277,6 +297,11 @@ macro_rules! tools {
                 if !args.is_object() { return Err("Expected a JSON object"); }
                 let invalid = |_| "Invalid arguments. Check the tool's field names, types and allowed values.";
                 match name {
+                    "read_git_diff" => {
+                        GitDiff::deserialize(args).map_err(invalid)?;
+                        if self.acted { return Err("An action already completed this turn"); }
+                        Ok(json!(apply(Action::GitDiff)?))
+                    },
                     $(stringify!($read) => {
                         let output: $output = self.$read(&<$input>::deserialize(args).map_err(invalid)?)?;
                         Ok(json!(output))
@@ -310,6 +335,7 @@ tools! {
         read_conversation(ReadConversation) -> ConversationPage,
     }
     actions {
+        propose_git_commit(CommitMessage),
         propose_edits(ProposeEdits),
         create_scratch(CreateScratch),
         restore_revision(RestoreRevision),

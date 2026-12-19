@@ -12,6 +12,8 @@ use std::{
 use async_channel::{Receiver, unbounded};
 #[cfg(test)]
 use rune::Env;
+#[cfg(test)]
+use rune::Runtime;
 use rune::{AppHandle, Tx};
 #[cfg(test)]
 use tempfile::tempdir;
@@ -23,11 +25,11 @@ use untitled_assistant::{
 use untitled_core::editor::{DocumentId, session::Session};
 use untitled_store::chat::{Message, Role, Store, Thread};
 
-use crate::Workspace;
 #[cfg(test)]
 use crate::tests::editor;
 #[cfg(test)]
 use crate::{Panel, app};
+use crate::{Workspace, chat::git::Commit};
 
 enum Update {
     Text(String),
@@ -70,6 +72,7 @@ pub struct Conversation {
     pub sources: Vec<String>,
     pub notice: String,
     pub unsaved: bool,
+    pub commit: Option<Commit>,
     request: Option<Request>,
 }
 
@@ -123,6 +126,7 @@ impl Conversation {
     }
 
     pub fn stop(&mut self) {
+        self.commit = None;
         if self.request.take().is_some() {
             self.notice = "Stopped".into();
         }
@@ -181,6 +185,9 @@ impl Conversation {
                     && chat.matches(&token)
                 {
                     let request = chat.request.take().unwrap();
+                    if chat.commit.as_ref().is_some_and(Commit::waiting) {
+                        chat.commit = None;
+                    }
                     if let Err(error) = result {
                         chat.notice = error;
                     } else if !request.receipt
@@ -218,11 +225,50 @@ impl Conversation {
                         self.sources.push(source);
                     }
                 }
+                Update::Apply(Action::GitDiff) => {
+                    let editor = session.active();
+                    if !request.target.matches_tab(editor) || self.commit.is_some() {
+                        let _ =
+                            request.confirm.send(Err("Return to the original tab and try again"));
+                        continue;
+                    }
+                    match Commit::start(editor, Some(request.confirm.clone())) {
+                        Ok(commit) => {
+                            if commit.waiting() {
+                                self.sources.push("Git diff".into());
+                            }
+                            self.commit = Some(commit);
+                        }
+                        Err(error) => {
+                            self.notice = error.to_string();
+                            let _ = request.confirm.send(Err(
+                                if matches!(error, untitled_git::Error::Unchanged) {
+                                    "Unchanged since HEAD"
+                                } else {
+                                    "Git unavailable; see local notice"
+                                },
+                            ));
+                        }
+                    }
+                }
+                Update::Apply(Action::CommitMessage(message)) => {
+                    let result = self
+                        .commit
+                        .as_mut()
+                        .filter(|c| c.waiting())
+                        .ok_or("First request a Git diff this turn")
+                        .map(|commit| {
+                            commit.suggest(&message);
+                            Receipt::Pending
+                        });
+                    let _ = request.confirm.send(result);
+                }
                 Update::Apply(action) => {
                     let result =
                         ed::apply(action, &request.target, session, reviews, request.message);
                     let _ = request.confirm.send(result.map(|(value, title)| {
                         let notice = match &value {
+                            Receipt::Diff(_) | Receipt::Pending => unreachable!(),
                             Receipt::Opened(_) => format!("Opened {title}"),
                             Receipt::Created(_) => format!("Created {title}"),
                             Receipt::Proposed(_) => format!("Review in {title} · Alt+n"),
@@ -304,6 +350,110 @@ fn streaming_reply_completes_an_alert_without_formatting_the_prompt() {
     for label in ["**literal**", "Tip", "diagram"] {
         assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(label)), "{label}");
     }
+}
+
+#[test]
+fn git_shares_saved_diff_but_waits_for_commit_approval() {
+    check_git_approval(false);
+    check_git_approval(true);
+}
+
+#[cfg(test)]
+fn check_git_approval(dirty: bool) {
+    use std::{fs, process::Command};
+
+    use serde_json::json;
+
+    use crate::{K, Mods};
+
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let git = |args: &[&str]| {
+        let result = Command::new("git")
+            .current_dir(root)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", root.join("absent"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{args:?}");
+        String::from_utf8(result.stdout).unwrap()
+    };
+    let path = root.join("chapter.md");
+    git(&["init", "-b", "main", "--template="]);
+    git(&["config", "user.name", "Private Writer"]);
+    git(&["config", "user.email", "local@example.org"]);
+    git(&["config", "commit.gpgSign", "false"]);
+    fs::write(&path, "old\n").unwrap();
+    git(&["add", "chapter.md"]);
+    git(&["commit", "-m", "first"]);
+    if !dirty {
+        fs::write(&path, "new\n").unwrap();
+    }
+    let file = root.join("session.sqlite");
+    let mut session = Session::restore(&file).unwrap();
+    session.add(Some(path.clone())).unwrap();
+    if dirty {
+        session.active().apply_format("new\n");
+    }
+    session.active().set_external_selection(0..1);
+    let mut rt = app(session, file, None).headless_runtime((1280., 820.), Env::new(false, 1.));
+    let token = Arc::new(());
+    let (confirm, replies) = channel();
+    let s = &mut rt.state;
+    let tx = &mut Tx::default();
+    s.toggle(Panel::Ed, tx);
+    let (chat, store) = s.chat.conversation(0).unwrap();
+    chat.thread.messages.push(Message::new(Role::User, "commit"));
+    chat.persist(store);
+    let id = chat.thread.id;
+    let session = s.session.get_mut();
+    let (target, mut doc) = Document::capture_tabs(session, s.file.clone(), id);
+    chat.request = Some(Request {
+        target,
+        document: session.active().buffer.document_id().clone(),
+        message: (id, 1),
+        receipt: false,
+        confirm,
+        receiver: unbounded().1,
+        token: token.clone(),
+    });
+    assert!(
+        doc.invoke("read_git_diff", &json!({"path":"other"}), |_| panic!())
+            .get("error")
+            .is_some()
+    );
+    rt.update(|s, tx| s.ed_updates(id, &token, vec![Update::Apply(Action::GitDiff)], tx));
+    let click = |rt: &mut Runtime<Workspace>, label| {
+        rt.frame(0.1);
+        let (x, y) = rt.find(label).unwrap_or_else(|| panic!("missing {label}"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.1);
+    };
+    if dirty {
+        assert_eq!(fs::read_to_string(&path).unwrap(), "old\n");
+        assert!(replies.try_recv().is_err());
+        click(&mut rt, "Save and view diff");
+    }
+    assert_eq!(fs::read_to_string(&path).unwrap(), "new\n");
+    let diff = doc.invoke("read_git_diff", &json!({}), |_| replies.try_recv().unwrap());
+    assert_eq!(diff, json!({"diff":"@@ -1,1 +1,1 @@\n-old\n+new\n"}));
+    let result = doc.invoke("propose_git_commit", &json!({"message":"Subject"}), |action| {
+        rt.update(|s, tx| s.ed_updates(id, &token, vec![Update::Apply(action)], tx));
+        replies.try_recv().unwrap()
+    });
+    assert_eq!(result, "pending");
+    rt.update(|s, tx| {
+        s.chat_paste(" edited");
+        s.chat_key(K::Enter, Mods::CONTROL, tx);
+        let (chat, _) = s.chat.conversation(id).unwrap();
+        assert!(chat.thread.draft.is_empty());
+        assert_eq!(chat.thread.messages.len(), 1);
+    });
+    assert_eq!(git(&["log", "-1", "--format=%s"]), "first\n");
+    click(&mut rt, "Commit this file");
+    assert_eq!(git(&["log", "-1", "--format=%s"]), "Subject edited\n");
 }
 
 #[test]

@@ -165,10 +165,7 @@ fn detects_requirements_without_running_commands() {
     for reason in [Requirement::Signing, Requirement::Hooks, Requirement::AttributesOrConversion] {
         assert!(result.preview_only.contains(&reason));
     }
-    assert!(matches!(
-        result.record(&root.join(FILE), false, "test", "Writer", "test@example.org"),
-        Err(Error::PreviewOnly)
-    ));
+    assert!(matches!(result.record(&root.join(FILE), false, "test"), Err(Error::PreviewOnly)));
     assert!(!root.join("ran").exists());
     fs::write(root.join(".git/config"), "[broken").unwrap();
     assert!(matches!(inspect(&root.join(FILE), false), Err(Error::Git(_))));
@@ -182,14 +179,20 @@ fn conversion_is_preview_only_even_with_attributes_only_in_index() {
     fs::write(&file, "駅\r\n").unwrap();
     git(root, &["config", "core.autocrlf", "input"]);
     assert!(
-        inspect(&file, false).unwrap().preview_only.contains(&Requirement::AttributesOrConversion)
+        inspect(&file, false)
+            .unwrap()
+            .preview_only
+            .contains(&Requirement::AttributesOrConversion)
     );
     git(root, &["config", "core.autocrlf", "false"]);
     fs::write(root.join(".gitattributes"), "*.md text\n").unwrap();
     git(root, &["add", ".gitattributes"]);
     fs::remove_file(root.join(".gitattributes")).unwrap();
     assert!(
-        inspect(&file, false).unwrap().preview_only.contains(&Requirement::AttributesOrConversion)
+        inspect(&file, false)
+            .unwrap()
+            .preview_only
+            .contains(&Requirement::AttributesOrConversion)
     );
 }
 
@@ -208,6 +211,7 @@ fn identities_follow_git_dir_without_git_on_path() {
         let missing = inspect(&file, false).unwrap();
         assert_eq!(missing.author.name, None);
         assert_eq!(missing.author.email, None);
+        assert!(matches!(missing.record(&file, false, "改稿"), Err(Error::PreviewOnly)));
         fs::rename(root.join("disabled"), root.join(".gitconfig")).unwrap();
         let draft = inspect(&linked, false).unwrap();
         assert_eq!(draft.head, main.head);
@@ -227,11 +231,13 @@ fn identities_follow_git_dir_without_git_on_path() {
         fs::write(root.join("pen"), "[user]\nname = 別名\nemail = new@example.org\n").unwrap();
         assert_ne!(inspect(&linked, false).unwrap(), draft);
         assert_eq!(inspect(&file, false).unwrap(), main);
-        assert!(matches!(draft.record(&linked, false, "別稿", "", ""), Err(Error::Changed)));
-        assert!(matches!(main.record(&file, false, "改稿", "", ""), Err(Error::InvalidInput)));
-        main.record(&file, false, "改稿", "ignored", "once@example.org").unwrap();
-        fs::write(&file, "次稿").unwrap();
-        assert_eq!(inspect(&file, false).unwrap().author.email, None);
+        assert!(matches!(draft.record(&linked, false, "別稿"), Err(Error::Changed)));
+        assert!(matches!(main.record(&file, false, "改稿"), Err(Error::PreviewOnly)));
+        assert_eq!(inspect(&file, false).unwrap(), main);
+        fs::write(root.join(".gitconfig"), "[user]\nname = 本名\nemail = writer@example.org\n")
+            .unwrap();
+        let configured = inspect(&file, false).unwrap();
+        configured.record(&file, false, "改稿").unwrap();
         return;
     }
     let dir = book();
@@ -281,7 +287,7 @@ fn record_one_file_keeps_both_versions_of_other_files() {
     fs::write(root.join("other"), "staged").unwrap();
     git(root, &["add", "other"]);
     fs::write(root.join("other"), "private").unwrap();
-    let id = proposal.record(&file, false, "駅の会話", "", "").unwrap();
+    let id = proposal.record(&file, false, "駅の会話").unwrap();
     assert_eq!(
         output(root, &["log", "-1", "--format=%H %an %cn %s"]),
         format!("{id} Writer Editor 駅の会話\n")
@@ -299,11 +305,14 @@ fn approval_rejects_stale_snapshots_and_lock_failures_without_publishing() {
     let dir = book();
     let root = dir.path();
     let file = root.join(FILE);
+    git(root, &["config", "user.name", "Writer"]);
+    git(root, &["config", "user.email", "writer@example.org"]);
     let proposal = inspect(&file, false).unwrap();
+    assert!(proposal.preview_only.is_empty());
     let reject = |dirty| {
         let index = fs::read(root.join(".git/index")).unwrap();
         let head = output(root, &["rev-parse", "HEAD"]);
-        assert!(proposal.record(&file, dirty, "改稿", "Writer", "writer@example.org").is_err());
+        assert!(proposal.record(&file, dirty, "改稿").is_err());
         assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
         assert_eq!(output(root, &["rev-parse", "HEAD"]), head);
     };

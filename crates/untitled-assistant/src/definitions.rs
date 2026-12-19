@@ -17,7 +17,8 @@ use serde_json::{Value, json};
 use serde_yaml_ng::from_str;
 use untitled_openai::function;
 
-pub const RESERVED: &[&str] = &["ed", "new", "history", "search", "copy", "quote", "handoff"];
+pub const RESERVED: &[&str] =
+    &["ed", "new", "history", "search", "copy", "quote", "handoff", "commit"];
 
 #[derive(Deserialize)]
 struct Header {

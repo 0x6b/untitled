@@ -32,12 +32,14 @@ use crate::{
 };
 
 mod completion;
+pub(crate) mod git;
 mod handoff;
 mod history;
 mod usage;
 use std::sync::Arc;
 
 use completion::{COMMANDS, Completion, MANAGEMENT};
+use git::Commit;
 use handoff::{Link, Pending};
 use history::{History, tree};
 use untitled_assistant::ed;
@@ -338,6 +340,9 @@ impl Chat {
 
     pub fn prompt(&self) -> Option<&Editor> {
         let side = self.0.as_ref()?;
+        if let Some(commit) = &side.active.commit {
+            return commit.input();
+        }
         match &side.screen {
             Screen::Compose => Some(&side.prompt),
             Screen::Find(search) => Some(&search.input),
@@ -348,6 +353,9 @@ impl Chat {
 
     pub fn prompt_mut(&mut self) -> Option<&mut Editor> {
         let side = self.0.as_mut()?;
+        if let Some(commit) = &mut side.active.commit {
+            return commit.input_mut();
+        }
         match &mut side.screen {
             Screen::Compose => Some(&mut side.prompt),
             Screen::Find(search) => Some(&mut search.input),
@@ -491,6 +499,9 @@ impl Workspace {
         if self.chat_focused
             && let Some(chat) = &mut self.chat.0
         {
+            if let Some(commit) = &mut chat.active.commit {
+                return commit.paste(value);
+            }
             match &mut chat.screen {
                 Screen::History => chat.history.paste(value),
                 Screen::Find(search) => {
@@ -544,8 +555,17 @@ impl Workspace {
                     return;
                 }
                 _ if !arg.is_empty() => Err(format!("/{name} takes no arguments")),
-                "new" | "history" | "handoff" if chat.active.running() => {
+                "new" | "history" | "handoff" | "commit" if chat.active.running() => {
                     Err("Reply in progress".into())
+                }
+                "commit" => {
+                    chat.clear_command();
+                    chat.active.notice.clear();
+                    match Commit::start(self.session.get_mut().active(), None) {
+                        Ok(commit) => chat.active.commit = Some(commit),
+                        Err(error) => chat.active.notice = error.to_string(),
+                    }
+                    return;
                 }
                 "handoff" => return self.start_handoff(),
                 "quote" => {
@@ -632,6 +652,9 @@ impl Workspace {
     pub(super) fn chat_command(&mut self, command: GuiCommand, tx: &mut Tx) {
         use GuiCommand::*;
         let Some(chat) = &mut self.chat.0 else { return };
+        if chat.active.commit.is_some() && !matches!(command, StopChat) {
+            return;
+        }
         let latest = chat.active.thread.messages.len().saturating_sub(1);
         match command {
             CopyChat => self.copy_chat(None, tx),
@@ -674,6 +697,10 @@ impl Workspace {
             return true;
         };
         if !self.chat_focused {
+            return true;
+        }
+        if chat.active.commit.is_some() {
+            self.git_key(key, mods, tx);
             return true;
         }
         chat.prompt.wrap_cols = chat.cols.get();
@@ -1136,6 +1163,11 @@ impl Workspace {
                 .key(label)
         };
         match &side.screen {
+            _ if let Some(commit) = &chat.commit => {
+                panel =
+                    panel.header(SidebarHeader::new("Ed · Git").build(kit).fill(kit.c.layer_02));
+                body = commit.body(kit, body, font);
+            }
             Screen::Find(search) => {
                 let scope = if search.all { "All chats" } else { "This chat" };
                 let count = search.hits.len();
@@ -1298,7 +1330,7 @@ impl Workspace {
                 body = body.scroll_bar(kit);
             }
         }
-        if !matches!(side.screen, Screen::History)
+        if (chat.commit.is_some() || !matches!(side.screen, Screen::History))
             && let Some(input) = self.chat.prompt()
         {
             let mut value = input.cmd.clone();
@@ -1314,7 +1346,13 @@ impl Workspace {
             // Keep the core prompt's grapheme cursor, conversion menu and IME anchor.
             let mut prompt = col()
                 .key("prompt")
-                .label(if finding { "Search chats" } else { "Message Ed" })
+                .label(if chat.commit.is_some() {
+                    "Local commit field"
+                } else if finding {
+                    "Search chats"
+                } else {
+                    "Message Ed"
+                })
                 .w_full()
                 .px(8.)
                 .py(5.)
@@ -1333,7 +1371,9 @@ impl Workspace {
             let first = cursor.row.saturating_sub(extra);
             for i in first..=(first + extra).min(layout.last_row()) {
                 let content = if value.is_empty() {
-                    let hint = if finding {
+                    let hint = if chat.commit.is_some() {
+                        "Type here…"
+                    } else if finding {
                         "Search messages and drafts…"
                     } else if !chat.running() {
                         "Ctrl+Enter to send"
@@ -1358,7 +1398,9 @@ impl Workspace {
                 prompt = prompt.child(line_view);
             }
             let field = col().w_full().px(6.);
-            if finding {
+            if chat.commit.is_some() {
+                bottom = Some(prompt);
+            } else if finding {
                 content = content.child(field.pt(6.).child(prompt));
             } else {
                 let mut field = field.pb(4.).gap(4.);
@@ -1371,6 +1413,9 @@ impl Workspace {
                 }
                 bottom = Some(field.child(prompt).child(side.usage.view(kit)));
             }
+        }
+        if let Some(commit) = &chat.commit {
+            bottom = Some(commit.footer(kit, bottom));
         }
         content = content.child(body);
         if !notice.is_empty() {

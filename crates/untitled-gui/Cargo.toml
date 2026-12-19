@@ -41,6 +41,7 @@ unicode-width.workspace = true
 untitled-assistant.workspace = true
 untitled-core.workspace = true
 untitled-ghosttext.workspace = true
+untitled-git.workspace = true
 untitled-host.workspace = true
 untitled-layout.workspace = true
 untitled-markdown.workspace = true

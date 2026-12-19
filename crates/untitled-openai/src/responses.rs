@@ -85,6 +85,10 @@ fn strict(schema: &mut Value) {
     };
     object.remove("format");
     object.remove("title");
+    // Schemars omits properties for tools without arguments.
+    if object.get("type").and_then(Value::as_str) == Some("object") {
+        object.entry("properties").or_insert_with(|| json!({}));
+    }
     if let Some(properties) = object.get_mut("properties").and_then(Value::as_object_mut) {
         for child in properties.values_mut() {
             strict(child);

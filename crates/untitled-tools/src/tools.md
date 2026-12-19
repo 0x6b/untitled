@@ -1,5 +1,13 @@
 # Ed tools
 
+## read_git_diff
+
+Only on an explicit Git diff or commit request, read the whole current file's changes since HEAD, including deleted text. Returns `{diff}` without a separate sharing prompt. The editor asks the writer to save unsaved changes first. Use `diff_revisions` for editor history.
+
+## propose_git_commit
+
+After `read_git_diff` in this turn, suggest a one-line subject in the writer's language for a requested commit. Returns `pending` for local review. Only the writer can commit. Never ask for identity details in chat.
+
 ## read_document
 
 Read an open tab as of send time, including unsaved text, by inclusive line range. Other tabs are read-only. Returns `{output}`. Up to 200 lines or 32 KiB. If more text is needed, use a non-null `next_line` as `start_line`.

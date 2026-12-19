@@ -170,6 +170,9 @@ mod tests {
         if let Some(items) = schema.get("items") {
             check_strict(items);
         }
+        if schema["type"] == "object" {
+            assert!(schema["properties"].is_object(), "{schema}");
+        }
         if let Some(fields) = schema["properties"].as_object() {
             assert_eq!(schema["additionalProperties"], false);
             assert_eq!(schema["required"], json!(fields.keys().collect::<Vec<_>>()));

@@ -11,6 +11,7 @@ use gix::{
     bstr::ByteSlice,
     discover_opts,
     index::entry::Flags,
+    objs,
     open::Options,
     path::{into_bstr, to_unix_separators_on_windows},
 };
@@ -42,7 +43,7 @@ pub enum Error {
     Unchanged,
     #[error("Git state or manuscript changed; review again")]
     Changed,
-    #[error("preview only: signing, hooks or conversion required")]
+    #[error("preview only: check Git identity, signing, hooks and conversion settings")]
     PreviewOnly,
     #[error("check the name, email and commit message")]
     InvalidInput,
@@ -188,23 +189,11 @@ fn snapshot(manuscript: Manuscript) -> Result<Proposal, Error> {
 }
 
 impl Proposal {
-    pub fn requires_external_git(&self) -> bool {
-        self.preview_only.iter().any(|r| *r != Requirement::Identity)
-    }
-
     pub fn matches_text(&self, text: &str) -> bool {
         self.saved == text.as_bytes()
     }
 
-    /// The UI supplies only the fallback fields, never an override of configured values.
-    pub fn record(
-        &self,
-        file: &Path,
-        unsaved: bool,
-        message: &str,
-        name: &str,
-        email: &str,
-    ) -> Result<ObjectId, Error> {
+    pub fn record(&self, file: &Path, unsaved: bool, message: &str) -> Result<ObjectId, Error> {
         use gix::{
             actor::Signature,
             date::Time,
@@ -214,13 +203,13 @@ impl Proposal {
         if unsaved {
             return Err(Error::Unsaved);
         }
-        if self.requires_external_git() {
+        if !self.preview_only.is_empty() {
             return Err(Error::PreviewOnly);
         }
         let time = Time::now_local_or_utc();
         let signature = |id: &Identity| {
-            let name = id.name.as_deref().unwrap_or(name).trim();
-            let email = id.email.as_deref().unwrap_or(email).trim();
+            let name = id.name.as_deref().ok_or(Error::PreviewOnly)?;
+            let email = id.email.as_deref().ok_or(Error::PreviewOnly)?;
             if [name, email]
                 .iter()
                 .any(|s| s.is_empty() || s.contains(['<', '>']) || s.chars().any(char::is_control))
@@ -266,8 +255,9 @@ impl Proposal {
             }
         }
         let key = to_unix_separators_on_windows(into_bstr(self.path.as_path())?);
-        let entry =
-            index.entry_mut_by_path_and_stage(&key, Default::default()).ok_or(Error::Staged)?;
+        let entry = index
+            .entry_mut_by_path_and_stage(&key, Default::default())
+            .ok_or(Error::Staged)?;
         let blob = repo.write_blob(&self.saved)?.detach();
         entry.id = blob;
         entry.stat = Default::default();
@@ -277,7 +267,7 @@ impl Proposal {
             entry.mode.to_tree_entry_mode().ok_or(Error::NotFile)?.kind(),
             blob,
         )?;
-        let commit = gix::objs::Commit {
+        let commit = objs::Commit {
             tree: tree.write()?.detach(),
             parents: [self.head].into_iter().collect(),
             author,
@@ -340,7 +330,10 @@ fn requirements(
     // A missing worktree attributes file can still be read from the index.
     // Check locations only: never instantiate a filter pipeline.
     if config.string("core.attributesFile").is_some()
-        || repo.attribute_global_paths()?.iter().any(|p| p.try_exists().unwrap_or(true))
+        || repo
+            .attribute_global_paths()?
+            .iter()
+            .any(|p| p.try_exists().unwrap_or(true))
         || config.plumbing().sections_by_name("filter").is_some()
         || config.string("core.autocrlf").is_some()
             && config.boolean("core.autocrlf") != Some(false)

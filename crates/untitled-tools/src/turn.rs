@@ -18,6 +18,8 @@ pub type ToolResult<T> = Result<T, &'static str>;
 #[derive(serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Receipt {
+    Diff(String),
+    Pending,
     Proposed(usize),
     Created(String),
     Opened(String),
@@ -26,9 +28,16 @@ pub enum Receipt {
 // Only the immutable snapshot crosses into the network worker.
 pub struct Target {
     document: DocumentId,
+    path: PathBuf,
     scopes: Rc<TrackedRanges>,
     snapshot: Arc<String>,
     original: Arc<[Range<usize>]>,
+}
+
+impl Target {
+    pub fn matches_tab(&self, editor: &Editor) -> bool {
+        self.document == *editor.buffer.document_id() && self.path == editor.path
+    }
 }
 
 pub(super) struct Tab {
@@ -62,6 +71,8 @@ pub struct ChangeSet {
 }
 
 pub enum Action {
+    GitDiff,
+    CommitMessage(String),
     Edits { edits: Vec<ProposedEdit>, reasons: Vec<String> },
     Scratch(String),
     Open(String),
@@ -102,6 +113,7 @@ impl Document {
         let scopes: Arc<[_]> = ranges.into();
         let target = Target {
             document: editor.buffer.document_id().clone(),
+            path: editor.path.clone(),
             original: scopes.clone(),
             snapshot: text.clone(),
             scopes: editor.buffer.track_ranges(scopes.iter().cloned().map(Some).collect()),
@@ -225,6 +237,7 @@ impl Action {
         propose: impl FnOnce(&mut Editor, Vec<ChangeSet>) -> ToolResult<()>,
     ) -> ToolResult<Receipt> {
         match self {
+            Action::GitDiff | Action::CommitMessage(_) => Err("Git confirmation is unavailable"),
             Action::Open(id) => {
                 let panes = session.panes;
                 let result = session.open_archived(&id).map(|()| {

@@ -7,6 +7,7 @@ pub(super) const COMMANDS: &[(&str, &str)] = &[
     ("/search", "Search all chats"),
     ("/copy", "Copy chat as Markdown"),
     ("/quote", "Quote selection"),
+    ("/commit", "Review this file locally before committing"),
 ];
 
 pub(super) const MANAGEMENT: &[(&str, &str)] = &[
