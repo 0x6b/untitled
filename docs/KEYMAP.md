@@ -6,28 +6,6 @@ This reference adds a **untitled support** column to the [Helix keymap](https://
 
 For untitled's own shortcuts and features, see the [usage guide](USAGE.md).
 
-## Shared commands and desktop panels
-
-Both editors support [tab and file commands](USAGE.md#tabs), [copying Markdown links, image paths and code](USAGE.md#markdown-preview-and-editing), `:format-table` and `:collapse-table`. If the terminal takes a shortcut, use `:select-tab N`, `:move-tab N`, `:reopen-closed-tab`, `:close-other-tabs` or `:close-all-tabs` directly.
-
-The desktop command palette also covers [Ed](USAGE.md#desktop-chat), [Files](USAGE.md#desktop-file-browser), [GhostText](USAGE.md#ghosttext), [review decisions](USAGE.md#review-and-lint), `:copy-image` and `:reveal-in-file-manager`.
-
-Some interactions have no separate `:` command:
-
-- Pointer coordinates, drag selection, scrolling, panel sizes, focus, image enlargement and hover details depend on the current layout. Clicking an Outline entry or search result supplies the destination directly.
-- Ed's message and match navigation, search scope switch, Files tree navigation and picker selection operate on the current panel or prompt. Enter and Escape confirm or cancel that local interaction. Confirmation dialogs require an answer for the specific pending operation.
-- IME candidates, phrase predictions and next edit suggestions belong to the current composition or insertion point. Entering command mode would end that context. The settings have separate commands.
-- Cut combines `:yank-to-clipboard` and `:delete-selection`. A menu can supply a different target than the cursor without defining a separate command for every target.
-
-| Key | Action | Command |
-|---|---|---|
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> | Toggle Files for file-backed tabs | `:toggle-file-browser` |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> | Toggle Outline for documents with headings | `:toggle-outline` |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> | Toggle Ed | `:ed` |
-| <kbd>Space</kbd> <kbd>v</kbd> | Switch this tab between editing and reading | `:toggle-preview` |
-
-Each tab remembers its central view. The left column collapses before Ed when space runs out. In Normal mode, <kbd>Ctrl</kbd>+<kbd>B</kbd> still moves up a page. In prompts, <kbd>Ctrl</kbd>+<kbd>B</kbd> and <kbd>Ctrl</kbd>+<kbd>E</kbd> move left and to the end of the line. <kbd>F2</kbd> toggles Japanese input. The terminal receives its own keystrokes.
-
 ## Keymap
 
 - [Normal mode](#normal-mode)

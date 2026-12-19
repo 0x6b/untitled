@@ -9,6 +9,12 @@ For a key-by-key comparison with Helix, see [Helix keymap support](KEYMAP.md).
 - [Built-in Japanese input](#built-in-japanese-input)
 - [Next edit suggestions](#next-edit-suggestions)
 - [Desktop chat](#desktop-chat)
+  - [Git diffs and commits](#git-diffs-and-commits)
+  - [Conversation history and handoff](#conversation-history-and-handoff)
+  - [Writing guidance and skills](#writing-guidance-and-skills)
+  - [What Ed can read](#what-ed-can-read)
+  - [Review decisions and storage](#review-decisions-and-storage)
+  - [Reading and searching chats](#reading-and-searching-chats)
 - [Desktop file browser](#desktop-file-browser)
 - [Markdown display](#markdown-display), [paste](#markdown-paste), [preview and editing](#markdown-preview-and-editing)
 - [GhostText](#ghosttext)
@@ -19,11 +25,15 @@ For a key-by-key comparison with Helix, see [Helix keymap support](KEYMAP.md).
 
 In Normal or Select mode, press <kbd>:</kbd> to open command mode. Each command starts with Japanese conversion off. Use <kbd>;</kbd> to collapse the selection.
 
-In either frontend, pressing a prefix such as <kbd>Space</kbd>, <kbd>Ctrl</kbd>+<kbd>w</kbd>, <kbd>m</kbd>, <kbd>g</kbd>, or <kbd>z</kbd> shows the available next keys above the focused pane's status line. Press the next key directly, or <kbd>Esc</kbd> to cancel. Pickers and command or path completions use the same area; only selectable candidates are highlighted.
+In either editor, pause after a prefix such as <kbd>Space</kbd>, <kbd>Ctrl</kbd>+<kbd>w</kbd>, <kbd>m</kbd>, <kbd>g</kbd>, or <kbd>z</kbd> to see the available next keys. Press the next key directly, or <kbd>Esc</kbd> to cancel.
 
-Press <kbd>Tab</kbd> to show command or path completions. Command names match by prefix, substring, or fuzzy match, in that order. Command completions show shortcuts for the editor you're using (terminal or desktop). In an open candidate list, <kbd>Down</kbd> or <kbd>Tab</kbd> selects the next entry; <kbd>Up</kbd> or <kbd>Shift</kbd>+<kbd>Tab</kbd> selects the previous one. Both directions wrap.
+In the terminal, hints, pickers and completions appear above the focused pane's status line. Press <kbd>Tab</kbd> to show command completions. On desktop, the command palette and pickers open at the top center of the window. Document search opens at the top right. The palette filters commands as you type. Clicking a command fills it in; press <kbd>Enter</kbd> to run it. Clicking a picker result opens it directly.
+
+In both editors, press <kbd>Tab</kbd> to complete a path. Command names match by prefix, substring, or fuzzy match, in that order. Command completions show shortcuts for the editor you're using. In an open candidate list, <kbd>Down</kbd> or <kbd>Tab</kbd> selects the next entry; <kbd>Up</kbd> or <kbd>Shift</kbd>+<kbd>Tab</kbd> selects the previous one. Both directions wrap.
 
 Run a supported named editor action from Normal mode by typing <kbd>:</kbd> followed by its command name, then <kbd>Enter</kbd>. For example, `:goto-next-buffer` is equivalent to <kbd>g</kbd> <kbd>n</kbd>, `:buffer-picker` to <kbd>Space</kbd> <kbd>b</kbd>, and `:symbol-picker` to <kbd>Space</kbd> <kbd>s</kbd>. Actions that need another key or a search pattern still wait for that input. Picker and prompt navigation keys operate inside their respective prompts.
+
+Some actions have no separate `:` command. Use the pointer to resize panels, enlarge images or inspect hover details. Navigate and confirm choices in the active picker, panel or dialog. Choose IME candidates, phrase predictions and next edit suggestions where you're typing. A context menu can act on the clicked item instead of the cursor. To cut a selection by command, run `:yank-to-clipboard` followed by `:delete-selection`.
 
 | Key or command | Where | Action |
 |---|---|---|
@@ -136,7 +146,7 @@ Local prediction and Decisions share the same history. When you confirm a live c
 
 `:toggle-ime-decisions` turns OpenAI Decisions on or off. It starts off and the session remembers your choice across restarts. **With Decisions on and `OPENAI_API_KEY` set, typing can trigger paid requests automatically.** When the reading matches history, the app sends the reading, up to 160 preceding characters from one line, and up to eight matching phrases, which may come from other tabs or earlier sessions, including terminal sessions. Decisions can choose a phrase or decline. If the key is missing or the request fails, the IME uses the most recent local match.
 
-Supported prompts and pickers are the regex prompts (<kbd>s</kbd>, <kbd>K</kbd>, <kbd>Alt</kbd>+<kbd>K</kbd>), document search (<kbd>/</kbd>, <kbd>?</kbd>), project search, and the file, buffer, and heading pickers. `:open` and `:w` support Japanese input in the path argument, not the command name. Preedit appears in the status line, with candidates above it. Once it is confirmed, the prompt's usual submit and path-completion keys apply. The [desktop file browser](#desktop-file-browser) also supports Japanese input in its sidebar filter.
+Supported prompts and pickers are the regex prompts (<kbd>s</kbd>, <kbd>K</kbd>, <kbd>Alt</kbd>+<kbd>K</kbd>), document search (<kbd>/</kbd>, <kbd>?</kbd>), project search, and the file, buffer, and heading pickers. `:open` and `:w` support Japanese input in the path argument, not the command name. In the terminal, preedit appears in the status line, with candidates above it. On desktop, candidates appear in the same popup as the prompt. Once you confirm the conversion, the prompt's usual submit and path-completion keys apply. The [desktop file browser](#desktop-file-browser) also supports Japanese input in its sidebar filter.
 
 For mixed text, type `sorosoro`, hold <kbd>Shift</kbd> for `EOS`, release it, then type `de`. The Japanese text and `EOS` all stay pending. <kbd>Space</kbd> converts the Japanese runs separately, and clause navigation skips `EOS`. Clause resizing cannot cross the English run. <kbd>Esc</kbd> closes the candidate panel and restores the reading; press it again to discard the whole preedit. <kbd>Enter</kbd> confirms all of it in one Undo step. To type an English word with mixed case, such as `GitHub`, use <kbd>Eisuu</kbd> (<kbd>F13</kbd>) to turn off Japanese input first.
 
@@ -197,15 +207,27 @@ To ask about a passage, select it and press <kbd>Space</kbd> <kbd>r</kbd>, run `
 
 Start the draft with `/` for commands, `/ed` for management commands, or `$` for loaded skills. Type any part of a name: `/sto` matches `/history` and `$ght` matches `$tighten`. Select with ↑ or ↓ and press <kbd>Tab</kbd>, or click a row, to complete without running it. With multiple matches and no selection, Tab extends a shared prefix but leaves a partial match intact. <kbd>Esc</kbd> closes the list without clearing the draft. <kbd>Enter</kbd> inserts a newline. <kbd>Ctrl</kbd>+<kbd>Enter</kbd> runs the command or skill as typed.
 
+Press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> with just `/`, `/ed` or `$` in the draft to list commands, management commands or loaded skills locally. `$` alone opens the same list as `/ed skills`.
+
 `/new`, `/history`, `/copy`, `/quote` and `/search` run locally. `/search 第三章 結び` opens an editable search across all conversations for the whole phrase, including the space. `/search` alone opens an empty search field.
+
+### Git diffs and commits
+
+To review a tracked manuscript and write your own commit message **without sending the diff to OpenAI**, run `/commit` in Ed.
 
 Send a standalone request like `Git の差分を見せて` or `Show the Git diff` to read changes, or `コミットして` or `Commit this file` to request a commit. Ed enables Git tools for that message only. A diff request cannot initiate a commit. The editor recognizes a limited set of direct Japanese and English requests. If it misses yours, try one of these examples without other instructions or quoted text.
 
-Ed sends the entire tracked file’s changes since HEAD, **including deleted passages**, to OpenAI without a separate sharing prompt. A selection does not limit the diff. Ed ignores Git replacement objects and marks a missing final newline on the affected side of the diff. If the manuscript has unsaved changes, Ed asks you to save first, including Markdown formatting. To write your own message entirely offline, run `/commit`. Edit the message before confirming. Only **Commit this file** records the version. Esc cancels without undoing a save or recalling a sent diff.
+For these natural-language requests, Ed sends the entire tracked file’s changes since HEAD, **including deleted passages**, to OpenAI without a separate sharing prompt. A selection does not limit the diff. Ed ignores Git replacement objects and marks a missing final newline on the affected side of the diff.
+
+**Saving and committing are separate steps.** [Focusing Ed](#tabs) normally saves the manuscript and formats Markdown. `:send-chat` also attempts that save before capturing the manuscript when it moves focus to Ed. Only if edits remain unsaved does Ed offer **Save and view diff**. You can edit the commit message before confirming. Only **Commit this file** records the commit. Esc cancels without undoing a save or recalling a sent diff.
 
 Ed displays the author and committer from Git locally and never changes your Git settings. If either name or email is missing, you can preview the diff but cannot commit. Open Terminal (F12), set the missing values in the manuscript repository with `git config user.name "Your Name"` or `git config user.email "you@example.org"`, then reopen `/commit`.
 
-Ed keeps other files staged and refuses a staged manuscript, detached HEAD, conflicts and operations in progress. If the branch, commit, identity or manuscript changes, review again. Signing, hooks and potential content conversions are preview only. Use your usual Git client for these, branch management and pushes. If the branch updated but the index could not be installed, check `git status` and `git diff --cached` before doing anything else. Do not retry the commit.
+Ed keeps other files staged and refuses a staged manuscript, detached HEAD, conflicts and operations in progress. If the branch, commit, identity or manuscript changes, review again. Signing, hooks and potential content conversions are preview only. Use your usual Git client for these, branch management and pushes.
+
+If Ed reports `recorded …, but index update failed` or `recorded …, but HEAD reflog update failed`, **the commit already exists. Do not retry it.** Compare the reported ID with `git log -1`. For an index failure, also check `git status` and `git diff --cached` before continuing.
+
+### Conversation history and handoff
 
 Send `/handoff` alone to continue in a new conversation for the same document. The ring suggests it at 80% usage. Nothing switches automatically. Finish any reply and linked Review first. Ed sends the conversation and available Review decisions to the chat model without tools. It generates an **Editorial brief** and titles for both conversations, keeping manual titles. The latest comparison stays intact. Press Esc or Ctrl+C to discard a pending result. Editing the command or leaving the prompt also cancels it. An API call already in progress may still incur charges.
 
@@ -215,17 +237,23 @@ Ed suggests a title in the background after the first completed reply. It sends 
 
 On any History row, including an ancestor, press `r` to rename locally or Shift+R to ask Ed for an editable suggestion from the current title and up to eight recent messages. Ed excludes the unsent draft and doesn’t read the manuscript for naming. Use F2 for Japanese input. Enter and Esc finish or cancel conversion first. Then press Enter to save a nonempty title as manual, or Esc to discard the edit or pending suggestion. A manual title survives later handoffs. Renaming updates all rows and links without changing the brief or history order. Same-name branches from one parent show numbers in creation order.
 
+### Writing guidance and skills
+
 Use `/ed open-directory` to find Ed’s configuration folder. On first launch, untitled creates `ED.md` only if the folder is absent. Edit that file for writing guidance and optionally add `PREFERENCES.md`. Save your files and run `/ed reload`. If any file fails to load, Ed shows the error and keeps the last working set. Requests already underway keep their original definitions.
 
 `/ed restore-defaults` previews the files to create or replace. The only bundled file is `ED.md`. Save or discard any unsaved edits to that file first. Choose **Restore** to write the bundled version and reload definitions, or **Cancel** to leave everything unchanged. Ed keeps `PREFERENCES.md`, custom files, skills and conversations. If the target changes during confirmation, run the command again.
 
 To add `$tighten`, create `skills/tighten/SKILL.md` with YAML front matter (`name: tighten` and a `description` of when to use it, between two `---` lines), then write the instructions below. Run `/ed reload` and `/ed skills` to check the listing. `$tighten 会話文はそのままで` selects that skill for one request. Only a `$name` at the start of the draft invokes a skill explicitly. Ed can also choose a skill from a plain-language request.
 
+The `name` must match the folder name. Use 1–64 lowercase ASCII letters, digits or hyphens, with no leading, trailing or consecutive hyphens. The `description` must contain 1–1,024 characters. Neither the description nor the instructions below the front matter can be blank.
+
 Add `argument-hint: '[目標の文字数]'` to the front matter to show what to type after the skill name. The hint appears in `$` completions and `/ed skills`. Tab inserts only the name and a space. You can add instructions even if a skill has no hint.
 
 In `/ed skills`, click a skill or use ↑, ↓ and Enter to open its `SKILL.md` in a tab. Esc returns to the draft. Chat history labels skills you chose **Manual** and skills Ed chose **Auto**. Click the skill name or a **Read** path to open the current definition or resource. History stores the skill name, how it was selected and the paths Ed read, without copying file contents. Links only open files in the loaded definitions.
 
 **Ed sends writing guidance and preferences to OpenAI with each request.** For automatic selection it sends skill names and descriptions first. The active skill supplies its instructions and a list of files under its `references/` and `assets/` folders. Ed can send the contents of those files on demand. Use only UTF-8 text, no links, and keep the definitions and resources together within 1 MiB. Ed does not run skill scripts.
+
+### What Ed can read
 
 **Ed can send unsaved text from any open tab to OpenAI.** Ed reads tabs as they were when you sent the message. Only the active tab at that point can receive proposals. With multiple selections, Ed can read all selected passages in document order. Each proposed edit must stay within one selected passage. Ed can still read surrounding text, Markdown headings, literal matches, or pages of text by line number. The sidebar shows what Ed read for the latest request.
 
@@ -239,6 +267,8 @@ Try “What titles did you suggest for my rainy walk in our earlier chats?” Ed
 
 Try “Find the paragraph about the river I deleted and recover that version in a scratch tab.” Ed searches saved checkpoints, so very recent edits may be missing. Restoring a revision creates a separate draft. Asking to reopen a document uses its existing tab, bound file on disk, or closed scratch. If the file is gone, Ed opens its last checkpoint in a new scratch tab without recreating the file. Ed cannot choose an arbitrary file path.
 
+### Review decisions and storage
+
 Try selecting a paragraph and asking “Shorten this in Review.” If you’re still in the same chat input when Ed proposes edits for the active tab, focus returns to the editor. A reply without edits leaves focus where it is. Press <kbd>Alt</kbd>+<kbd>N</kbd> in the editor to visit each change set. [Accept or decline it](#review-and-lint) as usual. When Review shows “linked edits”, you accept, decline, or undo them together. Editing any linked passage cancels the whole pending set. If you edit the submitted selection while waiting, Ed drops the proposal. With no selection the whole document is the target. To keep both versions, ask Ed to write an alternative in a new scratch tab. It opens in the background.
 
 The totals under each reply count change sets, including those with no recorded decision. A hidden Review still blocks `/handoff` in that conversation while you can act on it. Editing a marked passage, replacing Review with lint, closing a tab or restarting can retire pending changes without declining them. Undo changes the manuscript but keeps your earlier decision. Tell Ed if you reconsider.
@@ -246,6 +276,8 @@ The totals under each reply count change sets, including those with no recorded 
 **Ed saves the complete original and replacement text of every proposed edit and each explicit decision in plain text in `chat.sqlite`.** This includes declined and undecided items, even after another proposal. A whole-document rewrite can save another copy of the entire manuscript. Review controls and edit positions do not return after restart. If Ed shows `Chat not saved`, check the database and retry closing or switching. Retrying saves the decision without applying the edit twice.
 
 For normal requests and `/handoff`, Ed attaches wording only for decided items in the last proposal in this conversation with any decisions. Earlier decisions include only identifiers and outcomes. Ed can retrieve earlier wording from this conversation and its ancestors when needed. These annotations leave the original messages and Markdown copies unchanged. The usage ring counts the same annotations for a normal request, excluding `/handoff` itself. It does not estimate the separate tool-free brief request.
+
+### Reading and searching chats
 
 Hover over your message or Ed's reply to see how long ago it was sent and copy its original Markdown. Hover over the time for the exact date and time in your local time zone. Older messages without a timestamp show only the copy button. The header button copies the conversation with `## You` and `## Ed` headings, excluding the unsent draft.
 
@@ -260,7 +292,7 @@ Drafts and the message reader use the editor's Markdown syntax colors. While you
 | <kbd>Ctrl</kbd>+<kbd>Q</kbd> | Quote the editor's primary selection in the draft without sending it. |
 | <kbd>Enter</kbd> / <kbd>Ctrl</kbd>+<kbd>V</kbd> | Insert a newline / paste text. The built-in Japanese input works here too. |
 | <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Send the draft. If no reply arrived, press again with an empty draft to retry. |
-| <kbd>Ctrl</kbd>+<kbd>C</kbd> | Stop receiving a reply and keep the text received so far. Proposals already in Review and tabs already opened stay in place. Stop before switching conversations. |
+| <kbd>Ctrl</kbd>+<kbd>C</kbd> | Stop receiving a reply and keep the text received so far. Proposals already in Review and tabs already opened stay in place. Wait for the reply to finish or stop it before using Ctrl+N or Ctrl+L. Switching manuscript tabs lets the reply continue. |
 | <kbd>Tab</kbd> | Read the latest message. <kbd>&#91;</kbd> / <kbd>&#93;</kbd> move between messages. Streaming continues without moving the selection. |
 | <kbd>h</kbd> / <kbd>j</kbd> / <kbd>k</kbd> / <kbd>l</kbd>, <kbd>w</kbd>, <kbd>b</kbd>, <kbd>e</kbd>, <kbd>v</kbd>, <kbd>x</kbd> | Move, select or extend by line in the read-only message. |
 | <kbd>y</kbd> / <kbd>Y</kbd> | Copy the selection / entire message as plain text to the register and system clipboard. |
@@ -283,9 +315,11 @@ Files hides on Scratch and GhostText tabs. Outline hides when there are no headi
 
 | Key or gesture | Action |
 |---|---|
-| <kbd>j</kbd> / <kbd>k</kbd> | Move the selection down / up. |
-| <kbd>l</kbd> / <kbd>Enter</kbd>, or click an entry | Enter the folder or open the file in an editor tab. |
-| <kbd>h</kbd> / <kbd>o</kbd> | Go to the parent folder / open the current folder in the system file manager. |
+| <kbd>j</kbd> / <kbd>k</kbd> or ↓ / ↑ | Move the selection down / up. |
+| <kbd>l</kbd>, → or <kbd>Enter</kbd> | Expand or collapse the folder, or open the file in an editor tab. |
+| Click an entry | Toggle a folder or open a file. While preview is on, clicking a file only selects it for preview. Press <kbd>Enter</kbd> or <kbd>l</kbd> to open it. |
+| <kbd>h</kbd> or ← | Collapse the selected folder if expanded, otherwise collapse its parent. At the top level, move up one directory. |
+| <kbd>o</kbd> | Open the selected folder or the selected file’s parent in the system file manager. |
 | <kbd>/</kbd> | Filter names as you type by case-insensitive substring. Use <kbd>F2</kbd> to toggle built-in Japanese input. <kbd>Enter</kbd> applies the filter after any pending composition is confirmed; <kbd>Esc</kbd> cancels filter editing. |
 | <kbd>p</kbd> outside filter editing | Toggle the read-only preview. |
 | <kbd>Esc</kbd> outside filter editing | Close the preview first, leaving the filter in place. If the preview is closed, clear the filter or close the sidebar when there is no filter. |
@@ -323,6 +357,8 @@ In either frontend, `:format-table` and `:collapse-table` affect only the table 
 Press <kbd>Space</kbd> <kbd>v</kbd> or run `:toggle-preview` to switch the center between source and preview at the current reading position. Each tab remembers its own view. Files, Outline and Ed stay independent. In either view, use <kbd>Alt</kbd>+<kbd>N</kbd> / <kbd>Alt</kbd>+<kbd>P</kbd> to visit the next or previous proposal and <kbd>Alt</kbd>+<kbd>A</kbd> / <kbd>Alt</kbd>+<kbd>D</kbd> to accept or decline it.
 
 In the live preview, click a task checkbox to edit the original Markdown. Undo it in the editor with <kbd>u</kbd>. Click a link to follow it, or right-click to copy its address. The copy button beside a code block copies the code without the fences.
+
+Click an image or a rendered Mermaid diagram in the live preview to enlarge it. Press <kbd>Esc</kbd> or click again to close the enlarged view.
 
 Use <kbd>j</kbd> and <kbd>k</kbd> or the mouse wheel to scroll. Press <kbd>Esc</kbd> to return to the source near the current section. Double-click prose to edit at that character. For complex blocks, the editor jumps to the start of the block. Double-click a proposed change to jump to the original edit location.
 
