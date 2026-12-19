@@ -221,7 +221,7 @@ impl Metrics {
             .variant(IconButtonVariant::Ghost)
     }
 
-    fn panel_buttons(self, state: &Workspace, kit: &Kit) -> El {
+    fn panel_buttons(self, state: &Workspace, kit: &Kit, preview: bool) -> El {
         let mut bar = row().w(PANEL_BUTTONS).gap(2.).items_center();
         for (key, label, icon, panel) in [
             ("files", "Files", &FOLDER, Panel::Files),
@@ -232,7 +232,7 @@ impl Metrics {
                 self.panel_button(icon)
                     .label(label)
                     .help(label)
-                    .pressed(state.panels.visible(panel))
+                    .pressed(if panel == Panel::Preview { preview } else { state.panels.visible(panel) })
                     .on_press(move |s: &mut Workspace, tx: &mut Tx| {
                         if s.composing() {
                             return;
@@ -283,11 +283,14 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let main = widths.editor;
     let left = widths.files;
     let terminal = s.terminal.borrow().visible();
-    if s.panels.preview {
+    let preview = session.active().reading;
+    if preview {
         let ed = session.active();
         let reviews = s.reviews.borrow();
         let review = reviews.get(ed.buffer.document_id()).filter(|r| r.visible && !terminal);
         s.previews.borrow_mut().prepare(ed, review);
+    } else {
+        s.previews.borrow_mut().editor_position = None;
     }
     let stacked = session.panes.horizontal();
     let available = (h - DIVIDER).max(0.);
@@ -298,7 +301,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let pane_h = if terminal { available - panel_h } else { h };
     let panes = session.panes;
     s.previews.borrow_mut().sync(&session.tabs);
-    let (mut content, status) = if s.panels.preview {
+    let (mut content, status) = if preview {
         let ed = session.active();
         let label = if s.previews.borrow().prefix { "Space …" } else { "Preview" };
         let bar = row()
@@ -353,7 +356,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         content = el().size(visible, pane_h).clip_soft(0.).child(content);
     }
     let mut editor = row()
-        .key(if s.panels.preview { "reading" } else { "editor" })
+        .key(if preview { "reading" } else { "editor" })
         .size(main, pane_h)
         .fill(paper)
         .child(content)
@@ -521,7 +524,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .child(
             status
                 .expect("focused pane")
-                .child(m.panel_buttons(s, &kit))
+                .child(m.panel_buttons(s, &kit, preview))
                 .fill(kit.c.bg_deep),
         )
         .children(layer)

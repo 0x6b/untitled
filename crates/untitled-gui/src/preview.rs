@@ -255,7 +255,7 @@ fn with_copy(card: El, source: &str, kit: &Kit) -> El {
 
 impl Workspace {
     pub fn reveal_preview(&mut self, at: usize, tx: &mut Tx) {
-        if self.panels.preview
+        if self.session.get_mut().active().reading
             && let Some((_, blocks)) = &self.previews.get_mut().embedded
         {
             let i = blocks.partition_point(|b| b.start <= at).saturating_sub(1);
@@ -272,7 +272,7 @@ impl Workspace {
             p.window_y,
             false,
             move |s: &mut Workspace, hit, tx| {
-                if !s.panels.preview || s.composing() || s.session.get_mut().tabs.is_empty() {
+                if s.composing() || !s.reading() {
                     return;
                 }
                 let ed = s.session.get_mut().active();
@@ -370,9 +370,7 @@ impl Workspace {
                     scroll.set(Some((pos.offset[1] / height).clamp(0., 1.)));
                 } else if initial && (top != 0 || pos.offset[1] != 0.) {
                     handle.update(move |s, tx| {
-                        if !s.panels.visible(crate::Panel::Preview)
-                            || s.session.get_mut().tabs.is_empty()
-                        {
+                        if s.session.get_mut().tabs.is_empty() || !s.session.get_mut().active().reading {
                             return;
                         }
                         let ed = s.session.get_mut().active();

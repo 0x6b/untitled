@@ -228,6 +228,30 @@ fn mixed_text_stays_on_the_click_grid_after_zoom() {
 }
 
 #[test]
+fn switching_tabs_restores_the_reading_mode_and_position() {
+    let mut rt = editor(&"# 見出し\n\n本文\n\n".repeat(80));
+    rt.state.session.get_mut().new_scratch();
+    rt.state.session.get_mut().panes.select(0);
+    rt.frame(0.2);
+    rt.wheel_event(WheelEvent::new(0., -440.).at(120., 110.));
+    rt.frame(0.2);
+    let top = rt.state.session.get_mut().active().top;
+    assert!(top > 0);
+    rt.update(|s, tx| s.toggle(Panel::Preview, tx));
+    rt.frame(0.2);
+    for reading in [false, true] {
+        rt.key(KeyEvent { key: Key::Tab, mods: rune::Mods::CTRL });
+        rt.frame(0.2);
+        assert_eq!(rt.find("preview").is_some(), reading);
+        assert_eq!(rt.find("editor").is_some(), !reading);
+    }
+    rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
+    rt.frame(0.2);
+    assert!(rt.find("editor").is_some());
+    assert_eq!(rt.state.session.get_mut().active().top, top);
+}
+
+#[test]
 fn preview_command_completes_and_toggles_the_same_pane_as_space_v() {
     let mut rt = editor("# Draft");
     for key in [Key::Escape, Key::Text(":toggle-pre".into()), Key::Tab] {

@@ -215,7 +215,7 @@ impl Workspace {
         if let Some(review) = self.reviews.get_mut().get_mut(ed.buffer.document_id())
             && review.visible
         {
-            if !self.panels.preview {
+            if !ed.reading {
                 review.follow_cursor(ed.buffer.head());
             }
             review.select_pending();

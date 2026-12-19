@@ -11,7 +11,6 @@ const MIN_ED: f32 = 240.;
 #[derive(Default)]
 pub struct Panels {
     pub files: bool,
-    pub preview: bool,
     pub ed: bool,
     pub left: RefCell<PaneState>,
     pub right: RefCell<PaneState>,
@@ -59,7 +58,7 @@ impl Panels {
         let widths = self.visible.get();
         match panel {
             Panel::Files => widths.files > 0.,
-            Panel::Preview => self.preview,
+            Panel::Preview => unreachable!("preview belongs to the active tab"),
             Panel::Ed => widths.ed > 0.,
         }
     }
