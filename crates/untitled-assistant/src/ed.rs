@@ -6,7 +6,7 @@ pub use untitled_openai::Message;
 use untitled_openai::{ChatUsage, chat as stream, function};
 use untitled_store::{chat, chat::Thread};
 use untitled_tools::Tool;
-pub use untitled_tools::{Action, Document, Receipt, Target, ToolResult};
+pub use untitled_tools::{Action, Document, GitRequest, Receipt, Target, ToolResult};
 
 use crate::{definitions::Turn, review::Review};
 
@@ -26,13 +26,16 @@ pub enum Source {
 }
 
 pub fn run(
-    mut document: Document,
+    document: Document,
     mut turn: Turn,
     messages: &[Message],
     mut read: impl FnMut(Source),
     mut apply: impl FnMut(Action) -> ToolResult<Receipt>,
     delta: impl FnMut(&str) -> bool,
 ) -> Result<(), String> {
+    let git = messages.last().filter(|m| m.role == untitled_openai::Role::User)
+        .map_or(GitRequest::None, |m| GitRequest::from_prompt(&m.content));
+    let mut document = document.with_git_request(git);
     let mut tools = functions(&document);
     let instructions = turn.prepare(&mut tools);
     stream(
@@ -63,8 +66,8 @@ fn functions(document: &Document) -> Value {
     definitions(document.tools())
 }
 
-pub fn chat_usage(selected: bool, turn: &Turn) -> Option<ChatUsage> {
-    let mut tools = definitions(untitled_tools::tools(selected));
+pub fn chat_usage(selected: bool, git: GitRequest, turn: &Turn) -> Option<ChatUsage> {
+    let mut tools = definitions(untitled_tools::tools(selected, git));
     let local = turn.prepare(&mut tools);
     ChatUsage::new(&tools, &local)
 }
@@ -185,6 +188,7 @@ mod tests {
     #[test]
     fn openai_functions_use_strict_schemas() {
         let (_, doc) = Document::capture_tabs(&mut draft(), PathBuf::new(), 1);
+        let doc = doc.with_git_request(GitRequest::Commit);
         let functions = functions(&doc);
         let functions = functions.as_array().unwrap();
         assert_eq!(functions.len(), doc.tools().len());

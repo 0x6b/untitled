@@ -199,7 +199,9 @@ Start the draft with `/` for commands, `/ed` for management commands, or `$` for
 
 `/new`, `/history`, `/copy`, `/quote` and `/search` run locally. `/search 第三章 結び` opens an editable search across all conversations for the whole phrase, including the space. `/search` alone opens an empty search field.
 
-Ask Ed for a Git diff or a commit to send the entire tracked file’s changes since HEAD, **including deleted passages**, to OpenAI without a separate sharing prompt. A selection does not limit the diff. If the manuscript has unsaved changes, Ed asks you to save first, including Markdown formatting. To write your own message entirely offline, run `/commit`. Edit the message before confirming. Only **Commit this file** records the version. Esc cancels without undoing a save or recalling a sent diff.
+Send a standalone request like `Git の差分を見せて` or `Show the Git diff` to read changes, or `コミットして` or `Commit this file` to request a commit. Ed enables Git tools for that message only. A diff request cannot initiate a commit. The editor recognizes a limited set of direct Japanese and English requests. If it misses yours, try one of these examples without other instructions or quoted text.
+
+Ed sends the entire tracked file’s changes since HEAD, **including deleted passages**, to OpenAI without a separate sharing prompt. A selection does not limit the diff. Ed ignores Git replacement objects and marks a missing final newline on the affected side of the diff. If the manuscript has unsaved changes, Ed asks you to save first, including Markdown formatting. To write your own message entirely offline, run `/commit`. Edit the message before confirming. Only **Commit this file** records the version. Esc cancels without undoing a save or recalling a sent diff.
 
 Ed displays the author and committer from Git locally and never changes your Git settings. If either name or email is missing, you can preview the diff but cannot commit. Open Terminal (F12), set the missing values in the manuscript repository with `git config user.name "Your Name"` or `git config user.email "you@example.org"`, then reopen `/commit`.
 

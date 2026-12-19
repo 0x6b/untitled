@@ -1,3 +1,6 @@
+use std::sync::LazyLock;
+
+use regex::Regex;
 use schemars::{JsonSchema, Schema, SchemaGenerator, generate::SchemaSettings};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -10,6 +13,51 @@ const LINE: &str = "1-based document line; null leaves this bound open.";
 const CURSOR: &str = "null for the first page, otherwise next_cursor from the same query.";
 const REVISION: &str = "Revision number returned by a history tool.";
 const KINDS: &str = "Use null for saved files and scratch drafts. List specific kinds to narrow the search or include ghosttext when the writer asks for it.";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GitRequest {
+    None,
+    Diff,
+    Commit,
+}
+
+impl GitRequest {
+    // Match a complete, direct request. Mentions, quotations, skills and prior turns
+    // must not grant the model access to deleted passages.
+    pub fn from_prompt(prompt: &str) -> Self {
+        static COMMIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(concat!(
+            r"(?i)\A(?:(?:(?:この|今の|現在の)?(?:原稿|ファイル|変更(?:内容|分)?|差分)を?)?",
+            r"(?:git *(?:で|に)? *)?(?:いい感じに|よしなに|良しなに)?コミット",
+            r"(?:して(?:ください|くれる|もらえる)?|を?お願い(?:します)?)?",
+            r"|(?:(?:can|could|would) you )?(?:please )?(?:git )?commit",
+            r"(?: it| this|(?: this| these| the| my)?(?: current)?(?: file| draft| manuscript)(?: changes?)?|(?: this| these| the| my)? changes?)?",
+            r"(?: in git)?(?: with a(?: short)?(?: descriptive)?(?: english| japanese)?(?: commit)? message)?",
+            r")\z"
+        )).unwrap());
+        static DIFF: LazyLock<Regex> = LazyLock::new(|| Regex::new(concat!(
+            r"(?i)\A(?:(?:この(?:原稿|ファイル)の)?(?:git *の? *差分|git diff|前回のコミットからの(?:変更点?|差分))",
+            r"(?:を?(?:見せて|教えて|確認して|要約して|表示して|説明して)(?:ください)?)?",
+            r"|(?:(?:can|could|would) you )?(?:please )?(?:show(?: me)?|read|review|summarize) ",
+            r"(?:the |my )?(?:git diff|changes since (?:head|the last commit)))\z"
+        )).unwrap());
+        let prompt = prompt.trim().trim_end_matches(['。', '！', '!', '.', '?', '？']).trim_end();
+        if COMMIT.is_match(prompt) {
+            Self::Commit
+        } else if DIFF.is_match(prompt) {
+            Self::Diff
+        } else {
+            Self::None
+        }
+    }
+
+    fn allows(self, name: &str) -> bool {
+        match name {
+            "read_git_diff" => self != Self::None,
+            "propose_git_commit" => self == Self::Commit,
+            _ => true,
+        }
+    }
+}
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -284,18 +332,19 @@ fn definition<I: JsonSchema>(name: &'static str, selected: bool, output: &str) -
 macro_rules! tools {
     (reads { $( $read:ident($input:ty) -> $output:ty, )* }
      actions { $( $action:ident($args:ty), )* }) => {
-        pub fn tools(selected: bool) -> Vec<Tool> {
+        pub fn tools(selected: bool, git: GitRequest) -> Vec<Tool> {
             let mut tools = vec![
                 definition::<GitDiff>("read_git_diff", selected, ""),
                 $(definition::<$input>(stringify!($read), selected, &shape(&schema::<$output>(SchemaSettings::default().for_serialize()))),)*
                 $(definition::<$args>(stringify!($action), selected, ""),)*
             ];
-            if !selected { tools.retain(|tool| tool.name != "read_selection"); }
+            tools.retain(|tool| git.allows(tool.name) && (selected || tool.name != "read_selection"));
             tools
         }
 
         impl Document {
             pub fn dispatch(&mut self, name: &str, args: &Value, apply: impl FnOnce(Action) -> ToolResult<Receipt>) -> ToolResult<Value> {
+                if !self.git.allows(name) { return Err("Git was not requested for this turn"); }
                 if !args.is_object() { return Err("Expected a JSON object"); }
                 let invalid = |_| "Invalid arguments. Check the tool's field names, types and allowed values.";
                 match name {
@@ -351,7 +400,7 @@ mod tests {
 
     #[test]
     fn descriptions_match_the_registered_tools() {
-        let all = tools(true);
+        let all = tools(true, GitRequest::Commit);
         let mut names = Vec::new();
         for tool in &all {
             let description = &tool.description;
@@ -368,7 +417,7 @@ mod tests {
         headings.sort_unstable();
         assert_eq!(names, headings);
         assert!(all.iter().any(|t| t.description.contains("in the selected passages")));
-        let unselected = tools(false);
+        let unselected = tools(false, GitRequest::None);
         assert!(
             unselected
                 .iter()
@@ -379,7 +428,7 @@ mod tests {
 
     #[test]
     fn schemas_keep_nullable_bounds_enums_and_page_shapes() {
-        let all = tools(true);
+        let all = tools(true, GitRequest::Commit);
         let tool = |name: &str| all.iter().find(|t| t.name == name).unwrap();
         let changes = &tool("propose_edits").input_schema["properties"]["changes"];
         assert_eq!(changes["minItems"], 1);
