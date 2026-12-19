@@ -6,6 +6,17 @@ This reference adds a **untitled support** column to the [Helix keymap](https://
 
 For untitled's own shortcuts and features, see the [usage guide](USAGE.md).
 
+## Desktop panels
+
+| Key | Action | Command |
+|---|---|---|
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> | Toggle Files for file-backed tabs | `:toggle-file-browser` |
+| <kbd>Ctrl</kbd>+<kbd>O</kbd> | Toggle Outline for documents with headings | `:toggle-outline` |
+| <kbd>Ctrl</kbd>+<kbd>E</kbd> | Toggle Ed | `:ed` |
+| <kbd>Space</kbd> <kbd>v</kbd> | Switch this tab between editing and reading | `:toggle-preview` |
+
+Each tab remembers its central view. The left column collapses before Ed when space runs out. In Normal mode, <kbd>Ctrl</kbd>+<kbd>B</kbd> still moves up a page. In prompts, <kbd>Ctrl</kbd>+<kbd>B</kbd> and <kbd>Ctrl</kbd>+<kbd>E</kbd> move left and to the end of the line. <kbd>F2</kbd> toggles Japanese input. The terminal receives its own keystrokes.
+
 ## Keymap
 
 - [Normal mode](#normal-mode)

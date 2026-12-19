@@ -179,7 +179,7 @@ GROUP BY model, outcome;
 
 ## Desktop chat
 
-Press <kbd>F8</kbd> or run `:ed` (also `:chat`) to show or hide Ed on the right. Set `OPENAI_API_KEY` before launching the GUI. Ed defaults to `gpt-6.1-terra` with `low` reasoning effort. Set `OPENAI_CHAT_MODEL` to choose another model that supports function calling. Other models use their own default reasoning effort.
+Press <kbd>Ctrl</kbd>+<kbd>E</kbd> from the manuscript or run `:ed` (also `:chat`) to show or hide Ed on the right. Set `OPENAI_API_KEY` before launching the GUI. Ed defaults to `gpt-6.1-terra` with `low` reasoning effort. Set `OPENAI_CHAT_MODEL` to choose another model that supports function calling. Other models use their own default reasoning effort.
 
 To ask about a passage, select it and press <kbd>Space</kbd> <kbd>r</kbd>, run `:quote`, or right-click and choose **Quote in Ed**. Ed inserts the primary selection into the draft without sending it. Add your question and press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> to send.
 
@@ -217,7 +217,7 @@ Drafts and the message reader use the editor's Markdown syntax colors. While you
 | <kbd>h</kbd> / <kbd>j</kbd> / <kbd>k</kbd> / <kbd>l</kbd>, <kbd>w</kbd>, <kbd>b</kbd>, <kbd>e</kbd>, <kbd>v</kbd>, <kbd>x</kbd> | Move, select or extend by line in the read-only message. |
 | <kbd>y</kbd> / <kbd>Y</kbd> | Copy the selection / entire message as plain text to the register and system clipboard. |
 | <kbd>Tab</kbd> or <kbd>Esc</kbd> while reading | Return to the draft. |
-| <kbd>Esc</kbd> / <kbd>F8</kbd> in the draft | Focus the editor / hide Ed. |
+| <kbd>Esc</kbd> in the draft | Focus the manuscript. Press <kbd>Ctrl</kbd>+<kbd>E</kbd> there to hide Ed. In the draft it moves to the end of the line. |
 
 Ed follows the active tab. Returning to a document restores its selected conversation and unsent draft. After a restart, Ed opens that document’s most recently updated conversation, or a blank one if none exists. Replies in progress continue in their original conversations. You can still open another document’s conversation with <kbd>Ctrl</kbd>+<kbd>L</kbd> without switching tabs. New requests use the active tab.
 
@@ -225,11 +225,11 @@ Ed saves messages and drafts unencrypted in `chat.sqlite` next to the session da
 
 ## Desktop file browser
 
-Press <kbd>F9</kbd> or run `:toggle-file-browser` to show or hide Files on the left. The tree starts in the active file's folder, or the working directory for an unnamed draft. It hides names starting with `.` and lists files that look like UTF-8 text in the first 512 bytes.
+Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> or run `:toggle-file-browser` to toggle Files. The tree follows the active file’s folder when you switch tabs or save under a new name. A line marks the current file, while the selection background follows keyboard navigation. Expanded folders update when files appear, disappear or change names. Files hides names starting with `.` and lists files that look like UTF-8 text in the first 512 bytes.
 
-When the active document has Markdown headings, Outline appears under Files and highlights the current section. Click a heading to jump to it. Drag the divider between Files and Outline to change their heights.
+Press <kbd>Ctrl</kbd>+<kbd>O</kbd> or run `:toggle-outline` to toggle Outline. It includes unsaved headings and follows the cursor, or the top of the page when scrolling or reading. It keeps two headings on either side of the current section when space permits. Click a heading to jump there without leaving the editor or preview.
 
-The live preview replaces the manuscript in the center, leaving Files and Ed in place. As you narrow the window, the editor preserves the manuscript width by hiding Files first, then Ed. Widening the window restores those panels. Panels you closed stay closed.
+Files hides on Scratch and GhostText tabs. Outline hides when there are no headings. If both are visible, drag the divider between them to adjust their heights. A single panel uses the full height. If neither is visible, the manuscript gets the space back. Narrowing the window collapses the left column first, then Ed. Widening it restores them in reverse order. Panels you turned off stay off.
 
 | Key or gesture | Action |
 |---|---|
@@ -267,6 +267,8 @@ On desktop, paste a screenshot with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd
 With a single cursor, paste starts Insert mode inside `[]`. Type alt text and press <kbd>Enter</kbd> or <kbd>Tab</kbd> to move past the link, or <kbd>Esc</kbd> to return to Normal mode. Leaving the brackets also finishes the label. The editor appends the initial label to the filename, for example `2026-12-13_14-32-05-港の灯台.png`. It uses up to 64 characters, replacing spaces and punctuation other than <kbd>-</kbd> and `_` with hyphens. Leave the label empty to keep the timestamp alone. Later edits to the alt text never rename the file.
 
 ## Markdown preview and editing
+
+Press <kbd>Space</kbd> <kbd>v</kbd> or run `:toggle-preview` to switch the center between source and preview at the current reading position. Each tab remembers its own view. Files, Outline and Ed stay independent. In either view, use <kbd>Alt</kbd>+<kbd>N</kbd> / <kbd>Alt</kbd>+<kbd>P</kbd> to visit the next or previous proposal and <kbd>Alt</kbd>+<kbd>A</kbd> / <kbd>Alt</kbd>+<kbd>D</kbd> to accept or decline it.
 
 In the live preview, click a task checkbox to edit the original Markdown. Undo it in the editor with <kbd>u</kbd>. Click a link to follow it, or right-click to copy its address. The copy button beside a code block copies the code without the fences.
 
