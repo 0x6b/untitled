@@ -68,6 +68,7 @@ pub struct ThreadSummary {
     pub id: i64,
     pub document: Option<String>,
     pub title: String,
+    pub title_source: Option<String>,
     pub has_draft: bool,
 }
 
@@ -86,6 +87,8 @@ struct ThreadRow {
     document: Option<String>,
     draft: String,
     updated: i64,
+    title: Option<String>,
+    title_source: Option<String>,
 }
 
 #[derive(Model)]
@@ -130,7 +133,9 @@ pub struct Store {
 const CREATE: &[&str] = &[
     "CREATE TABLE threads (
         id INTEGER PRIMARY KEY, document TEXT, draft TEXT NOT NULL,
-        updated INTEGER NOT NULL UNIQUE
+        updated INTEGER NOT NULL UNIQUE, title TEXT,
+        title_source TEXT CHECK (title_source IN ('auto', 'manual')),
+        replied INTEGER NOT NULL DEFAULT 0
     )",
     "CREATE TABLE messages (
         thread_id INTEGER NOT NULL REFERENCES threads(id), position INTEGER NOT NULL,
@@ -145,6 +150,12 @@ const MIGRATIONS: &[&[&str]] = &[
         "SELECT thread_id, position, role, body FROM messages LIMIT 0",
     ],
     &["ALTER TABLE messages ADD COLUMN created_at INTEGER"],
+    &[
+        "ALTER TABLE threads ADD COLUMN title TEXT",
+        "ALTER TABLE threads ADD COLUMN title_source TEXT CHECK (title_source IN ('auto', 'manual'))",
+        "ALTER TABLE threads ADD COLUMN replied INTEGER NOT NULL DEFAULT 0",
+        "UPDATE threads SET replied = 1 WHERE id IN (SELECT thread_id FROM messages WHERE role = 'assistant')",
+    ],
 ];
 
 impl Store {
@@ -195,6 +206,38 @@ impl Store {
             .map_err(Error::other)
     }
 
+    /// An interrupted stream can leave an assistant message. Only a completed
+    /// reply consumes the one automatic naming attempt, even across restarts.
+    pub fn claim_initial_title(&mut self, id: i64) -> Result<bool> {
+        let query = sql::query(
+            "UPDATE threads SET replied = 1 WHERE id = ?1 AND replied = 0 AND title IS NULL RETURNING id",
+        )
+        .bind(id);
+        self.runtime
+            .block_on(query.exec(&mut self.db))
+            .map(|rows| !rows.is_empty())
+            .map_err(Error::other)
+    }
+
+    /// Keep names independent of draft saves and the conversation's recency.
+    pub fn set_title(&mut self, id: i64, title: &str, manual: bool) -> Result<bool> {
+        let title = title.trim();
+        if title.is_empty() || title.contains(['\r', '\n']) {
+            return Err(Error::other("Expected a single-line title"));
+        }
+        let query = sql::query(
+            "UPDATE threads SET title = ?2, title_source = ?3
+             WHERE id = ?1 AND (?3 = 'manual' OR title IS NULL) RETURNING id",
+        )
+        .bind(id)
+        .bind(title)
+        .bind(if manual { "manual" } else { "auto" });
+        self.runtime
+            .block_on(query.exec(&mut self.db))
+            .map(|rows| !rows.is_empty())
+            .map_err(Error::other)
+    }
+
     pub fn summaries(&self) -> Result<Vec<ThreadSummary>> {
         let mut db = self.db.clone();
         self.runtime
@@ -225,7 +268,8 @@ impl Store {
                             ThreadSummary {
                                 id: t.id,
                                 document: t.document,
-                                title: title.to_owned(),
+                                title: t.title.unwrap_or_else(|| title.to_owned()),
+                                title_source: t.title_source,
                                 has_draft: !t.draft.is_empty(),
                             }
                         })

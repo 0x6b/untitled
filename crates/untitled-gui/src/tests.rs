@@ -1560,7 +1560,10 @@ fn conversion_survives_tab_and_pane_round_trips() {
         session.panes.select(1);
         rt.state.tab_order.reorder(session, 1, 0);
         for (shift, tab) in [(false, 0), (true, 1)] {
-            rt.key(KeyEvent { key: Key::Tab, mods: rune::Mods { shift, ..rune::Mods::CTRL } });
+            rt.key(KeyEvent {
+                key: Key::Tab,
+                mods: rune::Mods { shift, ..rune::Mods::CTRL },
+            });
             rt.frame(0.02);
             assert_eq!(rt.state.session.get_mut().panes.active(), tab);
         }

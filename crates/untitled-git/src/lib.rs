@@ -2,12 +2,21 @@
 //! The caller supplies the tab's path, never a path selected by the model.
 
 use std::{
-    fs, io,
+    fs::{read, read_dir},
+    io,
     path::{Path, PathBuf},
     str,
 };
 
-use gix::{ObjectId, Repository, bstr::ByteSlice, index::entry::Flags};
+use gix::{
+    Commit, ObjectId, Repository,
+    actor::SignatureRef,
+    bstr::ByteSlice,
+    discover_opts,
+    index::entry::Flags,
+    open::Options,
+    path::{into_bstr, to_unix_separators_on_windows},
+};
 use imara_diff::{Algorithm, BasicLineDiffPrinter, Diff, InternedInput};
 
 #[derive(Debug, thiserror::Error)]
@@ -84,18 +93,13 @@ impl Manuscript {
             return Err(Error::NotFile);
         }
         let file = file.canonicalize()?;
-        let repo = gix::discover_opts(
+        let repo = discover_opts(
             file.parent().ok_or(Error::NotFile)?,
             Default::default(),
-            gix::open::Options::default()
-                .strict_config(true)
-                .bail_if_untrusted(true),
+            Options::default().strict_config(true).bail_if_untrusted(true),
         )?;
         let root = repo.workdir().ok_or(Error::NotFile)?.canonicalize()?;
-        let path = file
-            .strip_prefix(&root)
-            .map_err(|_| Error::NotFile)?
-            .to_owned();
+        let path = file.strip_prefix(&root).map_err(|_| Error::NotFile)?.to_owned();
         Ok(Self { repo, root, path })
     }
 }
@@ -129,7 +133,7 @@ pub fn inspect(file: &Path, unsaved: bool) -> Result<Proposal, Error> {
     if index.entries().iter().any(|e| e.stage_raw() != 0) {
         return Err(Error::Conflict);
     }
-    let key = gix::path::to_unix_separators_on_windows(gix::path::into_bstr(path.as_path())?);
+    let key = to_unix_separators_on_windows(into_bstr(path.as_path())?);
     let staged = index.entry_by_path(&key).ok_or(Error::Staged)?;
     if staged.id != entry.object_id() || staged.mode.to_tree_entry_mode() != Some(entry.mode()) {
         return Err(Error::Staged);
@@ -143,7 +147,7 @@ pub fn inspect(file: &Path, unsaved: bool) -> Result<Proposal, Error> {
 
     let blob = repo.find_blob(entry.object_id())?;
     let before = text(&blob.data)?;
-    let saved = fs::read(root.join(&path))?;
+    let saved = read(root.join(&path))?;
     let after = text(&saved)?;
     if before == after {
         return Err(Error::Unchanged);
@@ -152,11 +156,7 @@ pub fn inspect(file: &Path, unsaved: bool) -> Result<Proposal, Error> {
     let mut diff = Diff::compute(Algorithm::Histogram, &input);
     diff.postprocess_lines(&input);
     let diff = diff
-        .unified_diff(
-            &BasicLineDiffPrinter(&input.interner),
-            Default::default(),
-            &input,
-        )
+        .unified_diff(&BasicLineDiffPrinter(&input.interner), Default::default(), &input)
         .to_string();
 
     let author = identity(&repo, "author", repo.author().transpose()?)?;
@@ -183,10 +183,7 @@ fn requirements(
     identities: [&Identity; 2],
 ) -> Result<Vec<Requirement>, Error> {
     let mut preview_only = Vec::new();
-    if identities
-        .iter()
-        .any(|id| id.name.is_none() || id.email.is_none())
-    {
+    if identities.iter().any(|id| id.name.is_none() || id.email.is_none()) {
         preview_only.push(Requirement::Identity);
     }
     let config = repo.config_snapshot();
@@ -197,7 +194,7 @@ fn requirements(
     if config.string("core.hooksPath").is_some()
         || config.plumbing().sections_by_name("hook").is_some()
         || (hooks.try_exists()?
-            && fs::read_dir(hooks)?
+            && read_dir(hooks)?
                 .any(|e| !e.is_ok_and(|e| e.file_name().to_string_lossy().ends_with(".sample"))))
     {
         preview_only.push(Requirement::Hooks);
@@ -208,12 +205,10 @@ fn requirements(
         || config.string("core.autocrlf").is_some()
             && config.boolean("core.autocrlf") != Some(false)
         || repo.common_dir().join("info/attributes").try_exists()?
-        || path.ancestors().skip(1).any(|dir| {
-            root.join(dir)
-                .join(".gitattributes")
-                .try_exists()
-                .unwrap_or(true)
-        })
+        || path
+            .ancestors()
+            .skip(1)
+            .any(|dir| root.join(dir).join(".gitattributes").try_exists().unwrap_or(true))
     {
         preview_only.push(Requirement::AttributesOrConversion);
     }
@@ -230,7 +225,7 @@ fn text(bytes: &[u8]) -> Result<&str, Error> {
 fn identity(
     repo: &Repository,
     role: &str,
-    signature: Option<gix::actor::SignatureRef<'_>>,
+    signature: Option<SignatureRef<'_>>,
 ) -> Result<Identity, Error> {
     // gix returns no signature at all when only one field is configured.
     let config = repo.config_snapshot();
@@ -242,11 +237,7 @@ fn identity(
             .or_else(|| configured.as_ref().map(|s| s.as_bytes()))
             .map(text)
             .transpose()
-            .map(|s| {
-                s.map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-            })
+            .map(|s| s.map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned))
     };
     Ok(Identity {
         name: field("name", signature.as_ref().map(|s| s.name.as_bytes()))?,
@@ -265,7 +256,7 @@ pub struct Revision {
 pub fn history(file: &Path, limit: usize) -> Result<Vec<Revision>, Error> {
     let Manuscript { repo, path, .. } = Manuscript::open(file)?;
     let mut commit = repo.head_commit()?;
-    let lookup = |commit: &gix::Commit<'_>| -> gix::Result<_> {
+    let lookup = |commit: &Commit<'_>| -> gix::Result<_> {
         Ok(commit
             .tree()?
             .lookup_entry_by_path(&path)?

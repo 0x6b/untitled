@@ -3,9 +3,11 @@
 mod decisions;
 mod nes;
 mod responses;
+mod title;
 mod usage;
 
 pub use decisions::choose_phrase;
 pub use nes::{Suggestion, suggest, suggestion_request};
 pub use responses::{Message, Role, chat, function, structured_chat};
+pub use title::suggest_title;
 pub use usage::ChatUsage;

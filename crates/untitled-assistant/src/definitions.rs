@@ -1,14 +1,20 @@
 //! A turn reads only its immutable snapshot. Tool arguments are never filesystem paths.
+#[cfg(unix)]
+use std::os::unix;
+#[cfg(windows)]
+use std::os::windows;
 use std::{
     collections::BTreeMap,
-    fs::{self, File},
+    fmt::Write as _,
+    fs::{File, create_dir_all, read_dir},
     io::{ErrorKind, Read, Write},
-    path::{Path, PathBuf},
+    path::{MAIN_SEPARATOR, Path, PathBuf},
     sync::Arc,
 };
 
 use serde::Deserialize;
 use serde_json::{Value, json};
+use serde_yaml_ng::from_str;
 use untitled_openai::function;
 
 pub const RESERVED: &[&str] = &["ed", "new", "history", "search", "copy", "quote", "handoff"];
@@ -43,7 +49,7 @@ pub struct Definitions {
 
 impl Definitions {
     pub fn open(directory: PathBuf) -> Self {
-        let catalog = initialize(&directory).and_then(|_| load(&directory));
+        let catalog = initialize(&directory).and_then(|()| load(&directory));
         Self { directory, catalog }
     }
 
@@ -108,7 +114,7 @@ impl Turn {
         let tools = tools.as_array_mut().unwrap();
         if let Some(name) = &self.active {
             let skill = self.catalog.skills[name].instructions();
-            guidance.push_str(&format!("\n\nUse /{name} for this request: {skill}"));
+            write!(guidance, "\n\nUse /{name} for this request: {skill}").unwrap();
         } else {
             let skills: BTreeMap<_, _> = self
                 .catalog
@@ -116,7 +122,7 @@ impl Turn {
                 .iter()
                 .map(|(name, skill)| (name, &skill.description))
                 .collect();
-            guidance.push_str(&format!("\n\nAvailable skills: {}", json!(skills)));
+            write!(guidance, "\n\nAvailable skills: {}", json!(skills)).unwrap();
             tools.push(function(
                 "use_skill",
                 "When a skill matches the current request, activate it once and follow the returned writing instructions. Only one skill per request.",
@@ -146,8 +152,10 @@ impl Turn {
             }
             "read_skill_resource" => {
                 let path = args["path"].as_str().unwrap_or_default();
-                let text =
-                    self.active.as_ref().and_then(|n| self.catalog.skills[n].resources.get(path));
+                let text = self
+                    .active
+                    .as_ref()
+                    .and_then(|n| self.catalog.skills[n].resources.get(path));
                 Some(match text {
                     Some(text) => json!({"text":text}),
                     None => json!({"error":"Resource not listed for the active skill"}),
@@ -162,7 +170,7 @@ fn initialize(dir: &Path) -> Result<(), String> {
     if exists(dir)? {
         return Ok(());
     }
-    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let path = dir.join("ED.md");
     File::create_new(&path)
         .and_then(|mut f| f.write_all(include_bytes!("defaults/ED.md")))
@@ -173,7 +181,7 @@ fn initialize(dir: &Path) -> Result<(), String> {
 fn exists(path: &Path) -> Result<bool, String> {
     match path.symlink_metadata() {
         #[cfg(windows)]
-        Ok(m) if std::os::windows::fs::MetadataExt::file_attributes(&m) & 0x400 != 0 => {
+        Ok(m) if windows::fs::MetadataExt::file_attributes(&m) & 0x400 != 0 => {
             Err(format!("{}: reparse points are not allowed", path.display()))
         }
         Ok(m) if m.is_symlink() => Err(format!("{}: links are not allowed", path.display())),
@@ -190,7 +198,7 @@ fn text(path: &Path, remaining: &mut u64) -> Result<String, String> {
         return Err(format!("{}: expected a regular file", path.display()));
     }
     #[cfg(unix)]
-    if std::os::unix::fs::MetadataExt::nlink(&meta) != 1 {
+    if unix::fs::MetadataExt::nlink(&meta) != 1 {
         return Err(format!("{}: hard links are not allowed", path.display()));
     }
     let mut value = String::new();
@@ -213,7 +221,10 @@ fn entries(dir: &Path) -> Result<Vec<PathBuf>, String> {
         return Ok(Vec::new());
     }
     let error = |e| format!("{}: {e}", dir.display());
-    fs::read_dir(dir).map_err(error)?.map(|e| e.map(|e| e.path()).map_err(error)).collect()
+    read_dir(dir)
+        .map_err(error)?
+        .map(|e| e.map(|e| e.path()).map_err(error))
+        .collect()
 }
 
 fn resources(
@@ -223,7 +234,9 @@ fn resources(
     remaining: &mut u64,
 ) -> Result<(), String> {
     for path in entries(dir)? {
-        let meta = path.symlink_metadata().map_err(|e| format!("{}: {e}", path.display()))?;
+        let meta = path
+            .symlink_metadata()
+            .map_err(|e| format!("{}: {e}", path.display()))?;
         if meta.is_dir() {
             resources(root, &path, files, remaining)?;
         } else {
@@ -232,7 +245,7 @@ fn resources(
                 .unwrap()
                 .to_str()
                 .ok_or_else(|| format!("{}: invalid filename", path.display()))?;
-            files.insert(relative.replace(std::path::MAIN_SEPARATOR, "/"), text(&path, remaining)?);
+            files.insert(relative.replace(MAIN_SEPARATOR, "/"), text(&path, remaining)?);
         }
     }
     Ok(())
@@ -243,14 +256,16 @@ fn parse(markdown: &str) -> Result<(Header, &str), String> {
         .strip_prefix("---\n")
         .and_then(|s| s.split_once("\n---\n"))
         .ok_or("expected YAML front matter and skill instructions")?;
-    let header: Header = serde_yaml_ng::from_str(yaml).map_err(|e| e.to_string())?;
+    let header: Header = from_str(yaml).map_err(|e| e.to_string())?;
     let name = &header.name;
     if name.is_empty()
         || name.len() > 64
         || name.starts_with('-')
         || name.ends_with('-')
         || name.contains("--")
-        || !name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+        || !name
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
     {
         return Err(format!("invalid skill name: {name}"));
     }
@@ -295,7 +310,11 @@ fn load(dir: &Path) -> Result<Arc<Catalog>, String> {
         }
         skills.insert(
             header.name,
-            Skill { description: header.description, body: body.to_owned(), resources: files },
+            Skill {
+                description: header.description,
+                body: body.to_owned(),
+                resources: files,
+            },
         );
     }
     Ok(Arc::new(Catalog { guidance, skills }))
@@ -303,6 +322,10 @@ fn load(dir: &Path) -> Result<Arc<Catalog>, String> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(all(test, unix))]
+    use std::fs::hard_link;
+    #[cfg(test)]
+    use std::fs::remove_file;
     use std::fs::{create_dir_all, write};
 
     use tempfile::tempdir;
@@ -334,10 +357,13 @@ mod tests {
         let path = dir.join("ED.md");
         write(&path, "custom").unwrap();
         assert_eq!(
-            Definitions::open(dir.clone()).turn(None).unwrap().prepare(&mut json!([])),
+            Definitions::open(dir.clone())
+                .turn(None)
+                .unwrap()
+                .prepare(&mut json!([])),
             "custom"
         );
-        fs::remove_file(&path).unwrap();
+        remove_file(&path).unwrap();
         assert!(defs.reload().unwrap_err().contains("ED.md"));
         assert!(Definitions::open(dir).turn(None).is_err());
         assert!(!path.exists());
@@ -420,11 +446,11 @@ mod tests {
         for target in [temp.path().join("ED.md"), temp.path().to_owned()] {
             symlink(target, &link).unwrap();
             assert!(defs.reload().unwrap_err().contains("assets/link"));
-            fs::remove_file(&link).unwrap();
+            remove_file(&link).unwrap();
         }
         let outside = tempdir().unwrap();
         write(outside.path().join("other"), "outside").unwrap();
-        fs::hard_link(outside.path().join("other"), &link).unwrap();
+        hard_link(outside.path().join("other"), &link).unwrap();
         assert!(defs.reload().unwrap_err().contains("hard links"));
     }
 }

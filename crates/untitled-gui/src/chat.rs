@@ -31,7 +31,12 @@ use crate::{
     view::{Metrics, caret_color, wheel_steps},
 };
 
+mod history;
 mod usage;
+use history::{History, tree};
+use untitled_assistant::ed;
+use untitled_host::open_external;
+use usage::Meter;
 
 #[derive(Default)]
 pub struct Chat(Option<Sidebar>);
@@ -48,11 +53,11 @@ fn slash(input: &str) -> Option<(&str, &str)> {
 fn manage(definitions: &mut Definitions, arg: &str) -> Result<String, String> {
     match arg {
         "" => Ok("/ed reload · Reload saved definitions\n/ed skills · List skills\n/ed open-directory · Open Ed folder".into()),
-        "reload" => definitions.reload().map(|_| "Ed definitions reloaded".into()),
+        "reload" => definitions.reload().map(|()| "Ed definitions reloaded".into()),
         "skills" => definitions.skills(),
         "open-directory" => {
             let directory = definitions.directory()?;
-            untitled_host::open_external(directory).map_err(|e| e.to_string())?;
+            open_external(directory).map_err(|e| e.to_string())?;
             Ok(directory.display().to_string())
         }
         _ => Err("Unknown management command. See /ed.".into()),
@@ -63,11 +68,7 @@ fn manage(definitions: &mut Definitions, arg: &str) -> Result<String, String> {
 enum Screen {
     #[default]
     Compose,
-    History {
-        threads: Vec<ThreadSummary>,
-        selected: usize,
-        related: usize,
-    },
+    History,
     Find(Box<Find>),
     Read {
         position: usize,
@@ -87,6 +88,7 @@ struct Find {
 
 struct Sidebar {
     store: Store,
+    history: History,
     active: Conversation,
     replies: RefCell<HashMap<usize, Vec<Section>>>,
     background: HashMap<i64, Conversation>,
@@ -97,7 +99,7 @@ struct Sidebar {
     wheel: f32,
     prompt: Editor,
     cols: Cell<usize>,
-    usage: usage::Meter,
+    usage: Meter,
     has_selection: bool,
     focused: bool,
     feedback: Option<(usize, String)>,
@@ -105,6 +107,7 @@ struct Sidebar {
 
 impl Sidebar {
     fn resume(&mut self, thread: Thread) {
+        self.history.close();
         self.replies.get_mut().clear();
         if self.active.running() {
             self.background.insert(self.active.thread.id, take(&mut self.active));
@@ -160,14 +163,13 @@ impl Sidebar {
     fn history(&mut self) {
         self.scroll_top = None;
         self.wheel = 0.;
-        let Ok(mut threads) = self.store.summaries() else {
+        let Ok(threads) = self.store.summaries() else {
             self.active.notice = "Cannot read conversations".into();
             return;
         };
-        let related = |t: &ThreadSummary| self.document.is_some() && t.document == self.document;
-        threads.sort_by_key(|t| !related(t));
-        let related = threads.iter().take_while(|t| related(t)).count();
-        self.screen = Screen::History { threads, selected: 0, related };
+        self.history
+            .open(threads, self.document.as_deref(), self.active.thread.id);
+        self.screen = Screen::History;
     }
 
     fn save(&mut self) {
@@ -221,6 +223,7 @@ impl Sidebar {
     }
 
     fn find(&mut self, all: bool) {
+        self.history.close();
         let mut search = Box::<Find>::default();
         search.input.set_mode(Mode::Files);
         search.input.rows = 12;
@@ -315,6 +318,7 @@ impl Chat {
         match &side.screen {
             Screen::Compose => Some(&side.prompt),
             Screen::Find(search) => Some(&search.input),
+            Screen::History => side.history.input(),
             _ => None,
         }
     }
@@ -324,6 +328,7 @@ impl Chat {
         match &mut side.screen {
             Screen::Compose => Some(&mut side.prompt),
             Screen::Find(search) => Some(&mut search.input),
+            Screen::History => side.history.input_mut(),
             _ => None,
         }
     }
@@ -362,6 +367,7 @@ impl Workspace {
             };
             let mut chat = Sidebar {
                 store,
+                history: History::default(),
                 active: Conversation::default(),
                 replies: RefCell::default(),
                 background: HashMap::new(),
@@ -372,14 +378,14 @@ impl Workspace {
                 wheel: 0.,
                 prompt: Editor::default(),
                 cols: Cell::new(40),
-                usage: usage::Meter::new(self.handle.clone()),
+                usage: Meter::new(self.handle.clone()),
                 has_selection: false,
                 focused: true,
                 feedback: None,
             };
             chat.resume(thread.unwrap_or_else(|| Thread { document, ..Default::default() }));
             if let Some(error) = self.definitions.as_ref().and_then(Definitions::load_error) {
-                chat.active.notice = error.to_owned();
+                error.clone_into(&mut chat.active.notice);
             }
             self.chat.0 = Some(chat);
         }
@@ -400,6 +406,7 @@ impl Workspace {
         chat.has_selection = editor.external_selections().next().is_some();
         chat.focused = self.chat_focused;
         // Modifier-only IME commits can update the prompt outside chat_key.
+        chat.history.sync_input();
         if let Screen::Find(search) = &chat.screen
             && search.input.cmd != search.query
         {
@@ -408,10 +415,11 @@ impl Workspace {
         let review = self.reviews.get_mut().get(editor.buffer.document_id());
         chat.feedback = review.and_then(|r| r.feedback(chat.active.thread.id));
         if self.panels.ed && matches!(chat.screen, Screen::Compose) {
-            let messages = untitled_assistant::ed::messages(&chat.active.thread, review);
+            let messages = ed::messages(&chat.active.thread, review);
             let manual = slash(&chat.prompt.cmd).map(|(name, _)| name);
             let turn = self.definitions.as_ref().and_then(|defs| defs.turn(manual).ok());
-            chat.usage.update(messages, &chat.prompt.cmd, chat.has_selection, turn);
+            chat.usage
+                .update(messages, &chat.prompt.cmd, chat.has_selection, turn);
         }
     }
 
@@ -445,6 +453,7 @@ impl Workspace {
             && let Some(chat) = &mut self.chat.0
         {
             match &mut chat.screen {
+                Screen::History => chat.history.paste(value),
                 Screen::Find(search) => {
                     let at = search.input.prompt_pos();
                     search.input.prompt_replace(at..at, value);
@@ -474,8 +483,7 @@ impl Workspace {
                     "/new · /history · /search · /copy · /quote\n/ed · Manage Ed\n{}",
                     self.definitions
                         .as_ref()
-                        .map(|d| d.skills().unwrap_or_else(|e| e))
-                        .unwrap_or_default()
+                        .map_or_default(|d| d.skills().unwrap_or_else(|e| e))
                 )),
                 "ed" => self
                     .definitions
@@ -541,7 +549,10 @@ impl Workspace {
             }
         };
         if sending {
-            chat.active.thread.messages.push(Message::new(Role::User, chat.prompt.cmd.clone()));
+            chat.active
+                .thread
+                .messages
+                .push(Message::new(Role::User, chat.prompt.cmd.clone()));
             chat.active.thread.draft.clear();
             chat.prompt.prompt_replace(0..chat.prompt.cmd.len(), "");
             chat.active.persist(&mut chat.store);
@@ -551,7 +562,8 @@ impl Workspace {
         }
         let session = self.session.get_mut();
         let review = self.reviews.get_mut().get(session.active().buffer.document_id());
-        chat.active.start(turn, session, &self.file, review, self.handle.clone());
+        chat.active
+            .start(turn, session, &self.file, review, self.handle.clone());
     }
 
     fn copy_chat(&mut self, position: Option<usize>, tx: &mut Tx) {
@@ -595,6 +607,7 @@ impl Workspace {
                 } else if chat.flush() {
                     if command == ListChats {
                         chat.history();
+                        chat.history.reveal(tx);
                     } else {
                         chat.resume(Thread {
                             document: chat.document.clone(),
@@ -635,7 +648,7 @@ impl Workspace {
         if matches!(key, K::Char('f' | 'F'))
             && (mods == Mods::SUPER || mods == (Mods::CONTROL | Mods::SHIFT))
         {
-            let all = matches!(chat.screen, Screen::History { .. });
+            let all = matches!(chat.screen, Screen::History);
             self.chat_command(if all { GuiCommand::FindChats } else { GuiCommand::FindChat }, tx);
             return true;
         }
@@ -676,17 +689,7 @@ impl Workspace {
                     }
                 }
             },
-            Screen::History { threads, selected, .. } => match key {
-                K::Char('/') => chat.find(true),
-                K::Char('j') | K::Down if *selected + 1 < threads.len() => *selected += 1,
-                K::Char('k') | K::Up => *selected = selected.saturating_sub(1),
-                K::Enter if !threads.is_empty() => match chat.store.load(threads[*selected].id) {
-                    Ok(thread) => chat.resume(thread),
-                    Err(_) => chat.active.notice = "Cannot read conversation".into(),
-                },
-                K::Esc => chat.screen = Screen::Compose,
-                _ => (),
-            },
+            Screen::History => chat.history_key(key, mods, self.handle.clone(), tx),
             Screen::Read { position, editor, search } => match key {
                 K::Esc if search.is_some() => {
                     chat.scroll_top = None;
@@ -990,8 +993,8 @@ impl Sidebar {
     }
 }
 
-impl Chat {
-    pub fn panel(
+impl Workspace {
+    pub fn chat_panel(
         &self,
         cx: &mut Cx<Workspace>,
         kit: &Kit,
@@ -1016,7 +1019,7 @@ impl Chat {
             }
         };
         let mut panel = shell::Sidebar::new().inset(0.).header_padding(0., 0.);
-        let Some(side) = &self.0 else {
+        let Some(side) = &self.chat.0 else {
             return panel.body(label("Cannot open chat.sqlite".into())).build(kit);
         };
         let chat = &side.active;
@@ -1024,7 +1027,7 @@ impl Chat {
         let cell = font * (9. / 16.);
         let cols = ((width - 30.) / cell).max(4.) as usize;
         side.cols.set(cols);
-        let finding = self.searching();
+        let finding = self.chat.searching();
         let rows = ((height / line) as usize)
             .saturating_sub(if finding { 4 } else { 3 })
             .max(1);
@@ -1124,7 +1127,7 @@ impl Chat {
                     notice = "Tab scope · ↑↓ select · Enter open".into();
                 }
             }
-            Screen::History { threads, selected, related } => {
+            Screen::History => {
                 panel = panel.header(
                     SidebarHeader::new("History")
                         .action(action(&SEARCH, "Search all chats (/)", K::Char('/'), Mods::NONE))
@@ -1134,38 +1137,13 @@ impl Chat {
                         .radius(0.)
                         .fill(kit.c.layer_02),
                 );
-                if threads.is_empty() {
+                if side.history.empty() {
                     body = body.child(title("No conversations yet".into()));
-                }
-                let first;
-                (body, first) = viewport(body, *selected, threads.len());
-                for (i, thread) in threads.iter().enumerate().skip(first).take(rows) {
-                    if i == first || i == *related {
-                        body = body.child(title(
-                            if i < *related { "This document" } else { "Other conversations" }
-                                .into(),
-                        ));
+                } else {
+                    body = body.child(tree(self, kit, metrics));
+                    if notice.is_empty() {
+                        notice = side.history.hint().into();
                     }
-                    let dot = if thread.has_draft { "• " } else { "" };
-                    body = body.child(
-                        choice(format!("{dot}{}", thread.title), i == *selected)
-                            .key(format!("thread-{}", thread.id))
-                            .on_press(move |s: &mut Workspace, tx: &mut Tx| {
-                                if s.composing() {
-                                    return;
-                                }
-                                s.focus_editor(tx);
-                                s.chat_focused = true;
-                                if let Some(Sidebar {
-                                    screen: Screen::History { selected, .. },
-                                    ..
-                                }) = &mut s.chat.0
-                                {
-                                    *selected = i;
-                                    s.chat_key(K::Enter, Mods::NONE, tx);
-                                }
-                            }),
-                    );
                 }
             }
             Screen::Read { position, editor, search } => {
@@ -1248,7 +1226,9 @@ impl Chat {
                 body = body.scroll_bar(kit);
             }
         }
-        if let Some(input) = self.prompt() {
+        if !matches!(side.screen, Screen::History)
+            && let Some(input) = self.chat.prompt()
+        {
             let mut value = input.cmd.clone();
             let mut caret = input.prompt_pos();
             if side.focused {
@@ -1323,6 +1303,9 @@ impl Chat {
 #[cfg(test)]
 mod tests {
     #[cfg(test)]
+    use std::fs::write;
+
+    #[cfg(test)]
     use rune::Env;
     #[cfg(test)]
     use rune::Key;
@@ -1395,7 +1378,7 @@ mod tests {
         rt.update(|s, tx| {
             s.file = dir.path().join("session.sqlite");
             s.definitions = Some(Definitions::open(dir.path().join("ed")));
-            std::fs::write(dir.path().join("ed/ED.md"), "").unwrap();
+            write(dir.path().join("ed/ED.md"), "").unwrap();
             s.toggle(Panel::Ed, tx);
             for input in ["/ed reload", "/handoff", "/help", "/se", "/ed restore-defaults"] {
                 let side = s.chat.0.as_mut().unwrap();
@@ -1436,7 +1419,11 @@ mod tests {
             mods: rune::Mods { shift: true, ..rune::Mods::NONE },
         });
         rt.frame(0.02);
-        assert!(rt.elements().iter().any(|e| e.focused && e.key.as_deref() == Some("chat-usage")));
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.focused && e.key.as_deref() == Some("chat-usage"))
+        );
         rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
         rt.frame(0.02);
         assert!(rt.state.chat_focused);

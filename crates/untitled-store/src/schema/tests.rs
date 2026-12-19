@@ -49,10 +49,19 @@ fn stores_adopt_unversioned_data_and_refuse_newer_versions() -> Result<()> {
             _ => unreachable!(),
         };
         open()?;
-        let version = if name == "chat" { 2 } else { 1 };
+        let version = if name == "chat" { 3 } else { 1 };
         assert_eq!(sql(&path, &["PRAGMA user_version"])?, version);
         if name == "chat" {
-            sql(&path, &["ALTER TABLE messages DROP COLUMN created_at", "PRAGMA user_version"])?;
+            sql(
+                &path,
+                &[
+                    "ALTER TABLE threads DROP COLUMN title_source",
+                    "ALTER TABLE threads DROP COLUMN title",
+                    "ALTER TABLE threads DROP COLUMN replied",
+                    "ALTER TABLE messages DROP COLUMN created_at",
+                    "PRAGMA user_version",
+                ],
+            )?;
         }
         let (insert, check) = match name {
             "session" => (
@@ -84,6 +93,47 @@ fn stores_adopt_unversioned_data_and_refuse_newer_versions() -> Result<()> {
         assert!(open().unwrap_err().to_string().contains("version 99"));
         assert_eq!(fs::read(&path)?, before);
     }
+    Ok(())
+}
+
+#[test]
+fn title_migration_preserves_conversations_and_restore_order() -> Result<()> {
+    let dir = tempdir()?;
+    let path = dir.path().join("chat.sqlite");
+    sql(
+        &path,
+        &[
+            "CREATE TABLE threads (id INTEGER PRIMARY KEY, document TEXT, draft TEXT NOT NULL, updated INTEGER NOT NULL UNIQUE)",
+            "CREATE TABLE messages (thread_id INTEGER REFERENCES threads(id), position INTEGER, role TEXT, body TEXT, created_at INTEGER, PRIMARY KEY(thread_id, position))",
+            "INSERT INTO threads VALUES (9, 'doc', '未送信', 1), (3, 'doc', '次', 2)",
+            "INSERT INTO messages VALUES (9, 0, 'user', '> 雨\n\n推敲して', 17), (9, 1, 'assistant', '結び', 18)",
+            "PRAGMA user_version=2",
+            "PRAGMA user_version",
+        ],
+    )?;
+    let mut store = chat::Store::open(&path)?;
+    let rows = store.summaries()?;
+    assert_eq!(rows[1].title, "推敲して");
+    assert!(rows.iter().all(|r| r.title_source.is_none()));
+    assert!(!store.claim_initial_title(9)?);
+    assert!(store.claim_initial_title(3)?);
+    assert!(store.set_title(9, "雨の日", false)?);
+    assert_eq!(store.summaries()?[1].title_source.as_deref(), Some("auto"));
+    assert!(store.set_title(9, " 結びを直す ", true)?);
+    drop(store);
+    let mut store = chat::Store::open(&path)?;
+    assert!(!store.claim_initial_title(3)?);
+    assert!(!store.set_title(9, "遅れた候補", false)?);
+    let rows = store.summaries()?;
+    assert_eq!((rows[0].id, rows[1].id), (3, 9));
+    assert_eq!(rows[1].title, "結びを直す");
+    assert_eq!(rows[1].title_source.as_deref(), Some("manual"));
+    assert_eq!(store.latest(Some("doc"))?.unwrap().id, 3);
+    let old = store.load(9)?;
+    assert_eq!(old.draft, "未送信");
+    assert_eq!(old.messages[0].content, "> 雨\n\n推敲して");
+    assert_eq!(old.messages[1].content, "結び");
+    assert_eq!(old.messages[1].created_at, Some(18));
     Ok(())
 }
 

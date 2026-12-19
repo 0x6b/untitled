@@ -3,7 +3,7 @@ use std::{sync::Arc, thread::spawn};
 use async_channel::{Sender, bounded};
 use rune::{AppHandle, El, row, text};
 use rune_kit::{Kit, ProgressCircle};
-use untitled_assistant::definitions::Turn;
+use untitled_assistant::{definitions::Turn, ed::chat_usage};
 use untitled_openai::Message;
 
 use crate::Workspace;
@@ -38,9 +38,8 @@ impl Meter {
             while let Ok(input) = rx.recv_blocking() {
                 let key = (input.selected, input.turn.clone());
                 if cached.as_ref() != Some(&key) {
-                    estimate = input.turn.as_ref().and_then(|turn| {
-                        untitled_assistant::ed::chat_usage(input.selected, turn)
-                    });
+                    estimate =
+                        input.turn.as_ref().and_then(|turn| chat_usage(input.selected, turn));
                     cached = Some(key);
                 }
                 let fraction = estimate.as_mut().map(|e| e.fraction(&input.messages, &input.draft));
@@ -58,12 +57,16 @@ impl Meter {
         Self { queue, current: None, reading: Reading::Pending }
     }
 
-    pub fn update(&mut self, messages: Vec<Message>, draft: &str, selected: bool, turn: Option<Turn>) {
-        if self
-            .current
-            .as_ref()
-            .is_some_and(|c| c.selected == selected && c.turn == turn && c.draft == draft && c.messages == messages)
-        {
+    pub fn update(
+        &mut self,
+        messages: Vec<Message>,
+        draft: &str,
+        selected: bool,
+        turn: Option<Turn>,
+    ) {
+        if self.current.as_ref().is_some_and(|c| {
+            c.selected == selected && c.turn == turn && c.draft == draft && c.messages == messages
+        }) {
             return;
         }
         let input = Arc::new(Input { messages, draft: draft.into(), selected, turn });

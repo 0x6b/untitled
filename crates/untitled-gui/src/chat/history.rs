@@ -1,0 +1,453 @@
+use std::{sync::Arc, thread::spawn};
+
+use rune::{AppHandle, TextEdit};
+use rune_kit::{Tree, TreeItem, TreeModel, TreeStyle};
+use untitled_assistant::ed::messages;
+use untitled_openai::suggest_title;
+
+use super::*;
+
+enum Row {
+    Group(&'static str),
+    Thread(ThreadSummary),
+}
+
+#[derive(Default)]
+pub(super) struct History {
+    tree: TreeModel<Row>,
+    automatic: HashMap<i64, Arc<()>>,
+    waiting: Option<Arc<()>>,
+    rename: Option<Box<Rename>>,
+}
+
+#[derive(Default)]
+struct Rename {
+    input: Editor,
+    before_preedit: Option<TextEdit>,
+    confirmed: bool,
+}
+
+impl History {
+    pub(super) fn close(&mut self) {
+        self.tree.clear();
+        self.rename = None;
+        self.waiting = None;
+    }
+
+    pub(super) fn open(
+        &mut self,
+        mut threads: Vec<ThreadSummary>,
+        document: Option<&str>,
+        active: i64,
+    ) {
+        self.close();
+        self.tree = TreeModel::new().key("history");
+        let related = |t: &ThreadSummary| document.is_some() && t.document.as_deref() == document;
+        threads.sort_by_key(|t| !related(t));
+        for thread in threads {
+            let group = if related(&thread) { "This document" } else { "Other conversations" };
+            if !self.tree.contains(group) {
+                self.tree.insert(None, group, Row::Group(group));
+            }
+            let select = self.tree.cursor().is_none() || thread.id == active;
+            let id = thread.id.to_string();
+            self.tree.insert(None, &id, Row::Thread(thread));
+            if select {
+                self.tree.select(&id);
+            }
+        }
+    }
+
+    pub(super) fn reveal(&mut self, tx: &mut Tx) {
+        if let Some(id) = self.tree.cursor().map(str::to_owned) {
+            self.tree.reveal(&id, tx);
+        }
+    }
+
+    pub(super) fn empty(&self) -> bool {
+        self.tree.is_empty()
+    }
+
+    pub(super) fn hint(&self) -> &'static str {
+        if self.waiting.is_some() {
+            "Suggesting a title… · Esc cancel"
+        } else if self.rename.is_some() {
+            "Enter save · Esc cancel"
+        } else {
+            "Enter open · r rename · Shift+R suggest"
+        }
+    }
+
+    fn selected(&self) -> Option<&ThreadSummary> {
+        let Row::Thread(thread) = self.tree.get(self.tree.cursor()?)? else { return None };
+        Some(thread)
+    }
+
+    fn step(&mut self, delta: isize, tx: &mut Tx) {
+        let Some(mut row) = self.tree.cursor().and_then(|id| self.tree.visible_row(id)) else {
+            return;
+        };
+        while let Some(next) = row.checked_add_signed(delta) {
+            let Some((item, entry)) = self.tree.row(next) else { break };
+            if matches!(item, Row::Thread(_)) {
+                let id = entry.id.to_owned();
+                self.tree.reveal(&id, tx);
+                break;
+            }
+            row = next;
+        }
+    }
+
+    fn edit(&mut self, id: i64, title: String) {
+        self.automatic.remove(&id);
+        self.waiting = None;
+        if self.tree.begin_edit(&id.to_string(), title) {
+            let mut rename = Box::<Rename>::default();
+            rename.input.set_mode(Mode::Files);
+            rename.input.rows = 12;
+            self.rename = Some(rename);
+        }
+    }
+
+    pub(super) fn input(&self) -> Option<&Editor> {
+        Some(&self.rename.as_ref()?.input)
+    }
+
+    pub(super) fn input_mut(&mut self) -> Option<&mut Editor> {
+        Some(&mut self.rename.as_mut()?.input)
+    }
+
+    pub(super) fn paste(&mut self, value: &str) {
+        if let Some(edit) = self.tree.editor_mut() {
+            edit.insert(value);
+        }
+    }
+
+    // Rune owns the selection, undo and native IME. Show the built-in IME's
+    // uncommitted text over a snapshot so cancelling restores the selection.
+    pub(super) fn sync_input(&mut self) {
+        let (Some(rename), Some(edit)) = (&mut self.rename, self.tree.editor_mut()) else { return };
+        if let Some(before) = rename.before_preedit.take() {
+            *edit = before;
+        }
+        if !rename.input.cmd.is_empty() {
+            edit.insert(&take(&mut rename.input.cmd));
+        }
+        if let Some(marked) = rename.input.japanese_preedit() {
+            rename.before_preedit = Some(edit.clone());
+            let start = edit.range().0;
+            edit.insert(&marked);
+            edit.set_selection(start, edit.focus);
+        }
+    }
+}
+
+impl Chat {
+    pub fn renaming(&self) -> bool {
+        self.0.as_ref().is_some_and(|side| {
+            matches!(side.screen, Screen::History) && side.history.rename.is_some()
+        })
+    }
+
+    pub fn rename_key(&mut self, key: K, mods: Mods, tx: &mut Tx) -> bool {
+        let history = &mut self.0.as_mut().unwrap().history;
+        let rename = history.rename.as_mut().unwrap();
+        let input = &mut rename.input;
+        let handled = input.japanese_key(key, mods);
+        if handled || input.has_japanese_preedit() || !input.cmd.is_empty() {
+            history.sync_input();
+            tx.instant();
+            return handled;
+        }
+        // Rune also fires on_rename on blur. Only Enter accepts a suggestion.
+        rename.confirmed = key == K::Enter && mods.is_empty();
+        false
+    }
+
+    pub fn name_after_reply(&mut self, id: i64, handle: AppHandle<Workspace>) {
+        let side = self.0.as_mut().unwrap();
+        if side.history.tree.is_editing(&id.to_string())
+            || (side.history.waiting.is_some()
+                && side.history.selected().is_some_and(|t| t.id == id))
+        {
+            return;
+        }
+        side.generate(id, None, handle);
+    }
+}
+
+impl Sidebar {
+    pub(super) fn history_key(
+        &mut self,
+        key: K,
+        mods: Mods,
+        handle: AppHandle<Workspace>,
+        tx: &mut Tx,
+    ) {
+        if key == K::Esc {
+            if self.history.waiting.take().is_none() {
+                self.history.close();
+                self.screen = Screen::Compose;
+            }
+            return;
+        }
+        if key == K::Char('/') {
+            self.find(true);
+            return;
+        }
+        let Some(thread) = self.history.selected() else { return };
+        let id = thread.id;
+        match key {
+            K::Char('r') if mods.is_empty() => self.history.edit(id, thread.title.clone()),
+            K::Char('R' | 'r') if !tx.key_repeat() && (mods == Mods::SHIFT || mods.is_empty()) => {
+                self.generate(id, Some(thread.title.clone()), handle);
+            }
+            _ if self.history.waiting.is_some() => (),
+            K::Char('j') | K::Down => self.history.step(1, tx),
+            K::Char('k') | K::Up => self.history.step(-1, tx),
+            K::Enter => match self.store.load(id) {
+                Ok(thread) => self.resume(thread),
+                Err(_) => self.active.notice = "Cannot read conversation".into(),
+            },
+            _ => (),
+        }
+    }
+
+    fn generate(&mut self, id: i64, current: Option<String>, handle: AppHandle<Workspace>) {
+        let explicit = current.is_some();
+        let token = Arc::new(());
+        if explicit {
+            self.history.automatic.remove(&id);
+            self.history.waiting = Some(token.clone());
+        } else {
+            self.history.automatic.insert(id, token.clone());
+        }
+        let Ok(mut thread) = self.store.load(id) else {
+            self.generated(id, &token, explicit, None);
+            return;
+        };
+        let start = thread.messages.len().saturating_sub(if explicit { 8 } else { 2 });
+        thread.messages.drain(..start);
+        spawn(move || {
+            let title = if thread.messages.is_empty() {
+                None
+            } else {
+                suggest_title(current.as_deref(), &messages(&thread, None))
+            };
+            handle.update(move |s, tx| {
+                if let Some(side) = &mut s.chat.0 {
+                    side.generated(id, &token, explicit, title);
+                    tx.instant();
+                }
+            });
+        });
+    }
+
+    fn generated(&mut self, id: i64, token: &Arc<()>, explicit: bool, title: Option<String>) {
+        let h = &mut self.history;
+        if explicit {
+            if !matches!(self.screen, Screen::History)
+                || !h.waiting.as_ref().is_some_and(|t| Arc::ptr_eq(t, token))
+            {
+                return;
+            }
+            h.waiting = None;
+            if let Some(title) = title {
+                h.edit(id, title);
+            } else {
+                self.active.notice = "Could not suggest a title".into();
+            }
+        } else if h.automatic.get(&id).is_some_and(|t| Arc::ptr_eq(t, token)) {
+            h.automatic.remove(&id);
+            if let Some(title) = title
+                && self.store.set_title(id, &title, false).unwrap_or(false)
+                && let Some(Row::Thread(thread)) = h.tree.get_mut(&id.to_string())
+            {
+                thread.title = title;
+            }
+        }
+    }
+}
+
+pub(super) fn tree(state: &Workspace, kit: &Kit, metrics: Metrics) -> El {
+    let mut style =
+        TreeStyle::from_kit(kit).label(metrics.mono(), kit.c.text_base, kit.c.text_base);
+    style.row_height = metrics.line;
+    let heading = kit.ty.ui;
+    let muted = kit.c.text_muted;
+    Tree::new(
+        |s: &Workspace| &s.chat.0.as_ref().unwrap().history.tree,
+        |s: &mut Workspace| &mut s.chat.0.as_mut().unwrap().history.tree,
+        |row| match row {
+            Row::Group(name) => name,
+            Row::Thread(thread) => &thread.title,
+        },
+    )
+    .name("History")
+    .style(style)
+    .scroll_bar(true)
+    .row(|node, _| match node {
+        Row::Group(name) => TreeItem::new(*name),
+        Row::Thread(t) => {
+            TreeItem::new(if t.has_draft { format!("• {}", t.title) } else { t.title.clone() })
+        }
+    })
+    .row_el(move |_, node, row, item| match node {
+        Row::Group(name) => text(*name).key(row.id).font(heading).color(muted),
+        Row::Thread(_) => item,
+    })
+    .on_select(|s, _, tx| {
+        s.focus_editor(tx);
+        s.chat_focused = true;
+        s.chat.0.as_mut().unwrap().history.waiting = None;
+        s.changed(tx);
+    })
+    .on_open(|s, _, tx| {
+        s.chat_key(K::Enter, Mods::NONE, tx);
+        s.changed(tx);
+    })
+    .on_rename_cancel(|s, _, tx| {
+        s.chat.0.as_mut().unwrap().history.rename = None;
+        tx.instant();
+    })
+    .on_rename(|s, key, value, tx| {
+        let side = s.chat.0.as_mut().unwrap();
+        if !side.history.rename.take().is_some_and(|r| r.confirmed) {
+            return;
+        }
+        let Some(Row::Thread(thread)) = side.history.tree.get_mut(key) else { return };
+        let title = value.trim();
+        if side.store.set_title(thread.id, title, true).unwrap_or(false) {
+            thread.title = title.into();
+            side.active.notice.clear();
+        } else {
+            let id = thread.id;
+            side.active.notice = if title.is_empty() || title.contains(['\n', '\r']) {
+                "Enter a non-empty, single-line title"
+            } else {
+                "Could not save title"
+            }
+            .into();
+            side.history.edit(id, value.into());
+        }
+        tx.instant();
+    })
+    .build(state, kit)
+    .grow(1.)
+    .min_h(0.)
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::{Ime, Key, KeyEvent, Runtime};
+    use tempfile::{TempDir, tempdir};
+
+    use super::*;
+    use crate::{Panel, tests::editor};
+
+    fn history() -> (TempDir, Runtime<Workspace>) {
+        let dir = tempdir().unwrap();
+        let mut rt = editor("原稿");
+        rt.update(|s, tx| {
+            s.file = dir.path().join("session.sqlite");
+            s.toggle(Panel::Ed, tx);
+            let side = s.chat.0.as_mut().unwrap();
+            side.active.thread.messages = vec![Message::new(Role::User, "最初の依頼")];
+            side.insert("下書き");
+            side.save();
+            side.store
+                .save(&mut Thread { draft: "別の会話".into(), ..Default::default() })
+                .unwrap();
+            side.history();
+            tx.instant();
+        });
+        rt.frame(0.1);
+        (dir, rt)
+    }
+
+    fn press(rt: &mut Runtime<Workspace>, key: Key) {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.1);
+        rt.frame(0.1);
+    }
+
+    #[test]
+    fn manual_rename_uses_current_row_and_ignores_late_results() {
+        let (_dir, mut rt) = history();
+        let side = rt.state.chat.0.as_mut().unwrap();
+        assert_eq!(side.history.selected().unwrap().id, 1);
+        let old = Arc::new(());
+        side.history.automatic.insert(1, old.clone());
+        press(&mut rt, Key::Text("r".into()));
+        assert!(rt.find("history-edit").is_some());
+        rt.ime(Ime::Preedit("あめ".into(), None, vec![]));
+        press(&mut rt, Key::Enter);
+        assert!(rt.state.chat.renaming());
+        rt.ime(Ime::Commit("雨の結び".into()));
+        press(&mut rt, Key::Enter);
+        let side = rt.state.chat.0.as_mut().unwrap();
+        side.generated(1, &old, false, Some("遅れた提案".into()));
+        let rows = side.store.summaries().unwrap();
+        assert_eq!(rows[1].title, "雨の結び");
+        assert_eq!(rows[1].title_source.as_deref(), Some("manual"));
+        assert_eq!(side.store.load(1).unwrap().draft, "下書き");
+        press(&mut rt, Key::Up);
+        press(&mut rt, Key::Enter);
+        let side = rt.state.chat.0.as_mut().unwrap();
+        assert_eq!(side.active.thread.id, 2);
+        assert_eq!(side.prompt.cmd, "別の会話");
+    }
+
+    #[test]
+    fn a_background_title_follows_its_thread_and_a_suggestion_needs_confirmation() {
+        let (_dir, mut rt) = history();
+        let side = rt.state.chat.0.as_mut().unwrap();
+        let token = Arc::new(());
+        side.history.automatic.insert(2, token.clone());
+        side.generated(2, &token, false, Some("自動".into()));
+        assert_eq!(side.history.selected().unwrap().title, "最初の依頼");
+        press(&mut rt, Key::Up);
+        let side = rt.state.chat.0.as_mut().unwrap();
+        assert_eq!(side.history.selected().unwrap().title, "自動");
+        side.history.waiting = Some(token.clone());
+        press(&mut rt, Key::Escape);
+        let side = rt.state.chat.0.as_mut().unwrap();
+        side.generated(2, &token, true, Some("取消済み".into()));
+        assert!(side.history.rename.is_none());
+        for key in [Key::Escape, Key::Enter] {
+            rt.update(|s, tx| {
+                let side = s.chat.0.as_mut().unwrap();
+                side.history.waiting = Some(token.clone());
+                side.generated(2, &token, true, Some("新しい案".into()));
+                tx.instant();
+            });
+            rt.frame(0.1);
+            rt.frame(0.1);
+            let rows = rt.state.chat.0.as_ref().unwrap().store.summaries().unwrap();
+            assert_eq!(rows[0].title_source.as_deref(), Some("auto"));
+            press(&mut rt, key);
+        }
+        let rows = rt.state.chat.0.as_ref().unwrap().store.summaries().unwrap();
+        assert_eq!(rows[0].title, "新しい案");
+        assert_eq!(rows[0].title_source.as_deref(), Some("manual"));
+    }
+
+    #[cfg(feature = "ime")]
+    #[test]
+    fn conversion_keys_do_not_submit_or_cancel_the_rename() {
+        let (_dir, mut rt) = history();
+        for key in [Key::Text("r".into()), Key::Function(2), Key::Text("toukyou ".into())] {
+            press(&mut rt, key);
+        }
+        assert!(rt.state.chat.prompt().unwrap().japanese_active_clause().is_some());
+        press(&mut rt, Key::Escape);
+        assert!(rt.state.chat.renaming());
+        press(&mut rt, Key::Text(" ".into()));
+        press(&mut rt, Key::Enter);
+        assert!(rt.state.chat.renaming());
+        assert!(!rt.state.chat.prompt().unwrap().has_japanese_preedit());
+        press(&mut rt, Key::Enter);
+        let side = rt.state.chat.0.as_ref().unwrap();
+        assert_eq!(side.store.summaries().unwrap()[1].title, "東京");
+    }
+}

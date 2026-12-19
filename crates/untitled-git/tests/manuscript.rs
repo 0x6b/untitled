@@ -17,11 +17,7 @@ fn git(root: &Path, args: &[&str]) {
         .args(args)
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
 }
 
 fn book() -> TempDir {
@@ -57,13 +53,7 @@ fn only_manuscript_changes_and_no_index_writes() {
     assert_eq!(proposal.branch, "main");
     assert_eq!(proposal.diff, "@@ -1,1 +1,1 @@\n-駅\n+会話\n");
     let changes = history(&file, 10).unwrap();
-    assert_eq!(
-        changes
-            .iter()
-            .map(|r| r.subject.as_str())
-            .collect::<Vec<_>>(),
-        ["改稿", "初稿"]
-    );
+    assert_eq!(changes.iter().map(|r| r.subject.as_str()).collect::<Vec<_>>(), ["改稿", "初稿"]);
     assert_eq!(history(&file, 1).unwrap(), changes[..1]);
     assert_eq!(fs::read(&index).unwrap(), original);
     assert_eq!(fs::read(root.join("other")).unwrap(), b"private");
@@ -97,10 +87,7 @@ fn cannot_hide_staged_changes_with_an_alternate_index() {
     fs::copy(root.join(".git/index"), root.join(".git/other-index")).unwrap();
     git(root, &["add", FILE]);
     git(root, &["config", "gitoxide.core.indexFile", "other-index"]);
-    assert!(matches!(
-        inspect(&root.join(FILE), false),
-        Err(Error::AlternateIndex)
-    ));
+    assert!(matches!(inspect(&root.join(FILE), false), Err(Error::AlternateIndex)));
 }
 
 #[test]
@@ -162,10 +149,7 @@ fn rejects_untracked_binary_and_special_entries() {
     assert!(matches!(inspect(&file, false), Err(Error::Staged)));
     git(root, &["reset", "--", FILE]);
     git(root, &["update-index", "--skip-worktree", FILE]);
-    assert!(matches!(
-        inspect(&file, false),
-        Err(Error::SpecialIndexEntry)
-    ));
+    assert!(matches!(inspect(&file, false), Err(Error::SpecialIndexEntry)));
 }
 
 #[test]
@@ -178,19 +162,12 @@ fn detects_requirements_without_running_commands() {
     fs::create_dir(root.join(".git/hooks")).unwrap();
     fs::write(root.join(".git/hooks/pre-commit"), "touch ran").unwrap();
     let result = inspect(&root.join(FILE), false).unwrap();
-    for reason in [
-        Requirement::Signing,
-        Requirement::Hooks,
-        Requirement::AttributesOrConversion,
-    ] {
+    for reason in [Requirement::Signing, Requirement::Hooks, Requirement::AttributesOrConversion] {
         assert!(result.preview_only.contains(&reason));
     }
     assert!(!root.join("ran").exists());
     fs::write(root.join(".git/config"), "[broken").unwrap();
-    assert!(matches!(
-        inspect(&root.join(FILE), false),
-        Err(Error::Git(_))
-    ));
+    assert!(matches!(inspect(&root.join(FILE), false), Err(Error::Git(_))));
 }
 
 #[test]
@@ -222,16 +199,9 @@ fn identities_follow_git_dir_without_git_on_path() {
         fs::write(&local, "[user]\nemail = local@example.org\n").unwrap();
         let overridden = inspect(&linked, false).unwrap();
         assert_eq!(overridden.author.name, draft.author.name);
-        assert_eq!(
-            overridden.author.email.as_deref(),
-            Some("local@example.org")
-        );
+        assert_eq!(overridden.author.email.as_deref(), Some("local@example.org"));
         fs::remove_file(local).unwrap();
-        fs::write(
-            root.join("pen"),
-            "[user]\nname = 別名\nemail = new@example.org\n",
-        )
-        .unwrap();
+        fs::write(root.join("pen"), "[user]\nname = 別名\nemail = new@example.org\n").unwrap();
         assert_ne!(inspect(&linked, false).unwrap(), draft);
         assert_eq!(inspect(&file, false).unwrap(), main);
         return;

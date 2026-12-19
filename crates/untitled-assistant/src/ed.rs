@@ -2,23 +2,23 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 use untitled_core::editor::{DocumentId, session::Session};
-use untitled_openai::{Message, function};
+use untitled_openai::{ChatUsage, Message, function};
 use untitled_store::{chat, chat::Thread};
-use untitled_tools::{Action, Document, Receipt, Target, ToolResult};
+use untitled_tools::{Action, Document, Receipt, Target, Tool, ToolResult};
 
-use crate::review::Review;
+use crate::{definitions::Turn, review::Review};
 
 pub fn functions(document: &Document) -> Value {
     definitions(document.tools())
 }
 
-pub fn chat_usage(selected: bool, turn: &crate::definitions::Turn) -> Option<untitled_openai::ChatUsage> {
+pub fn chat_usage(selected: bool, turn: &Turn) -> Option<ChatUsage> {
     let mut tools = definitions(untitled_tools::tools(selected));
     let local = turn.prepare(&mut tools);
-    untitled_openai::ChatUsage::new(&tools, &local)
+    ChatUsage::new(&tools, &local)
 }
 
-fn definitions(tools: Vec<untitled_tools::Tool>) -> Value {
+fn definitions(tools: Vec<Tool>) -> Value {
     tools
         .into_iter()
         .map(|tool| function(tool.name, &tool.description, tool.input_schema))

@@ -31,7 +31,7 @@ fn searching_never_creates_a_database_and_treats_wildcards_literally() -> Result
     assert!(!path(&session).exists());
 
     let store = Store::open(&path(&session))?;
-    store.execute("INSERT INTO threads VALUES (1, 'doc', '', 1)")?;
+    store.execute("INSERT INTO threads (id, document, draft, updated) VALUES (1, 'doc', '', 1)")?;
     store.execute(
         "INSERT INTO messages VALUES (1, 0, 'user', '雨%_A', NULL), (1, 1, 'assistant', '雨の日A', NULL)",
     )?;
@@ -46,7 +46,7 @@ fn searching_never_creates_a_database_and_treats_wildcards_literally() -> Result
 fn sidebar_finds_literal_text_in_replies_and_unsent_drafts() -> Result<()> {
     let dir = tempdir()?;
     let store = Store::open(&dir.path().join("chat.sqlite"))?;
-    store.execute("INSERT INTO threads VALUES (1, 'doc', '', 1), (2, NULL, '草稿%_雨', 2)")?;
+    store.execute("INSERT INTO threads (id, document, draft, updated) VALUES (1, 'doc', '', 1), (2, NULL, '草稿%_雨', 2)")?;
     store.execute(
         "INSERT INTO messages VALUES (1, 0, 'user', '雨', NULL), (1, 1, 'assistant', '明日%_雨です', NULL)",
     )?;
@@ -125,7 +125,7 @@ fn failed_message_write_rolls_back_new_thread() -> Result<()> {
 fn latest_skips_unrelated_messages_but_history_validates_roles() -> Result<()> {
     let store = Store::open(Path::new(":memory:"))?;
     store.execute("PRAGMA ignore_check_constraints = ON")?;
-    store.execute("INSERT INTO threads VALUES (1, NULL, '', 1), (2, NULL, 'new', 2)")?;
+    store.execute("INSERT INTO threads (id, document, draft, updated) VALUES (1, NULL, '', 1), (2, NULL, 'new', 2)")?;
     store.execute("INSERT INTO messages VALUES (1, 0, 'invalid', 'old', NULL)")?;
     assert_eq!(store.latest(None)?.unwrap().draft, "new");
     assert!(store.summaries().is_err());

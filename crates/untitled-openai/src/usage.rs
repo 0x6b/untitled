@@ -56,6 +56,9 @@ impl ChatUsage {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(test)]
+    use std::slice::from_ref;
+
     use serde_json::json;
 
     use super::*;
@@ -74,12 +77,17 @@ mod tests {
         let mut usage = ChatUsage::for_model(DEFAULT_MODEL, &tools, "").unwrap();
         assert_eq!(usage.window, 1_050_000);
         let base = usage.fraction(&[], "");
-        assert!(base > ChatUsage::for_model(DEFAULT_MODEL, &json!([]), "").unwrap().fraction(&[], ""));
-        let mut skill = ChatUsage::for_model(DEFAULT_MODEL, &tools, &"港の物語".repeat(100)).unwrap();
+        assert!(
+            base > ChatUsage::for_model(DEFAULT_MODEL, &json!([]), "")
+                .unwrap()
+                .fraction(&[], "")
+        );
+        let mut skill =
+            ChatUsage::for_model(DEFAULT_MODEL, &tools, &"港の物語".repeat(100)).unwrap();
         assert!(skill.fraction(&[], "") > base);
         assert_eq!(usage.fraction(&[], " \n"), base);
         let message = Message { role: Role::User, content: "雨と雪".into() };
-        let sent = usage.fraction(std::slice::from_ref(&message), "");
+        let sent = usage.fraction(from_ref(&message), "");
         assert!(sent > base);
         assert_eq!(usage.fraction(&[], &message.content), sent);
         assert!(usage.fraction(&[message], "別の案") > sent);

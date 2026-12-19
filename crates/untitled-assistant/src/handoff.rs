@@ -1,6 +1,6 @@
 //! Build a new conversation's first Ed message without changing the source thread.
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Value, from_str, json};
 use untitled_markdown::last_comparison;
 use untitled_openai::{Message, Role, structured_chat};
 use untitled_store::chat::Thread;
@@ -67,13 +67,15 @@ fn render(text: &str, comparison: Option<&str>) -> Result<String, String> {
         title: String,
         brief: String,
     }
-    let Brief { title, brief } = serde_json::from_str(text).map_err(|_| INVALID)?;
+    let Brief { title, brief } = from_str(text).map_err(|_| INVALID)?;
     let title = title.trim();
     let brief = brief.trim();
     if title.is_empty()
         || title.chars().any(char::is_control)
         || brief.is_empty()
-        || brief.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+        || brief
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
         || [title, brief].iter().any(|s| s.contains("```") || s.contains("~~~"))
     {
         return Err(INVALID.into());
@@ -108,7 +110,9 @@ mod tests {
             draft: "/handoff".into(),
             messages: vec![
                 Message {
-                    role: Role::User, content: "結びを変えたい".into(), created_at: None
+                    role: Role::User,
+                    content: "結びを変えたい".into(),
+                    created_at: None,
                 },
                 Message {
                     role: Role::Assistant,
@@ -151,7 +155,10 @@ mod tests {
         let editor = session.active();
         editor.replace(0, 0, "雨。原稿の続き");
         editor.set_external_selection(0..3);
-        let change = ChangeSet { reason: "季節".into(), edits: vec![(0..3, "雪".into())] };
+        let change = ChangeSet {
+            reason: "季節".into(),
+            edits: vec![(0..3, "雪".into())],
+        };
         let mut review = Review::proposal(&mut editor.buffer, vec![change], (7, 1));
         assert!(Handoff::prepare(&thread, Some(&review)).is_err());
         let other = Thread { id: 8, ..source() };

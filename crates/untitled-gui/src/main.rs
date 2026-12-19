@@ -53,6 +53,8 @@ use clap::Parser;
 use colors::Colors;
 use context::Menu;
 use crossterm::event::{KeyCode as K, KeyModifiers as Mods};
+#[cfg(not(test))]
+use dirs::config_dir;
 use ghosttext::GhostText;
 use inline_images::Images;
 use input::ShiftTap;
@@ -75,7 +77,7 @@ use rune::{App, AppHandle, AppSpec, PointerPress, QuitResponse, Titlebar, Tx};
 use rune_kit::shell::TabDragState;
 use sidebar::{Browser, file_path};
 use terminal::Terminal;
-use untitled_assistant::review::Review;
+use untitled_assistant::{definitions::Definitions, review::Review};
 use untitled_core::{
     editor::{
         DocumentId, Mode, Pending,
@@ -112,7 +114,7 @@ struct Workspace {
     lightbox: Option<Lightbox>,
     panels: Panels,
     chat: Chat,
-    definitions: Option<untitled_assistant::definitions::Definitions>,
+    definitions: Option<Definitions>,
     chat_focused: bool,
     browser_focused: bool,
     reviews: RefCell<HashMap<DocumentId, Review>>,
@@ -227,6 +229,7 @@ impl Workspace {
         if cfg!(feature = "ime")
             && self.editor_menu.is_none()
             && ed.pending() != Pending::Reload
+            && !self.chat.renaming()
             && !self.terminal.get_mut().focused()
         {
             tx.focus("workspace", false);
@@ -429,7 +432,7 @@ fn main() -> Result<()> {
 
 fn app(session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<Workspace> {
     #[cfg(not(test))]
-    let ed_dir = dirs::config_dir().map(|dir| dir.join("untitled/ed"));
+    let ed_dir = config_dir().map(|dir| dir.join("untitled/ed"));
     #[cfg(test)]
     let ed_dir = file.parent().filter(|p| p.is_absolute()).map(|dir| dir.join("ed"));
     let mut spec = AppSpec::new("Untitled", (760., 420.), || unreachable!(), view::view);
@@ -460,7 +463,7 @@ fn app(session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<Works
             lightbox: None,
             panels: Default::default(),
             chat: Default::default(),
-            definitions: ed_dir.map(untitled_assistant::definitions::Definitions::open),
+            definitions: ed_dir.map(Definitions::open),
             chat_focused: false,
             browser_focused: false,
             reviews: Default::default(),

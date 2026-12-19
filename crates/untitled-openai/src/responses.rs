@@ -167,7 +167,7 @@ fn chat_request(model: &str, messages: &[Message], local: &str) -> Value {
 
 fn structured_request(messages: &[Message], instructions: &str, format: Value) -> Value {
     let mut body = chat_body(&chat_model(), messages, instructions);
-    body["text"] = json!({"format": format});
+    body["text"]["format"] = format;
     body
 }
 

@@ -385,9 +385,13 @@ impl Workspace {
         mods.set(Mods::CONTROL, ev.mods.ctrl || ev.mods.cmd && !cfg!(target_os = "macos"));
         mods.set(Mods::ALT, ev.mods.alt);
         mods.set(Mods::SHIFT, ev.mods.shift);
+        let renaming = self.chat_focused && self.chat.renaming();
         let key = match &ev.key {
             Key::Command(c) => K::Char(*c),
             Key::Text(s) => {
+                if renaming {
+                    return s.chars().all(|c| self.chat.rename_key(K::Char(c), mods, tx));
+                }
                 for c in s.chars() {
                     self.input(K::Char(c), mods, tx);
                 }
@@ -414,6 +418,9 @@ impl Workspace {
         };
         if tx.key_repeat() && matches!(key, K::F(2 | 13 | 14)) {
             return true;
+        }
+        if renaming {
+            return self.chat.rename_key(key, mods, tx);
         }
         if self.chat_focused
             && !self.chat.searching()
@@ -650,7 +657,9 @@ impl Workspace {
             Outcome::Tab(cmd, index) => self.tab_command(cmd, index, tx),
             Outcome::CycleTab { forward, count } => {
                 let session = self.session.get_mut();
-                session.panes.select(self.tab_order.cycle_target(session, forward, count));
+                session
+                    .panes
+                    .select(self.tab_order.cycle_target(session, forward, count));
             }
             Outcome::Close(last) => {
                 let index = self.session.get_mut().panes.active();

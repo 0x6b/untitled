@@ -189,12 +189,18 @@ impl Conversation {
             }
             let result = worker.join().unwrap_or_else(|_| Err("Ed worker stopped".into()));
             handle.update(move |s, tx| {
-                if let Some((chat, _)) = s.chat.conversation(id)
+                if let Some((chat, store)) = s.chat.conversation(id)
                     && chat.matches(&token)
                 {
-                    chat.request = None;
+                    let request = chat.request.take().unwrap();
                     if let Err(error) = result {
                         chat.notice = error;
+                    } else if !request.receipt
+                        && !chat.unsaved
+                        && !chat.awaiting_reply()
+                        && store.claim_initial_title(id).unwrap_or(false)
+                    {
+                        s.chat.name_after_reply(id, s.handle.clone());
                     }
                     s.changed(tx);
                 }

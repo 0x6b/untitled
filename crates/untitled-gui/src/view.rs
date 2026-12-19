@@ -394,7 +394,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 });
         }
         if widths.ed > 0. {
-            let chat = s.chat.panel(cx, &kit, widths.ed, h, m.compact(), &s.preedit);
+            let chat = s.chat_panel(cx, &kit, widths.ed, h, m.compact(), &s.preedit);
             split = split
                 .inspector(
                     &s.panels.right.borrow(),
@@ -449,7 +449,8 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let target = if s.chat_focused {
         let placement =
             if s.chat.searching() { Placement::BottomStart } else { Placement::TopStart };
-        s.chat.prompt().map(|ed| (ed, "prompt", placement))
+        let anchor = if s.chat.renaming() { "history-edit" } else { "prompt" };
+        s.chat.prompt().map(|ed| (ed, anchor, placement))
     } else if s.browser_focused {
         s.browser
             .editing_filter
