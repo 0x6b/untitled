@@ -357,6 +357,8 @@ impl Workspace {
         let review = reviews
             .get(ed.buffer.document_id())
             .filter(|r| r.visible && !self.terminal.borrow().visible());
+        let w = (width - left - 10.).max(1.);
+        let mut card = None;
         if focused
             && display.is_none()
             && rows >= 6
@@ -368,7 +370,12 @@ impl Workspace {
             let end = to_display(range.end);
             let line_end = cells.text[end..].find('\n').map_or(cells.text.len(), |n| end + n);
             let end = cells.at(line_end).row;
-            let height = (rows - 2).min(4 + review.preview().fixes.len().min(3) * 3);
+            // Keep two manuscript rows and at least three rows for the card and its padding.
+            let diff_rows = (review.preview().fixes.len().min(3) * 3).min(rows - 5);
+            let limit = (rows - 2 - diff_rows) as f32 * line - 12.;
+            let (element, pixels) = review.card(self, kit, m, (w, limit), ed);
+            card = Some(element);
+            let height = ((pixels + 12.) / line).ceil() as usize + diff_rows;
             let at = if end - start + height + 2 <= rows { end } else { start };
             images.review = Some((at, height));
         }
@@ -643,7 +650,6 @@ impl Workspace {
         {
             let review = review.unwrap();
             let y = (images.text_top(at) + 1 - y0 + offset) as f32 - clipped;
-            let w = (width - left - 10.).max(1.);
             let diff = (!review.preview().fixes.is_empty()).then(|| {
                 col()
                     .key(format!("ed-diff-{:?}", review.preview().active))
@@ -662,7 +668,7 @@ impl Workspace {
                     .py(6.)
                     .gap(8.)
                     .children(diff)
-                    .child(review.card(self, kit, m, w, ed)),
+                    .children(card),
             );
         }
         if display.is_none()

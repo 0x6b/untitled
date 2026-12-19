@@ -170,11 +170,25 @@ pub fn source_changes(review: &Review, kit: &Kit) -> El {
 }
 
 pub trait ReviewCard {
-    fn card(&self, state: &Workspace, kit: &Kit, m: Metrics, width: f32, ed: &Editor) -> El;
+    fn card(
+        &self,
+        state: &Workspace,
+        kit: &Kit,
+        m: Metrics,
+        bounds: (f32, f32),
+        ed: &Editor,
+    ) -> (El, f32);
 }
 
 impl ReviewCard for Review {
-    fn card(&self, state: &Workspace, kit: &Kit, metrics: Metrics, width: f32, ed: &Editor) -> El {
+    fn card(
+        &self,
+        state: &Workspace,
+        kit: &Kit,
+        metrics: Metrics,
+        (width, limit): (f32, f32),
+        ed: &Editor,
+    ) -> (El, f32) {
         let can_navigate =
             state.preedit.is_empty() && !ed.has_japanese_preedit() && ed.mode().is_editing();
         let line = metrics.line;
@@ -279,32 +293,35 @@ impl ReviewCard for Review {
             .pt(0.)
             .radius(0.)
             .fill(kit.c.layer_01);
+        let width = width.min(460.);
+        let padding = (10., 6.);
+        let inner = (width - 2. * (padding.0 + 1.)).max(1.);
+        let (_, body) = rune::text::measure_with(
+            reason,
+            &[],
+            kit.ty.ui,
+            Some(inner),
+            rune::text::RichLayoutOptions::default().wrap_anywhere(),
+        );
+        let height = (line + body.ceil() + 2. * (padding.1 + 1.)).max(line * 3.);
+        let reason =
+            text(reason.to_owned()).font(kit.ty.ui).color(kit.c.text_base).w_full().wrap_anywhere();
+        let content = col().key("proposal-reason").w_full().px(padding.0).py(padding.1);
+        let content = if height > limit {
+            content.grow(1.).min_h(0.).scroll(ScrollSpec::default()).child(reason).scroll_bar(kit)
+        } else {
+            content.child(reason)
+        };
+        let height = height.min(limit);
         let panel = col()
             .key("floating-review")
-            .w(width.min(460.))
-            .h(line * 3.)
+            .size(width, height)
             .radius(11.)
             .border(1., kit.c.border_muted)
             .clip_soft(11.)
             .fill(kit.c.layer_02)
             .child(header)
-            .child(
-                col()
-                    .key("proposal-reason")
-                    .grow(1.)
-                    .min_h(0.)
-                    .px(10.)
-                    .py(6.)
-                    .scroll(ScrollSpec::default())
-                    .child(
-                        text(reason.to_owned())
-                            .font(kit.ty.ui)
-                            .color(kit.c.text_base)
-                            .w_full()
-                            .wrap(),
-                    )
-                    .scroll_bar(kit),
-            );
-        col().w_full().items_end().child(kit.elevate(panel, &kit.elevation.floating))
+            .child(content);
+        (col().w_full().items_end().child(kit.elevate(panel, &kit.elevation.floating)), height)
     }
 }

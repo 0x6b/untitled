@@ -833,7 +833,12 @@ fn editor_keeps_proposal_below_wrapped_text_and_maps_clicks_past_the_card() {
         let ed = s.session.get_mut().active();
         ed.set_mode(Mode::Normal);
         let changes = [6..9, src.find('雪').unwrap()..src.find('雪').unwrap() + 3].map(|range| {
-            ChangeSet { reason: "予報".into(), edits: vec![(range, "晴れ".into())] }
+            let reason = if range.start == 6 {
+                "朝の予報が更新されました。\n雨が降る時間帯は夜に変わりました。".repeat(3)
+            } else {
+                "予報".into()
+            };
+            ChangeSet { reason, edits: vec![(range, "晴れ".into())] }
         });
         let review = Review::proposal(&mut ed.buffer, changes.into(), (1, 0));
         s.reviews.get_mut().insert(ed.buffer.document_id().clone(), review);
@@ -843,9 +848,9 @@ fn editor_keeps_proposal_below_wrapped_text_and_maps_clicks_past_the_card() {
     assert!(rt.find("bottom-resize").is_none());
     let (_, first) = rt.find("text-0-1").unwrap();
     let (_, change) = rt.find("source-changes").unwrap();
-    let (_, card) = rt.find("floating-review").unwrap();
+    let [_, card, _, height] = rt.presented("floating-review").unwrap().0;
     let (_, next) = rt.find("text-0-2").unwrap();
-    assert!(first < change && change < card && card < next);
+    assert!(first < change && change < card && card + height < next);
     rt.pointer_down(15., next);
     rt.pointer_up(15., next);
     rt.frame(0.2);
@@ -860,6 +865,7 @@ fn editor_keeps_proposal_below_wrapped_text_and_maps_clicks_past_the_card() {
     rt.pointer_up(x, y);
     rt.frame(0.2);
     assert_eq!(rt.state.session.get_mut().active().buffer.head(), src.find('雪').unwrap());
+    assert!(rt.presented("floating-review").unwrap().0[3] < height);
     assert!(rt.state.session.get_mut().active().mode() == Mode::Normal);
     rt.key(KeyEvent { key: Key::Text("a".into()), mods: rune::Mods::ALT });
     rt.frame(0.2);

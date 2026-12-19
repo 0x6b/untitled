@@ -440,8 +440,9 @@ impl Workspace {
                         if p.rows.is_empty() && !review.preview().fixes.is_empty() {
                             section = section.child(source_changes(review, &kit_for_row));
                         }
-                        section =
-                            section.child(review.card(s, &kit_for_row, m, width - 16., editor));
+                        let (card, _) =
+                            review.card(s, &kit_for_row, m, (width - 16., f32::INFINITY), editor);
+                        section = section.child(card);
                     }
                     section
                         .on_press(|s: &mut Workspace, tx: &mut Tx| {
