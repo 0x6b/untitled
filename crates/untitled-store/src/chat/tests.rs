@@ -105,6 +105,49 @@ fn resumes_stream_and_draft_in_save_order() -> Result<()> {
 }
 
 #[test]
+fn handoff_is_atomic_and_rejects_stale_parents() -> Result<()> {
+    let mut store = Store::open(Path::new(":memory:"))?;
+    let mut parent = Thread {
+        document: Some("doc".into()),
+        draft: "下書き".into(),
+        messages: vec![Message::new(Role::User, "雨")],
+        ..Default::default()
+    };
+    store.save(&mut parent)?;
+    store.set_title(parent.id, "仮題", false)?;
+    store.execute(
+        "CREATE TRIGGER fail BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'full'); END;",
+    )?;
+    let publish =
+        |store: &mut Store, parent: &Thread| store.handoff(parent, "親", "子\n\n概要".into());
+    assert!(publish(&mut store, &parent).is_err());
+    store.execute("DROP TRIGGER fail")?;
+    assert_eq!(store.summaries()?[0].title, "仮題");
+    assert_eq!(store.load(parent.id)?, parent);
+    let stale = store.load(parent.id)?;
+    parent.messages[0].content.push('音');
+    store.save(&mut parent)?;
+    assert!(publish(&mut store, &stale).is_err());
+    assert_eq!(store.summaries()?.len(), 1);
+    let child = publish(&mut store, &parent)?;
+    assert_eq!(child, store.latest(Some("doc"))?.unwrap());
+    assert!(!store.claim_initial_title(child.id)?);
+    let rows = store.summaries()?;
+    assert_eq!(rows[0].title, "子");
+    assert_eq!(rows[1].title, "親");
+    assert_eq!(rows[0].parent, Some(Branch { thread: parent.id, count: 1 }));
+    store.set_title(parent.id, "確定", true)?;
+    parent.messages.push(Message::new(Role::Assistant, "後日"));
+    store.save(&mut parent)?;
+    publish(&mut store, &parent)?;
+    assert_eq!(store.summaries()?[1].title, "確定");
+    assert_eq!(store.load(parent.id)?, parent);
+    let edges = store.branches(parent.id)?;
+    assert_eq!((edges[0].1.count, edges[1].1.count), (1, 2));
+    Ok(())
+}
+
+#[test]
 fn failed_message_write_rolls_back_new_thread() -> Result<()> {
     let mut store = Store::open(Path::new(":memory:"))?;
     store.execute(

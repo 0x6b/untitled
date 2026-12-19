@@ -169,6 +169,7 @@ pub(super) struct SearchHistory {
 pub(super) enum Scope {
     CurrentDocument,
     All,
+    Lineage,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -186,6 +187,7 @@ pub(super) struct SearchConversations {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ReadConversation {
+    pub lineage: Option<bool>,
     #[schemars(range(min = 1))]
     pub conversation_id: i64,
     #[schemars(range(min = 0))]

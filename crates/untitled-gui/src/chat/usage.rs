@@ -97,7 +97,7 @@ impl Meter {
                 ("Estimating context…".into(), text("…").font(kit.ty.ui).color(kit.c.text_muted))
             }
         };
-        row()
+        let mut meter = row()
             .key("chat-usage")
             .label(&label)
             .focusable(true)
@@ -114,7 +114,10 @@ impl Meter {
                     .color(kit.c.text_muted)
                     .truncate()
                     .group_opacity(0., 1.),
-            )
-            .child(indicator)
+            );
+        if matches!(self.reading, Reading::Estimate(f) if f >= 0.8) {
+            meter = meter.child(text("/handoff").font(kit.ty.ui).color(kit.c.text_base));
+        }
+        meter.child(indicator)
     }
 }

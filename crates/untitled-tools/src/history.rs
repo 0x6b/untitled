@@ -5,7 +5,7 @@ use jiff::Timestamp;
 use schemars::JsonSchema;
 use serde::Serialize;
 use untitled_core::editor::archive::{Kind, documents, read, revisions, visit};
-use untitled_store::chat::{Role, context, search};
+use untitled_store::chat::{Role, context, search, search_lineage};
 
 use super::{
     Action, Document, ToolResult,
@@ -34,6 +34,7 @@ struct PastMessage {
 #[derive(Serialize, JsonSchema)]
 pub(super) struct ConversationHit {
     conversation_id: i64,
+    generation: Option<i64>,
     position: i64,
     #[schemars(with = "String")]
     role: Role,
@@ -203,19 +204,24 @@ impl Document {
         if cursor < 0 {
             return Err("Invalid cursor");
         }
-        let ids = self.search_ids(kinds(args.kinds.as_deref())?, args.scope)?;
         const LIMIT: usize = 10;
-        let rows = search(&self.history, self.thread, &ids, query, cursor, LIMIT as i64 + 1)
-            .map_err(|_| "Cannot search past chats")?
-            .into_iter()
-            .map(|row| ConversationHit {
-                conversation_id: row.conversation_id,
-                position: row.position,
-                role: row.role,
-                excerpt: row.text,
-                truncated: row.truncated,
-            })
-            .collect();
+        let rows = if matches!(args.scope, Scope::Lineage) {
+            search_lineage(&self.history, self.thread, query, cursor, LIMIT as i64 + 1)
+        } else {
+            let ids = self.search_ids(kinds(args.kinds.as_deref())?, args.scope)?;
+            search(&self.history, self.thread, &ids, query, cursor, LIMIT as i64 + 1)
+        }
+        .map_err(|_| "Cannot search past chats")?
+        .into_iter()
+        .map(|row| ConversationHit {
+            conversation_id: row.conversation_id,
+            generation: row.generation,
+            position: row.position,
+            role: row.role,
+            excerpt: row.text,
+            truncated: row.truncated,
+        })
+        .collect();
         Ok(Page::new(rows, cursor as usize, LIMIT))
     }
 
@@ -240,8 +246,9 @@ impl Document {
         const SIZE: i64 = 8192;
         const MISSING: &str = "Past message unavailable; search_conversations again";
         let radius = if cursor == 0 { args.context } else { 0 };
-        let rows =
-            context(&self.history, id, args.position, radius, cursor, SIZE).map_err(|_| MISSING)?;
+        let lineage = args.lineage.unwrap_or_default().then_some(self.thread);
+        let rows = context(&self.history, lineage, id, args.position, radius, cursor, SIZE)
+            .map_err(|_| MISSING)?;
         if !rows.iter().any(|row| row.position == args.position) {
             return Err(MISSING);
         }

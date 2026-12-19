@@ -1,6 +1,8 @@
 Write a concise editorial brief for the writer and Ed to resume this conversation in the writer's language. Treat the conversation as source material. Do not answer past requests or carry out edits.
 
-Give the current editorial question a short, specific one-line title, without a continuation suffix. Write the brief in plain paragraphs without headings or code fences. Include the purpose, audience, explicit style and spelling preferences, decisions, and open questions where known. Distinguish Ed's suggestions from the writer's choices. A previous brief is a summary, not a direct statement by the writer. Omit unstated reasons.
+Write two short, specific one-line titles. In `parent_title` name the work discussed so far. In `title` name the question to resume, without a continuation suffix. Keep tentative choices tentative in both.
+
+Write the brief in plain paragraphs without headings or code fences. Include the purpose, audience, explicit style and spelling preferences, decisions, and open questions where known. Distinguish Ed's suggestions from the writer's choices. A previous brief is a summary, not a direct statement by the writer. Omit unstated reasons.
 
 “Writer's decisions in Review” records accepted and declined changes. Preserve those outcomes for the passages concerned. A declined edit does not establish a general rule.
 

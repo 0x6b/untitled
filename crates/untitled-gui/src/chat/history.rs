@@ -1,4 +1,4 @@
-use std::{sync::Arc, thread::spawn};
+use std::{fmt::Write as _, sync::Arc, thread::spawn};
 
 use rune::{AppHandle, TextEdit};
 use rune_kit::{Tree, TreeItem, TreeModel, TreeStyle};
@@ -9,7 +9,7 @@ use super::*;
 
 enum Row {
     Group(&'static str),
-    Thread(ThreadSummary),
+    Thread(ThreadSummary, Option<i64>, Option<usize>),
 }
 
 #[derive(Default)]
@@ -44,14 +44,30 @@ impl History {
         self.tree = TreeModel::new().key("history");
         let related = |t: &ThreadSummary| document.is_some() && t.document.as_deref() == document;
         threads.sort_by_key(|t| !related(t));
-        for thread in threads {
-            let group = if related(&thread) { "This document" } else { "Other conversations" };
+        let by_id: HashMap<_, _> = threads.iter().map(|t| (t.id, t)).collect();
+        let numbers = handoff::numbers(
+            threads
+                .iter()
+                .filter_map(|t| Some((t.id, t.parent?.thread, t.title.as_str()))),
+        );
+        let row = |t: &ThreadSummary, via| Row::Thread(t.clone(), via, numbers.get(&t.id).copied());
+        for thread in &threads {
+            let group = if related(thread) { "This document" } else { "Other conversations" };
             if !self.tree.contains(group) {
                 self.tree.insert(None, group, Row::Group(group));
             }
             let select = self.tree.cursor().is_none() || thread.id == active;
             let id = thread.id.to_string();
-            self.tree.insert(None, &id, Row::Thread(thread));
+            self.tree.insert(None, &id, row(thread, None));
+            let mut child = thread;
+            while let Some(parent) = child.parent.and_then(|p| by_id.get(&p.thread)) {
+                let key = format!("{id}/{}", parent.id);
+                if parent.id == thread.id || self.tree.contains(&key) {
+                    break;
+                }
+                self.tree.insert(Some(&id), key, row(parent, Some(child.id)));
+                child = parent;
+            }
             if select {
                 self.tree.select(&id);
             }
@@ -74,13 +90,48 @@ impl History {
         } else if self.rename.is_some() {
             "Enter save · Esc cancel"
         } else {
-            "Enter open · r rename · Shift+R suggest"
+            "← → lineage · Enter open · r/R rename"
         }
     }
 
     fn selected(&self) -> Option<&ThreadSummary> {
-        let Row::Thread(thread) = self.tree.get(self.tree.cursor()?)? else { return None };
+        let Row::Thread(thread, ..) = self.tree.get(self.tree.cursor()?)? else { return None };
         Some(thread)
+    }
+
+    fn retitle(&mut self, id: i64, title: &str) {
+        let tree = &mut self.tree;
+        let roots: Vec<_> = tree.children(None).map(str::to_owned).collect();
+        if let Some(Row::Thread(t, ..)) = tree.get_mut(&id.to_string()) {
+            title.clone_into(&mut t.title);
+        }
+        let numbers = handoff::numbers(roots.iter().filter_map(|key| {
+            let Row::Thread(t, ..) = tree.get(key)? else { return None };
+            Some((t.id, t.parent?.thread, t.title.as_str()))
+        }));
+        for root in roots {
+            let children: Vec<_> = tree.children(Some(&root)).map(str::to_owned).collect();
+            for key in children.into_iter().chain([root]) {
+                if let Some(Row::Thread(t, _, number)) = tree.get_mut(&key) {
+                    if t.id == id {
+                        title.clone_into(&mut t.title);
+                    }
+                    *number = numbers.get(&t.id).copied();
+                }
+            }
+        }
+    }
+
+    fn lineage(&mut self, right: bool, tx: &mut Tx) {
+        let tree = &mut self.tree;
+        let Some(key) = tree.cursor().map(str::to_owned) else { return };
+        if right && tree.is_expanded(&key) {
+            self.step(1, tx);
+        } else if !right && let Some(parent) = tree.parent(&key).map(str::to_owned) {
+            tree.reveal(&parent, tx);
+        } else if tree.has_children(&key) {
+            tree.set_expanded(&key, right);
+        }
     }
 
     fn step(&mut self, delta: isize, tx: &mut Tx) {
@@ -89,7 +140,7 @@ impl History {
         };
         while let Some(next) = row.checked_add_signed(delta) {
             let Some((item, entry)) = self.tree.row(next) else { break };
-            if matches!(item, Row::Thread(_)) {
+            if matches!(item, Row::Thread(..)) {
                 let id = entry.id.to_owned();
                 self.tree.reveal(&id, tx);
                 break;
@@ -101,7 +152,9 @@ impl History {
     fn edit(&mut self, id: i64, title: String) {
         self.automatic.remove(&id);
         self.waiting = None;
-        if self.tree.begin_edit(&id.to_string(), title) {
+        if let Some(key) = self.tree.cursor().map(str::to_owned)
+            && self.tree.begin_edit(&key, title)
+        {
             let mut rename = Box::<Rename>::default();
             rename.input.set_mode(Mode::Files);
             rename.input.rows = 12;
@@ -166,9 +219,8 @@ impl Chat {
 
     pub fn name_after_reply(&mut self, id: i64, handle: AppHandle<Workspace>) {
         let side = self.0.as_mut().unwrap();
-        if side.history.tree.is_editing(&id.to_string())
-            || (side.history.waiting.is_some()
-                && side.history.selected().is_some_and(|t| t.id == id))
+        if (side.history.rename.is_some() || side.history.waiting.is_some())
+            && side.history.selected().is_some_and(|t| t.id == id)
         {
             return;
         }
@@ -205,10 +257,14 @@ impl Sidebar {
             _ if self.history.waiting.is_some() => (),
             K::Char('j') | K::Down => self.history.step(1, tx),
             K::Char('k') | K::Up => self.history.step(-1, tx),
-            K::Enter => match self.store.load(id) {
-                Ok(thread) => self.resume(thread),
-                Err(_) => self.active.notice = "Cannot read conversation".into(),
-            },
+            K::Char('h') | K::Left => self.history.lineage(false, tx),
+            K::Char('l') | K::Right => self.history.lineage(true, tx),
+            K::Enter => {
+                let tree = &self.history.tree;
+                if let Some(Row::Thread(_, via, _)) = tree.cursor().and_then(|key| tree.get(key)) {
+                    self.open_thread(id, *via, tx);
+                }
+            }
             _ => (),
         }
     }
@@ -261,9 +317,8 @@ impl Sidebar {
             h.automatic.remove(&id);
             if let Some(title) = title
                 && self.store.set_title(id, &title, false).unwrap_or(false)
-                && let Some(Row::Thread(thread)) = h.tree.get_mut(&id.to_string())
             {
-                thread.title = title;
+                h.retitle(id, &title);
             }
         }
     }
@@ -280,7 +335,7 @@ pub(super) fn tree(state: &Workspace, kit: &Kit, metrics: Metrics) -> El {
         |s: &mut Workspace| &mut s.chat.0.as_mut().unwrap().history.tree,
         |row| match row {
             Row::Group(name) => name,
-            Row::Thread(thread) => &thread.title,
+            Row::Thread(thread, ..) => &thread.title,
         },
     )
     .name("History")
@@ -288,13 +343,17 @@ pub(super) fn tree(state: &Workspace, kit: &Kit, metrics: Metrics) -> El {
     .scroll_bar(true)
     .row(|node, _| match node {
         Row::Group(name) => TreeItem::new(*name),
-        Row::Thread(t) => {
-            TreeItem::new(if t.has_draft { format!("• {}", t.title) } else { t.title.clone() })
+        Row::Thread(t, _, number) => {
+            let mut label = if t.has_draft { format!("• {}", t.title) } else { t.title.clone() };
+            if let Some(n) = number {
+                write!(label, " ({n})").unwrap();
+            }
+            TreeItem::new(label)
         }
     })
     .row_el(move |_, node, row, item| match node {
         Row::Group(name) => text(*name).key(row.id).font(heading).color(muted),
-        Row::Thread(_) => item,
+        Row::Thread(..) => item,
     })
     .on_select(|s, _, tx| {
         s.focus_editor(tx);
@@ -315,10 +374,11 @@ pub(super) fn tree(state: &Workspace, kit: &Kit, metrics: Metrics) -> El {
         if !side.history.rename.take().is_some_and(|r| r.confirmed) {
             return;
         }
-        let Some(Row::Thread(thread)) = side.history.tree.get_mut(key) else { return };
+        let Some(Row::Thread(thread, ..)) = side.history.tree.get(key) else { return };
         let title = value.trim();
         if side.store.set_title(thread.id, title, true).unwrap_or(false) {
-            thread.title = title.into();
+            side.history.retitle(thread.id, title);
+            side.refresh_links();
             side.active.notice.clear();
         } else {
             let id = thread.id;
@@ -369,6 +429,48 @@ mod tests {
         rt.key(KeyEvent { key, mods: rune::Mods::NONE });
         rt.frame(0.1);
         rt.frame(0.1);
+    }
+
+    #[test]
+    fn opening_a_grandparent_reveals_the_direct_childs_branch() {
+        let (dir, mut rt) = history();
+        rt.update(|s, tx| {
+            let side = s.chat.0.as_mut().unwrap();
+            let mut root = side.store.load(1).unwrap();
+            let parent = side.store.handoff(&root, "起点", "同名\n概要".into()).unwrap();
+            root.messages.extend(vec![Message::new(Role::Assistant, "続き"); 150]);
+            side.store.save(&mut root).unwrap();
+            side.store.handoff(&root, "起点", "同名\n別案".into()).unwrap();
+            let child = side.store.handoff(&parent, "同名", "孫\n概要".into()).unwrap();
+            side.store = Store::open(&dir.path().join("chat.sqlite")).unwrap();
+            side.resume(child);
+            side.history();
+            tx.instant();
+        });
+        rt.frame(0.1);
+        for key in [Key::Right, Key::Right, Key::Down] {
+            press(&mut rt, key);
+        }
+        let side = rt.state.chat.0.as_ref().unwrap();
+        assert_eq!(side.history.tree.cursor(), Some("5/1"));
+        assert_eq!(side.active.thread.id, 5);
+        press(&mut rt, Key::Enter);
+        let side = rt.state.chat.0.as_ref().unwrap();
+        assert_eq!(side.prompt.cmd, "下書き");
+        assert_eq!(side.active.thread.messages.len(), 151);
+        assert!(rt.find("copy-message-0").is_some());
+        assert!(rt.find("copy-message-150").is_none());
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some("Handoff to 同名 (1) ↗"))
+        );
+        rt.update(|s, tx| s.chat.0.as_mut().unwrap().open_thread(1, None, tx));
+        for _ in 0..5 {
+            rt.frame(0.1);
+        }
+        assert!(rt.find("copy-message-150").is_some());
+        assert!(rt.find("copy-message-0").is_none());
     }
 
     #[test]

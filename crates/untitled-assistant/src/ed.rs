@@ -81,6 +81,8 @@ pub fn read_source(document: &Document, name: &str, args: &Value) -> Option<&'st
         "read_document" => "tab text",
         "get_outline" => "outline",
         "find" => "matches",
+        "search_conversations" if args["scope"] == "lineage" => "prior chats in this handoff",
+        "read_conversation" if args["lineage"] == true => "prior chats in this handoff",
         "search_conversations" | "read_conversation" => "past chats",
         "list_documents" | "search_history" | "list_revisions" | "read_revision"
         | "diff_revisions" | "restore_revision" | "open_document" => "history",
@@ -339,6 +341,56 @@ mod tests {
         assert!(result.get("proposed").is_none());
         assert!(reviews.is_empty());
         assert_eq!(session.active().buffer.text(), "雨と風");
+    }
+
+    #[test]
+    fn lineage_uses_each_branch_boundary_for_search_and_context() {
+        use untitled_store::chat::{Message, Role, Thread};
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("chat.sqlite");
+        let mut store = Store::open(&path).unwrap();
+        let mut root = Thread {
+            messages: vec![Message::new(Role::User, "雨の原文")],
+            ..Default::default()
+        };
+        store.save(&mut root).unwrap();
+        let mut parent = store.handoff(&root, "起点", "親\n雨の要約".into()).unwrap();
+        parent.messages.push(Message::new(Role::User, "雨の音"));
+        store.save(&mut parent).unwrap();
+        let child = store.handoff(&parent, "親", "子\n雨の要約".into()).unwrap();
+        for thread in [&mut parent, &mut root] {
+            thread.messages.push(Message::new(Role::User, "雨の別案"));
+            store.save(thread).unwrap();
+        }
+        let mut other = store.handoff(&root, "起点", "別案\n概要".into()).unwrap();
+        other.messages.push(Message::new(Role::User, "雨の兄弟"));
+        store.save(&mut other).unwrap();
+        drop(store);
+        let (_, mut doc) =
+            Document::capture_tabs(&mut draft(), dir.path().join("session.sqlite"), child.id);
+        let args = json!({"query":"雨","scope":"lineage"});
+        let page = call(&mut doc, "search_conversations", &args);
+        let hits = page["results"].as_array().unwrap();
+        assert_eq!(hits.len(), 2);
+        for (i, (id, position, body)) in [(parent.id, 1, "雨の音"), (root.id, 0, "雨の原文")]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(hits[i]["conversation_id"], id);
+            assert_eq!(hits[i]["generation"], i + 1);
+            let mut args =
+                json!({"conversation_id":id,"position":position,"context":5,"lineage":true});
+            let read = call(&mut doc, "read_conversation", &args);
+            assert_eq!(read["messages"].as_array().unwrap().len(), 1);
+            assert_eq!(read["messages"][0]["text"], body);
+            args["position"] = json!(position + 1);
+            assert!(call(&mut doc, "read_conversation", &args)["error"].is_string());
+            args["lineage"] = json!(false);
+            assert_eq!(
+                call(&mut doc, "read_conversation", &args)["messages"][position + 1]["text"],
+                "雨の別案"
+            );
+        }
     }
 
     #[test]

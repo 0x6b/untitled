@@ -11,6 +11,12 @@ pub struct Handoff {
     messages: Vec<Message>,
 }
 
+#[derive(Debug)]
+pub struct EditorialBrief {
+    pub parent_title: String,
+    pub content: String,
+}
+
 impl Handoff {
     /// Snapshot on the UI thread after Ed has finished responding.
     pub fn prepare(thread: &Thread, review: Option<&Review>) -> Result<Self, String> {
@@ -24,7 +30,7 @@ impl Handoff {
     }
 
     /// Run on a worker. Cancellation discards the result of an in-flight request.
-    pub fn generate(self, cancelled: impl Fn() -> bool) -> Result<String, String> {
+    pub fn generate(self, cancelled: impl Fn() -> bool) -> Result<EditorialBrief, String> {
         self.run(cancelled, structured_chat)
     }
 
@@ -32,7 +38,7 @@ impl Handoff {
         self,
         cancelled: impl Fn() -> bool,
         chat: impl FnOnce(&[Message], &str, Value) -> Result<String, String>,
-    ) -> Result<String, String> {
+    ) -> Result<EditorialBrief, String> {
         if cancelled() {
             return Err("Stopped".into());
         }
@@ -40,8 +46,8 @@ impl Handoff {
             "type": "json_schema", "name": "editorial_brief", "strict": true,
             "schema": {
                 "type": "object", "additionalProperties": false,
-                "properties": {"title": {"type": "string"}, "brief": {"type": "string"}},
-                "required": ["title", "brief"]
+                "properties": {"parent_title": {"type": "string"}, "title": {"type": "string"}, "brief": {"type": "string"}},
+                "required": ["parent_title", "title", "brief"]
             }
         });
         let result = chat(&self.messages, include_str!("handoff.md"), format);
@@ -59,24 +65,29 @@ impl Handoff {
     }
 }
 
-fn render(text: &str, comparison: Option<&str>) -> Result<String, String> {
+fn render(text: &str, comparison: Option<&str>) -> Result<EditorialBrief, String> {
     const INVALID: &str = "OpenAI returned an invalid editorial brief.";
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Brief {
+        parent_title: String,
         title: String,
         brief: String,
     }
-    let Brief { title, brief } = from_str(text).map_err(|_| INVALID)?;
+    let Brief { parent_title, title, brief } = from_str(text).map_err(|_| INVALID)?;
+    let parent_title = parent_title.trim();
     let title = title.trim();
     let brief = brief.trim();
-    if title.is_empty()
-        || title.chars().any(char::is_control)
+    if [parent_title, title]
+        .iter()
+        .any(|s| s.is_empty() || s.chars().any(char::is_control))
         || brief.is_empty()
         || brief
             .chars()
             .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
-        || [title, brief].iter().any(|s| s.contains("```") || s.contains("~~~"))
+        || [parent_title, title, brief]
+            .iter()
+            .any(|s| s.contains("```") || s.contains("~~~"))
     {
         return Err(INVALID.into());
     }
@@ -88,7 +99,7 @@ fn render(text: &str, comparison: Option<&str>) -> Result<String, String> {
             return Err(INVALID.into());
         }
     }
-    Ok(content)
+    Ok(EditorialBrief { parent_title: parent_title.into(), content })
 }
 
 #[cfg(test)]
@@ -102,7 +113,8 @@ mod tests {
 
     use super::*;
 
-    const RESPONSE: &str = r#"{"title":"雨の結び","brief":"雪に変える案は見送り。"}"#;
+    const RESPONSE: &str =
+        r#"{"parent_title":"季節の検討","title":"雨の結び","brief":"雪に変える案は見送り。"}"#;
 
     fn source() -> Thread {
         Thread {
@@ -139,10 +151,10 @@ mod tests {
             .run(|| false, |_, _, _| Ok(RESPONSE.into()))
             .unwrap();
         assert_eq!(
-            content,
+            content.content,
             format!("雨の結び\n\n**Editorial brief**\n\n雪に変える案は見送り。\n\n{latest}")
         );
-        let sections = reply_sections(&content);
+        let sections = reply_sections(&content.content);
         let Some(Section::Compare(options)) = sections.last() else { panic!() };
         assert_eq!(options[1].1, "母の声: もう一度");
     }
@@ -178,7 +190,8 @@ mod tests {
                 },
             )
             .unwrap();
-        assert_eq!(content, "雨の結び\n\n**Editorial brief**\n\n雪に変える案は見送り。");
+        assert_eq!(content.parent_title, "季節の検討");
+        assert_eq!(content.content, "雨の結び\n\n**Editorial brief**\n\n雪に変える案は見送り。");
         assert_eq!(thread, source());
     }
 
@@ -212,10 +225,11 @@ mod tests {
         for invalid in [
             "",
             "{}",
-            r#"{"title":"a","brief":" "}"#,
-            r#"{"title":"a\nb","brief":"c"}"#,
-            r#"{"title":"a","brief":"```compare\na: 1\nb: 2\n```"}"#,
-            r#"{"title":"a","brief":"b","extra":"c"}"#,
+            r#"{"parent_title":" ","title":"a","brief":"b"}"#,
+            r#"{"parent_title":"x","title":"a","brief":" "}"#,
+            r#"{"parent_title":"x","title":"a\nb","brief":"c"}"#,
+            r#"{"parent_title":"x","title":"a","brief":"```compare\na: 1\nb: 2\n```"}"#,
+            r#"{"parent_title":"x","title":"a","brief":"b","extra":"c"}"#,
         ] {
             assert!(render(invalid, None).is_err());
         }

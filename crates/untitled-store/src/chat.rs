@@ -64,8 +64,16 @@ pub struct Thread {
     pub messages: Vec<Message>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Branch {
+    pub thread: i64,
+    pub count: usize,
+}
+
+#[derive(Clone)]
 pub struct ThreadSummary {
     pub id: i64,
+    pub parent: Option<Branch>,
     pub document: Option<String>,
     pub title: String,
     pub title_source: Option<String>,
@@ -89,6 +97,8 @@ struct ThreadRow {
     updated: i64,
     title: Option<String>,
     title_source: Option<String>,
+    parent_thread_id: Option<i64>,
+    parent_message_count: Option<i64>,
 }
 
 #[derive(Model)]
@@ -135,7 +145,9 @@ const CREATE: &[&str] = &[
         id INTEGER PRIMARY KEY, document TEXT, draft TEXT NOT NULL,
         updated INTEGER NOT NULL UNIQUE, title TEXT,
         title_source TEXT CHECK (title_source IN ('auto', 'manual')),
-        replied INTEGER NOT NULL DEFAULT 0
+        replied INTEGER NOT NULL DEFAULT 0,
+        parent_thread_id INTEGER REFERENCES threads(id),
+        parent_message_count INTEGER CHECK ((parent_thread_id IS NULL) = (parent_message_count IS NULL) AND parent_message_count > 0)
     )",
     "CREATE TABLE messages (
         thread_id INTEGER NOT NULL REFERENCES threads(id), position INTEGER NOT NULL,
@@ -155,6 +167,10 @@ const MIGRATIONS: &[&[&str]] = &[
         "ALTER TABLE threads ADD COLUMN title_source TEXT CHECK (title_source IN ('auto', 'manual'))",
         "ALTER TABLE threads ADD COLUMN replied INTEGER NOT NULL DEFAULT 0",
         "UPDATE threads SET replied = 1 WHERE id IN (SELECT thread_id FROM messages WHERE role = 'assistant')",
+    ],
+    &[
+        "ALTER TABLE threads ADD COLUMN parent_thread_id INTEGER REFERENCES threads(id)",
+        "ALTER TABLE threads ADD COLUMN parent_message_count INTEGER CHECK ((parent_thread_id IS NULL) = (parent_message_count IS NULL) AND parent_message_count > 0)",
     ],
 ];
 
@@ -238,6 +254,101 @@ impl Store {
             .map_err(Error::other)
     }
 
+    /// Publish the branch, both titles and the brief together. Only the tail
+    /// can change without the message count changing (a streaming reply).
+    pub fn handoff(
+        &mut self,
+        parent: &Thread,
+        parent_title: &str,
+        content: String,
+    ) -> Result<Thread> {
+        let last = parent
+            .messages
+            .last()
+            .ok_or_else(|| Error::other("Empty conversation"))?;
+        let title = content
+            .lines()
+            .next()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| Error::other("Missing title"))?;
+        let now = Timestamp::now().as_second();
+        let id =
+            self.runtime
+                .block_on(async {
+                    let mut tx = self.db.transaction().await?;
+                    let rows = sql::query(
+                "INSERT INTO threads (document, draft, updated, title, title_source, replied,
+                                      parent_thread_id, parent_message_count)
+                 SELECT document, '', (SELECT MAX(updated)+1 FROM threads), ?1, 'auto', 1, id, ?2
+                 FROM threads WHERE id = ?3 AND document IS ?4 AND draft = ?5
+                 AND (SELECT COUNT(*) FROM messages WHERE thread_id = ?3) = ?2
+                 AND EXISTS (SELECT 1 FROM messages WHERE thread_id = ?3
+                             AND position = ?2-1 AND body = ?6 AND role = ?7)
+                 RETURNING id",
+            )
+            .bind(title)
+            .bind(parent.messages.len() as i64)
+            .bind(parent.id)
+            .bind_typed(parent.document.as_deref(), Type::Text)
+            .bind(&parent.draft)
+            .bind(&last.content)
+            .bind(match last.role { Role::User => "user", Role::Assistant => "assistant" })
+            .exec(&mut tx).await?;
+                    let id: i64 = scalar(rows)?;
+                    sql::query(
+                        "UPDATE threads SET title = ?1, title_source = 'auto'
+                        WHERE id = ?2 AND title_source IS NOT 'manual'",
+                    )
+                    .bind(parent_title)
+                    .bind(parent.id)
+                    .exec(&mut tx)
+                    .await?;
+                    MessageRow::create()
+                        .thread_id(id)
+                        .position(0_i64)
+                        .role(Role::Assistant)
+                        .body(&content)
+                        .created_at(Some(now))
+                        .exec(&mut tx)
+                        .await?;
+                    tx.commit().await?;
+                    Ok::<_, toasty::Error>(id)
+                })
+                .map_err(Error::other)?;
+        Ok(Thread {
+            id,
+            document: parent.document.clone(),
+            draft: String::new(),
+            messages: vec![Message {
+                role: Role::Assistant,
+                content,
+                created_at: Some(now),
+            }],
+        })
+    }
+
+    /// Transcript navigation needs only the adjacent edges, never message bodies.
+    pub fn branches(&self, id: i64) -> Result<Vec<(i64, Branch, String)>> {
+        self.runtime
+            .block_on(async {
+                sql::query(
+                    "SELECT id, parent_thread_id, parent_message_count, title FROM threads
+                        WHERE parent_thread_id IS NOT NULL AND (id = ?1 OR parent_thread_id = ?1)
+                        ORDER BY parent_message_count, id",
+                )
+                .bind(id)
+                .exec(&mut self.db.clone())
+                .await?
+                .into_iter()
+                .map(|row| {
+                    let (child, thread, count, title) = <(i64, i64, i64, String)>::load(row)?;
+                    Ok((child, Branch { thread, count: count as usize }, title))
+                })
+                .collect::<toasty::Result<_>>()
+            })
+            .map_err(Error::other)
+    }
+
     pub fn summaries(&self) -> Result<Vec<ThreadSummary>> {
         let mut db = self.db.clone();
         self.runtime
@@ -267,6 +378,9 @@ impl Store {
                                 .unwrap_or("Untitled");
                             ThreadSummary {
                                 id: t.id,
+                                parent: t.parent_thread_id.zip(t.parent_message_count).map(
+                                    |(thread, count)| Branch { thread, count: count as usize },
+                                ),
                                 document: t.document,
                                 title: t.title.unwrap_or_else(|| title.to_owned()),
                                 title_source: t.title_source,
@@ -372,6 +486,7 @@ impl Store {
 
 pub struct Excerpt {
     pub conversation_id: i64,
+    pub generation: Option<i64>,
     pub position: i64,
     pub role: Role,
     pub text: String,
@@ -391,10 +506,12 @@ fn excerpts(session: &Path, query: Query) -> Result<Vec<Excerpt>> {
         let rows = query.exec(&mut db).await.map_err(Error::other)?;
         rows.into_iter()
             .map(|row| {
-                let (conversation_id, position, role, text, more) =
-                    <(i64, i64, Role, String, i64)>::load(row).map_err(Error::other)?;
+                let (conversation_id, position, role, text, more, generation) =
+                    <(i64, i64, Role, String, i64, Option<i64>)>::load(row)
+                        .map_err(Error::other)?;
                 Ok(Excerpt {
                     conversation_id,
+                    generation,
                     position,
                     role,
                     text,
@@ -405,20 +522,62 @@ fn excerpts(session: &Path, query: Query) -> Result<Vec<Excerpt>> {
     })
 }
 
+// Each edge supplies its own exclusive end. Position zero in a child is
+// a generated brief, not evidence of the writer's original words.
+const LINEAGE: &str = "WITH RECURSIVE chain(id, stop, generation, seen) AS (
+    SELECT ?1, 0, 0, printf(',%d,', ?1)
+    UNION ALL
+    SELECT t.parent_thread_id, t.parent_message_count, c.generation + 1,
+           c.seen || t.parent_thread_id || ','
+    FROM chain c JOIN threads t ON t.id = c.id
+    WHERE t.parent_thread_id IS NOT NULL AND instr(c.seen, printf(',%d,', t.parent_thread_id)) = 0
+), prior AS (
+    SELECT m.*, c.generation FROM chain c JOIN threads t ON t.id = c.id
+    JOIN messages m ON m.thread_id = c.id
+    WHERE m.position < c.stop AND (t.parent_thread_id IS NULL OR m.position > 0)
+)";
+
+pub fn search_lineage(
+    session: &Path,
+    current: i64,
+    query: &str,
+    cursor: i64,
+    limit: i64,
+) -> Result<Vec<Excerpt>> {
+    excerpts(
+        session,
+        sql::query(format!(
+            "{LINEAGE}
+        SELECT thread_id, position, role,
+            substr(body, max(1, min(length(body) - 399, instr(body, ?2) - 120)), 400),
+            length(body) > 400, generation FROM prior WHERE instr(body, ?2) > 0
+        ORDER BY generation, position DESC LIMIT ?4 OFFSET ?3"
+        ))
+        .bind(current)
+        .bind(query)
+        .bind(cursor)
+        .bind(limit),
+    )
+}
+
 pub fn context(
     session: &Path,
+    lineage: Option<i64>,
     id: i64,
     position: i64,
     radius: i64,
     cursor: i64,
     size: i64,
 ) -> Result<Vec<Excerpt>> {
+    let (prefix, table, generation) =
+        if lineage.is_some() { (LINEAGE, "prior", "generation") } else { ("", "messages", "NULL") };
     excerpts(
         session,
-        sql::query(
-            "SELECT thread_id, position, role, substr(body, ?4 + 1, ?5), length(body) - ?4 > ?5
-         FROM messages WHERE thread_id = ?1 AND position BETWEEN ?2 AND ?3 ORDER BY position",
-        )
+        sql::query(format!(
+            "{prefix} SELECT thread_id, position, role, substr(body, ?5 + 1, ?6), length(body) - ?5 > ?6, {generation}
+         FROM {table} WHERE thread_id = ?2 AND position BETWEEN ?3 AND ?4 ORDER BY position",
+        ))
+        .bind(lineage.unwrap_or_default())
         .bind(id)
         .bind(position - radius)
         .bind(position.saturating_add(radius))
@@ -438,7 +597,7 @@ pub fn search(
     excerpts(session, sql::query(
         "SELECT t.id, m.position, m.role,
             substr(m.body, max(1, min(length(m.body) - 399, instr(m.body, ?1) - 120)), 400),
-            length(m.body) > 400
+            length(m.body) > 400, NULL
          FROM threads t JOIN messages m ON m.thread_id = t.id
          WHERE t.id != ?2 AND t.document IN (SELECT value FROM json_each(?3)) AND instr(m.body, ?1) > 0
          ORDER BY t.updated DESC, m.position DESC LIMIT ?5 OFFSET ?4"

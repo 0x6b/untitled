@@ -22,7 +22,7 @@ use untitled_core::{
 };
 use untitled_layout::RowIndex;
 use untitled_markdown::{Section, reply_sections};
-use untitled_store::chat::{Message, Role, SearchHit, Store, Thread, ThreadSummary, path};
+use untitled_store::chat::{Branch, Message, Role, SearchHit, Store, Thread, ThreadSummary, path};
 
 use crate::{
     GuiCommand, K, Mods, Workspace,
@@ -31,8 +31,12 @@ use crate::{
     view::{Metrics, caret_color, wheel_steps},
 };
 
+mod handoff;
 mod history;
 mod usage;
+use std::sync::Arc;
+
+use handoff::{Link, Pending};
 use history::{History, tree};
 use untitled_assistant::ed;
 use untitled_host::open_external;
@@ -89,6 +93,8 @@ struct Find {
 struct Sidebar {
     store: Store,
     history: History,
+    handoff: Option<Arc<Pending>>,
+    links: Vec<Link>,
     active: Conversation,
     replies: RefCell<HashMap<usize, Vec<Section>>>,
     background: HashMap<i64, Conversation>,
@@ -107,6 +113,7 @@ struct Sidebar {
 
 impl Sidebar {
     fn resume(&mut self, thread: Thread) {
+        self.handoff = None;
         self.history.close();
         self.replies.get_mut().clear();
         if self.active.running() {
@@ -122,6 +129,7 @@ impl Sidebar {
         self.prompt.set_mode(Mode::Files);
         self.prompt.rows = 12;
         self.prompt.cmd.clone_from(&self.active.thread.draft);
+        self.refresh_links();
     }
 
     fn flush(&mut self) -> bool {
@@ -173,6 +181,9 @@ impl Sidebar {
     }
 
     fn save(&mut self) {
+        if self.handoff.as_ref().is_some_and(|h| h.command != self.prompt.cmd) {
+            self.handoff = None;
+        }
         // Don't create a conversation for a local command, even while typing its prefix.
         let local = slash(&self.prompt.cmd)
             .is_some_and(|(name, _)| RESERVED.iter().any(|c| c.starts_with(name)));
@@ -368,6 +379,8 @@ impl Workspace {
             let mut chat = Sidebar {
                 store,
                 history: History::default(),
+                handoff: None,
+                links: Vec::new(),
                 active: Conversation::default(),
                 replies: RefCell::default(),
                 background: HashMap::new(),
@@ -396,6 +409,7 @@ impl Workspace {
         let Some(chat) = &mut self.chat.0 else { return };
         let session = self.session.get_mut();
         if session.tabs.is_empty() {
+            chat.handoff = None;
             return;
         }
         let editor = session.active();
@@ -405,6 +419,9 @@ impl Workspace {
         }
         chat.has_selection = editor.external_selections().next().is_some();
         chat.focused = self.chat_focused;
+        if !self.panels.ed || !chat.focused || !matches!(chat.screen, Screen::Compose) {
+            chat.handoff = None;
+        }
         // Modifier-only IME commits can update the prompt outside chat_key.
         chat.history.sync_input();
         if let Screen::Find(search) = &chat.screen
@@ -416,10 +433,14 @@ impl Workspace {
         chat.feedback = review.and_then(|r| r.feedback(chat.active.thread.id));
         if self.panels.ed && matches!(chat.screen, Screen::Compose) {
             let messages = ed::messages(&chat.active.thread, review);
-            let manual = slash(&chat.prompt.cmd).map(|(name, _)| name);
+            let draft = if matches!(slash(&chat.prompt.cmd), Some(("handoff", _))) {
+                ""
+            } else {
+                &chat.prompt.cmd
+            };
+            let manual = slash(draft).map(|(name, _)| name);
             let turn = self.definitions.as_ref().and_then(|defs| defs.turn(manual).ok());
-            chat.usage
-                .update(messages, &chat.prompt.cmd, chat.has_selection, turn);
+            chat.usage.update(messages, draft, chat.has_selection, turn);
         }
     }
 
@@ -474,13 +495,16 @@ impl Workspace {
         if !self.chat_focused || !chat.flush() {
             return;
         }
+        if chat.handoff.is_some() {
+            return;
+        }
         let command = slash(&chat.prompt.cmd);
         if let Some((name, arg)) = command
             && (name.is_empty() || RESERVED.contains(&name))
         {
             let result = match name {
                 "" => Ok(format!(
-                    "/new · /history · /search · /copy · /quote\n/ed · Manage Ed\n{}",
+                    "/new · /history · /search · /copy · /quote\n/handoff · Continue in a new chat\n/ed · Manage Ed\n{}",
                     self.definitions
                         .as_ref()
                         .map_or_default(|d| d.skills().unwrap_or_else(|e| e))
@@ -490,7 +514,6 @@ impl Workspace {
                     .as_mut()
                     .ok_or_else(|| "Cannot locate Ed directory".to_string())
                     .and_then(|d| manage(d, arg)),
-                "handoff" => Err("/handoff is reserved".into()),
                 "search" => {
                     let query = arg.to_owned();
                     chat.clear_command();
@@ -502,7 +525,10 @@ impl Workspace {
                     return;
                 }
                 _ if !arg.is_empty() => Err(format!("/{name} takes no arguments")),
-                "new" | "history" if chat.active.running() => Err("Reply in progress".into()),
+                "new" | "history" | "handoff" if chat.active.running() => {
+                    Err("Reply in progress".into())
+                }
+                "handoff" => return self.start_handoff(),
                 "quote" => {
                     chat.clear_command();
                     chat.quote(self.session.get_mut().active());
@@ -560,6 +586,7 @@ impl Workspace {
         if chat.active.unsaved || !chat.active.awaiting_reply() {
             return;
         }
+        tx.scroll_to_bottom_instant(format!("history-{}", chat.active.thread.id));
         let session = self.session.get_mut();
         let review = self.reviews.get_mut().get(session.active().buffer.document_id());
         chat.active
@@ -596,6 +623,7 @@ impl Workspace {
             }
             ReadChat => chat.read(latest),
             FindChat | FindChats => chat.find(command == FindChats),
+            StopChat if chat.handoff.take().is_some() => chat.active.notice = "Stopped".into(),
             StopChat => chat.active.stop(),
             SendChat => {
                 chat.screen = Screen::Compose;
@@ -750,6 +778,9 @@ impl Workspace {
             },
             Screen::Compose => {
                 match (key, mods) {
+                    (K::Esc, _) if chat.handoff.take().is_some() => {
+                        chat.active.notice = "Stopped".into();
+                    }
                     (K::Esc, _) => {
                         self.chat_focused = false;
                         chat.focused = false;
@@ -1055,8 +1086,13 @@ impl Workspace {
         let mut body = col().w_full().grow(1.).shrink().px(8.).py(4.).clip_soft(0.);
         let mut content = col();
         let mut bottom = None;
-        let mut notice =
-            if chat.unsaved { "Chat not saved".to_owned() } else { chat.notice.clone() };
+        let mut notice = if chat.unsaved {
+            "Chat not saved".to_owned()
+        } else if side.handoff.is_some() {
+            "Preparing handoff… · Esc or Ctrl+C to stop".into()
+        } else {
+            chat.notice.clone()
+        };
         let action = |icon, label: &'static str, key, mods| {
             metrics
                 .panel_button(icon)
@@ -1210,15 +1246,25 @@ impl Workspace {
                             .gap(6.)
                             .growth(GrowthSpec::default())
                             .virtual_rows(
-                                messages.len(),
+                                messages.len() + side.links.len(),
                                 line * 4.,
-                                |_: &Workspace, i| format!("message-{i}").into(),
-                                move |s: &Workspace, i| {
+                                |s: &Workspace, i| {
                                     s.chat
                                         .0
                                         .as_ref()
                                         .unwrap()
-                                        .message(i, &kit, &markdown, width, font)
+                                        .row_at(i)
+                                        .map_or_else(Link::key, |index| format!("message-{index}"))
+                                        .into()
+                                },
+                                move |s: &Workspace, i| {
+                                    let side = s.chat.0.as_ref().unwrap();
+                                    match side.row_at(i) {
+                                        Ok(index) => {
+                                            side.message(index, &kit, &markdown, width, font)
+                                        }
+                                        Err(link) => link.view(&kit, side.active.thread.id),
+                                    }
                                 },
                             ),
                     );

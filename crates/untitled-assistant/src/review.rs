@@ -176,8 +176,12 @@ impl Review {
         &self.document == buffer.document_id()
     }
 
+    pub fn belongs_to(&self, thread: i64) -> bool {
+        self.ed_message.is_some_and(|(owner, _)| owner == thread)
+    }
+
     pub(crate) fn pending_for(&self, thread: i64) -> bool {
-        self.ed_message.is_some_and(|(owner, _)| owner == thread) && self.busy()
+        self.belongs_to(thread) && self.busy()
     }
 
     pub fn busy(&self) -> bool {
