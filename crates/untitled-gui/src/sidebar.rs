@@ -813,7 +813,7 @@ impl Browser {
                     s.changed(tx);
                 });
             if i + 1 == current {
-                row = row.fill(kit.c.layer_03).child(
+                row = row.fill(Color::srgb(metrics.theme["ui.cursorline"].bg.unwrap())).child(
                     el().key("active-heading")
                         .absolute(0., 0.)
                         .size(2., metrics.line)
@@ -925,6 +925,7 @@ impl Browser {
         let mut style =
             TreeStyle::from_kit(kit).label(metrics.mono(), kit.c.text_base, kit.c.text_base);
         style.row_height = line;
+        style.selected = Color::srgb(theme["ui.cursorline"].bg.unwrap());
         let accent = kit.c.border_focus;
         let tree = Tree::new(
             |s: &Workspace| &s.browser.tree,
