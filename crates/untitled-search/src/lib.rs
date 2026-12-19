@@ -31,6 +31,8 @@ pub struct Hit {
     pub line: usize,
     pub column: usize,
     pub snippet: String,
+    /// UTF-8 byte range after trimming, clipping and replacing control characters.
+    pub highlight: std::ops::Range<usize>,
 }
 
 /// Dropping a job cancels the scan and releases a blocked sender.
@@ -115,18 +117,26 @@ fn scan(
                 .take_while(|&(i, _)| i <= at)
                 .count()
                 .saturating_sub(1);
-            let snippet: String = content[content.floor_char_boundary(at.saturating_sub(48))..]
-                .trim()
-                .chars()
-                .take(120)
-                .map(|c| if c.is_control() { ' ' } else { c })
-                .collect();
+            let context = &content[content.floor_char_boundary(at.saturating_sub(48))..];
+            let start = content.len() - context.trim_start().len();
+            let mut snippet = String::new();
+            let mut highlight = 0..0;
+            for (i, c) in context.trim().char_indices().take(120) {
+                snippet.push(if c.is_control() { ' ' } else { c });
+                if start + i < at {
+                    highlight.start = snippet.len();
+                }
+                if start + i < m.end() {
+                    highlight.end = snippet.len();
+                }
+            }
             if tx
                 .send(Hit {
                     path: Arc::clone(&shared_path),
                     line: number as usize - 1,
                     column,
                     snippet,
+                    highlight,
                 })
                 .is_err()
             {
@@ -156,6 +166,7 @@ fn searches_in_path_order_with_live_text_and_a_global_limit() -> Result<()> {
     assert_eq!(hits.len(), 1000);
     assert_eq!(hits[0].path.as_ref(), first);
     assert_eq!((hits[0].line, hits[0].column), (0, 2));
+    assert_eq!(&hits[0].snippet[hits[0].highlight.clone()], "[猫]");
     assert_eq!(hits[999].path.as_ref(), second);
     assert!(Arc::ptr_eq(&hits[1].path, &hits[999].path));
     assert_eq!(hits[999].line, 998);

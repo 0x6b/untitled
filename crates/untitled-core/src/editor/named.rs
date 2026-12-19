@@ -197,21 +197,20 @@ impl Builtin {
 }
 
 pub(super) fn completion_label(name: &str, width: usize, gui: bool) -> String {
+    let keys = command_bindings(name, gui);
+    if keys.is_empty() { name.to_owned() } else { format!("{name:width$}  {}", keys.join(" / ")) }
+}
+
+pub fn command_bindings(name: &str, gui: bool) -> Vec<String> {
     if let Some(action) = Action::parse(name) {
-        let keys = action
-            .bindings()
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(" / ");
-        return format!("{name:width$}  {keys}");
+        return action.bindings().iter().map(ToString::to_string).collect();
     }
     let command = Builtin::lookup(name)
         .map(PrefixCommand::Builtin)
         .or_else(|| WorkspaceCommand::lookup(name).map(PrefixCommand::Workspace))
         .or_else(|| SpaceCommand::lookup(name).map(PrefixCommand::Editor))
         .or_else(|| GuiCommand::lookup(name).map(PrefixCommand::Gui));
-    let Some(command) = command else { return name.to_owned() };
+    let Some(command) = command else { return Vec::new() };
     let mut keys = Vec::new();
     for (prefix, label) in
         [(Pending::Space, "Space "), (Pending::Window, "Ctrl-w "), (Pending::Goto, "g")]
@@ -245,7 +244,7 @@ pub(super) fn completion_label(name: &str, width: usize, gui: bool) -> String {
     if command == PrefixCommand::Builtin(Builtin::ToggleTask) {
         keys.push("Enter (inside task marker)".into());
     }
-    if keys.is_empty() { name.to_owned() } else { format!("{name:width$}  {}", keys.join(" / ")) }
+    keys
 }
 
 pub(super) fn names() -> impl Iterator<Item = &'static str> {
@@ -433,16 +432,18 @@ impl Editor {
                 Ok(text) => self.clipboard_paste(text),
                 Err(e) => self.msg = format!("Clipboard: {e}"),
             },
-            Copy => {
-                let doc = self.buffer.document();
-                let separator = auto_detect_line_ending(&doc).map_or("\n", |e| e.as_str());
-                let sel = self.buffer.selection(&doc);
-                let text = sel.fragments(doc.slice(..)).collect::<Vec<_>>().join(separator);
-                self.msg = match clipboard(ClipboardRequest::Write(text)) {
-                    Ok(_) => format!("Sent {} selection(s) to clipboard", sel.len()),
-                    Err(e) => format!("Clipboard error: {e}"),
-                };
-            }
+            Copy => self.copy_selections(|text| clipboard(ClipboardRequest::Write(text)).map(drop)),
         }
+    }
+
+    pub fn copy_selections(&mut self, copy: impl FnOnce(String) -> Result<()>) {
+        let doc = self.buffer.document();
+        let separator = auto_detect_line_ending(&doc).map_or("\n", |e| e.as_str());
+        let sel = self.buffer.selection(&doc);
+        let text = sel.fragments(doc.slice(..)).collect::<Vec<_>>().join(separator);
+        self.msg = match copy(text) {
+            Ok(()) => format!("Sent {} selection(s) to clipboard", sel.len()),
+            Err(e) => format!("Clipboard error: {e}"),
+        };
     }
 }

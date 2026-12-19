@@ -56,15 +56,36 @@ struct Files {
 enum Source {
     Files(Files),
     Buffers,
-    Headings { offsets: Vec<usize>, version: TextVersion, top: usize },
+    Headings { offsets: Vec<Heading>, version: TextVersion, top: usize },
     Search(Search),
+}
+
+struct Heading {
+    offset: usize,
+    depth: usize,
+    title_len: usize,
+    line: usize,
+}
+
+pub struct PickerPage<'a> {
+    pub rows: Vec<PickerRow<'a>>,
+    pub preview: Vec<String>,
+    pub selected: usize,
+    pub start: usize,
+    pub status: &'static str,
+}
+
+pub enum PickerRow<'a> {
+    File { path: &'a str, preview: &'a str },
+    Heading { path: &'a str, title: &'a str, depth: usize, line: usize },
+    Search { path: &'a Path, line: usize, snippet: &'a str, highlight: std::ops::Range<usize> },
 }
 
 pub struct Picker {
     source: Source,
     names: Vec<String>,
     // A missing entry is uninspected; None is a rejected file.
-    labels: HashMap<usize, Option<String>>,
+    labels: HashMap<usize, Option<(String, usize)>>,
     matcher: Matcher,
     utf32: Vec<char>,
     // Sort by descending score, then by index in the sorted file list.
@@ -131,6 +152,12 @@ impl Picker {
                     title.push_str("(untitled heading)");
                 }
                 parents.retain(|(l, _)| *l < level);
+                offsets.push(Heading {
+                    offset: node.start_byte(),
+                    depth: parents.len(),
+                    title_len: title.len(),
+                    line: node.start_position().row + 1,
+                });
                 parents.push((level, title));
                 names.push(
                     parents
@@ -139,7 +166,6 @@ impl Picker {
                         .collect::<Vec<_>>()
                         .join(" › "),
                 );
-                offsets.push(node.start_byte());
             } else if cursor.goto_first_child() {
                 continue;
             }
@@ -149,7 +175,7 @@ impl Picker {
                 }
             }
         }
-        let selected = offsets.partition_point(|&at| at <= buffer.head).saturating_sub(1);
+        let selected = offsets.partition_point(|h| h.offset <= buffer.head).saturating_sub(1);
         Self::new(
             Source::Headings {
                 offsets,
@@ -313,7 +339,7 @@ impl Picker {
         }
         lines
     }
-    fn lines(&mut self, max: usize) -> impl Iterator<Item = (&str, bool)> {
+    fn page_start(&mut self, max: usize) -> usize {
         let start = if let Source::Headings { top, .. } = &mut self.source {
             *top = (*top)
                 .min(self.selected)
@@ -324,15 +350,19 @@ impl Picker {
             (self.selected / max.max(1)) * max
         };
         self.fill(start + max);
-        let empty = (self.len() == 0).then(|| {
-            let status = match &self.source {
-                Source::Files(_) => "No matching files",
-                Source::Buffers => "No matching buffers",
-                Source::Headings { .. } => "No matching headings",
-                Source::Search(search) => search.status(),
-            };
-            (status, false)
-        });
+        start
+    }
+    fn status(&self) -> &'static str {
+        match &self.source {
+            Source::Files(_) => "No matching files",
+            Source::Buffers => "No matching buffers",
+            Source::Headings { .. } => "No matching headings",
+            Source::Search(search) => search.status(),
+        }
+    }
+    fn lines(&mut self, max: usize) -> impl Iterator<Item = (&str, bool)> {
+        let start = self.page_start(max);
+        let empty = (self.len() == 0).then(|| (self.status(), false));
         let picker = &*self;
         let rows = (start..picker.len()).map(move |i| {
             let label = if let Source::Search(search) = &picker.source {
@@ -342,7 +372,8 @@ impl Picker {
                 picker
                     .labels
                     .get(&j)
-                    .and_then(Option::as_deref)
+                    .and_then(Option::as_ref)
+                    .map(|(label, _)| label.as_str())
                     .unwrap_or(&picker.names[j])
             };
             (label, i == picker.selected)
@@ -363,14 +394,14 @@ pub fn text_file_prefix(file: &mut File) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-fn file_label(root: &Path, name: &str) -> Option<String> {
+fn file_label(root: &Path, name: &str) -> Option<(String, usize)> {
     let mut file = File::open(root.join(name)).ok()?;
     let mut bytes = text_file_prefix(&mut file)?;
     if bytes.len() == 512 {
         file.take(8192 - 512).read_to_end(&mut bytes).ok()?;
     }
     Some(if bytes.contains(&0) {
-        name.to_owned()
+        (name.to_owned(), name.len())
     } else {
         picker_label(name, &String::from_utf8_lossy(&bytes))
     })
@@ -380,16 +411,16 @@ fn suffixes(path: &Path) -> impl Iterator<Item = &Path> {
     path.ancestors().skip(1).map(|p| path.strip_prefix(p).unwrap())
 }
 
-fn picker_label(name: &str, text: &str) -> String {
+fn picker_label(name: &str, text: &str) -> (String, usize) {
     let Some(line) = text.lines().map(str::trim).find(|line| !line.is_empty()) else {
-        return name.to_owned();
+        return (name.to_owned(), name.len());
     };
     let preview: String = line
         .chars()
         .take(120)
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
-    format!("{name}  ·  {preview}")
+    (format!("{name}  ·  {preview}"), name.len())
 }
 
 #[test]
@@ -693,6 +724,45 @@ impl Editor {
         let pos = pos_at_coords(doc.slice(..), coords, true);
         self.buffer.set_selection(&doc, Selection::single(pos, pos));
     }
+    pub fn picker_page(&mut self) -> Option<PickerPage<'_>> {
+        let InputState::Picker(p) = &mut self.input else { return None };
+        let limit = self.rows.clamp(1, 8);
+        let preview = p.preview_lines().map(str::to_owned).collect();
+        let start = p.page_start(limit);
+        let p = &**p;
+        let rows = (start..p.len()).take(limit).map(|i| match &p.source {
+            Source::Search(s) => {
+                let hit = &s.results[i];
+                PickerRow::Search {
+                    path: &hit.path,
+                    line: hit.position.row + 1,
+                    snippet: &hit.label[hit.snippet_start..],
+                    highlight: hit.highlight.clone(),
+                }
+            }
+            Source::Headings { offsets, .. } => {
+                let j = p.hits[i].1;
+                let h = &offsets[j];
+                let path = &p.names[j];
+                let title = &path[path.len() - h.title_len..];
+                PickerRow::Heading { path, title, depth: h.depth, line: h.line }
+            }
+            Source::Files(_) | Source::Buffers => {
+                let (label, end) = p.labels[&p.hits[i].1].as_ref().unwrap();
+                let (path, suffix) = label.split_at(*end);
+                PickerRow::File { path, preview: suffix.strip_prefix("  ·  ").unwrap_or_default() }
+            }
+        }).collect();
+        Some(PickerPage { rows, preview, start, selected: p.selected, status: p.status() })
+    }
+
+    pub fn select_picker_row(&mut self, index: usize) -> bool {
+        let InputState::Picker(p) = &mut self.input else { return false };
+        if index >= p.len() { return false; }
+        p.selected = index;
+        true
+    }
+
     pub fn picker_nav(&mut self, k: K) -> bool {
         let InputState::Picker(picker) = &mut self.input else { return false };
         picker.navigate(k, self.rows.clamp(1, 8))
@@ -751,7 +821,7 @@ impl Editor {
             return;
         }
         let Some(&(_, i)) = f.hits.get(f.selected) else { return };
-        let at = offsets[i];
+        let at = offsets[i].offset;
         self.close_picker();
         let doc = self.buffer.document();
         let pos = doc.byte_to_char(at);

@@ -31,21 +31,45 @@ impl Editor {
         self.last_search = alternatives.join("|");
         self.msg = format!("Search: {}", self.last_search);
     }
+    /// Counts above 1,000 are capped so common patterns need not scan every match.
+    pub fn search_count(&self) -> Option<usize> {
+        let InputState::Search(preview) = &self.input else { return None };
+        let (query, regex) = self.search_regex.as_ref()?;
+        if query != &self.cmd || query.is_empty() {
+            return None;
+        }
+        Some(*preview.matches.get_or_init(|| {
+            regex.find_iter(Input::new(self.buffer.text.as_str())).take(1001).count()
+        }))
+    }
+
     pub fn preview_search(&mut self) {
-        let InputState::Search(preview) = &self.input else {
+        let InputState::Search(preview) = &mut self.input else {
             return;
         };
+        preview.matches.take();
+        preview.stepped = false;
+        let (reverse, extend) = (preview.reverse, preview.mode == Mode::Select);
         self.buffer.spans.clone_from(&preview.origin);
         self.buffer.normalize();
         self.msg.clear();
-        self.search_matches(preview.reverse, preview.mode == Mode::Select, 1);
+        self.search_matches(reverse, extend, 1);
+    }
+
+    pub fn step_search(&mut self, forward: bool) {
+        let InputState::Search(preview) = &mut self.input else { return };
+        let extend = preview.mode == Mode::Select;
+        preview.stepped = true;
+        self.search_matches(!forward, extend, 1);
     }
 
     pub fn finish_search(&mut self, accept: bool) {
         if accept && self.cmd.is_empty() {
             self.cmd = self.last_search.clone();
         }
-        self.preview_search();
+        if !matches!(&self.input, InputState::Search(s) if s.stepped) {
+            self.preview_search();
+        }
         if let InputState::Search(preview) = &mut self.input {
             let SearchPreview { mode, origin, .. } = take(preview);
             self.set_mode(mode);
@@ -140,8 +164,17 @@ fn search_previews_wraps_and_restores_cancelled_selections() {
     for c in "/ca.".chars() {
         e.key(K::Char(c));
     }
+    assert_eq!(e.search_count(), Some(2));
+    e.key(K::Char('x'));
+    assert_eq!(e.search_count(), Some(0));
+    e.key(K::Backspace);
+    assert_eq!(e.search_count(), Some(2));
     assert_eq!(e.buffer.head, "猫 Ca".len());
+    e.step_search(true);
+    assert_eq!(e.buffer.head, "猫 Cat 犬 ca".len());
     e.key(K::Enter);
+    assert_eq!(e.buffer.head, "猫 Cat 犬 ca".len());
+    e.key(K::Char('n'));
     e.key(K::Char('N'));
     assert_eq!(e.buffer.head, "猫 Cat 犬 ca".len());
     e.key(K::Char('n'));

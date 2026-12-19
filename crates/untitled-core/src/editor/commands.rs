@@ -1380,6 +1380,7 @@ impl Editor {
                     origin: self.buffer.spans.clone(),
                     mode: self.mode(),
                     reverse: action == Rsearch,
+                    ..Default::default()
                 }));
                 return;
             }
