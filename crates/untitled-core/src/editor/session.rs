@@ -1036,29 +1036,6 @@ fn registering_a_word_preserves_dictionary_entries_and_unsaved_edits() -> Result
 }
 
 #[test]
-fn startup_screen_appears_in_each_empty_scratch() -> Result<()> {
-    let mut s = Session::default();
-    s.add(None)?;
-    let first = s.active();
-    assert_eq!(first.startup_clock_row(80, 25), Some(12));
-    assert_eq!(first.startup_clock_row(80, 3), Some(1));
-    assert_eq!(first.startup_clock_row(80, 2), None);
-    first.key(K::Char('i'));
-    assert!(first.startup_clock_row(80, 25).is_some());
-    first.key(K::Char('x'));
-    first.key(K::Esc);
-    assert!(first.startup_clock_row(80, 25).is_none());
-    s.add(None)?;
-    let numbered = s.active();
-    assert_eq!(numbered.title(), "[scratch 2]");
-    assert_eq!(numbered.startup_clock_row(80, 25), Some(12));
-    numbered.key(K::Char('i'));
-    numbered.key(K::Char('x'));
-    assert_eq!(numbered.startup_clock_row(80, 25), None);
-    Ok(())
-}
-
-#[test]
 fn closing_last_draft_persists_a_fresh_buffer() -> Result<()> {
     let dir = tempdir()?;
     let file = dir.path().join("session");

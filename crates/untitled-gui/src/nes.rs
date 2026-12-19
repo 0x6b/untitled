@@ -11,7 +11,6 @@ use rune::task::spawn_after;
 use untitled_assistant::nes::{Input, Response, Suggestions, Update};
 use untitled_core::editor::session::Session;
 use untitled_host::runtime_log::failure;
-use untitled_openai::suggest;
 use untitled_store::suggestions::{Event, record};
 
 use super::{K, Mods, Workspace};
@@ -201,7 +200,7 @@ impl Workspace {
         self.nes.log(Event::Request(body.clone()));
         self.nes.in_flight = true;
         spawn(move || {
-            let result = suggest(&body, &draft.prefix, &draft.suffix);
+            let result = draft.suggest(&body);
             handle.update(move |v, _| {
                 v.nes.in_flight = false;
                 v.nes.log(Event::Response {

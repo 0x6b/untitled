@@ -14,11 +14,11 @@ use rune::{Env, Ime, Key, KeyEvent, PhysicalInput, PhysicalKeyCode, Runtime};
 #[cfg(test)]
 use tempfile::tempdir;
 #[cfg(test)]
+use untitled_assistant::review::ChangeSet;
+#[cfg(test)]
 use untitled_core::editor::named::WorkspaceCommand;
 #[cfg(all(feature = "ime", test))]
 use untitled_core::editor::panes::Panes::Split;
-#[cfg(test)]
-use untitled_tools::ChangeSet;
 
 use super::*;
 

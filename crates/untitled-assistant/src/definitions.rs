@@ -106,7 +106,7 @@ impl PartialEq for Turn {
 }
 
 impl Turn {
-    pub fn prepare(&self, tools: &mut Value) -> String {
+    pub(crate) fn prepare(&self, tools: &mut Value) -> String {
         let mut guidance = self.catalog.guidance.clone();
         if self.catalog.skills.is_empty() {
             return guidance;
@@ -137,7 +137,7 @@ impl Turn {
         guidance
     }
 
-    pub fn invoke(&mut self, name: &str, args: &Value) -> Option<Value> {
+    pub(crate) fn invoke(&mut self, name: &str, args: &Value) -> Option<Value> {
         match name {
             "use_skill" => {
                 if self.active.is_some() {

@@ -8,7 +8,7 @@ use imara_diff::{Algorithm, Diff, InternedInput};
 use serde_json::{Value, json};
 use unicode_segmentation::UnicodeSegmentation;
 use untitled_core::editor::{Buffer, DocumentId, Editor, TrackedRanges};
-use untitled_tools::ChangeSet;
+pub use untitled_tools::ChangeSet;
 
 #[derive(Clone, Copy)]
 pub enum Source {

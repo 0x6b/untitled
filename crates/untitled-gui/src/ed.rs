@@ -15,10 +15,13 @@ use rune::Env;
 use rune::{AppHandle, Tx};
 #[cfg(test)]
 use tempfile::tempdir;
-use untitled_assistant::{definitions::Turn, ed, review::Review};
+use untitled_assistant::{
+    definitions::Turn,
+    ed::{self, Action, Document, Receipt, Target, ToolResult},
+    review::Review,
+};
 use untitled_core::editor::{DocumentId, session::Session};
 use untitled_store::chat::{Message, Role, Store, Thread};
-use untitled_tools::{Action, Document, Receipt, Target, ToolResult};
 
 use crate::Workspace;
 #[cfg(test)]
@@ -33,37 +36,22 @@ enum Update {
 }
 
 fn run(
-    mut document: Document,
-    mut turn: Turn,
-    messages: &[untitled_openai::Message],
+    document: Document,
+    turn: Turn,
+    messages: &[ed::Message],
     tx: &async_channel::Sender<Update>,
     confirmations: &mpsc::Receiver<ToolResult<Receipt>>,
 ) -> Result<(), String> {
-    let mut tools = ed::functions(&document);
-    let instructions = turn.prepare(&mut tools);
-    untitled_openai::chat(
+    ed::run(
+        document,
+        turn,
         messages,
-        &instructions,
-        tools,
-        |name, args| {
-            if let Some(result) = turn.invoke(name, args) {
-                if result.get("error").is_none() {
-                    let source = if name == "use_skill" {
-                        format!("/{} (auto)", args["name"].as_str().unwrap())
-                    } else {
-                        args["path"].as_str().unwrap().to_owned()
-                    };
-                    let _ = tx.try_send(Update::Read(source));
-                }
-                return result;
-            }
-            if let Some(source) = ed::read_source(&document, name, args) {
-                let _ = tx.try_send(Update::Read(source.into()));
-            }
-            document.invoke(name, args, |action| {
-                tx.try_send(Update::Apply(action)).map_err(|_| "Stopped")?;
-                confirmations.recv().map_err(|_| "Stopped")?
-            })
+        |source| {
+            let _ = tx.try_send(Update::Read(source));
+        },
+        |action| {
+            tx.try_send(Update::Apply(action)).map_err(|_| "Stopped")?;
+            confirmations.recv().map_err(|_| "Stopped")?
         },
         |text| {
             if text.is_empty() {

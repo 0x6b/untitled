@@ -17,7 +17,7 @@ use untitled_assistant::prediction::Suggestion;
 use untitled_core::editor::{Editor, InputOrigin, MenuRow, TextVersion};
 use untitled_host::startup;
 use untitled_layout::{candidate_panel, whitespace_mark};
-use untitled_presentation::{cursor_details, mode_badge};
+use untitled_presentation::{cursor_details, mode_badge, startup_clock_row};
 use view::{Metrics, PANEL_BUTTONS, caret_color, wheel_steps};
 
 use super::*;
@@ -681,7 +681,7 @@ impl Workspace {
             );
         }
         if display.is_none()
-            && let Some(row) = ed.startup_clock_row(ed.wrap_cols, rows)
+            && let Some(row) = startup_clock_row(ed, ed.wrap_cols, rows)
         {
             let (clock, next) = startup::clock();
             cx.wake_at_wall_time(SystemTime::now() + next);

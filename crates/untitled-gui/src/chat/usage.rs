@@ -3,8 +3,10 @@ use std::{sync::Arc, thread::spawn};
 use async_channel::{Sender, bounded};
 use rune::{AppHandle, El, row, text};
 use rune_kit::{Kit, ProgressCircle};
-use untitled_assistant::{definitions::Turn, ed::chat_usage};
-use untitled_openai::Message;
+use untitled_assistant::{
+    definitions::Turn,
+    ed::{Message, chat_usage},
+};
 
 use crate::Workspace;
 

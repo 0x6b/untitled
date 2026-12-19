@@ -34,7 +34,7 @@ use untitled_core::{
 };
 use untitled_host::startup;
 use untitled_layout::{candidate_panel, whitespace_mark};
-use untitled_presentation::{TabOrder, cursor_details, mode_badge, tab_title};
+use untitled_presentation::{TabOrder, cursor_details, mode_badge, startup_clock_row, tab_title};
 
 #[derive(Default)]
 struct Colors {
@@ -482,7 +482,7 @@ fn draw(
     }
     let mut clock_deadline = None;
     if display.is_none()
-        && let Some(row) = ed.startup_clock_row(w - margin, menu_top)
+        && let Some(row) = startup_clock_row(ed, w - margin, menu_top)
     {
         let (clock, next) = startup::clock();
         clock_deadline = Some(Instant::now() + next);

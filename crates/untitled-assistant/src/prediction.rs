@@ -1,6 +1,7 @@
 use std::sync::{Arc, Weak};
 
 use untitled_core::editor::{DocumentId, Editor, TextVersion};
+use untitled_openai::choose_phrase;
 
 #[derive(Clone)]
 struct Phrase {
@@ -38,8 +39,8 @@ pub enum Suggestion<'a> {
 
 pub struct Request {
     token: Weak<()>,
-    pub line: String,
-    pub prefix: String,
+    line: String,
+    prefix: String,
     candidates: Vec<Phrase>,
 }
 
@@ -48,8 +49,9 @@ impl Request {
         self.token.strong_count() == 0
     }
 
-    pub fn texts(&self) -> Vec<String> {
-        self.candidates.iter().map(|p| p.text.clone()).collect()
+    pub fn choose(&self) -> Result<Option<usize>, String> {
+        let texts: Vec<_> = self.candidates.iter().map(|p| p.text.clone()).collect();
+        choose_phrase(&self.line, &self.prefix, &texts)
     }
 }
 

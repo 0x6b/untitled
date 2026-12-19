@@ -2,7 +2,7 @@ use std::cmp::Reverse;
 
 use serde_json::Value;
 use untitled_core::editor::{DocumentId, Editor, Mode, TextVersion, session::Session};
-use untitled_openai::suggestion_request;
+use untitled_openai::{Suggestion, suggestion_request};
 
 pub struct Input(DocumentId, TextVersion);
 
@@ -136,11 +136,15 @@ impl Target {
 
 pub struct Draft {
     context: Vec<String>,
-    pub prefix: String,
-    pub suffix: String,
+    prefix: String,
+    suffix: String,
 }
 
 impl Draft {
+    pub fn suggest(&self, body: &Value) -> Suggestion {
+        untitled_openai::suggest(body, &self.prefix, &self.suffix)
+    }
+
     pub fn body(&self) -> Value {
         let context: Vec<_> = self.context.iter().map(String::as_str).collect();
         suggestion_request(&context, &self.prefix, &self.suffix)

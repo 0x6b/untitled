@@ -1,7 +1,6 @@
 use std::thread::spawn;
 
 pub(super) use untitled_assistant::prediction::Prediction;
-use untitled_openai::choose_phrase;
 
 use super::Workspace;
 
@@ -17,7 +16,7 @@ impl Workspace {
             if request.cancelled() {
                 return;
             }
-            let result = choose_phrase(&request.line, &request.prefix, &request.texts());
+            let result = request.choose();
             handle.update_if(move |v, _| {
                 v.prediction
                     .apply(&request, result, v.session.get_mut().ime_decisions)

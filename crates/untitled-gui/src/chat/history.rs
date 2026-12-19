@@ -2,8 +2,7 @@ use std::{fmt::Write as _, sync::Arc, thread::spawn};
 
 use rune::{AppHandle, TextEdit};
 use rune_kit::{Tree, TreeItem, TreeModel, TreeStyle};
-use untitled_assistant::ed::messages;
-use untitled_openai::suggest_title;
+use untitled_assistant::ed::suggest_title;
 
 use super::*;
 
@@ -278,18 +277,12 @@ impl Sidebar {
         } else {
             self.history.automatic.insert(id, token.clone());
         }
-        let Ok(mut thread) = self.store.load(id) else {
+        let Ok(thread) = self.store.load(id) else {
             self.generated(id, &token, explicit, None);
             return;
         };
-        let start = thread.messages.len().saturating_sub(if explicit { 8 } else { 2 });
-        thread.messages.drain(..start);
         spawn(move || {
-            let title = if thread.messages.is_empty() {
-                None
-            } else {
-                suggest_title(current.as_deref(), &messages(&thread, None))
-            };
+            let title = suggest_title(thread, current.as_deref(), explicit);
             handle.update(move |s, tx| {
                 if let Some(side) = &mut s.chat.0 {
                     side.generated(id, &token, explicit, title);

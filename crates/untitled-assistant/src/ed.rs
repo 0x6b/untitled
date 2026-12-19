@@ -2,13 +2,58 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 use untitled_core::editor::{DocumentId, session::Session};
-use untitled_openai::{ChatUsage, Message, function};
+pub use untitled_openai::Message;
+use untitled_openai::{ChatUsage, chat as stream, function};
 use untitled_store::{chat, chat::Thread};
-use untitled_tools::{Action, Document, Receipt, Target, Tool, ToolResult};
+use untitled_tools::Tool;
+pub use untitled_tools::{Action, Document, Receipt, Target, ToolResult};
 
 use crate::{definitions::Turn, review::Review};
 
-pub fn functions(document: &Document) -> Value {
+pub fn suggest_title(mut thread: Thread, current: Option<&str>, explicit: bool) -> Option<String> {
+    if thread.messages.is_empty() {
+        return None;
+    }
+    let start = thread.messages.len().saturating_sub(if explicit { 8 } else { 2 });
+    thread.messages.drain(..start);
+    untitled_openai::suggest_title(current, &messages(&thread, None))
+}
+
+pub fn run(
+    mut document: Document,
+    mut turn: Turn,
+    messages: &[Message],
+    mut read: impl FnMut(String),
+    mut apply: impl FnMut(Action) -> ToolResult<Receipt>,
+    delta: impl FnMut(&str) -> bool,
+) -> Result<(), String> {
+    let mut tools = functions(&document);
+    let instructions = turn.prepare(&mut tools);
+    stream(
+        messages,
+        &instructions,
+        tools,
+        |name, args| {
+            if let Some(result) = turn.invoke(name, args) {
+                if result.get("error").is_none() {
+                    read(if name == "use_skill" {
+                        format!("/{} (auto)", args["name"].as_str().unwrap())
+                    } else {
+                        args["path"].as_str().unwrap().to_owned()
+                    });
+                }
+                return result;
+            }
+            if let Some(source) = read_source(&document, name, args) {
+                read(source.into());
+            }
+            document.invoke(name, args, &mut apply)
+        },
+        delta,
+    )
+}
+
+fn functions(document: &Document) -> Value {
     definitions(document.tools())
 }
 
@@ -69,7 +114,7 @@ pub fn messages(thread: &Thread, review: Option<&Review>) -> Vec<Message> {
         .collect()
 }
 
-pub fn read_source(document: &Document, name: &str, args: &Value) -> Option<&'static str> {
+fn read_source(document: &Document, name: &str, args: &Value) -> Option<&'static str> {
     Some(match name {
         "read_selection" => "selection",
         "read_document"
