@@ -28,7 +28,7 @@ try {
     foreach ($path in @(
         'LICENSE', 'LICENSE-MPL-2.0',
         'assets/fonts/LICENSE-Warpnine', 'assets/fonts/LICENSE-Emoji',
-        'assets/preview/LICENSE-gh-mdp', 'assets/preview/LICENSE-github-markdown-css',
+        'assets/preview/LICENSE-gh-mdp', 'assets/preview/LICENSE-github-markdown-css', 'assets/preview/LICENSE-octicons',
         'crates/untitled-ime/assets/NOTICE', 'crates/untitled-ime/assets/LICENSE-AzooKey', 'crates/untitled-ime/assets/LICENSE-Mozc',
         'vendor/simdutf/LICENSE', 'vendor/simdutf/cpp/LICENSE-MIT', 'vendor/simdutf/cpp/LICENSE-APACHE',
         'docs/licenses/windows-arm64'
@@ -46,6 +46,11 @@ try {
     $packages | ForEach-Object {
         $source = Split-Path -Parent $_.manifest_path
         $files = @(Get-ChildItem -LiteralPath $source -File | Where-Object { $_.Name -match '^(licen[cs]e|copying|notice|copyright)' })
+        if ($_.target.name -eq 'rune') {
+            $root = Split-Path -Parent (Split-Path -Parent $source)
+            $files += Get-Item -LiteralPath (Join-Path $root 'LICENSE'), (Join-Path $root 'THIRD_PARTY_NOTICES.md')
+            $files += Get-ChildItem -LiteralPath (Join-Path $source 'assets') -Filter '*-LICENSE.txt'
+        }
         if ($files.Count -eq 0) {
             "$($_.package_id) (no top-level notice in Cargo source)"
         } else {

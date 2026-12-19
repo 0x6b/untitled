@@ -32,10 +32,10 @@ The script packages the native `dist` build with its app icon. If `CARGO_TARGET_
 
 To install from the workspace, use `cargo install --locked --path crates/untitled-gui`. Without `--locked`, Cargo can resolve transitive dependencies to versions not compatible with the bundled textlint build.
 
-**Linux and WSLg:** GPUI uses Vulkan with X11 or Wayland. On Ubuntu or Debian, if the linker cannot find `xcb`, `xkbcommon`, or `xkbcommon-x11`, install `libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev` with `apt`. If GPUI reports `UnsupportedVersion` under WSLg, run `env -u WAYLAND_DISPLAY target/release/untitled notes.md` to use X11 (`DISPLAY` must be set).
+**Linux and WSLg:** To run Rune with CPU rendering, use `RUNE_CPU_FIRST=only target/release/untitled notes.md`.
 
-**Windows ARM64:** Use the `aarch64-pc-windows-msvc` toolchain, MSVC ARM64 C++ Build Tools, and a Windows SDK containing `fxc.exe`. Set `GPUI_FXC_PATH` to that executable if the build cannot locate it. Associate Markdown files with `untitled.exe` to open them without a console window.
+**Windows ARM64:** Use the `aarch64-pc-windows-msvc` toolchain, MSVC ARM64 C++ Build Tools, and the Windows SDK. From the folder containing `untitled.exe`, run `.\untitled.exe --write-file-association-script`, then `.\register-file-association.cmd`. Choose Untitled for `.md` in Windows Default Apps.
 
 See [runtime logs](../../README.md#runtime-logs) for log locations, retention, and `untitled --log-level`.
 
-The GUI embeds [Warpnine Mono Regular and Bold](https://github.com/0x6b/warpnine-fonts/releases/tag/v2026-07-31.1). Emoji use the system's Apple Color Emoji on macOS and the bundled Noto Color Emoji elsewhere. On Linux, fonts are cached under `$XDG_CACHE_HOME/untitled/fonts-v1` (default `~/.cache/untitled/fonts-v1`). See the [font licenses](../../assets/fonts) and the [Japanese input notices](../untitled-ime/assets/NOTICE). The Windows ZIP includes these notices and a `SOURCE.txt` pointing to the exact build source.
+The GUI embeds [Warpnine Mono Regular and Bold](https://github.com/0x6b/warpnine-fonts/releases/tag/v2026-07-31.1). Emoji use the system's Apple Color Emoji on macOS and the bundled Noto Color Emoji elsewhere. See the [font licenses](../../assets/fonts) and the [Japanese input notices](../untitled-ime/assets/NOTICE). The Windows ZIP includes these notices and a `SOURCE.txt` pointing to the exact build source.

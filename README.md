@@ -22,7 +22,7 @@ A minimal Markdown editor, just for my needs.
 - The mouse wheel scrolls smoothly. The primary caret glides into place on a click or keyboard movement, but follows typing and IME composition immediately.
 - The current Markdown heading stays on one line at the top as you scroll. Click it to jump back.
 - [Paste a screenshot](docs/USAGE.md#markdown-paste) with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> in a saved Markdown file to save a PNG in `./images` and insert its relative link. The editor adds the first alt text you enter to the timestamp in the filename.
-- Live Markdown preview in the browser, including unsaved edits. In the editor, [Markdown images get inline thumbnails and links show compact labels in Normal mode](docs/USAGE.md#markdown-display).
+- Live Markdown preview in a side panel or the browser, including unsaved edits. In the editor, [Markdown images get inline thumbnails and links show compact labels in Normal mode](docs/USAGE.md#markdown-display).
 - <kbd>F9</kbd> opens the [right-hand file browser](docs/USAGE.md#desktop-file-browser). Filter by name with the built-in Japanese input or sort files. Press <kbd>p</kbd> for a scrollable, read-only preview with Markdown syntax highlighting. Drag the divider to resize the sidebar; the editor remembers its width across restarts.
 - A built-in terminal keeps the shell running when its panel is hidden. The terminal and the shared Review/Lint panel each remember their own height across restarts.
 - Local Markdown linting with `:lint` and optional OpenAI review of the selection with `:review` (requires `OPENAI_API_KEY`). Both use the same keyboard-driven panel to navigate findings, see character-level diffs, and accept or dismiss individual fixes.

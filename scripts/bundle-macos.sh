@@ -38,6 +38,13 @@ cat > "$contents/Info.plist" <<EOF
     <key>CFBundleExecutable</key><string>untitled</string>
     <key>CFBundleIconFile</key><string>untitled.icns</string>
     <key>CFBundleIdentifier</key><string>io.warpnine.untitled</string>
+    <key>CFBundleDocumentTypes</key>
+    <array><dict>
+        <key>CFBundleTypeName</key><string>Markdown</string>
+        <key>CFBundleTypeRole</key><string>Editor</string>
+        <key>LSHandlerRank</key><string>Alternate</string>
+        <key>LSItemContentTypes</key><array><string>net.daringfireball.markdown</string></array>
+    </dict></array>
     <key>CFBundleName</key><string>Untitled</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$version</string>
