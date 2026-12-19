@@ -1359,15 +1359,13 @@ fn command_completion_ranks_prefix_then_substring_then_fuzzy() {
         e.key(K::Char(c));
     }
     let (names, selected) = e.palette_candidates(GuiCommand::NAMES);
-    assert_eq!(&names[..4], &["review", "open-preview", "toggle-preview", "toggle-review"]);
-    assert_eq!(selected, Some(0));
+    assert_eq!(&names[..3], &["open-preview", "toggle-preview", "toggle-review"]);
+    assert_eq!(selected, None);
     assert!(e.completion_key(K::Tab, GuiCommand::NAMES));
-    assert_eq!(e.cmd, "review");
-    assert!(e.completion_key(K::Down, GuiCommand::NAMES));
     assert_eq!(e.cmd, "open-preview");
     let (names, selected) = e.palette_candidates(GuiCommand::NAMES);
-    assert_eq!(names[0], "review");
-    assert_eq!(selected, Some(1));
+    assert_eq!(names[0], "open-preview");
+    assert_eq!(selected, Some(0));
     assert!(e.completion_key(K::Down, GuiCommand::NAMES));
     assert_eq!(e.cmd, "toggle-preview");
     assert!(e.completion_key(K::Down, GuiCommand::NAMES));

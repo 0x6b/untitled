@@ -81,7 +81,7 @@ fn resolve(text: &str, messages: Vec<LintMessage>) -> Vec<Finding> {
 #[cfg(test)]
 mod tests {
     use crossterm::event::KeyCode;
-    use untitled_assistant::review::{Review, Source};
+    use untitled_assistant::review::Review;
     use untitled_core::editor::Editor;
 
     use super::*;
@@ -112,7 +112,7 @@ mod tests {
         );
         let mut editor = Editor::default();
         editor.replace(0, 0, text);
-        let mut review = Review::start(&mut editor, 0..text.len(), Source::Textlint);
+        let mut review = Review::start_lint(&mut editor.buffer);
         review.finish(&mut editor.buffer, text, Ok(findings));
         let marks: Vec<_> = review.marks().into_iter().map(|(r, _)| &text[r]).collect();
         assert_eq!(marks, ["😀", "e\u{301}", "猫"]);
@@ -125,7 +125,7 @@ mod tests {
         let findings = resolve(text, engine.lint(text, "buffer.md").unwrap().messages);
         let mut editor = Editor::default();
         editor.replace(0, 0, text);
-        let mut review = Review::start(&mut editor, 0..text.len(), Source::Textlint);
+        let mut review = Review::start_lint(&mut editor.buffer);
         review.finish(&mut editor.buffer, text, Ok(findings));
         review.step(&mut editor, true);
         assert_eq!(&editor.buffer.text()[review.marks()[0].0.clone()], "😀");
@@ -141,7 +141,7 @@ mod tests {
         assert_eq!(review.marks().len(), 1);
 
         let findings = resolve(text, engine.lint(text, "buffer.md").unwrap().messages);
-        let mut review = Review::start(&mut editor, 0..text.len(), Source::Textlint);
+        let mut review = Review::start_lint(&mut editor.buffer);
         review.finish(&mut editor.buffer, text, Ok(findings));
         // Editing 回 leaves the marked 三 intact but invalidates its wider fix.
         let unit = text.find('回').unwrap();

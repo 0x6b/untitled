@@ -632,6 +632,33 @@ fn choose(rt: &mut Runtime<Workspace>, key: &str) {
 }
 
 #[test]
+fn space_r_quotes_into_ed_without_sending_or_changing_the_selection() {
+    let dir = tempdir().unwrap();
+    let mut rt = editor("前\n京都の朝\n雨の夜\n後");
+    rt.state.file = dir.path().join("session.sqlite");
+    let selection = "前\n".len().."前\n京都の朝\n雨の夜".len();
+    let ed = rt.state.session.get_mut().active();
+    ed.set_mode(Mode::Normal);
+    ed.set_external_selection(selection.clone());
+    for key in [" ", "r"] {
+        rt.key(KeyEvent { key: Key::Text(key.into()), mods: rune::Mods::NONE });
+        rt.frame(0.2);
+    }
+    assert!(rt.state.chat_focused);
+    assert_eq!(rt.state.chat.prompt().unwrap().cmd, "> 京都の朝\n> 雨の夜\n");
+    assert_eq!(rt.state.session.get_mut().active().external_selection(), selection);
+    assert!(rt.state.reviews.get_mut().is_empty());
+    assert!(GuiCommand::lookup("review").is_none());
+    rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
+    rt.frame(0.2);
+    for key in [Key::Text(":quote".into()), Key::Enter] {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.2);
+    }
+    assert_eq!(rt.state.chat.prompt().unwrap().cmd, "> 京都の朝\n> 雨の夜\n".repeat(2));
+}
+
+#[test]
 fn context_menu_quotes_the_selection_and_targets_the_clicked_task() {
     let dir = tempdir().unwrap();
     let mut rt = editor("京都の朝\n\n- [ ] Walk");
@@ -639,6 +666,7 @@ fn context_menu_quotes_the_selection_and_targets_the_clicked_task() {
     rt.state.session.get_mut().active().set_external_selection(0..12);
     rt.frame(0.02);
     right_click(&mut rt, 72., TITLE_HEIGHT + 11.);
+    assert!(rt.find("Review Selection").is_none());
     choose(&mut rt, "Quote in Ed");
     assert_eq!(rt.state.chat.prompt().unwrap().cmd, "> 京都の朝\n");
     right_click(&mut rt, 79., TITLE_HEIGHT + 55.);
@@ -877,7 +905,7 @@ fn editor_keeps_proposal_below_wrapped_text_and_maps_clicks_past_the_card() {
 
 #[test]
 fn review_buttons_navigate_and_apply_only_the_selected_edit() {
-    use untitled_assistant::review::{Finding, Graphemes, Source};
+    use untitled_assistant::review::{Finding, Graphemes};
     let mut rt = editor("朝は雨、夜は雪");
     let ed = rt.state.session.get_mut().active();
     let src = ed.buffer.text().to_owned();
@@ -888,7 +916,7 @@ fn review_buttons_navigate_and_apply_only_the_selected_edit() {
             range: range.clone(), reason: "天気".into(), fix: Some((range, "晴れ".into()))
         }
     });
-    let mut review = Review::start(ed, 0..src.len(), Source::OpenAi);
+    let mut review = Review::start_lint(&mut ed.buffer);
     review.finish(&mut ed.buffer, &src, Ok(changes.into()));
     let id = ed.buffer.document_id().clone();
     rt.state.reviews.get_mut().insert(id, review);
@@ -908,12 +936,12 @@ fn review_buttons_navigate_and_apply_only_the_selected_edit() {
 
 #[test]
 fn lint_marks_both_paragraphs_but_only_offers_a_fix_for_the_second() {
-    use untitled_assistant::review::{Finding, Graphemes, Source};
+    use untitled_assistant::review::{Finding, Graphemes};
     let src = "雪\n\n雨";
     let mut rt = editor(src);
     let ed = rt.state.session.get_mut().active();
     ed.set_mode(Mode::Normal);
-    let mut review = Review::start(ed, 0..src.len(), Source::Textlint);
+    let mut review = Review::start_lint(&mut ed.buffer);
     let boundaries = Graphemes::new(src);
     let findings = [0..3, 5..8].map(|bytes| {
         let range = boundaries.exact(bytes.clone()).unwrap();
@@ -944,14 +972,13 @@ fn lint_marks_both_paragraphs_but_only_offers_a_fix_for_the_second() {
 }
 
 #[test]
-fn review_without_findings_can_be_closed_in_place() {
-    use untitled_assistant::review::Source;
+fn lint_without_findings_can_be_closed_in_place() {
     for (result, message) in
-        [(Ok(vec![]), "No findings in this selection."), (Err("Offline".into()), "Offline")]
+        [(Ok(vec![]), "No lint findings in this buffer."), (Err("Offline".into()), "Offline")]
     {
         let mut rt = editor("雪");
         let ed = rt.state.session.get_mut().active();
-        let mut review = Review::start(ed, 0..3, Source::OpenAi);
+        let mut review = Review::start_lint(&mut ed.buffer);
         review.finish(&mut ed.buffer, "雪", result);
         rt.state.reviews.get_mut().insert(ed.buffer.document_id().clone(), review);
         rt.update(|s, tx| s.changed(tx));

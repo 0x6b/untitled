@@ -106,6 +106,7 @@ impl Workspace {
         let session = self.session.get_mut();
         match command {
             Chat => self.toggle(Panel::Ed, tx),
+            Quote => self.quote_in_ed(tx),
             ToggleFiles => self.toggle(Panel::Files, tx),
             TogglePreview => self.toggle(Panel::Preview, tx),
             OpenPreview => {
@@ -165,7 +166,7 @@ impl Workspace {
                 self.before_suggestion_input();
                 paste(self.session.get_mut().active());
             }
-            Review | Lint | ToggleReview | NextReview | PreviousReview => {
+            Lint | ToggleReview | NextReview | PreviousReview => {
                 self.review_command(command);
             }
         }

@@ -74,7 +74,7 @@ commands!(GuiCommand {
     ToggleFiles: "toggle-file-browser",
     Chat: "ed" | "chat",
     ToggleTerminal: "toggle-terminal",
-    Review: "review",
+    Quote: "quote",
     Lint: "lint",
     ToggleReview: "toggle-review",
     ToggleSuggestions: "toggle-suggestions",
@@ -152,7 +152,7 @@ impl PrefixCommand {
                 ('p', Self::Editor(SpaceCommand::PasteMarkdown), "Paste as Markdown"),
                 ('R', Self::Editor(SpaceCommand::ReplaceClipboard), "Replace from clipboard"),
                 ('v', Self::Gui(GuiCommand::TogglePreview), "Preview"),
-                ('r', Self::Gui(GuiCommand::Review), "Review selection"),
+                ('r', Self::Gui(GuiCommand::Quote), "Quote in Ed"),
                 ('d', Self::Gui(GuiCommand::ToggleReview), "Toggle review"),
             ],
             Pending::Window => &[

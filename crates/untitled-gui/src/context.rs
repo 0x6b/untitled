@@ -228,10 +228,7 @@ impl Menu {
                     ed.run_action(Action::SearchSelectionDetectWordBoundaries, &mut s.register);
                 }))
                 .separator()
-                .item(item("Quote in Ed", "", Workspace::quote_in_ed))
-                .item(item("Review Selection", "Space r", |s, _| {
-                    s.review_command(GuiCommand::Review)
-                }));
+                .item(item("Quote in Ed", "Space r", Workspace::quote_in_ed));
         }
         menu.separator()
             .item(item("Format", "Space m", |s, _| {

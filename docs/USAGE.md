@@ -86,7 +86,7 @@ In the desktop editor, clicking the indentation before a wrapped continuation pl
 | Window (GUI) | Drop files from a file manager | Open each file in a tab, reusing existing tabs. The last file opened becomes active. Directories are ignored. |
 | Document (GUI and terminal) | Left-click | Focus the pane and place a single cursor at the clicked position. |
 | Document (GUI and terminal) | Left-drag | Select from the pressed character through the character under the pointer. |
-| Document (GUI) | Right-click a selection | Cut, copy, search, quote in Ed without sending, or send the selection for review. |
+| Document (GUI) | Right-click a selection | Cut, copy, search, or quote in Ed without sending. |
 | Markdown (GUI) | Right-click a link, image, task or table | Open or copy the target, toggle the task, or format or collapse just that table. **Copy Image** copies the full-size color image, while **Copy Image Path** copies its Markdown destination. |
 | Document (GUI and terminal) | Double-click / triple-click | Select the word (<kbd>m</kbd> <kbd>i</kbd> <kbd>w</kbd>) / the logical line, including its line ending if present. |
 | Markdown task marker (GUI and terminal) | Left-click inside the brackets | Toggle that task without changing modes in Insert mode. Clicking a bracket or the label only places the cursor. |
@@ -156,7 +156,7 @@ On Linux the file is `$XDG_DATA_HOME/untitled/ime-dictionary.tsv` (`~/.local/sha
 
 ## Next edit suggestions
 
-Run `:toggle-suggestions` in the desktop editor to turn suggestions on or off. They start off. The session remembers your choice and the status line shows `NES` while enabled. Set `OPENAI_API_KEY` before launch. NES uses `gpt-6-luna` in Fast mode, billed at twice Luna's standard rates. `OPENAI_NES_MODEL` overrides the model independently of Ed and Review. NES requests Fast mode only for `gpt-6-luna` and disables reasoning for both Luna and `gpt-6.1-terra`.
+Run `:toggle-suggestions` in the desktop editor to turn suggestions on or off. They start off. The session remembers your choice and the status line shows `NES` while enabled. Set `OPENAI_API_KEY` before launch. NES uses `gpt-6-luna` in Fast mode, billed at twice Luna's standard rates. `OPENAI_NES_MODEL` overrides the model independently of Ed. NES requests Fast mode only for `gpt-6-luna` and disables reasoning for both Luna and `gpt-6.1-terra`.
 
 **When enabled, NES automatically sends text from open tabs to OpenAI, including unsaved edits, scratch tabs and GhostText fields.** Each request can incur charges, even if you dismiss the suggestion or receive no suggestion. Close sensitive tabs or turn NES off before typing. Turning it off discards pending results but cannot recall text already sent.
 
@@ -179,7 +179,9 @@ GROUP BY model, outcome;
 
 ## Desktop chat
 
-Press <kbd>F8</kbd> or run `:ed` (also `:chat`) to show or hide Ed on the right. Set `OPENAI_API_KEY` before launching the GUI. Ed and Review default to `gpt-6.1-terra` with `low` reasoning effort. `OPENAI_CHAT_MODEL` overrides the model independently of Review. Choose a model that supports function calling. Other models use their own default reasoning effort.
+Press <kbd>F8</kbd> or run `:ed` (also `:chat`) to show or hide Ed on the right. Set `OPENAI_API_KEY` before launching the GUI. Ed defaults to `gpt-6.1-terra` with `low` reasoning effort. Set `OPENAI_CHAT_MODEL` to choose another model that supports function calling. Other models use their own default reasoning effort.
+
+To ask about a passage, select it and press <kbd>Space</kbd> <kbd>r</kbd>, run `:quote`, or right-click and choose **Quote in Ed**. Ed inserts the primary selection into the draft without sending it. Add your question and press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> to send.
 
 **Ed can send unsaved text from any open tab to OpenAI.** Ed reads tabs as they were when you sent the message. Only the active tab at that point can receive proposals. With multiple selections, Ed can read all selected passages in document order. Each proposed edit must stay within one selected passage. Ed can still read surrounding text, Markdown headings, literal matches, or pages of text by line number. The sidebar shows what Ed read for the latest request.
 
@@ -304,18 +306,18 @@ The standard extension sends the browser selection on connection and text input.
 
 The editor marks each pending finding. The preview marks paragraphs with pending findings along their left edge. Both show one card below the selected finding. If there is no suggested fix, the card shows the reason without a diff or an accept button. Accepting or declining advances to the next finding. The card closes after the last decision.
 
-Each tab keeps its own review, including pending requests, your place and whether the card is visible. Starting `:review` or `:lint` replaces only that tab’s review. Ed waits for you to finish any pending review in the target tab before it can offer another proposal. Closing a tab discards its review.
+Each tab keeps its own review, including your place and whether the card is visible. Starting `:lint` replaces only that tab’s review. Ed waits for you to finish any pending review in the target tab before it can offer another proposal. Closing a tab discards its review.
 
 | Key or command | Where | Action |
 |---|---|---|
-| <kbd>Space</kbd> <kbd>r</kbd> / `:review` | GUI | Send the primary selection to OpenAI for review. |
+| <kbd>Space</kbd> <kbd>r</kbd> / `:quote` | GUI | Quote the primary selection in [Ed](#desktop-chat) without sending it. |
 | `:lint` | GUI (`textlint` feature) | Check the current Markdown buffer locally. |
 | Move the primary cursor onto a review marker | GUI, review visible | Show the finding and any suggested fix. |
 | <kbd>Alt</kbd>+<kbd>n</kbd> / `:goto-next-finding`, <kbd>Alt</kbd>+<kbd>p</kbd> / `:goto-previous-finding` | GUI, Normal, Select or preview | Jump to the next / previous pending finding and show its reason and diff. |
 | <kbd>Alt</kbd>+<kbd>a</kbd> / <kbd>Alt</kbd>+<kbd>d</kbd> | GUI, review open | Accept (one <kbd>u</kbd> step) or decline. In Normal or Select mode, move the primary cursor onto a pending marker first. In preview, the shortcuts act on the selected finding even when its card is offscreen. |
 | <kbd>Space</kbd> <kbd>d</kbd> / `:toggle-review` | GUI | Show or hide the current review without losing your place. |
 
-**Review.** Set `OPENAI_API_KEY` in the GUI process environment. Review defaults to `gpt-6.1-terra` with `low` reasoning effort. Set `OPENAI_MODEL` to choose another Responses API model that supports Structured Outputs. The request starts immediately, with response storage disabled, and leaves the editor usable while waiting. Editing the submitted text before the response arrives discards the result. Afterward, edits, including Undo and Redo, remove only findings they touch; the remaining findings follow the text. Removed findings do not return on Undo.
+Editing the buffer while linting discards the result. Afterward, edits, including Undo and Redo, remove only findings they touch; the remaining findings follow the text. Removed findings do not return on Undo.
 
 **Lint.** The GUI enables the embedded textlint rules by default. Lint checks unsaved text without sending it to OpenAI; it needs no API key, Node.js, or configuration file. The card includes the rule ID. The Windows ZIP includes the embedded dependency notices in `docs/licenses/windows-arm64/THIRD_PARTY_NOTICES.txt`. Build with `--no-default-features --features ime` to omit textlint and keep Japanese input.
 

@@ -1,4 +1,4 @@
-use std::{borrow::Cow, fmt::Write as _, thread::spawn};
+use std::{borrow::Cow, fmt::Write as _};
 
 use rune::{El, ScrollSpec, Span, Tx, col, color::Color, row, text};
 use rune_kit::{
@@ -8,7 +8,7 @@ use rune_kit::{
 #[cfg(feature = "textlint")]
 use tokio::runtime::Builder;
 use unicode_segmentation::UnicodeSegmentation;
-use untitled_assistant::review::{Review, Source, Status, changes, resolve_openai};
+use untitled_assistant::review::{Review, Source, Status, changes};
 use untitled_core::editor::{Editor, named::GuiCommand};
 
 #[cfg(feature = "textlint")]
@@ -37,12 +37,12 @@ impl Workspace {
         let editor = self.session.get_mut().active();
         let reviews = self.reviews.get_mut();
         let id = editor.buffer.document_id().clone();
-        let source = match cmd {
-            GuiCommand::Review => Source::OpenAi,
-            GuiCommand::Lint if cfg!(feature = "textlint") => Source::Textlint,
+        match cmd {
+            #[cfg(feature = "textlint")]
+            GuiCommand::Lint => self.start_lint(),
+            #[cfg(not(feature = "textlint"))]
             GuiCommand::Lint => {
                 editor.msg = "Lint requires a build with the textlint feature".into();
-                return;
             }
             GuiCommand::ToggleReview | GuiCommand::NextReview | GuiCommand::PreviousReview => {
                 if let Some(review) = reviews.get_mut(&id) {
@@ -58,43 +58,25 @@ impl Workspace {
                 } else {
                     editor.msg = "No review for this document".into();
                 }
-                return;
             }
-            _ => return,
-        };
-        let scope = match source {
-            Source::Textlint => 0..editor.buffer.text().len(),
-            Source::OpenAi => editor.external_selection(),
-        };
-        if scope.is_empty() && matches!(source, Source::OpenAi) {
-            editor.msg = "Select text before starting a review".into();
-            return;
+            _ => unreachable!(),
         }
-        let selected = editor.buffer.text()[scope.clone()].to_owned();
-        let review = Review::start(editor, scope, source);
+    }
+
+    #[cfg(feature = "textlint")]
+    fn start_lint(&mut self) {
+        let editor = self.session.get_mut().active();
+        let text = editor.buffer.text().to_owned();
+        let review = Review::start_lint(&mut editor.buffer);
         let selection = editor.external_selection();
         let token = review.token();
-        reviews.insert(id, review);
+        self.reviews.get_mut().insert(editor.buffer.document_id().clone(), review);
         if self.terminal.get_mut().visible() {
             self.toggle_terminal();
         }
         let handle = self.handle.clone();
-        spawn(move || {
-            let (selected, result) = match source {
-                #[cfg(feature = "textlint")]
-                Source::Textlint => Builder::new_current_thread()
-                    .build()
-                    .unwrap()
-                    .block_on(lint(selected)),
-                #[cfg(not(feature = "textlint"))]
-                Source::Textlint => unreachable!(),
-                Source::OpenAi => {
-                    let blocks = selected.split("\n\n").collect::<Vec<_>>();
-                    let result = untitled_openai::review(&blocks)
-                        .map(|findings| resolve_openai(&selected, findings));
-                    (selected, result)
-                }
-            };
+        std::thread::spawn(move || {
+            let (text, result) = Builder::new_current_thread().build().unwrap().block_on(lint(text));
             handle.update(move |s, tx| {
                 if let Some(review) = s
                     .reviews
@@ -104,7 +86,7 @@ impl Workspace {
                     && let Some(editor) =
                         s.session.get_mut().tabs.iter_mut().find(|e| review.owns(&e.buffer))
                 {
-                    review.finish(&mut editor.buffer, &selected, result);
+                    review.finish(&mut editor.buffer, &text, result);
                     if review.visible
                         && editor.mode() == Mode::Normal
                         && editor.external_selection() == selection
@@ -196,7 +178,7 @@ impl ReviewCard for Review {
         let fixes = preview.fixes;
         let pending = self.pending_count();
         let mut title = match preview.source {
-            Source::OpenAi => "Review",
+            Source::Ed => "Review",
             Source::Textlint => "Lint",
         }
         .to_owned();
@@ -210,23 +192,12 @@ impl ReviewCard for Review {
             let _ = write!(title, " · {pending} pending");
         }
         let reason = match preview.status {
-            Status::Running => match preview.source {
-                Source::OpenAi => "Waiting for OpenAI…",
-                Source::Textlint => "Running textlint…",
-            },
-            Status::Changed => match preview.source {
-                Source::OpenAi => {
-                    "Selection changed during review. Select text and run Review again."
-                }
-                Source::Textlint => "Buffer changed during linting. Run :lint again.",
-            },
+            Status::Running => "Running textlint…",
+            Status::Changed => "Buffer changed during linting. Run :lint again.",
             Status::Failed(message) => message.as_str(),
             Status::Ready => match preview.reason {
                 Some(reason) => reason,
-                None if preview.total == 0 => match preview.source {
-                    Source::OpenAi => "No findings in this selection.",
-                    Source::Textlint => "No lint findings in this buffer.",
-                },
+                None if preview.total == 0 => "No lint findings in this buffer.",
                 None if pending == 0 => "All findings reviewed.",
                 None if preview.active.is_none() => "No finding selected.",
                 None => "Finding resolved.",
