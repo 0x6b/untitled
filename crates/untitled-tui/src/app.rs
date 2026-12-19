@@ -60,7 +60,7 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
             execute!(out, SetTitle(title))?;
         }
         checkpoint.update(&mut session, &file);
-        let frame = renderer.draw(&mut session, &mut out, system_dark, weather.line())?;
+        let frame = renderer.draw(&mut session, &input.tab_order, &mut out, system_dark, weather.line())?;
         let clock_deadline = frame.clock_deadline;
         if clock_deadline.is_some() && matches!(weather, Weather::Idle) {
             weather = Weather::Fetching(spawn(fetch_weather));
@@ -104,6 +104,7 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
         };
         match input.handle(event, &mut session, frame, &mut out, &mut checkpoint) {
             Action::None | Action::Command(Outcome::Done | Outcome::Gui(_)) => (),
+            Action::Command(Outcome::Tab(..)) => unreachable!("tab commands handled by input"),
             Action::Command(Outcome::OpenExternal(target)) => {
                 if let Err(err) = open_external(target) {
                     session.active().msg = err.to_string();
@@ -117,20 +118,27 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
                 }
             },
             Action::Command(Outcome::Close(last)) => {
+                let id = session.active().buffer.document_id().clone();
                 if let Err(err) = session.close_tab(&file, last) {
                     session.active().msg = format!("Close failed: {err}");
                     continue;
                 }
+                input.tab_order.forget(&id);
                 checkpoint.clear_deadline();
                 if session.tabs.is_empty() {
                     break;
                 }
                 renderer.invalidate_layout();
             }
-            Action::CloseTab(index) => {
-                if let Err(err) = session.close_tab_at(index, &file, LastTab::NewScratch) {
-                    session.active().msg = format!("Close failed: {err}");
-                } else {
+            Action::CloseTabs(ids) => {
+                for index in (0..session.tabs.len()).rev() {
+                    let id = session.tabs[index].buffer.document_id();
+                    let Some(id) = ids.get(id) else { continue };
+                    if let Err(err) = session.close_tab_at(index, &file, LastTab::NewScratch) {
+                        session.active().msg = format!("Close failed: {err}");
+                        break;
+                    }
+                    input.tab_order.forget(id);
                     checkpoint.clear_deadline();
                     renderer.invalidate_layout();
                 }

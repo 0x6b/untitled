@@ -62,24 +62,52 @@ commands!(SpaceCommand {
     PasteMarkdown: "paste-as-markdown",
     ReplaceClipboard: "replace-selections-with-clipboard",
 });
+commands!(CopyCommand {
+    CopyPath: "copy-file-path",
+    CopyRelative: "copy-relative-path",
+    CopyLink: "copy-link-address",
+    CopyImagePath: "copy-image-path",
+    CopyCode: "copy-code-block",
+});
+
+impl CopyCommand {
+    pub fn text(self, ed: &Editor) -> std::result::Result<String, &'static str> {
+        use CopyCommand::*;
+        match self {
+            CopyPath | CopyRelative if ed.path.parent().is_none() => Err("No file for this tab"),
+            CopyPath => Ok(ed.path.display().to_string()),
+            CopyRelative => ed
+                .project_relative_path()
+                .map(|path| path.display().to_string())
+                .ok_or("File outside project"),
+            CopyCode => ed.code_at_cursor().ok_or("No code block at cursor"),
+            CopyLink | CopyImagePath => ed
+                .link_at(ed.buffer.head())
+                .filter(|(_, image)| *image == (self == CopyImagePath))
+                .map(|(address, _)| address)
+                .ok_or("No matching link or image at cursor"),
+        }
+    }
+}
+
 pub enum ClipboardRequest {
     Write(String),
+    WriteText(String),
     ReadText,
     ReadMarkdown,
 }
 
-commands!(GuiCommand {
+commands!(TabCommand {
     MoveTab: "move-tab",
+    SelectTab: "select-tab",
     ReopenClosedTab: "reopen-closed-tab",
     CloseOthers: "close-other-tabs",
     CloseAll: "close-all-tabs",
-    CopyPath: "copy-file-path",
-    CopyRelative: "copy-relative-path",
+});
+
+commands!(GuiCommand {
     RevealFile: "reveal-in-file-manager",
-    CopyLink: "copy-link-address",
-    CopyImagePath: "copy-image-path",
     CopyImage: "copy-image",
-    CopyCode: "copy-code-block",
     OpenPreview: "open-preview",
     TogglePreview: "toggle-preview",
     Browser: "focus-browser-field",
@@ -121,6 +149,7 @@ pub enum PrefixCommand {
     Builtin(Builtin),
     Workspace(WorkspaceCommand),
     TabNumber(u8),
+    Tab(TabCommand),
     Editor(SpaceCommand),
     Gui(GuiCommand),
     WindowMenu,
@@ -137,7 +166,7 @@ impl PrefixCommand {
             (K::Char('o'), M::CONTROL.union(M::SHIFT), Self::Gui(GuiCommand::ToggleOutline)),
             (K::F(12), M::NONE, Self::Gui(GuiCommand::ToggleTerminal)),
             (K::Char('t'), Self::PRIMARY, Self::Builtin(Builtin::New)),
-            (K::Char('t'), Self::PRIMARY.union(M::SHIFT), Self::Gui(GuiCommand::ReopenClosedTab)),
+            (K::Char('t'), Self::PRIMARY.union(M::SHIFT), Self::Tab(TabCommand::ReopenClosedTab)),
             (K::Char('n'), M::ALT, Self::Gui(GuiCommand::NextReview)),
             (K::Char('p'), M::ALT, Self::Gui(GuiCommand::PreviousReview)),
             (K::Char('a'), M::ALT, Self::Gui(GuiCommand::AcceptReview)),
@@ -161,10 +190,7 @@ impl PrefixCommand {
         {
             return Some(Self::TabNumber(digit as u8 - b'0'));
         }
-        Self::SHORTCUTS
-            .iter()
-            .find(|b| b.0 == key && b.1 == mods)
-            .map(|b| b.2)
+        Self::SHORTCUTS.iter().find(|b| b.0 == key && b.1 == mods).map(|b| b.2)
     }
 
     fn bindings(prefix: Pending) -> &'static [(char, Self, &'static str)] {
@@ -208,14 +234,12 @@ impl PrefixCommand {
         Self::bindings(prefix).iter().find(|b| b.0 == key).map(|b| b.1)
     }
     pub(super) fn hints(prefix: Pending) -> impl Iterator<Item = KeyHint> {
-        Self::bindings(prefix)
-            .iter()
-            .map(|&(key, command, description)| KeyHint {
-                keys: vec![key.to_string()],
-                description,
-                submenu: command == Self::WindowMenu,
-                command: Some(command),
-            })
+        Self::bindings(prefix).iter().map(|&(key, command, description)| KeyHint {
+            keys: vec![key.to_string()],
+            description,
+            submenu: command == Self::WindowMenu,
+            command: Some(command),
+        })
     }
 }
 
@@ -250,6 +274,7 @@ pub fn command_bindings(
     let command = Builtin::lookup(name)
         .map(PrefixCommand::Builtin)
         .or_else(|| WorkspaceCommand::lookup(name).map(PrefixCommand::Workspace))
+        .or_else(|| TabCommand::lookup(name).map(PrefixCommand::Tab))
         .or_else(|| SpaceCommand::lookup(name).map(PrefixCommand::Editor))
         .or_else(|| GuiCommand::lookup(name).map(PrefixCommand::Gui));
     let Some(command) = command else { return CommandBindings::default() };
@@ -296,6 +321,8 @@ pub(super) fn names() -> impl Iterator<Item = &'static str> {
     Action::names().chain(
         WorkspaceCommand::NAMES
             .iter()
+            .chain(TabCommand::NAMES)
+            .chain(CopyCommand::NAMES)
             .chain(SpaceCommand::NAMES)
             .chain(Builtin::NAMES)
             .copied(),
@@ -386,11 +413,12 @@ impl Session {
     pub fn submit_command(
         &mut self,
         register: &mut Vec<String>,
-        clipboard: impl FnMut(ClipboardRequest) -> Result<String>,
+        mut clipboard: impl FnMut(ClipboardRequest) -> Result<String>,
     ) -> Outcome {
         let e = self.active();
         let input = take(&mut e.cmd);
         let name = input.trim();
+        let (verb, arg) = name.split_once(' ').unwrap_or((name, ""));
         e.finish_command();
         if let Some(action) = Action::parse(name) {
             e.run_action(action, register);
@@ -398,8 +426,30 @@ impl Session {
             return self.run_workspace(command);
         } else if let Some(command) = SpaceCommand::lookup(name) {
             e.run_space(command, clipboard);
+        } else if let Some(command) = CopyCommand::lookup(name) {
+            e.msg = match command.text(e) {
+                Err(msg) => msg.into(),
+                Ok(text) => match clipboard(ClipboardRequest::WriteText(text)) {
+                    Ok(_) => "Copied to clipboard".into(),
+                    Err(e) => format!("Clipboard error: {e}"),
+                },
+            };
         } else if let Some((command, arg)) = Builtin::parse(name) {
             return self.builtin(command, arg);
+        } else if let Some(command) = TabCommand::lookup(verb) {
+            if matches!(command, TabCommand::MoveTab | TabCommand::SelectTab) {
+                let count = self.tabs.len();
+                if let Ok(n) = arg.trim().parse::<usize>()
+                    && (1..=count).contains(&n)
+                {
+                    return Outcome::Tab(command, n - 1);
+                }
+                self.active().msg = format!("Use :{verb} N (1 to {count})");
+            } else if arg.is_empty() {
+                return Outcome::Tab(command, self.panes.active());
+            } else {
+                e.msg = format!("Use :{verb}");
+            }
         } else {
             e.msg = "Unknown command".into();
         }
@@ -434,6 +484,7 @@ impl Session {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
     Gui(GuiCommand),
+    Tab(TabCommand, usize),
     OpenExternal(OsString),
     Done,
     Close(LastTab),

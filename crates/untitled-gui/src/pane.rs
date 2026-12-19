@@ -14,7 +14,8 @@ use thread::spawn;
 use timing::{caret_remaining, scroll_remaining};
 use unicode_width::UnicodeWidthStr;
 use untitled_assistant::prediction::Suggestion;
-use untitled_core::editor::{CursorStatus, Editor, InputOrigin, MenuRow, TextVersion};
+use untitled_core::editor::{Editor, InputOrigin, MenuRow, TextVersion};
+use untitled_presentation::{cursor_details, mode_badge};
 use untitled_host::startup;
 use untitled_layout::{candidate_panel, whitespace_mark};
 use view::{Metrics, PANEL_BUTTONS, caret_color, wheel_steps};
@@ -919,12 +920,7 @@ impl Workspace {
         let mut caret = None;
         let mut status = if palette {
             String::new()
-        } else if let Some((label, scope)) = match ed.mode() {
-            Mode::Normal => Some(("NOR", "ui.statusline.normal")),
-            Mode::Insert => Some(("INS", "ui.statusline.insert")),
-            Mode::Select => Some(("SEL", "ui.statusline.select")),
-            _ => None,
-        } {
+        } else if let Some((label, scope)) = mode_badge(ed.mode()) {
             bar = bar.pl(5.).child(
                 Badge::new(label)
                     .colors(
@@ -984,12 +980,7 @@ impl Workspace {
             && !ed.disk_conflict
             && cols >= 30
         {
-            let CursorStatus { selections, row, column, percent } =
-                ed.cursor_status(&head, &original);
-            write!(details, "{selections} sel  {row}:{column}  {percent}%").unwrap();
-            if cols >= 52 {
-                details.push_str(if ed.buffer.has_crlf() { "  CRLF" } else { "  LF" });
-            }
+            details.push_str(&cursor_details(ed.cursor_status(&head, &original), cols, ed.buffer.has_crlf()));
         }
         bar = bar.child(
             text(status)

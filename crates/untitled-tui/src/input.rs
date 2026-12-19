@@ -1,6 +1,7 @@
-#[cfg(all(all(test, feature = "ime"), test))]
+#[cfg(test)]
 use std::io::sink;
 use std::{
+    collections::HashSet,
     env::var_os,
     io::{Error, Result, Write},
     process::{Command, Stdio},
@@ -15,18 +16,20 @@ use crossterm::{
 };
 use untitled_core::{
     editor::{
+        DocumentId,
         named::{ClipboardRequest, Outcome},
         session::Session,
     },
     watch::sync,
 };
 use untitled_host::{clipboard::RichClipboard, runtime_log::failure};
+use untitled_presentation::TabOrder;
 
 use crate::{checkpoint::Checkpoint, render::Frame};
 
 pub(crate) enum Action {
     None,
-    CloseTab(usize),
+    CloseTabs(HashSet<DocumentId>),
     Command(Outcome),
 }
 
@@ -34,6 +37,8 @@ type Click = ((usize, usize, u16, u16), Instant, usize);
 
 #[derive(Default)]
 pub(crate) struct Input {
+    pub(crate) tab_order: TabOrder,
+    confirm_close: Option<HashSet<DocumentId>>,
     last_click: Option<Click>,
     shift_tap: Option<ModifierKeyCode>,
     shifts_held: [bool; 2],
@@ -51,6 +56,8 @@ impl Input {
         checkpoint: &mut Checkpoint,
     ) -> Action {
         let Self {
+            tab_order,
+            confirm_close,
             last_click,
             shift_tap,
             shifts_held,
@@ -92,6 +99,23 @@ impl Input {
         if matches!(&event, Event::Key(key) if matches!(key.code, KeyCode::Modifier(_))) {
             return Action::None;
         }
+        if let Some(targets) = confirm_close.take() {
+            if matches!(&event, Event::Key(key) if key.kind == KeyEventKind::Release)
+                || matches!(event, Event::Resize(..))
+            {
+                *confirm_close = Some(targets);
+                return Action::None;
+            }
+            session.active().msg.clear();
+            if matches!(&event, Event::Key(key) if key.kind == KeyEventKind::Press
+                && key.code == KeyCode::Char('y') && key.modifiers.is_empty())
+            {
+                return Action::CloseTabs(targets);
+            }
+            if !matches!(event, Event::FocusLost | Event::FocusGained) {
+                return Action::None;
+            }
+        }
         if let Event::Mouse(m) = event {
             let Frame { tab_hits, text_rects, .. } = frame;
             if m.row == 0 {
@@ -110,7 +134,12 @@ impl Input {
                     MouseEventKind::ScrollDown => (current + 1) % n,
                     MouseEventKind::Down(MouseButton::Left) => clicked().unwrap_or(current),
                     MouseEventKind::Down(MouseButton::Middle) => {
-                        return clicked().map_or(Action::None, Action::CloseTab);
+                        return clicked().map_or(Action::None, |i| {
+                            Action::CloseTabs(HashSet::from([session.tabs[i]
+                                .buffer
+                                .document_id()
+                                .clone()]))
+                        });
                     }
                     _ => return Action::None,
                 };
@@ -222,6 +251,17 @@ impl Input {
                     clipboard(out, rich_clipboard, request)
                 })
             }) {
+                if let Outcome::Tab(command, index) = outcome {
+                    if let Some(targets) = tab_order.command(session, command, index) {
+                        if targets.unsaved == 0 {
+                            return Action::CloseTabs(targets.documents);
+                        }
+                        session.active().msg =
+                            format!("Discard edits? [y/N] ({} unsaved)", targets.unsaved);
+                        *confirm_close = Some(targets.documents);
+                    }
+                    return Action::None;
+                }
                 return Action::Command(outcome);
             }
             session.active().key_with_register(key.code, register);
@@ -237,10 +277,13 @@ fn clipboard(
     rich: &mut RichClipboard,
     request: ClipboardRequest,
 ) -> Result<String> {
+    let plain = matches!(request, ClipboardRequest::WriteText(_));
     match request {
-        ClipboardRequest::Write(text) => {
+        ClipboardRequest::Write(text) | ClipboardRequest::WriteText(text) => {
             // Over SSH, OSC 52 targets the local terminal, not the remote desktop.
-            if var_os("SSH_CONNECTION").is_some() || rich.copy(&text).is_err() {
+            if var_os("SSH_CONNECTION").is_some()
+                || (if plain { rich.copy_text(&text) } else { rich.copy(&text) }).is_err()
+            {
                 execute!(out, crossterm::clipboard::CopyToClipboard::to_clipboard_from(text))?;
             }
             return Ok(String::new());
@@ -278,6 +321,58 @@ fn clipboard(
     Err(Error::other("Cannot read system clipboard"))
 }
 
+#[test]
+fn commands_work_without_modified_keys_and_only_plain_y_discards() {
+    use crossterm::event::KeyEvent;
+    use untitled_core::editor::named::WorkspaceCommand;
+
+    let mut input = Input::default();
+    let mut session = Session::default();
+    let mut checkpoint = Checkpoint::new();
+    for _ in 0..3 {
+        session.add(None).unwrap();
+    }
+    session.active().replace(0, 0, "draft");
+    session.run_workspace(WorkspaceCommand::Vsplit);
+    let mut press = |session: &mut Session, code, mods| {
+        input.handle(
+            Event::Key(KeyEvent::new(code, mods)),
+            session,
+            Frame { tab_hits: Vec::new(), text_rects: [None, None], clock_deadline: None },
+            &mut sink(),
+            &mut checkpoint,
+        )
+    };
+    for (command, expected) in [
+        ("move-tab 1", 2),
+        ("select-tab 2", 0),
+        ("select-tab 4", 0),
+        ("goto-previous-buffer", 2),
+        ("select-tab 3", 1),
+    ] {
+        for c in format!(":{command}").chars() {
+            press(&mut session, KeyCode::Char(c), KeyModifiers::NONE);
+        }
+        press(&mut session, KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(session.panes.tabs(), &[2, expected]);
+    }
+    for mods in [KeyModifiers::CONTROL, KeyModifiers::NONE] {
+        for c in ":close-other-tabs".chars() {
+            press(&mut session, KeyCode::Char(c), KeyModifiers::NONE);
+        }
+        assert!(matches!(press(&mut session, KeyCode::Enter, KeyModifiers::NONE), Action::None));
+        assert!(session.active().msg.contains("[y/N]"));
+        let action = press(&mut session, KeyCode::Char('y'), mods);
+        if mods.is_empty() {
+            let Action::CloseTabs(ids) = action else { panic!("expected confirmation") };
+            assert_eq!(ids.len(), 2);
+            assert!(!ids.contains(session.active().buffer.document_id()));
+        } else {
+            assert!(matches!(action, Action::None));
+        }
+    }
+}
+
 #[cfg(all(test, feature = "ime"))]
 #[test]
 fn tab_shortcuts_keep_candidates_and_live_input_separate() {
@@ -290,11 +385,7 @@ fn tab_shortcuts_keep_candidates_and_live_input_separate() {
         input.handle(
             Event::Key(KeyEvent::new(code, mods)),
             session,
-            Frame {
-                tab_hits: Vec::new(),
-                text_rects: [None, None],
-                clock_deadline: None,
-            },
+            Frame { tab_hits: Vec::new(), text_rects: [None, None], clock_deadline: None },
             &mut sink(),
             &mut checkpoint,
         );
@@ -352,11 +443,7 @@ fn kitty_alternate_letters_use_the_held_shift_keys() {
         input.handle(
             Event::Key(KeyEvent::new_with_kind(code, mods, kind)),
             &mut session,
-            Frame {
-                tab_hits: Vec::new(),
-                text_rects: [None, None],
-                clock_deadline: None,
-            },
+            Frame { tab_hits: Vec::new(), text_rects: [None, None], clock_deadline: None },
             &mut sink(),
             &mut checkpoint,
         );

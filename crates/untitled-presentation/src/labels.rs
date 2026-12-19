@@ -1,0 +1,30 @@
+use untitled_core::editor::{CursorStatus, Editor, Mode};
+
+pub fn tab_title(ed: &Editor) -> String {
+    let mut title = ed.title().replace(char::is_control, "�");
+    if ed.buffer.is_dirty() {
+        title.push_str(" •");
+    }
+    if ed.disk_conflict {
+        title.push_str(" [disk!]");
+    }
+    title
+}
+
+pub fn mode_badge(mode: Mode) -> Option<(&'static str, &'static str)> {
+    match mode {
+        Mode::Normal => Some(("NOR", "ui.statusline.normal")),
+        Mode::Insert => Some(("INS", "ui.statusline.insert")),
+        Mode::Select => Some(("SEL", "ui.statusline.select")),
+        _ => None,
+    }
+}
+
+pub fn cursor_details(status: CursorStatus, cols: usize, crlf: bool) -> String {
+    let CursorStatus { selections, row, column, percent } = status;
+    let mut details = format!("{selections} sel  {row}:{column}  {percent}%");
+    if cols >= 52 {
+        details.push_str(if crlf { "  CRLF" } else { "  LF" });
+    }
+    details
+}

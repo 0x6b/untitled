@@ -79,7 +79,7 @@ use untitled_assistant::review::Review;
 use untitled_core::{
     editor::{
         DocumentId, Mode, Pending,
-        named::{Builtin, ClipboardRequest, GuiCommand, Outcome, PrefixCommand},
+        named::{Builtin, ClipboardRequest, GuiCommand, Outcome, PrefixCommand, TabCommand},
         session::{CheckpointSchedule, LastTab, Session, session_path},
     },
     watch::{refresh, sync},
@@ -128,7 +128,7 @@ struct Workspace {
     help_due: std::cell::Cell<Option<SystemTime>>,
     zoom_scroll: f32,
     tab_scroll: f32,
-    tab_order: HashMap<DocumentId, usize>,
+    tab_order: untitled_presentation::TabOrder,
     tab_drag: TabDragState,
     endpoint: Option<Endpoint>,
     watch: Option<DiskWatch>,
@@ -471,7 +471,7 @@ fn app(session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<Works
             help_due: Default::default(),
             zoom_scroll: 0.,
             tab_scroll: 0.,
-            tab_order: HashMap::new(),
+            tab_order: Default::default(),
             tab_drag: Default::default(),
             watch: None,
             deferred_disk: None,

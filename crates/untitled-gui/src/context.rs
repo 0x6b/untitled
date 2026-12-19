@@ -3,7 +3,11 @@ use std::process::Command;
 
 use rune::{El, el, row};
 use rune_kit::{Button, ControlSize, Dialog, Kit, MenuItem, PopupRowMetrics, context_menu};
-use untitled_core::editor::{action::Action, context::EditContext, named::WorkspaceCommand};
+use untitled_core::editor::{
+    action::Action,
+    context::EditContext,
+    named::{CopyCommand, WorkspaceCommand},
+};
 
 use super::*;
 
@@ -19,15 +23,12 @@ fn item(
     shortcut: &str,
     action: impl Fn(&mut Workspace, &mut Tx) + 'static,
 ) -> MenuItem {
-    MenuItem::new(label)
-        .key(label)
-        .shortcut(shortcut)
-        .on_select_tx(move |s: &mut Workspace, tx| {
-            s.editor_menu = None;
-            s.focus_editor(tx);
-            action(s, tx);
-            s.changed(tx);
-        })
+    MenuItem::new(label).key(label).shortcut(shortcut).on_select_tx(move |s: &mut Workspace, tx| {
+        s.editor_menu = None;
+        s.focus_editor(tx);
+        action(s, tx);
+        s.changed(tx);
+    })
 }
 
 impl Menu {
@@ -96,13 +97,20 @@ impl Menu {
         let path = &session.tabs[i].path;
         if path.parent().is_some() {
             for (label, cmd) in [
-                ("Copy File Path", GuiCommand::CopyPath),
-                ("Copy Relative Path", GuiCommand::CopyRelative),
-                ("Reveal in File Manager", GuiCommand::RevealFile),
+                ("Copy File Path", CopyCommand::CopyPath),
+                ("Copy Relative Path", CopyCommand::CopyRelative),
             ] {
-                menu = menu.item(item(label, "", move |s, tx| s.tab_command(cmd, i, tx)));
+                menu = menu.item(item(label, "", move |s, tx| {
+                    let session = s.session.get_mut();
+                    match cmd.text(&session.tabs[i]) {
+                        Ok(text) => tx.copy(text),
+                        Err(msg) => session.active().msg = msg.into(),
+                    }
+                }));
             }
-            menu = menu.separator();
+            menu = menu
+                .item(item("Reveal in File Manager", "", move |s, _| s.reveal_file(i)))
+                .separator();
         }
         for (label, cmd) in
             [("Split Right", WorkspaceCommand::Vsplit), ("Split Down", WorkspaceCommand::Hsplit)]
@@ -118,11 +126,13 @@ impl Menu {
             .item(item("Close", "", move |s, tx| s.close(i, LastTab::NewScratch, tx)));
         if session.tabs.len() > 1 {
             menu = menu.item(item("Close Others", "", move |s, tx| {
-                s.tab_command(GuiCommand::CloseOthers, i, tx);
+                s.tab_command(TabCommand::CloseOthers, i, tx);
             }));
         }
-        menu.item(item("Close All", "", |s, tx| s.gui(GuiCommand::CloseAll, tx)))
-            .item(item("Reopen Closed Tab", "", |s, tx| s.gui(GuiCommand::ReopenClosedTab, tx)))
+        menu.item(item("Close All", "", move |s, tx| s.tab_command(TabCommand::CloseAll, i, tx)))
+            .item(item("Reopen Closed Tab", "", move |s, tx| {
+                s.tab_command(TabCommand::ReopenClosedTab, i, tx)
+            }))
     }
     fn markdown_items(mut menu: rune_kit::Menu, target: &EditContext) -> rune_kit::Menu {
         let at = target.at;
@@ -224,47 +234,33 @@ impl Menu {
 }
 
 impl Workspace {
-    pub(super) fn tab_command(&mut self, cmd: GuiCommand, i: usize, tx: &mut Tx) {
-        use GuiCommand::*;
-        if matches!(cmd, CloseOthers | CloseAll) {
-            return self.request_close((cmd == CloseOthers).then_some(i), tx);
-        }
+    pub(super) fn reveal_file(&mut self, i: usize) {
         let session = self.session.get_mut();
         let ed = &session.tabs[i];
         let Some(path) = ed.path.parent().map(|_| &ed.path) else {
             session.active().msg = "No file for this tab".into();
             return;
         };
-        match cmd {
-            CopyPath => tx.copy(path.display().to_string()),
-            CopyRelative => {
-                if let Some(relative) = ed.project_relative_path() {
-                    tx.copy(relative.display().to_string());
-                } else {
-                    session.active().msg = "File outside project".into();
-                }
-            }
-            RevealFile => {
-                #[cfg(windows)]
-                let result = Command::new("explorer.exe")
-                    .arg("/select,")
-                    .arg(path)
-                    .spawn()
-                    .map(drop);
-                #[cfg(target_os = "macos")]
-                let result = Command::new("open").arg("-R").arg(path).spawn().map(drop);
-                #[cfg(not(any(windows, target_os = "macos")))]
-                let result = open_external(path.parent().unwrap());
-                if let Err(e) = result {
-                    session.active().msg = e.to_string();
-                }
-            }
-            _ => unreachable!(),
+        #[cfg(windows)]
+        let result = Command::new("explorer.exe").arg("/select,").arg(path).spawn().map(drop);
+        #[cfg(target_os = "macos")]
+        let result = Command::new("open").arg("-R").arg(path).spawn().map(drop);
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let result = open_external(path.parent().unwrap());
+        if let Err(e) = result {
+            session.active().msg = e.to_string();
         }
     }
 
-    fn request_close(&mut self, keep: Option<usize>, tx: &mut Tx) {
-        let targets = self.session.get_mut().close_targets(keep);
+    pub(super) fn tab_command(&mut self, cmd: TabCommand, index: usize, tx: &mut Tx) {
+        let session = self.session.get_mut();
+        let len = session.tabs.len();
+        let Some(targets) = self.tab_order.command(session, cmd, index) else {
+            if cmd == TabCommand::ReopenClosedTab && session.tabs.len() > len {
+                self.focus_editor(tx);
+            }
+            return;
+        };
         if targets.unsaved > 0 {
             self.editor_menu = Some(Menu::ConfirmClose(targets.documents));
         } else {

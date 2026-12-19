@@ -56,15 +56,17 @@ In either file picker, <kbd>Ctrl</kbd>+<kbd>s</kbd> opens the selection below th
 
 ## Tabs
 
-On desktop, drag a tab or run `:move-tab N` to move the active tab to a display position, starting at 1. Dragging can also move a background tab. This order lasts until you close the window. Clicking a tab and the numbered shortcuts use the displayed order. Neither pane changes documents when you reorder tabs. The terminal, tab cycling and the session on disk keep their original document order.
+In either editor, `:select-tab N` focuses the tab at position N and `:move-tab N` moves the active tab there. Positions start at 1. On desktop you can also drag a tab, including a background tab. Reordering changes only the current window's tab strip. Clicks and numbered shortcuts use the displayed order. Neither pane changes documents, and buffer cycling and the saved session keep their original order.
 
-Use `:close-other-tabs` to keep the active tab or `:close-all-tabs` to leave one empty draft. Both desktop commands ask before discarding unsaved changes. Unlike `:qa`, they keep the window open. For a file-backed tab, `:copy-file-path`, `:copy-relative-path` and `:reveal-in-file-manager` act on the active file. The tab menu acts on the clicked tab instead.
+If your terminal intercepts modified keys, use `gn` and `gp` to cycle buffers, `Space b` to pick one by name, or `:select-tab 3` to go to the third tab. `:select-tab 9` selects position 9 exactly, unlike the shortcut for the last tab.
+
+Use `:close-other-tabs` to keep the active tab or `:close-all-tabs` to leave one empty draft. Both commands ask before discarding unsaved changes. In the terminal, press `y` to discard or `Esc` to cancel. Unlike `:qa`, they keep the editor open. `:copy-file-path` and `:copy-relative-path` copy the active file's path. On desktop, `:reveal-in-file-manager` reveals that file. The tab menu acts on the clicked tab instead.
 
 <kbd>Ctrl</kbd>+<kbd>Tab</kbd> and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> switch to the next and previous editor tabs, like <kbd>g</kbd> <kbd>n</kbd> and <kbd>g</kbd> <kbd>p</kbd>. In the terminal frontend these shortcuts require a terminal that sends modified Tab keys distinctly.
 
 <kbd>Ctrl</kbd>+<kbd>1</kbd> through <kbd>Ctrl</kbd>+<kbd>8</kbd> select tabs from left to right in the focused pane. <kbd>Ctrl</kbd>+<kbd>9</kbd> always selects the rightmost tab, as does any number greater than the tab count. Use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd> on macOS. These shortcuts also work in Insert mode and in terminals that report the modifier separately.
 
-In the desktop editor, <kbd>Ctrl</kbd>+<kbd>T</kbd> (<kbd>Cmd</kbd>+<kbd>T</kbd> on macOS) opens a new draft. <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> (<kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> on macOS), or `:reopen-closed-tab`, reopens the most recently closed tab. Repeat to reopen older tabs, even after restarting. Named files reopen from disk; unnamed and GhostText drafts reopen with their previous text.
+In either editor, `:reopen-closed-tab` reopens the most recently closed tab. Repeat to reopen older tabs, even after restarting. Named files reopen from disk; unnamed and GhostText drafts reopen with their previous text. On desktop, <kbd>Ctrl</kbd>+<kbd>T</kbd> opens a new draft and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> reopens the last closed tab. Use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd> on macOS.
 
 | Key or command | Where | Action |
 |---|---|---|
@@ -276,7 +278,7 @@ With a single cursor, paste starts Insert mode inside `[]`. Type alt text and pr
 
 ## Markdown preview and editing
 
-In either frontend, `:format-table` and `:collapse-table` affect only the table at the cursor. On desktop, `:copy-image`, `:copy-image-path`, `:copy-link-address` and `:copy-code-block` use the source cursor. Copying code omits the fences. In the preview, the button or menu targets the clicked block or link instead.
+In either frontend, `:format-table` and `:collapse-table` affect only the table at the cursor. `:copy-image-path`, `:copy-link-address` and `:copy-code-block` copy plain text at the source cursor. Copying code omits the fences. On desktop, `:copy-image` copies the image itself. In the preview, the button or menu targets the clicked block or link instead.
 
 Press <kbd>Space</kbd> <kbd>v</kbd> or run `:toggle-preview` to switch the center between source and preview at the current reading position. Each tab remembers its own view. Files, Outline and Ed stay independent. In either view, use <kbd>Alt</kbd>+<kbd>N</kbd> / <kbd>Alt</kbd>+<kbd>P</kbd> to visit the next or previous proposal and <kbd>Alt</kbd>+<kbd>A</kbd> / <kbd>Alt</kbd>+<kbd>D</kbd> to accept or decline it.
 

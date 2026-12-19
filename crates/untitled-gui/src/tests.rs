@@ -566,7 +566,7 @@ fn moving_displayed_tabs_preserves_panes_and_document_navigation() {
             rt.frame(0.2);
         }
         let session = rt.state.session.borrow();
-        assert_eq!(rt.state.displayed_tabs(&session), [1, 0, 2]);
+        assert_eq!(rt.state.tab_order.displayed(&session), [1, 0, 2]);
         assert_eq!(session.panes.tabs(), &[2, 1]);
         assert_eq!(session.panes.active(), 1);
         assert_eq!(
@@ -603,7 +603,7 @@ fn moving_displayed_tabs_preserves_panes_and_document_navigation() {
     rt.pointer_up(dest, y);
     rt.frame(0.2);
     let session = rt.state.session.borrow();
-    assert_eq!(rt.state.displayed_tabs(&session), [1, 2, 0]);
+    assert_eq!(rt.state.tab_order.displayed(&session), [1, 2, 0]);
     assert_eq!(session.panes.tabs(), &[2, 1]);
     assert_eq!(session.panes.active(), 1);
 }

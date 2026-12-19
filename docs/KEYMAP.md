@@ -6,9 +6,11 @@ This reference adds a **untitled support** column to the [Helix keymap](https://
 
 For untitled's own shortcuts and features, see the [usage guide](USAGE.md).
 
-## Desktop panels
+## Shared commands and desktop panels
 
-The desktop command palette also covers [tab display order and file actions](USAGE.md#tabs), [Ed](USAGE.md#desktop-chat), [Files](USAGE.md#desktop-file-browser), [Markdown copying](USAGE.md#markdown-preview-and-editing), [GhostText](USAGE.md#ghosttext) and [review decisions](USAGE.md#review-and-lint). These commands do not appear in the terminal palette. Both frontends support `:format-table` and `:collapse-table`.
+Both editors support [tab and file commands](USAGE.md#tabs), [copying Markdown links, image paths and code](USAGE.md#markdown-preview-and-editing), `:format-table` and `:collapse-table`. If the terminal takes a shortcut, use `:select-tab N`, `:move-tab N`, `:reopen-closed-tab`, `:close-other-tabs` or `:close-all-tabs` directly.
+
+The desktop command palette also covers [Ed](USAGE.md#desktop-chat), [Files](USAGE.md#desktop-file-browser), [GhostText](USAGE.md#ghosttext), [review decisions](USAGE.md#review-and-lint), `:copy-image` and `:reveal-in-file-manager`.
 
 Some interactions have no separate `:` command:
 

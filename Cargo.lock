@@ -7126,6 +7126,7 @@ dependencies = [
  "untitled-layout",
  "untitled-markdown",
  "untitled-openai",
+ "untitled-presentation",
  "untitled-store",
  "untitled-tools",
  "uuid",
@@ -7200,6 +7201,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "untitled-presentation"
+version = "0.11.0"
+dependencies = [
+ "untitled-core",
+]
+
+[[package]]
 name = "untitled-search"
 version = "0.11.0"
 dependencies = [
@@ -7267,6 +7275,7 @@ dependencies = [
  "untitled-core",
  "untitled-host",
  "untitled-layout",
+ "untitled-presentation",
 ]
 
 [[package]]

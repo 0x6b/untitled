@@ -25,7 +25,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 use untitled_core::{
     editor::{
-        CursorStatus, Editor, KeyHelp, MenuRow, Mode, Pending, PickerPage, PickerRow, TextVersion,
+        Editor, KeyHelp, MenuRow, Mode, Pending, PickerPage, PickerRow, TextVersion,
         is_json,
         named::{PrefixCommand, command_bindings},
         panes::Panes,
@@ -35,6 +35,7 @@ use untitled_core::{
 };
 use untitled_host::startup;
 use untitled_layout::{candidate_panel, whitespace_mark};
+use untitled_presentation::{TabOrder, cursor_details, mode_badge, tab_title};
 
 #[derive(Default)]
 struct Colors {
@@ -75,15 +76,12 @@ fn color(n: u32) -> Color {
     Rgb { r: (n >> 16) as u8, g: (n >> 8) as u8, b: n as u8 }
 }
 // Keep the active tab visible even when the whole strip won't fit.
-fn tab_bar(session: &Session, width: usize, theme: &Theme) -> Result<TabBar> {
-    let active = session.panes.active();
-    let labels: Vec<_> = session
-        .tabs
+fn tab_bar(session: &Session, order: &TabOrder, width: usize, theme: &Theme) -> Result<TabBar> {
+    let tabs = order.displayed(session);
+    let active = tabs.iter().position(|&i| i == session.panes.active()).unwrap();
+    let labels: Vec<_> = tabs
         .iter()
-        .map(|ed| {
-            let name = ed.title().replace(char::is_control, "�");
-            format!(" {name}{} ", if ed.buffer.is_dirty() { " •" } else { "" })
-        })
+        .map(|&i| format!(" {} ", tab_title(&session.tabs[i])))
         .collect();
     let mut start = active;
     let mut spare = width.saturating_sub(labels[active].width());
@@ -120,7 +118,7 @@ fn tab_bar(session: &Session, width: usize, theme: &Theme) -> Result<TabBar> {
             col += g.width();
             queue!(bar, Print(g))?;
         }
-        hits.push((from..col, i));
+        hits.push((from..col, tabs[i]));
         if col == width || col - from < label.width() {
             break;
         }
@@ -596,22 +594,12 @@ fn draw(
         )?;
         let mut used = 0;
         let mut details_start = None;
-        let badge = match ed.mode() {
-            Mode::Normal => Some((" NOR ", "ui.statusline.normal")),
-            Mode::Insert => Some((" INS ", "ui.statusline.insert")),
-            Mode::Select => Some((" SEL ", "ui.statusline.select")),
-            _ => None,
-        };
-        if let Some((label, style)) = badge {
+        if let Some((label, style)) = mode_badge(ed.mode()) {
+            let label = format!(" {label} ");
             let style = theme[style];
             used = label.len().min(w);
             if ed.msg.is_empty() && ed.pending() != Pending::Reload {
-                let CursorStatus { selections, row, column, percent } =
-                    ed.cursor_status(head, &original);
-                let mut details = format!("{selections} sel  {row}:{column}  {percent}%");
-                if w >= 52 {
-                    details.push_str(if ed.buffer.has_crlf() { "  CRLF" } else { "  LF" });
-                }
+                let details = cursor_details(ed.cursor_status(head, &original), w, ed.buffer.has_crlf());
                 if let Some(padding) = w.checked_sub(used + status.width() + details.width()) {
                     status.push_str(&" ".repeat(padding));
                     details_start = Some(status.len());
@@ -706,13 +694,14 @@ impl Renderer {
     pub(crate) fn draw(
         &mut self,
         session: &mut Session,
+        order: &TabOrder,
         out: &mut impl Write,
         system_dark: bool,
         weather: Option<&str>,
     ) -> Result<Frame> {
         let (w, h) = terminal::size()?;
         let theme = session.appearance.theme(system_dark);
-        let TabBar { bytes: bar, hits: tab_hits } = tab_bar(session, usize::from(w), theme)?;
+        let TabBar { bytes: bar, hits: tab_hits } = tab_bar(session, order, usize::from(w), theme)?;
         if self.previous_bar != bar {
             out.write_all(&bar)?;
             self.previous_bar = bar;

@@ -1,0 +1,67 @@
+use std::collections::HashMap;
+
+use untitled_core::editor::{
+    DocumentId, context::CloseTargets, named::TabCommand, session::Session,
+};
+
+/// Per-window order. Session indices can change when another document closes.
+#[derive(Default)]
+pub struct TabOrder {
+    ranks: HashMap<DocumentId, usize>,
+}
+
+impl TabOrder {
+    pub fn displayed(&self, session: &Session) -> Vec<usize> {
+        let mut tabs: Vec<_> = (0..session.tabs.len()).collect();
+        if !self.ranks.is_empty() {
+            tabs.sort_by_key(|&i| {
+                self.ranks.get(session.tabs[i].buffer.document_id()).copied().unwrap_or(usize::MAX)
+            });
+        }
+        tabs
+    }
+
+    pub fn forget(&mut self, id: &DocumentId) {
+        self.ranks.remove(id);
+    }
+
+    pub fn reorder(&mut self, session: &Session, from: usize, to: usize) {
+        let mut tabs = self.displayed(session);
+        let tab = tabs.remove(from);
+        tabs.insert(to, tab);
+        self.ranks = tabs
+            .into_iter()
+            .enumerate()
+            .map(|(rank, i)| (session.tabs[i].buffer.document_id().clone(), rank))
+            .collect();
+    }
+
+    pub fn command(
+        &mut self,
+        session: &mut Session,
+        cmd: TabCommand,
+        index: usize,
+    ) -> Option<CloseTargets> {
+        use TabCommand::*;
+        match cmd {
+            MoveTab => {
+                let from = self
+                    .displayed(session)
+                    .iter()
+                    .position(|&i| i == session.panes.active())
+                    .unwrap();
+                self.reorder(session, from, index);
+            }
+            SelectTab => session.panes.select(self.displayed(session)[index]),
+            ReopenClosedTab => match session.reopen_closed_tab() {
+                Ok(true) => (),
+                Ok(false) => session.active().msg = "No closed tabs".into(),
+                Err(e) => session.active().msg = e.to_string(),
+            },
+            CloseOthers | CloseAll => {
+                return Some(session.close_targets((cmd == CloseOthers).then_some(index)));
+            }
+        }
+        None
+    }
+}

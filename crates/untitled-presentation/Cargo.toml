@@ -1,0 +1,8 @@
+[package]
+name = "untitled-presentation"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+
+[dependencies]
+untitled-core.workspace = true

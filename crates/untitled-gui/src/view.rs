@@ -30,33 +30,6 @@ const MIN_ZOOM: i8 = -5;
 const MAX_ZOOM: i8 = 14;
 
 impl Workspace {
-    pub(super) fn displayed_tabs(&self, session: &Session) -> Vec<usize> {
-        let mut tabs: Vec<_> = (0..session.tabs.len()).collect();
-        if !self.tab_order.is_empty() {
-            tabs.sort_by_key(|&i| {
-                self.tab_order
-                    .get(session.tabs[i].buffer.document_id())
-                    .copied()
-                    .unwrap_or(usize::MAX)
-            });
-        }
-        tabs
-    }
-
-    pub(super) fn move_tab(&mut self, from: Option<usize>, to: usize) {
-        let session = self.session.borrow();
-        let mut tabs = self.displayed_tabs(&session);
-        let from =
-            from.unwrap_or_else(|| tabs.iter().position(|&i| i == session.panes.active()).unwrap());
-        let tab = tabs.remove(from);
-        tabs.insert(to, tab);
-        self.tab_order = tabs
-            .into_iter()
-            .enumerate()
-            .map(|(rank, i)| (session.tabs[i].buffer.document_id().clone(), rank))
-            .collect();
-    }
-
     pub(super) fn zoom(&mut self, steps: isize) {
         let zoom = &mut self.session.get_mut().zoom_steps;
         *zoom = isize::from(*zoom)
@@ -128,15 +101,9 @@ impl Metrics {
             })
             .build(kit)
             .key("new");
-        let items = state.displayed_tabs(session).into_iter().map(|i| {
+        let items = state.tab_order.displayed(session).into_iter().map(|i| {
             let ed = &session.tabs[i];
-            let mut title = ed.title();
-            if ed.buffer.is_dirty() {
-                title.push_str(" •");
-            }
-            if ed.disk_conflict {
-                title.push_str(" [disk!]");
-            }
+            let mut title = untitled_presentation::tab_title(ed);
             let avatar = if ed.ghosttext_source.is_some() && !ed.ghosttext_connected {
                 title.drain(..title.len() - title.trim_start_matches('👻').len());
                 el().size(16., 16.)
@@ -201,7 +168,7 @@ impl Metrics {
                 if s.composing() {
                     return;
                 }
-                s.move_tab(Some(r.from), r.to);
+                s.tab_order.reorder(s.session.get_mut(), r.from, r.to);
                 s.changed(tx);
             })
             .build(kit)

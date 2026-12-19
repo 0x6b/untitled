@@ -31,6 +31,10 @@ impl RichClipboard {
         clipboard.get_text().map_err(Error::other)
     }
 
+    pub fn copy_text(&mut self, text: &str) -> Result<()> {
+        self.clipboard()?.set_text(text).map_err(Error::other)
+    }
+
     pub fn copy(&mut self, markdown: &str) -> Result<()> {
         let clipboard = self.clipboard()?;
         let html = HtmlTarget::Clipboard.render(markdown);

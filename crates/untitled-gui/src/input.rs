@@ -60,7 +60,7 @@ impl Workspace {
         if let Err(e) = session.close_tab_at(index, &self.file, last) {
             session.active().msg = e.to_string();
         } else {
-            self.tab_order.remove(&id);
+            self.tab_order.forget(&id);
             self.reviews.get_mut().remove(&id);
             if session.tabs.is_empty() {
                 tx.quit();
@@ -106,36 +106,17 @@ impl Workspace {
     }
 
     pub(super) fn gui(&mut self, command: GuiCommand, tx: &mut Tx) {
-        self.gui_command(command, "", tx);
-    }
-
-    fn gui_command(&mut self, command: GuiCommand, arg: &str, tx: &mut Tx) {
         use GuiCommand::*;
         let session = self.session.get_mut();
         match command {
-            MoveTab => match arg.parse::<usize>() {
-                Ok(n) if (1..=session.tabs.len()).contains(&n) => self.move_tab(None, n - 1),
-                _ => {
-                    session.active().msg = format!("Use :move-tab N (1 to {})", session.tabs.len());
-                }
-            },
-            CloseOthers | CloseAll | CopyPath | CopyRelative | RevealFile => {
+            RevealFile => {
                 let i = session.panes.active();
-                self.tab_command(command, i, tx);
+                self.reveal_file(i);
             }
-            CopyCode => {
-                let ed = session.active();
-                if let Some(code) = ed.code_at_cursor() {
-                    tx.copy(code);
-                } else {
-                    ed.msg = "No code block at cursor".into();
-                }
-            }
-            CopyImage | CopyLink | CopyImagePath => {
+            CopyImage => {
                 let ed = session.active();
                 match ed.link_at(ed.buffer.head()) {
-                    Some((address, true)) if command == CopyImage => self.copy_image(&address),
-                    Some((address, image)) if image == (command != CopyLink) => tx.copy(address),
+                    Some((address, true)) => self.copy_image(&address),
                     _ => ed.msg = "No matching link or image at cursor".into(),
                 }
             }
@@ -190,11 +171,6 @@ impl Workspace {
                 let tab = session.panes.active();
                 self.focus_browser_field(tab);
             }
-            ReopenClosedTab => match session.reopen_closed_tab() {
-                Ok(true) => self.focus_editor(tx),
-                Ok(false) => session.active().msg = "No closed tabs".into(),
-                Err(e) => session.active().msg = e.to_string(),
-            },
             ToggleSuggestions => {
                 self.nes.clear();
                 session.nes_enabled = !session.nes_enabled;
@@ -490,7 +466,7 @@ impl Workspace {
         if tx.key_repeat()
             && matches!(
                 binding,
-                Some(PrefixCommand::Builtin(Builtin::New) | Gui(GuiCommand::ReopenClosedTab))
+                Some(PrefixCommand::Builtin(Builtin::New) | PrefixCommand::Tab(_))
             )
         {
             return;
@@ -501,9 +477,12 @@ impl Workspace {
             self.focus_editor(tx);
             return self.session.get_mut().new_scratch();
         }
-        if let Some(Gui(cmd @ (GuiCommand::ReopenClosedTab | GuiCommand::ToggleTerminal))) = binding
-            && (cmd != GuiCommand::ToggleTerminal
-                || self.terminal.get_mut().focused()
+        if let Some(PrefixCommand::Tab(cmd)) = binding {
+            let active = self.session.get_mut().panes.active();
+            return self.tab_command(cmd, active, tx);
+        }
+        if let Some(Gui(cmd @ GuiCommand::ToggleTerminal)) = binding
+            && (self.terminal.get_mut().focused()
                 || self.session.get_mut().active().japanese_active_clause().is_none())
         {
             return self.gui(cmd, tx);
@@ -523,14 +502,6 @@ impl Workspace {
                 return;
             }
             binding = None; // Alt+D deletes a word in Insert mode.
-        }
-        if matches!(binding, Some(PrefixCommand::TabNumber(_))) && !self.tab_order.is_empty() {
-            let tabs = self.displayed_tabs(&self.session.borrow());
-            self.previews.get_mut().prefix = false;
-            let session = self.session.get_mut();
-            session.workspace_key(key, mods);
-            session.panes.select(tabs[session.panes.active()]);
-            return;
         }
         if preview && self.session.get_mut().active().mode() != Mode::Command {
             if matches!(binding, Some(PrefixCommand::TabNumber(_) | PrefixCommand::Workspace(_))) {
@@ -630,21 +601,18 @@ impl Workspace {
             if ed.palette_key(key, GuiCommand::NAMES) {
                 return;
             }
-            if key == K::Enter {
-                let input = ed.cmd.trim();
-                let (name, arg) = input.split_once(' ').unwrap_or((input, ""));
-                if let Some(cmd) = GuiCommand::lookup(name)
-                    && (arg.is_empty() || cmd == GuiCommand::MoveTab)
-                {
-                    let arg = arg.trim().to_owned();
-                    ed.finish_command();
-                    return self.gui_command(cmd, &arg, tx);
-                }
+            if key == K::Enter && let Some(cmd) = GuiCommand::lookup(ed.cmd.trim()) {
+                ed.finish_command();
+                return self.gui(cmd, tx);
             }
         }
         let clipboard = |request| match request {
             ClipboardRequest::Write(s) => {
                 copy(&mut self.clipboard, s, tx);
+                Ok(String::new())
+            }
+            ClipboardRequest::WriteText(s) => {
+                tx.copy(s);
                 Ok(String::new())
             }
             ClipboardRequest::ReadMarkdown => self.clipboard.markdown(),
@@ -665,6 +633,7 @@ impl Workspace {
     pub(super) fn finish(&mut self, outcome: Outcome, tx: &mut Tx) {
         match outcome {
             Outcome::Gui(cmd) => self.gui(cmd, tx),
+            Outcome::Tab(cmd, index) => self.tab_command(cmd, index, tx),
             Outcome::Close(last) => {
                 let index = self.session.get_mut().panes.active();
                 self.close(index, last, tx);

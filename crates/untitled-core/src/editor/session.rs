@@ -578,8 +578,7 @@ impl Session {
                 }
                 let last = self.tabs.len() - 1;
                 let index = if number == 9 { last } else { usize::from(number - 1).min(last) };
-                self.panes.select(index);
-                Some(Outcome::Done)
+                Some(Outcome::Tab(named::TabCommand::SelectTab, index))
             }
             _ => None,
         }
@@ -1125,7 +1124,8 @@ fn goto_tab_consumes_the_prefix_even_with_one_tab() -> Result<()> {
 }
 
 #[test]
-fn numbered_tabs_follow_strip_order_in_the_focused_pane() -> Result<()> {
+fn numbered_shortcuts_request_display_positions_without_switching_documents() -> Result<()> {
+    use named::TabCommand::SelectTab;
     use KeyModifiers as M;
 
     let primary = if cfg!(target_os = "macos") { M::SUPER } else { M::CONTROL };
@@ -1140,8 +1140,8 @@ fn numbered_tabs_follow_strip_order_in_the_focused_pane() -> Result<()> {
     }
     assert_eq!(s.workspace_key(K::Char('0'), primary), None);
     for (key, index) in [('4', 2), ('2', 1), ('8', 2), ('1', 0), ('9', 2), ('1', 0)] {
-        assert_eq!(s.workspace_key(K::Char(key), primary), Some(Outcome::Done));
-        assert_eq!(s.panes.tabs(), &[2, index]);
+        assert_eq!(s.workspace_key(K::Char(key), primary), Some(Outcome::Tab(SelectTab, index)));
+        assert_eq!(s.panes.tabs(), &[2, 0]);
     }
     assert!(s.active().mode() == Mode::Insert);
     assert!(s.active().buffer.text.is_empty());
@@ -1150,11 +1150,9 @@ fn numbered_tabs_follow_strip_order_in_the_focused_pane() -> Result<()> {
         s.add(None)?;
     }
     for (index, key) in ('1'..='8').enumerate() {
-        s.workspace_key(K::Char(key), primary);
-        assert_eq!(s.panes.active(), index);
+        assert_eq!(s.workspace_key(K::Char(key), primary), Some(Outcome::Tab(SelectTab, index)));
     }
-    s.workspace_key(K::Char('9'), primary);
-    assert_eq!(s.panes.active(), 9);
+    assert_eq!(s.workspace_key(K::Char('9'), primary), Some(Outcome::Tab(SelectTab, 9)));
     Ok(())
 }
 

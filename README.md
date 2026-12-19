@@ -15,6 +15,7 @@ A minimal Markdown editor, just for my needs.
 - Every empty scratch tab shows the local date, time, and current weather in Celsius. [wttr.in](https://wttr.in) estimates the location from the connection's IP address; no document text or device location is sent. If weather is unavailable, only the clock is shown.
 - Built-in [light](assets/themes/warpnine-odyssey.toml) and [dark](assets/themes/warpnine-odyssey-dark.toml) Warpnine Odyssey themes. The desktop editor embeds Warpnine Mono and uses native emoji on macOS and bundled Noto Color Emoji elsewhere; the terminal editor uses the terminal's font.
 - The tab bar and each pane's status bar stay visible in Insert mode.
+- `:select-tab N` and `:move-tab N` work even when the terminal intercepts shortcuts. `:reopen-closed-tab` reopens tabs in reverse close order, even after restarting. Named files reopen from disk. Scratch and GhostText drafts reopen with their text and available undo/redo at the time of closing.
 
 **Desktop only**
 
@@ -29,7 +30,6 @@ A minimal Markdown editor, just for my needs.
 - <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> opens [Ed](docs/USAGE.md#desktop-chat), a writing assistant powered by OpenAI. Ed can send unsaved text from all open tabs, saved history across documents (including GhostText), and past chats to OpenAI. You approve edits in the editor or preview. Ed stores conversations and unsent drafts in a local, unencrypted SQLite database.
 - `:toggle-suggestions` enables [inline next edit suggestions](docs/USAGE.md#next-edit-suggestions). When enabled, typing can automatically send text from any open tab to OpenAI, including scratch, GhostText and unsaved edits. NES saves requests and replies locally in plaintext. The setting survives restarts.
 - An optional input-origin view distinguishes pasted text from accepted review edits and suggestions and shows the share typed by hand.
-- `:reopen-closed-tab` reopens tabs in reverse close order, even after restarting. Named files reopen from disk. Scratch and GhostText drafts reopen with their text and available undo/redo at the time of closing.
 - [GhostText](docs/ghosttext/README.md) syncs browser fields with dedicated editor tabs. The patched Chrome and Firefox extension adds selection-only sync, return-to-field, and form submission with <kbd>Ctrl</kbd>+<kbd>Enter</kbd>. It can remember a custom submit button and retry a dropped connection to the same field.
 
 ## Usage

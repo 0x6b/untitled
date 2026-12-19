@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/untitled-core",
+    "crates/untitled-presentation",
     "crates/untitled-host",
     "crates/untitled-tui",
     "crates/untitled-gui",
@@ -39,6 +40,7 @@ untitled-ime = { path = "crates/untitled-ime" }
 untitled-layout = { path = "crates/untitled-layout" }
 untitled-markdown = { path = "crates/untitled-markdown" }
 untitled-openai = { path = "crates/untitled-openai" }
+untitled-presentation = { path = "crates/untitled-presentation" }
 untitled-search = { path = "crates/untitled-search" }
 untitled-store = { path = "crates/untitled-store" }
 untitled-syntax = { path = "crates/untitled-syntax" }
