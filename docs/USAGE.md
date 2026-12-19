@@ -189,6 +189,8 @@ From the manuscript, `:new-chat`, `:list-chats`, `:search-chat`, `:search-all-ch
 
 Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> or run `:ed` (also `:chat`) to show or hide Ed on the right. Set `OPENAI_API_KEY` before launching the GUI. Ed defaults to `gpt-6.1-terra` with `low` reasoning effort. Set `OPENAI_CHAT_MODEL` to choose another model that supports function calling. Other models use their own default reasoning effort.
 
+The ring below the message box estimates how much of the model’s context window the next request would use. Hover over it or press <kbd>Shift</kbd>+<kbd>Tab</kbd> in the draft to see the percentage. Ed counts the conversation, completed Review decisions, draft, instructions and tool definitions locally. It sends nothing to measure the draft. `?` means the model limit or tokenizer is unavailable. For GPT-6, the local tokenizer uses `o200k_base` as an approximation. The model may limit input before the full window is used.
+
 To ask about a passage, select it and press <kbd>Space</kbd> <kbd>r</kbd>, run `:quote`, or right-click and choose **Quote in Ed**. Ed inserts the primary selection into the draft without sending it. Add your question and press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> to send.
 
 Start the draft with `/` and press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> to list commands. `/new`, `/history`, `/copy`, `/quote` and `/search` run locally. `/search 第三章 結び` opens an editable search across all conversations for the whole phrase, including the space. `/search` alone opens an empty search field.

@@ -415,6 +415,21 @@ impl Workspace {
         if tx.key_repeat() && matches!(key, K::F(2 | 13 | 14)) {
             return true;
         }
+        if self.chat_focused
+            && !self.chat.searching()
+            && let Some(prompt) = self.chat.prompt()
+            && !prompt.has_japanese_preedit()
+        {
+            if tx.focused() == Some("chat-usage") {
+                tx.focus("workspace", false);
+                if matches!(key, K::Tab | K::BackTab | K::Esc) {
+                    return true;
+                }
+            } else if key == K::BackTab {
+                tx.focus("chat-usage", true);
+                return true;
+            }
+        }
         self.input(key, mods, tx);
         self.changed(tx);
         true

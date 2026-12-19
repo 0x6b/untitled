@@ -18,6 +18,11 @@ use serde_json::{Value, from_str, json};
 
 pub(super) const RESPONSES: &str = "https://api.openai.com/v1/responses";
 pub(super) const DEFAULT_MODEL: &str = "gpt-6.1-terra";
+pub(super) const INSTRUCTIONS: &str = include_str!("ed.md");
+
+pub(super) fn chat_model() -> String {
+    model("OPENAI_CHAT_MODEL", DEFAULT_MODEL)
+}
 
 pub(super) fn output_text(response: &Value) -> Result<String, &'static str> {
     if response["status"] != "completed" {
@@ -99,7 +104,7 @@ pub fn chat(
     mut delta: impl FnMut(&str) -> bool,
 ) -> Result<(), String> {
     let key = api_key("Ed")?;
-    let mut request = chat_request(&model("OPENAI_CHAT_MODEL", DEFAULT_MODEL), messages, local);
+    let mut request = chat_request(&chat_model(), messages, local);
     request["tools"] = tools;
     for _ in 0..32 {
         if !delta("") {
@@ -148,9 +153,12 @@ fn chat_body(model: &str, messages: &[Message], instructions: &str) -> Value {
     body
 }
 
+pub(super) fn chat_instructions(local: &str) -> String {
+    format!("{INSTRUCTIONS}\n## Local writing guidance\n\n{local}")
+}
+
 fn chat_request(model: &str, messages: &[Message], local: &str) -> Value {
-    let instructions = format!("{}\n## Local writing guidance\n\n{local}", include_str!("ed.md"));
-    let mut body = chat_body(model, messages, &instructions);
+    let mut body = chat_body(model, messages, &chat_instructions(local));
     body["stream"] = json!(true);
     body["include"] = json!(["reasoning.encrypted_content"]);
     body["parallel_tool_calls"] = json!(false);
@@ -158,7 +166,7 @@ fn chat_request(model: &str, messages: &[Message], local: &str) -> Value {
 }
 
 fn structured_request(messages: &[Message], instructions: &str, format: Value) -> Value {
-    let mut body = chat_body(&model("OPENAI_CHAT_MODEL", DEFAULT_MODEL), messages, instructions);
+    let mut body = chat_body(&chat_model(), messages, instructions);
     body["text"] = json!({"format": format});
     body
 }

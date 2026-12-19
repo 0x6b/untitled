@@ -9,8 +9,17 @@ use untitled_tools::{Action, Document, Receipt, Target, ToolResult};
 use crate::review::Review;
 
 pub fn functions(document: &Document) -> Value {
-    document
-        .tools()
+    definitions(document.tools())
+}
+
+pub fn chat_usage(selected: bool, turn: &crate::definitions::Turn) -> Option<untitled_openai::ChatUsage> {
+    let mut tools = definitions(untitled_tools::tools(selected));
+    let local = turn.prepare(&mut tools);
+    untitled_openai::ChatUsage::new(&tools, &local)
+}
+
+fn definitions(tools: Vec<untitled_tools::Tool>) -> Value {
+    tools
         .into_iter()
         .map(|tool| function(tool.name, &tool.description, tool.input_schema))
         .collect()

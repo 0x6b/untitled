@@ -87,9 +87,16 @@ impl Definitions {
     }
 }
 
+#[derive(Clone)]
 pub struct Turn {
     catalog: Arc<Catalog>,
     active: Option<String>,
+}
+
+impl PartialEq for Turn {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.catalog, &other.catalog) && self.active == other.active
+    }
 }
 
 impl Turn {

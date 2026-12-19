@@ -31,6 +31,8 @@ use crate::{
     view::{Metrics, caret_color, wheel_steps},
 };
 
+mod usage;
+
 #[derive(Default)]
 pub struct Chat(Option<Sidebar>);
 
@@ -95,6 +97,7 @@ struct Sidebar {
     wheel: f32,
     prompt: Editor,
     cols: Cell<usize>,
+    usage: usage::Meter,
     has_selection: bool,
     focused: bool,
     feedback: Option<(usize, String)>,
@@ -369,6 +372,7 @@ impl Workspace {
                 wheel: 0.,
                 prompt: Editor::default(),
                 cols: Cell::new(40),
+                usage: usage::Meter::new(self.handle.clone()),
                 has_selection: false,
                 focused: true,
                 feedback: None,
@@ -401,11 +405,14 @@ impl Workspace {
         {
             chat.refresh_results();
         }
-        chat.feedback = self
-            .reviews
-            .get_mut()
-            .get(editor.buffer.document_id())
-            .and_then(|r| r.feedback(chat.active.thread.id));
+        let review = self.reviews.get_mut().get(editor.buffer.document_id());
+        chat.feedback = review.and_then(|r| r.feedback(chat.active.thread.id));
+        if self.panels.ed && matches!(chat.screen, Screen::Compose) {
+            let messages = untitled_assistant::ed::messages(&chat.active.thread, review);
+            let manual = slash(&chat.prompt.cmd).map(|(name, _)| name);
+            let turn = self.definitions.as_ref().and_then(|defs| defs.turn(manual).ok());
+            chat.usage.update(messages, &chat.prompt.cmd, chat.has_selection, turn);
+        }
     }
 
     pub fn chat_flush(&mut self) -> bool {
@@ -766,7 +773,10 @@ impl Workspace {
                     }
                     (K::Char('q'), Mods::CONTROL) => chat.quote(self.session.get_mut().active()),
                     (K::Char('v'), Mods::CONTROL | Mods::SUPER) => {
-                        tx.read_clipboard(|s: &mut Workspace, value, _| s.chat_paste(value.text()));
+                        tx.read_clipboard(|s: &mut Workspace, value, _| {
+                            s.chat_paste(value.text());
+                            s.chat_follow();
+                        });
                     }
                     (K::Char(c), Mods::NONE | Mods::SHIFT) => chat.insert(&c.to_string()),
                     _ => {
@@ -1299,7 +1309,7 @@ impl Chat {
             if finding {
                 content = content.child(field.pt(6.).child(prompt));
             } else {
-                bottom = Some(field.pb(6.).child(prompt));
+                bottom = Some(field.gap(4.).pb(4.).child(prompt).child(side.usage.view(kit)));
             }
         }
         content = content.child(body);
@@ -1420,10 +1430,21 @@ mod tests {
             tx.instant();
         });
         rt.frame(0.02);
+        assert!(rt.find("chat-usage").unwrap().1 > rt.find("prompt").unwrap().1);
+        rt.key(KeyEvent {
+            key: Key::Tab,
+            mods: rune::Mods { shift: true, ..rune::Mods::NONE },
+        });
+        rt.frame(0.02);
+        assert!(rt.elements().iter().any(|e| e.focused && e.key.as_deref() == Some("chat-usage")));
+        rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
+        rt.frame(0.02);
+        assert!(rt.state.chat_focused);
         let (x, y) = rt.find("Search chat (Ctrl+Shift+F)").unwrap();
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(0.02);
+        assert!(rt.find("chat-usage").is_none());
         rt.key(KeyEvent {
             key: Key::Text("猫".into()),
             mods: rune::Mods::NONE,

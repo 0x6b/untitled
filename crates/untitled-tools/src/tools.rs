@@ -261,7 +261,7 @@ fn definition<I: JsonSchema>(name: &'static str, selected: bool, output: &str) -
 macro_rules! tools {
     (reads { $( $read:ident($input:ty) -> $output:ty, )* }
      actions { $( $action:ident($args:ty), )* }) => {
-        pub(super) fn tools(selected: bool) -> Vec<Tool> {
+        pub fn tools(selected: bool) -> Vec<Tool> {
             let mut tools = vec![
                 $(definition::<$input>(stringify!($read), selected, &shape(&schema::<$output>(SchemaSettings::default().for_serialize()))),)*
                 $(definition::<$args>(stringify!($action), selected, ""),)*

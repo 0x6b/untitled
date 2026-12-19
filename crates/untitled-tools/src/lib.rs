@@ -6,5 +6,5 @@ mod lines;
 mod tools;
 mod turn;
 
-pub use tools::Tool;
+pub use tools::{Tool, tools};
 pub use turn::{Action, ChangeSet, Document, ProposedEdit, Receipt, Target, ToolResult};
