@@ -514,7 +514,7 @@ impl Workspace {
             }
             session.submit_command(&mut self.register, clipboard)
         } else {
-            if !self.panes[pane].get_mut().move_cursor(ed, key) {
+            if !self.panes[pane].get_mut().map.move_cursor(ed, key) {
                 ed.key_with_register(key, &mut self.register);
             }
             return;

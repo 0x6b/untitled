@@ -234,9 +234,10 @@ impl Workspace {
             Vec::new()
         };
         let original = ed.buffer.layout(ed.wrap_cols);
-        let mut labels = self.panes[p].borrow_mut();
-        let labels = &mut *labels;
-        labels.prepare(ed, &original, editing);
+        let mut presentation = self.panes[p].borrow_mut();
+        let presentation = &mut *presentation;
+        presentation.prepare(ed, &original, editing);
+        let labels = &mut presentation.map;
         let compact = !labels.is_empty();
         let compact_layout = compact.then(|| {
             labels.index.set_wide_glyphs(WIDE);
@@ -316,7 +317,7 @@ impl Workspace {
                 && scroll.from <= cells.last_row()
                 && scroll.start.elapsed() < Duration::from_millis(125)
         });
-        if !labels.images.is_empty() && rows > HEIGHT {
+        if !presentation.images.is_empty() && rows > HEIGHT {
             let from = motion.map_or(top, |s| s.from);
             for r in top.min(from)..(top.max(from) + rows + 1).min(cells.last_row() + 1) {
                 if r == caret.row && rows - reserved <= HEIGHT {
@@ -325,7 +326,7 @@ impl Workspace {
                 let start = cells.row_start(r);
                 let end =
                     if r == cells.last_row() { cells.text.len() } else { cells.row_start(r + 1) };
-                if let Some((at, target)) = labels.images.at_row(boundary(start), boundary(end)) {
+                if let Some((at, target)) = presentation.images.at_row(boundary(start), boundary(end)) {
                     let x = cells.at(to_display(at)).col as f32 * cw;
                     let state = self.images.borrow_mut().thumbnail(target, &self.handle);
                     let width =
@@ -338,7 +339,7 @@ impl Workspace {
             if rows - reserved <= HEIGHT + 1 {
                 return None;
             }
-            labels.sticky_heading(boundary(cells.row_start(r)))
+            labels.heading_before(boundary(cells.row_start(r)))
         };
         while top < caret.row
             && images.text_top(caret.row) - images.row_top(top)
@@ -622,7 +623,7 @@ impl Workspace {
                 );
             }
         }
-        if let Some((_, title)) = sticky {
+        if let Some((_, depth, title)) = sticky {
             page = page.child(
                 row()
                     .size(width, line)
@@ -634,7 +635,7 @@ impl Workspace {
                     .hover_fill(Color::srgb(theme["ui.cursorline"].bg.unwrap()))
                     .cursor(Cursor::Pointer)
                     .child(
-                        text(title.to_owned())
+                        text(format!("{} {title}", "#".repeat(depth)))
                             .font(m.mono())
                             .w_full()
                             .truncate()
@@ -645,7 +646,7 @@ impl Workspace {
         if editing && ed.mode() == Mode::Insert && !ed.japanese_enabled() {
             page = page.child(el().size(1., line).absolute(ime_pos.0, ime_pos.1).ime_cursor());
         }
-        let top_byte = sticky.map(|(byte, _)| byte);
+        let top_byte = sticky.map(|(byte, ..)| byte);
         let last_hit = (images.text_top(cells.last_row()) - y0 + offset).min(hits.len() - 1);
         let painted_top = original.at(boundary(cells.row_start(top))).row;
         let scrolling = motion.is_some();

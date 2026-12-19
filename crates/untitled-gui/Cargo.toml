@@ -26,7 +26,6 @@ interprocess.workspace = true
 jiff.workspace = true
 percent-encoding.workspace = true
 portable-pty.workspace = true
-pulldown-cmark.workspace = true
 reqwest.workspace = true
 rio-vt.workspace = true
 rune.workspace = true
