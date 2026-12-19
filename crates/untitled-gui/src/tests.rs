@@ -615,6 +615,28 @@ fn review_buttons_navigate_and_apply_only_the_selected_edit() {
 }
 
 #[test]
+fn resizing_editor_panes_keeps_the_second_pane_hit_target() {
+    use untitled_core::editor::named::WorkspaceCommand::{Hsplit, Vsplit};
+    for command in [Vsplit, Hsplit] {
+        let mut rt = editor("- [ ] Walk\n");
+        rt.state.session.get_mut().run_workspace(command);
+        rt.frame(0.02);
+        let (x, y) = rt.find("editor-resize").unwrap();
+        let (dx, dy) = if command == Vsplit { (100., 0.) } else { (0., 50.) };
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + dx, y + dy);
+        rt.pointer_up(x + dx, y + dy);
+        rt.frame(0.02);
+        let (new_x, new_y) = rt.find("editor-resize").unwrap();
+        assert!((new_x - x - dx).abs() < 1. && (new_y - y - dy).abs() < 1.);
+        let (left, top) = if command == Vsplit { (new_x, TITLE_HEIGHT) } else { (0., new_y) };
+        right_click(&mut rt, left + 79., top + 11.);
+        choose(&mut rt, "Toggle Task");
+        assert_eq!(rt.state.session.get_mut().active().buffer.text(), "- [x] Walk\n");
+    }
+}
+
+#[test]
 fn file_splitter_tracks_window_distance_across_redraws() {
     let mut rt = editor("abc");
     rt.key(KeyEvent { key: Key::Function(9), mods: rune::Mods::NONE });
@@ -732,6 +754,7 @@ fn conversion_survives_tab_and_pane_round_trips() {
                 tabs: [0, 1],
                 focus: Side::Second,
                 axis: Axis::Vertical,
+                ratio: 0.5,
             };
         }
         for key in [Key::Function(2), Key::Text("toukyou  ".into())] {

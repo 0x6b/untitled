@@ -555,16 +555,22 @@ impl Renderer {
         }
         let mut text_rects = [const { None }; 2];
         let mut clock_deadline = None;
+        let first = if split {
+            let (span, min) = if session.panes.horizontal() { (h, 2) } else { (w, 4) };
+            ((f32::from(span) * session.panes.ratio()) as u16).clamp(min, span - min)
+        } else {
+            0
+        };
         for p in [1 - session.panes.focus(), session.panes.focus()] {
             if h == 0 || (!split && p != session.panes.focus()) {
                 continue;
             }
             let rect = match (split, session.panes.horizontal(), p) {
                 (false, _, _) => (0, 0, w, h),
-                (true, true, 0) => (0, 0, w, h / 2),
-                (true, true, _) => (0, h / 2, w, h - h / 2),
-                (true, false, 0) => (0, 0, w / 2, h),
-                (true, false, _) => (w / 2, 0, w - w / 2, h),
+                (true, true, 0) => (0, 0, w, first),
+                (true, true, _) => (0, first, w, h - first),
+                (true, false, 0) => (0, 0, first, h),
+                (true, false, _) => (first, 0, w - first, h),
             };
             let rect = (rect.0, rect.1 + 1, rect.2, rect.3);
             let (text_rows, hits, clock) = draw(

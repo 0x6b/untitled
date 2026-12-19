@@ -44,6 +44,9 @@ commands!(WorkspaceCommand {
     PreviousBuffer: "goto-previous-buffer",
     Vsplit: "vsplit",
     Hsplit: "hsplit",
+    GrowPane: "grow-pane",
+    ShrinkPane: "shrink-pane",
+    EqualizePanes: "equalize-panes",
     Buffers: "buffer-picker",
     GlobalSearch: "global-search",
     OpenLink: "open-link",
@@ -155,6 +158,9 @@ impl PrefixCommand {
                 ('v', Self::Workspace(WorkspaceCommand::Vsplit), "Split right"),
                 ('s', Self::Workspace(WorkspaceCommand::Hsplit), "Split below"),
                 ('o', Self::Builtin(Builtin::Only), "Keep current pane"),
+                ('+', Self::Workspace(WorkspaceCommand::GrowPane), "Grow current pane"),
+                ('-', Self::Workspace(WorkspaceCommand::ShrinkPane), "Shrink current pane"),
+                ('=', Self::Workspace(WorkspaceCommand::EqualizePanes), "Equalize panes"),
             ],
             Pending::Goto => &[
                 ('n', Self::Workspace(WorkspaceCommand::NextBuffer), "Next tab"),
@@ -334,6 +340,9 @@ impl Session {
                 let axis = if command == Hsplit { Axis::Horizontal } else { Axis::Vertical };
                 self.panes.split_to(self.panes.active(), axis);
             }
+            GrowPane => self.panes.resize_focused(0.05),
+            ShrinkPane => self.panes.resize_focused(-0.05),
+            EqualizePanes => self.panes.resize(0.5),
             Buffers => self.start_buffer_picker(),
             GlobalSearch => {
                 if let Err(err) = self.active().start_global_search() {
