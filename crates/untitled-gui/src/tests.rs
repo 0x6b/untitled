@@ -575,6 +575,12 @@ fn moving_displayed_tabs_preserves_panes_and_document_navigation() {
         );
     }
     assert!(rt.find("t-1").unwrap().0 < rt.find("t-0").unwrap().0);
+    let (x, y) = rt.find("t-1").unwrap();
+    for (dy, tab) in [(-22., 0), (22., 1), (22., 2), (-22., 1)] {
+        rt.wheel_event(WheelEvent::new(0., dy).at(x, y));
+        rt.frame(0.2);
+        assert_eq!(rt.state.session.borrow().panes.tabs(), &[2, tab]);
+    }
     for (keys, tab) in [("gn", 2), ("gp", 1)] {
         rt.key(KeyEvent {
             key: Key::Text(keys.into()),

@@ -183,7 +183,7 @@ impl Metrics {
                     return true;
                 }
                 let session = s.session.get_mut();
-                let i = (session.panes.active() as isize - steps).rem_euclid(n as isize) as usize;
+                let i = s.tab_order.wheel_target(session, steps);
                 session.panes.select(i);
                 s.focus_editor(tx);
                 s.changed(tx);

@@ -121,7 +121,6 @@ impl Input {
             if m.row == 0 {
                 *last_click = None;
                 session.active().release_text(false);
-                let n = session.tabs.len();
                 let current = session.panes.active();
                 let clicked = || {
                     tab_hits
@@ -130,8 +129,8 @@ impl Input {
                         .map(|(_, i)| *i)
                 };
                 let target = match m.kind {
-                    MouseEventKind::ScrollUp => (current + n - 1) % n,
-                    MouseEventKind::ScrollDown => (current + 1) % n,
+                    MouseEventKind::ScrollUp => tab_order.wheel_target(session, 1),
+                    MouseEventKind::ScrollDown => tab_order.wheel_target(session, -1),
                     MouseEventKind::Down(MouseButton::Left) => clicked().unwrap_or(current),
                     MouseEventKind::Down(MouseButton::Middle) => {
                         return clicked().map_or(Action::None, |i| {
@@ -150,8 +149,8 @@ impl Input {
                 return Action::None;
             }
             for (p, rect) in text_rects.into_iter().enumerate() {
-                let Some((x, y, w, h, hits)) = rect else { continue };
-                if !(x..x + w).contains(&m.column) || !(y..y + h).contains(&m.row) {
+                let Some(rect) = rect else { continue };
+                if !rect.contains(m.column, m.row) {
                     continue;
                 }
                 let Some(&tab) = session.panes.tabs().get(p) else { continue };
@@ -162,9 +161,9 @@ impl Input {
                     session.active().cancel_japanese();
                 }
                 let ed = &mut session.tabs[tab];
-                let row = usize::from(m.row - y);
-                let col = usize::from(m.column - x)
-                    .saturating_sub(usize::from(w).saturating_sub(ed.wrap_cols));
+                let row = usize::from(m.row - rect.rows.start);
+                let col = usize::from(m.column - rect.cols.start)
+                    .saturating_sub(rect.cols.len().saturating_sub(ed.wrap_cols));
                 match m.kind {
                     MouseEventKind::Down(MouseButton::Left) => {
                         session.panes.focus_on(p);
@@ -176,7 +175,7 @@ impl Input {
                             })
                             .map_or(1, |(_, _, n)| n % 3 + 1);
                         *last_click = Some((cell, now, count));
-                        let (row, col) = if let Some(hits) = hits {
+                        let (row, col) = if let Some(hits) = rect.hits {
                             let byte = hits[row]
                                 .iter()
                                 .take_while(|(x, _)| *x <= col)
@@ -319,6 +318,44 @@ fn clipboard(
         }
     }
     Err(Error::other("Cannot read system clipboard"))
+}
+
+#[test]
+fn tab_wheel_cycles_in_display_order_even_past_clipped_tabs() {
+    use crossterm::event::MouseEvent;
+
+    let mut input = Input::default();
+    let mut session = Session::default();
+    let mut checkpoint = Checkpoint::new();
+    for _ in 0..3 {
+        session.new_scratch();
+    }
+    input.tab_order.reorder(&session, 0, 1);
+    for (kind, expected) in [
+        (MouseEventKind::ScrollDown, 1),
+        (MouseEventKind::ScrollDown, 0),
+        (MouseEventKind::ScrollUp, 1),
+        (MouseEventKind::ScrollUp, 2),
+    ] {
+        let tab_hits = vec![(0..5, session.panes.active())];
+        input.handle(
+            Event::Mouse(MouseEvent {
+                kind,
+                column: 1,
+                row: 0,
+                modifiers: KeyModifiers::NONE,
+            }),
+            &mut session,
+            Frame {
+                tab_hits,
+                text_rects: [None, None],
+                clock_deadline: None,
+            },
+            &mut sink(),
+            &mut checkpoint,
+        );
+        assert_eq!(session.panes.active(), expected);
+    }
 }
 
 #[test]

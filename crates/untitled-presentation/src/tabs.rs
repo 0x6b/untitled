@@ -24,6 +24,12 @@ impl TabOrder {
         tabs
     }
 
+    pub fn wheel_target(&self, session: &Session, steps: isize) -> usize {
+        let tabs = self.displayed(session);
+        let active = tabs.iter().position(|&i| i == session.panes.active()).unwrap();
+        tabs[(active as isize - steps).rem_euclid(tabs.len() as isize) as usize]
+    }
+
     pub fn forget(&mut self, id: &DocumentId) {
         self.ranks.remove(id);
     }

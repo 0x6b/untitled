@@ -77,7 +77,7 @@ In either editor, `:reopen-closed-tab` reopens the most recently closed tab. Rep
 | Where | Gesture | Action |
 |---|---|---|
 | Tab bar (GUI and terminal) | Left-click a tab | Show that tab in the focused pane. |
-| Tab bar (GUI and terminal) | Scroll up or down | Switch to the previous or next tab, wrapping at either end. |
+| Tab bar (GUI and terminal) | Scroll up or down | Switch to the previous or next tab in display order, wrapping at either end. |
 | Tab bar (GUI) | Scroll horizontally | Reveal off-screen tabs without switching buffers. Switching tabs also brings the selected tab into view. |
 | Tab bar (GUI) | Right-click a tab | Copy its full or project-relative path, reveal the file, split right or down, close tabs, or reopen a closed tab. Closing multiple tabs asks for confirmation if any have unsaved edits. |
 
@@ -140,7 +140,7 @@ For mixed text, type `sorosoro`, hold <kbd>Shift</kbd> for `EOS`, release it, th
 
 The GUI and terminals that send Shift release events (for example, via the Kitty keyboard protocol) resume kana input on release. In legacy terminals, Shift release and standalone Shift taps are invisible. The editor infers Shift from uppercase characters there and resumes kana input on the next key reported without Shift. It cannot distinguish Caps Lock from Shift when the terminal sends only the resulting uppercase character.
 
-Each open tab keeps its own pending text and selected candidate. Switch [tabs](#tabs) by keyboard, click, or scroll, then return to continue composing. Clicking in the document or pasting still discards pending text.
+Each open tab keeps its own pending text and selected candidate. Switch [tabs](#tabs) by keyboard, click, or scroll, then return to continue composing. In the terminal, clicks and scrolling over the candidate panel have no effect. Use the number keys to pick a candidate. Clicking in the document or pasting still discards pending text.
 
 While choosing a candidate, starting a literal English run restores the reading without confirming it. Other characters that are not candidate shortcuts confirm the displayed text and start a new reading with that character. The candidate panel ignores other editing shortcuts. Outside candidate selection, navigation and editing shortcuts other than tab switching and the arrow keys discard pending text before acting. Input that cannot be read entirely as romaji (such as `test`) is shown as typed; this is not English dictionary matching. Japanese input turns off when leaving Insert mode. Each confirmation is one Undo step, whether it confirms the live preview or a candidate. Unconfirmed text is not part of Undo. At 128 pending input characters, the next input key starts a new reading after confirming the previous one.
 

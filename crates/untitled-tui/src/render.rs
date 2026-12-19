@@ -55,7 +55,24 @@ struct TabBar {
     hits: Vec<(Range<usize>, usize)>,
 }
 type PreeditHits = Vec<Vec<(usize, usize)>>;
-type TextRect = (u16, u16, u16, u16, Option<PreeditHits>);
+pub(crate) struct TextRect {
+    pub(crate) cols: Range<u16>,
+    pub(crate) rows: Range<u16>,
+    pub(crate) hits: Option<PreeditHits>,
+    panel: Option<(Range<u16>, Range<u16>)>,
+}
+
+impl TextRect {
+    pub(crate) fn contains(&self, col: u16, row: u16) -> bool {
+        self.cols.contains(&col)
+            && self.rows.contains(&row)
+            && !self
+                .panel
+                .as_ref()
+                .is_some_and(|(xs, ys)| xs.contains(&col) && ys.contains(&row))
+    }
+}
+
 type Shape = (u16, u16, bool, Panes);
 
 pub(crate) struct Frame {
@@ -278,9 +295,10 @@ fn draw(
     focused: bool,
     (x, y, w, h): (u16, u16, u16, u16),
     weather: Option<&str>,
-) -> Result<(u16, Option<PreeditHits>, Option<Instant>)> {
+) -> Result<(TextRect, Option<Instant>)> {
     let at = |col, row| cursor::MoveTo(x + col, y + row);
     let erase = |width: usize| Print(format!("\x1b[{width}X"));
+    let cols = x..x + w;
     let w = usize::from(w.max(1));
     let rows = usize::from(h.saturating_sub(1));
     ed.rows = rows;
@@ -482,6 +500,7 @@ fn draw(
             }
         }
     }
+    let mut panel = None;
     if ime {
         let clause = start.row.saturating_sub(top)..(panel_row + 1).saturating_sub(top);
         if w - margin >= 6
@@ -492,6 +511,9 @@ fn draw(
             let width =
                 (lines.iter().map(|row| row.label.width()).max().unwrap() + 4).min(w - margin);
             let col = (margin + start.col).min(w - width) as u16;
+            let left = x + col;
+            let top = y + first as u16;
+            panel = Some((left..left + width as u16, top..top + panel_height as u16));
             let border = theme["ui.menu"];
             for i in 0..panel_height {
                 let row = &mut body[first + i];
@@ -658,7 +680,7 @@ fn draw(
     terminal_out.write_all(&update)?;
     terminal_out.flush()?;
     swap(previous, current);
-    Ok((menu_top as u16, hits, clock_deadline))
+    Ok((TextRect { cols, rows: y..y + menu_top as u16, hits, panel }, clock_deadline))
 }
 
 #[cfg(all(test, feature = "ime"))]
@@ -675,14 +697,20 @@ fn opening_candidates_keeps_the_bottom_line_in_place() {
     let theme = Session::<Editor>::default().appearance.theme(true);
     let mut cache = PaneCache::default();
     let mut paint = |ed: &mut Editor| {
-        let (_, hits, _) =
-            draw(ed, &mut sink(), &mut cache, theme, true, (0, 0, 64, 13), None).unwrap();
-        hits.unwrap()[11][0]
+        draw(ed, &mut sink(), &mut cache, theme, true, (8, 2, 64, 13), None)
+            .unwrap()
+            .0
     };
-    let before = paint(&mut ed);
+    let before = paint(&mut ed).hits.unwrap()[11][0];
     ed.japanese_key(KeyCode::Char(' '), KeyModifiers::NONE);
     assert!(ed.japanese_active_clause().is_some());
-    assert_eq!(paint(&mut ed), before);
+    let rect = paint(&mut ed);
+    assert_eq!(rect.hits.as_ref().unwrap()[11][0], before);
+    let left = 8 + ed.buffer.gutter(64) as u16;
+    assert!(!rect.contains(left, 12));
+    assert!(!rect.contains(left + 2, 11));
+    assert!(rect.contains(left - 1, 11));
+    assert!(rect.contains(left, 13));
     assert!(String::from_utf8_lossy(&cache.previous[12 + 10]).contains('╰'));
 }
 
@@ -740,7 +768,7 @@ impl Renderer {
                 (true, false, _) => (first, 0, w - first, h),
             };
             let rect = (rect.0, rect.1 + 1, rect.2, rect.3);
-            let (text_rows, hits, clock) = draw(
+            let (text, clock) = draw(
                 &mut session.tabs[session.panes.tabs()[p]],
                 out,
                 &mut self.panes[p],
@@ -750,7 +778,7 @@ impl Renderer {
                 weather,
             )?;
             clock_deadline = clock.or(clock_deadline);
-            text_rects[p] = Some((rect.0, rect.1, rect.2, text_rows, hits));
+            text_rects[p] = Some(text);
         }
         Ok(Frame { tab_hits, text_rects, clock_deadline })
     }
