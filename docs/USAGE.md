@@ -239,9 +239,11 @@ On any History row, including an ancestor, press `r` to rename locally or Shift+
 
 ### Writing guidance and skills
 
-Use `/ed open-directory` to find Ed’s configuration folder. On first launch, untitled creates `ED.md` only if the folder is absent. Edit that file for writing guidance and optionally add `PREFERENCES.md`. Save your files and run `/ed reload`. If any file fails to load, Ed shows the error and keeps the last working set. Requests already underway keep their original definitions.
+The default [`$help` skill](ED-HELP.md) answers questions about untitled using the manuals bundled with your version. Try `$help Markdown プレビューを開くには？` or ask without the prefix for automatic selection. Click a citation to preview the highlighted line beside the answer without changing tabs.
 
-`/ed restore-defaults` previews the files to create or replace. The only bundled file is `ED.md`. Save or discard any unsaved edits to that file first. Choose **Restore** to write the bundled version and reload definitions, or **Cancel** to leave everything unchanged. Ed keeps `PREFERENCES.md`, custom files, skills and conversations. If the target changes during confirmation, run the command again.
+Use `/ed open-directory` to find Ed’s configuration folder. Only when this folder is absent does untitled install `ED.md` and `skills/help/SKILL.md`. Updates leave existing folders alone. Edit `ED.md` for writing guidance and optionally add `PREFERENCES.md`. Save your files and run `/ed reload`. If any file fails to load, Ed shows the error and keeps the last working set. Requests already underway keep their original definitions.
+
+`/ed restore-defaults` previews changes to `ED.md` only. Save or discard any unsaved edits to that file first. Choose **Restore** to write the bundled version and reload definitions, or **Cancel** to leave everything unchanged. Ed keeps `PREFERENCES.md`, custom files, skills and conversations. If the target changes during confirmation, run the command again.
 
 To add `$tighten`, create `skills/tighten/SKILL.md` with YAML front matter (`name: tighten` and a `description` of when to use it, between two `---` lines), then write the instructions below. Run `/ed reload` and `/ed skills` to check the listing. `$tighten 会話文はそのままで` selects that skill for one request. Only a `$name` at the start of the draft invokes a skill explicitly. Ed can also choose a skill from a plain-language request.
 
@@ -393,6 +395,8 @@ The browser preview renders common GitHub-style HTML, including `<details>`, `<r
 The standard extension sends the browser selection on connection and text input. The patched extension also syncs selection-only changes in native text fields. Sync uses one range and does not send selection direction or secondary editor selections. See the [Chrome and Firefox setup guide](ghosttext/README.md) for the patch and form submission limits.
 
 ## Review and lint
+
+On macOS, use <kbd>Option</kbd> for <kbd>Alt</kbd> in the desktop Review shortcuts. For example, press <kbd>Option</kbd>+<kbd>N</kbd> to visit the next proposal and <kbd>Option</kbd>+<kbd>A</kbd> to accept it.
 
 Use `:accept-finding` or `:decline-finding` in place of Alt+A or Alt+D. In source view the cursor must be on a pending marker. In preview the selected finding is the target.
 

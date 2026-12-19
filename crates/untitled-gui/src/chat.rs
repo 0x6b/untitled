@@ -1687,6 +1687,7 @@ mod tests {
             for (input, expected) in [
                 ("/sto", "/history"),
                 ("/ed loa", "/ed reload"),
+                ("$hel", "$help "),
                 ("$ght", "$tighten "),
                 ("$tle", "$title "),
                 ("$ear", "$search "),
@@ -1717,9 +1718,16 @@ mod tests {
             s.chat_paste("/ed skills");
             s.chat_key(K::Enter, Mods::CONTROL, tx);
             s.chat_key(K::Down, Mods::NONE, tx);
+            s.chat_key(K::Down, Mods::NONE, tx);
             s.chat_key(K::Enter, Mods::NONE, tx);
             assert!(s.session.get_mut().active().path.ends_with("skills/tighten/SKILL.md"));
             assert!(!s.chat_focused);
+            s.open_skill("help", Some("references/USAGE.md"), Some(375), tx);
+            assert!(s.chat.reference().is_some());
+            assert!(s.session.get_mut().active().path.ends_with("skills/tighten/SKILL.md"));
+            s.chat_key(K::Esc, Mods::NONE, tx);
+            assert!(s.chat.reference().is_none());
+            assert!(s.chat_focused);
         });
     }
 
@@ -1791,9 +1799,15 @@ mod tests {
             for input in ["/", "$", "/ed", "/ed reload", "/ed skills"] {
                 submit(s, tx, input);
                 let side = s.chat.0.as_ref().unwrap();
-                assert!(!side.active.notice.is_empty());
                 assert!(side.prompt.cmd.is_empty());
                 assert!(side.store.summaries().unwrap().is_empty());
+                if matches!(input, "$" | "/ed skills") {
+                    let Screen::Skills { entries, selected } = &side.screen else { panic!() };
+                    assert_eq!(entries[*selected].0, "help");
+                    s.chat_key(K::Esc, Mods::NONE, tx);
+                } else {
+                    assert!(!side.active.notice.is_empty());
+                }
             }
             s.chat
                 .0

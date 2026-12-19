@@ -57,6 +57,13 @@ pub struct Definitions {
 }
 
 const DEFAULT_ED: &str = include_str!("defaults/ED.md");
+const DEFAULT_HELP: &str = include_str!("defaults/help/SKILL.md");
+const HELP_REFERENCES: &[(&str, &str)] = &[
+    ("references/README.md", include_str!("../../../README.md")),
+    ("references/ED-HELP.md", include_str!("../../../docs/ED-HELP.md")),
+    ("references/USAGE.md", include_str!("../../../docs/USAGE.md")),
+    ("references/KEYMAP.md", include_str!("../../../docs/KEYMAP.md")),
+];
 
 #[derive(PartialEq)]
 pub struct Restore {
@@ -92,7 +99,7 @@ impl Definitions {
         Ok(())
     }
 
-    /// ED.md is currently the only bundled definition. Never enumerate user files as targets.
+    /// Never enumerate user files as restore targets.
     pub fn plan_restore(&self) -> Result<Restore, String> {
         let path = self.directory()?.join("ED.md");
         let previous = if exists(&path)? {
@@ -239,14 +246,18 @@ impl Turn {
             }
             "read_skill_resource" => {
                 let path = args["path"].as_str().unwrap_or_default();
-                let text = self
-                    .active
-                    .as_ref()
-                    .and_then(|n| self.catalog.skills[n].resources.get(path));
-                Some(match text {
-                    Some(text) => json!({"text":text}),
-                    None => json!({"error":"Resource not listed for the active skill"}),
-                })
+                let skill = self.active.as_ref().map(|n| &self.catalog.skills[n]);
+                let Some(text) = skill.and_then(|s| s.resources.get(path)) else {
+                    return Some(json!({"error":"Resource not listed for the active skill"}));
+                };
+                if let Cow::Borrowed(text) = text {
+                    let mut numbered = String::new();
+                    for (i, line) in text.lines().enumerate() {
+                        writeln!(numbered, "{}: {line}", i + 1).unwrap();
+                    }
+                    return Some(json!({"text":numbered}));
+                }
+                Some(json!({"text":text}))
             }
             _ => None,
         }
@@ -257,11 +268,13 @@ fn initialize(dir: &Path) -> Result<(), String> {
     if exists(dir)? {
         return Ok(());
     }
-    create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let path = dir.join("ED.md");
-    File::create_new(&path)
-        .and_then(|mut f| f.write_all(DEFAULT_ED.as_bytes()))
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let help = dir.join("skills/help");
+    create_dir_all(&help).map_err(|e| format!("{}: {e}", help.display()))?;
+    for (path, source) in [(dir.join("ED.md"), DEFAULT_ED), (help.join("SKILL.md"), DEFAULT_HELP)] {
+        File::create_new(&path)
+            .and_then(|mut f| f.write_all(source.as_bytes()))
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+    }
     Ok(())
 }
 
@@ -341,7 +354,7 @@ fn resources(
     Ok(())
 }
 
-fn parse(markdown: &str) -> Result<(Header, &str), String> {
+fn parse(markdown: &str) -> Result<(String, Skill), String> {
     let (yaml, body) = markdown
         .strip_prefix("---\n")
         .and_then(|s| s.split_once("\n---\n"))
@@ -365,7 +378,18 @@ fn parse(markdown: &str) -> Result<(Header, &str), String> {
     {
         return Err("expected a description (1–1024 characters) and instructions".into());
     }
-    Ok((header, body))
+    Ok((
+        header.name,
+        Skill {
+            description: header.description,
+            argument_hint: header
+                .argument_hint
+                .map(|hint| hint.split_whitespace().collect::<Vec<_>>().join(" "))
+                .filter(|hint| !hint.is_empty()),
+            body: body.to_owned(),
+            resources: BTreeMap::new(),
+        },
+    ))
 }
 
 fn load(dir: &Path) -> Result<Arc<Catalog>, String> {
@@ -391,26 +415,21 @@ fn load_with_guidance(dir: &Path, mut guidance: String) -> Result<Arc<Catalog>, 
         }
         let path = root.join("SKILL.md");
         let markdown = text(&path, &mut remaining)?.replace("\r\n", "\n");
-        let (header, body) = parse(&markdown).map_err(|e| format!("{}: {e}", path.display()))?;
-        if root.file_name().unwrap() != header.name.as_str() {
+        let (name, mut skill) = parse(&markdown).map_err(|e| format!("{}: {e}", path.display()))?;
+        if root.file_name().unwrap() != name.as_str() {
             return Err(format!("{}: name must match directory", path.display()));
         }
-        let mut files = BTreeMap::new();
         for folder in ["references", "assets"] {
-            resources(&root, &root.join(folder), &mut files, &mut remaining)?;
+            resources(&root, &root.join(folder), &mut skill.resources, &mut remaining)?;
         }
-        skills.insert(
-            header.name,
-            Skill {
-                description: header.description,
-                argument_hint: header
-                    .argument_hint
-                    .map(|hint| hint.split_whitespace().collect::<Vec<_>>().join(" "))
-                    .filter(|hint| !hint.is_empty()),
-                body: body.to_owned(),
-                resources: files,
-            },
-        );
+        if name == "help" {
+            for &(file, source) in HELP_REFERENCES {
+                if skill.resources.insert(file.into(), Cow::Borrowed(source)).is_some() {
+                    return Err(format!("{}: reserved for untitled help", root.join(file).display()));
+                }
+            }
+        }
+        skills.insert(name, skill);
     }
     Ok(Arc::new(Catalog { guidance, skills }))
 }
@@ -453,12 +472,12 @@ mod tests {
         assert!(defs.turn(None).is_ok());
         let path = dir.join("ED.md");
         write(&path, "custom").unwrap();
-        assert_eq!(
+        assert!(
             Definitions::open(dir.clone())
                 .turn(None)
                 .unwrap()
-                .prepare(&mut json!([])),
-            "custom"
+                .prepare(&mut json!([]))
+                .starts_with("custom\n\nAvailable skills:")
         );
         remove_file(&path).unwrap();
         assert!(defs.reload().unwrap_err().contains("ED.md"));
@@ -467,12 +486,68 @@ mod tests {
     }
 
     #[test]
+    fn help_uses_the_saved_definition_and_bundled_references() {
+        let temp = tempdir().unwrap();
+        let dir = temp.path().join("ed");
+        let mut defs = Definitions::open(dir.clone());
+        let root = dir.join("skills/help");
+        let path = root.join("SKILL.md");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), DEFAULT_HELP);
+        assert!(!root.join("references").exists());
+        for &(file, source) in HELP_REFERENCES {
+            let preview = defs.skill_file("help", Some(file)).unwrap();
+            assert!(preview.path.is_none());
+            assert_eq!(preview.text, source);
+        }
+        let mut auto = defs.turn(None).unwrap();
+        let prompt = auto.prepare(&mut json!([]));
+        assert!(prompt.contains("\"help\""));
+        assert!(!prompt.contains("references/USAGE.md"));
+        let read = |turn: &mut Turn| {
+            turn.invoke("read_skill_resource", &json!({"path":"references/USAGE.md"})).unwrap()
+        };
+        assert!(read(&mut auto)["error"].is_string());
+        let help = auto.invoke("use_skill", &json!({"name":"help"})).unwrap();
+        assert!(help["instructions"].as_str().unwrap().contains("read_skill_resource"));
+        let manual = defs.turn(Some("help")).unwrap().prepare(&mut json!([]));
+        assert!(manual.contains("references/KEYMAP.md") && !manual.contains(":toggle-preview"));
+        assert!(defs.skill_file("help", Some("references/../ED.md")).is_err());
+
+        write(&path, "---\nname: help\ndescription: custom\n---\nlocal instructions").unwrap();
+        defs.reload().unwrap();
+        assert_eq!(defs.skill_file("help", None).unwrap().path, Some(path));
+        let mut edited = Definitions::open(dir.clone()).turn(Some("help")).unwrap();
+        assert!(edited.prepare(&mut json!([])).contains("local instructions"));
+        let response = read(&mut auto);
+        assert_eq!(read(&mut edited), response);
+        let numbered = response["text"].as_str().unwrap();
+        let original = include_str!("../../../docs/USAGE.md");
+        assert_eq!(numbered.lines().count(), original.lines().count());
+        for (i, (row, source)) in numbered.lines().zip(original.lines()).enumerate() {
+            assert_eq!(row, format!("{}: {source}", i + 1));
+        }
+        create_dir_all(root.join("references")).unwrap();
+        write(root.join("references/USAGE.md"), "stale").unwrap();
+        assert!(defs.reload().unwrap_err().contains("references/USAGE.md"));
+        assert_eq!(read(&mut defs.turn(Some("help")).unwrap()), response);
+        std::fs::remove_dir_all(&root).unwrap();
+        defs.reload().unwrap();
+        assert!(defs.turn(Some("help")).is_err());
+        let reopened = Definitions::open(dir);
+        assert!(!root.exists());
+        assert!(reopened.skill_descriptions().next().is_none());
+        let mut tools = json!([]);
+        reopened.turn(None).unwrap().prepare(&mut tools);
+        assert_eq!(tools, json!([]));
+    }
+
+    #[test]
     fn activation_is_scoped_to_one_turn_and_one_snapshot() {
         let temp = tempdir().unwrap();
         let root = fixture(temp.path());
         let mut defs = Definitions::open(temp.path().to_owned());
         assert_eq!(
-            defs.skill_descriptions().next(),
+            defs.skill_descriptions().find(|(name, _, _)| *name == "tighten"),
             Some(("tighten", "文章を短くする", Some("[目標の文字数]")))
         );
         let mut auto = defs.turn(None).unwrap();
