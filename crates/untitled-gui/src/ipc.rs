@@ -25,6 +25,8 @@ use std::{
 
 use async_channel::{Receiver, bounded};
 use interprocess::local_socket::{GenericFilePath, ListenerOptions, Stream, prelude::*};
+#[cfg(windows)]
+use interprocess::os::windows::security_descriptor;
 use portable_pty::CommandBuilder;
 use tempfile::{Builder, NamedTempFile, TempDir, TempPath};
 use untitled_host::runtime_log::{event, failure};
@@ -72,7 +74,9 @@ impl Endpoint {
             use interprocess::os::windows::{
                 local_socket::ListenerOptionsExt, security_descriptor::SecurityDescriptor,
             };
-            opts.security_descriptor(SecurityDescriptor::deserialize(u16cstr!("D:P(A;;GA;;;OW)"))?)
+            opts.security_descriptor(security_descriptor::SecurityDescriptor::deserialize(
+                u16cstr!("D:P(A;;GA;;;OW)"),
+            )?)
         };
         let listener = opts.create_sync()?;
         let (tx, rx) = bounded(1);

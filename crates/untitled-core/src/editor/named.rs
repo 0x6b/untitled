@@ -177,12 +177,14 @@ impl PrefixCommand {
         Self::bindings(prefix).iter().find(|b| b.0 == key).map(|b| b.1)
     }
     pub(super) fn hints(prefix: Pending) -> impl Iterator<Item = KeyHint> {
-        Self::bindings(prefix).iter().map(|&(key, command, description)| KeyHint {
-            keys: vec![key.to_string()],
-            description,
-            submenu: command == Self::WindowMenu,
-            command: Some(command),
-        })
+        Self::bindings(prefix)
+            .iter()
+            .map(|&(key, command, description)| KeyHint {
+                keys: vec![key.to_string()],
+                description,
+                submenu: command == Self::WindowMenu,
+                command: Some(command),
+            })
     }
 }
 
@@ -204,7 +206,10 @@ pub struct CommandBindings {
     pub condition: Option<&'static str>,
 }
 
-pub fn command_bindings(name: &str, supports_shortcut: impl Fn(PrefixCommand) -> bool) -> CommandBindings {
+pub fn command_bindings(
+    name: &str,
+    supports_shortcut: impl Fn(PrefixCommand) -> bool,
+) -> CommandBindings {
     if let Some(action) = Action::parse(name) {
         return CommandBindings {
             keys: action.bindings().iter().map(ToString::to_string).collect(),
@@ -278,7 +283,9 @@ impl Session {
     ) -> Option<Outcome> {
         let ed = self.active();
         if !mods.is_empty() {
-            if !ed.modified_key(key, mods) && let K::Char(c) = key {
+            if !ed.modified_key(key, mods)
+                && let K::Char(c) = key
+            {
                 if mods == KeyModifiers::CONTROL {
                     ed.control(c);
                 } else if mods.difference(KeyModifiers::SHIFT) == KeyModifiers::ALT {

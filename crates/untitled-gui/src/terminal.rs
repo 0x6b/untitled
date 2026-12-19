@@ -34,6 +34,8 @@ use untitled_core::wsl::directory_args;
 
 #[cfg(test)]
 use super::tests::editor;
+#[cfg(test)]
+use crate::tests::panel_key;
 use crate::{K, Mods, Workspace, ipc::Endpoint};
 
 #[derive(Clone)]
@@ -132,7 +134,7 @@ fn terminal_preedit_keeps_focus_across_tab_and_shortcut_input() {
     rt.state.session.get_mut().new_scratch();
     rt.state.terminal.get_mut().focused = true;
     for key in ['b', 'o', 'e'] {
-        crate::tests::panel_key(&mut rt, key);
+        panel_key(&mut rt, key);
     }
     assert!(!rt.state.panels.files && !rt.state.panels.outline && !rt.state.panels.ed);
     assert!(rt.state.terminal.get_mut().focused());

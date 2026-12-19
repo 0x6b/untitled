@@ -2,6 +2,7 @@
 use std::fs::create_dir;
 #[cfg(test)]
 use std::fs::write;
+use std::path::Path;
 #[cfg(test)]
 use std::time::SystemTime;
 
@@ -27,7 +28,7 @@ pub(super) fn panel_key(rt: &mut Runtime<Workspace>, key: char) {
     rt.frame(0.2);
 }
 
-fn add_file(session: &mut Session, dir: &std::path::Path) {
+fn add_file(session: &mut Session, dir: &Path) {
     let path = dir.join("draft.md");
     write(&path, "# Draft\n").unwrap();
     session.add(Some(path)).unwrap();
@@ -147,7 +148,10 @@ fn outline_jumps_to_unsaved_headings_and_skips_fenced_code() {
     let mut rt = editor(src);
     panel_key(&mut rt, 'o');
     rt.frame(0.2);
-    assert!(rt.find(&format!("heading-{}", src.find("# example").unwrap())).is_none());
+    assert!(
+        rt.find(&format!("heading-{}", src.find("# example").unwrap()))
+            .is_none()
+    );
     let at = src.find("結論").unwrap();
     let (x, y) = rt.find(&format!("heading-{at}")).unwrap();
     rt.pointer_down(x, y);
@@ -237,7 +241,10 @@ fn held_tab_moves_through_markdown_cells() {
     assert_eq!(rt.state.session.get_mut().active().buffer.head(), text.find('色').unwrap());
     repeat_key(&mut rt, PhysicalKeyCode::Tab, Key::Tab);
     assert_eq!(rt.state.session.get_mut().active().buffer.head(), text.find('数').unwrap());
-    rt.key(KeyEvent { key: Key::Tab, mods: rune::Mods { shift: true, ..rune::Mods::NONE } });
+    rt.key(KeyEvent {
+        key: Key::Tab,
+        mods: rune::Mods { shift: true, ..rune::Mods::NONE },
+    });
     rt.frame(0.02);
     assert_eq!(rt.state.session.get_mut().active().buffer.head(), text.find('色').unwrap());
     let ed = rt.state.session.get_mut().active();
@@ -402,7 +409,10 @@ fn preview_protects_the_source_and_double_click_returns_to_the_rendered_characte
     let mut rt = editor(src);
     rt.update(|s, tx| s.toggle(Panel::Preview, tx));
     rt.frame(0.2);
-    rt.key(KeyEvent { key: Key::Text("dd".into()), mods: rune::Mods::NONE });
+    rt.key(KeyEvent {
+        key: Key::Text("dd".into()),
+        mods: rune::Mods::NONE,
+    });
     rt.ime(Ime::Commit("入力".into()));
     assert_eq!(rt.state.session.get_mut().active().buffer.text(), src);
     let [x, y, _, _] = rt.presented("section-2").unwrap().0;
@@ -449,7 +459,10 @@ fn panel_shortcuts_leave_page_up_and_prompt_movement_alone() {
     rt.frame(0.2);
     assert!(rt.state.session.get_mut().active().buffer.head() < 350);
     assert!(!rt.state.panels.files);
-    rt.key(KeyEvent { key: Key::Text(":open abc".into()), mods: rune::Mods::NONE });
+    rt.key(KeyEvent {
+        key: Key::Text(":open abc".into()),
+        mods: rune::Mods::NONE,
+    });
     rt.frame(0.2);
     rt.key(ctrl('b'));
     rt.frame(0.2);
@@ -483,7 +496,10 @@ fn compact_editor_routes_input_to_the_focused_pane_and_panel() {
         rt.frame(0.02);
     }
     panel_key(&mut rt, 'e');
-    rt.key(KeyEvent { key: Key::Text("draft".into()), mods: rune::Mods::NONE });
+    rt.key(KeyEvent {
+        key: Key::Text("draft".into()),
+        mods: rune::Mods::NONE,
+    });
     rt.frame(0.2);
     rt.key(KeyEvent { key: Key::Command('b'), mods: rune::Mods::CTRL });
     rt.frame(0.2);
@@ -531,6 +547,34 @@ pub(super) fn editor(text: &str) -> Runtime<Workspace> {
 }
 
 #[test]
+fn window_prefix_takes_priority_over_paste_and_zoom() {
+    use untitled_core::editor::panes::{Axis, Panes};
+
+    let mut rt = editor("draft");
+    rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
+    rt.frame(0.2);
+    for c in ['w', 'v', 'w', '+'] {
+        rt.key(KeyEvent {
+            key: Key::Command(c),
+            mods: rune::Mods {
+                ctrl: true,
+                cmd: !cfg!(target_os = "macos"),
+                ..rune::Mods::NONE
+            },
+        });
+        rt.frame(0.2);
+        if c == 'w' {
+            assert!(rt.state.session.get_mut().active().pending() == Pending::Window);
+        }
+    }
+    let session = rt.state.session.get_mut();
+    assert!(matches!(session.panes, Panes::Split { axis: Axis::Vertical, .. }));
+    assert_eq!(session.panes.ratio(), 0.45);
+    assert_eq!(session.zoom_steps, 0);
+    assert!(session.active().pending() == Pending::None);
+}
+
+#[test]
 fn file_picker_shortcuts_take_priority_over_save_and_paste() {
     use untitled_core::editor::panes::{Axis, Panes};
 
@@ -539,7 +583,11 @@ fn file_picker_shortcuts_take_priority_over_save_and_paste() {
     let source = dir.path().join("source.md");
     let ctrl = |key| KeyEvent {
         key: Key::Command(key),
-        mods: rune::Mods { ctrl: true, cmd: !cfg!(target_os = "macos"), ..rune::Mods::NONE },
+        mods: rune::Mods {
+            ctrl: true,
+            cmd: !cfg!(target_os = "macos"),
+            ..rune::Mods::NONE
+        },
     };
     for (key, axis) in [('s', Axis::Horizontal), ('v', Axis::Vertical)] {
         let mut rt = editor("unsaved");
@@ -558,7 +606,16 @@ fn file_picker_shortcuts_take_priority_over_save_and_paste() {
         );
         rt.key(ctrl('t'));
         rt.frame(0.);
-        assert!(rt.state.session.get_mut().active().picker_page().unwrap().preview.is_empty());
+        assert!(
+            rt.state
+                .session
+                .get_mut()
+                .active()
+                .picker_page()
+                .unwrap()
+                .preview
+                .is_empty()
+        );
         rt.key(ctrl(key));
         rt.frame(0.);
         let session = rt.state.session.get_mut();
@@ -942,10 +999,10 @@ fn preview_reveals_offscreen_proposals_when_navigating() {
     rt.update(|s, tx| {
         s.toggle(Panel::Preview, tx);
         let ed = s.session.get_mut().active();
-        let changes = [src.len() - 6..src.len(), 0..6]
-            .map(|range| ChangeSet {
-                reason: "修正".into(), edits: vec![(range, "更新".into())]
-            });
+        let changes = [src.len() - 6..src.len(), 0..6].map(|range| ChangeSet {
+            reason: "修正".into(),
+            edits: vec![(range, "更新".into())],
+        });
         let review = Review::proposal(&mut ed.buffer, changes.into(), (1, 0));
         s.reviews.get_mut().insert(ed.buffer.document_id().clone(), review);
         s.changed(tx);
@@ -973,8 +1030,14 @@ fn preview_uses_rendered_blocks_but_never_hides_a_link_target_edit() {
             (at..at + word.len(), after.to_owned())
         };
         let changes = vec![
-            ChangeSet { reason: "表".into(), edits: vec![edit("完了", "未完了")] },
-            ChangeSet { reason: "図".into(), edits: vec![edit("A --> B", "A --> C")] },
+            ChangeSet {
+                reason: "表".into(),
+                edits: vec![edit("完了", "未完了")],
+            },
+            ChangeSet {
+                reason: "図".into(),
+                edits: vec![edit("A --> B", "A --> C")],
+            },
             ChangeSet {
                 reason: "参照".into(),
                 edits: vec![edit("詳細", "仕様"), edit("old.md", "new.md")],
@@ -1012,8 +1075,14 @@ fn preview_reviews_linked_changes_without_editing_until_accepted() {
                     reason: "予報".into(),
                     edits: vec![edit("雨", "晴れ"), edit("雪", "曇り")],
                 },
-                ChangeSet { reason: "例".into(), edits: vec![edit("txt\n雨", "txt\n晴れ")] },
-                ChangeSet { reason: "強調".into(), edits: vec![edit("末尾", "**末尾**")] },
+                ChangeSet {
+                    reason: "例".into(),
+                    edits: vec![edit("txt\n雨", "txt\n晴れ")],
+                },
+                ChangeSet {
+                    reason: "強調".into(),
+                    edits: vec![edit("末尾", "**末尾**")],
+                },
             ],
             (1, 0),
         );
@@ -1021,7 +1090,11 @@ fn preview_reviews_linked_changes_without_editing_until_accepted() {
         s.changed(tx);
     });
     rt.frame(0.2);
-    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("朝は雨晴れ、夜は雪曇り。")));
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("朝は雨晴れ、夜は雪曇り。"))
+    );
     assert!(rt.find("proposal-reason").is_some());
     assert_eq!(rt.state.session.get_mut().active().buffer.text(), src);
     let click = |rt: &mut Runtime<Workspace>, key| {
@@ -1102,7 +1175,9 @@ fn review_buttons_navigate_and_apply_only_the_selected_edit() {
     let changes = [6..9, 18..21].map(|range| {
         let range = boundaries.exact(range).unwrap();
         Finding {
-            range: range.clone(), reason: "天気".into(), fix: Some((range, "晴れ".into()))
+            range: range.clone(),
+            reason: "天気".into(),
+            fix: Some((range, "晴れ".into())),
         }
     });
     let mut review = Review::start_lint(&mut ed.buffer);
@@ -1141,7 +1216,10 @@ fn lint_marks_both_paragraphs_but_only_offers_a_fix_for_the_second() {
         }
     });
     review.finish(&mut ed.buffer, src, Ok(findings.into()));
-    rt.state.reviews.get_mut().insert(ed.buffer.document_id().clone(), review);
+    rt.state
+        .reviews
+        .get_mut()
+        .insert(ed.buffer.document_id().clone(), review);
     rt.state.changed(&mut Tx::default());
     rt.frame(0.2);
     assert!(rt.find("accept").is_none());
@@ -1150,7 +1228,13 @@ fn lint_marks_both_paragraphs_but_only_offers_a_fix_for_the_second() {
     rt.frame(0.2);
     assert!(rt.find("review-mark-0").is_some());
     assert!(rt.find("review-mark-1").is_some());
-    assert_eq!(rt.elements().iter().filter(|e| e.text.as_deref() == Some("天気")).count(), 1);
+    assert_eq!(
+        rt.elements()
+            .iter()
+            .filter(|e| e.text.as_deref() == Some("天気"))
+            .count(),
+        1
+    );
     for (key, can_accept) in [("a", false), ("d", true), ("a", false)] {
         rt.key(KeyEvent { key: Key::Text(key.into()), mods: rune::Mods::ALT });
         rt.frame(0.2);
@@ -1169,8 +1253,11 @@ fn lint_without_findings_can_be_closed_in_place() {
         let ed = rt.state.session.get_mut().active();
         let mut review = Review::start_lint(&mut ed.buffer);
         review.finish(&mut ed.buffer, "雪", result);
-        rt.state.reviews.get_mut().insert(ed.buffer.document_id().clone(), review);
-        rt.update(|s, tx| s.changed(tx));
+        rt.state
+            .reviews
+            .get_mut()
+            .insert(ed.buffer.document_id().clone(), review);
+        rt.update(super::Workspace::changed);
         rt.frame(0.2);
         assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(message)));
         let (x, y) = rt.find("close-review").unwrap();

@@ -29,8 +29,10 @@ pub(super) fn paste_destination(
     {
         return None;
     }
-    let ranges: Vec<_> =
-        sel.iter().map(|r| doc.char_to_byte(r.from())..doc.char_to_byte(r.to())).collect();
+    let ranges: Vec<_> = sel
+        .iter()
+        .map(|r| doc.char_to_byte(r.from())..doc.char_to_byte(r.to()))
+        .collect();
     for range in &ranges {
         let label = &text[range.clone()];
         if label.trim().is_empty()
@@ -111,17 +113,26 @@ fn parse_target(raw: &str, source: &Path) -> Result<Target> {
     if !Path::new(raw).is_absolute()
         && let Some((scheme, _)) = raw.split_once(':')
         && scheme.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
-        && scheme.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        && scheme
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
     {
-        return if ["http", "https", "mailto"].iter().any(|s| scheme.eq_ignore_ascii_case(s)) {
+        return if ["http", "https", "mailto"]
+            .iter()
+            .any(|s| scheme.eq_ignore_ascii_case(s))
+        {
             Ok(Target::External(raw.to_owned()))
         } else {
             Err(Error::new(ErrorKind::Unsupported, format!("Unsupported link scheme: {scheme}")))
         };
     }
     let (path, fragment) = raw.split_once('#').map_or((raw, None), |(p, f)| (p, Some(f)));
-    let decode =
-        |s: &str| percent_decode_str(s).decode_utf8().map(Cow::into_owned).map_err(Error::other);
+    let decode = |s: &str| {
+        percent_decode_str(s)
+            .decode_utf8()
+            .map(Cow::into_owned)
+            .map_err(Error::other)
+    };
     let fragment = fragment.filter(|f| !f.is_empty()).map(decode).transpose()?;
     if path.is_empty() {
         return Ok(Target::Here(fragment.unwrap_or_default()));

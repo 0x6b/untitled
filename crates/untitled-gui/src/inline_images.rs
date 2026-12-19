@@ -56,8 +56,12 @@ impl Workspace {
                 let Some((_, id)) = pending.take_if(|(last, _)| Arc::ptr_eq(last, &token)) else {
                     return;
                 };
-                let Some(ed) =
-                    s.session.get_mut().tabs.iter_mut().find(|e| e.buffer.document_id() == &id)
+                let Some(ed) = s
+                    .session
+                    .get_mut()
+                    .tabs
+                    .iter_mut()
+                    .find(|e| e.buffer.document_id() == &id)
                 else {
                     return;
                 };
@@ -165,8 +169,10 @@ impl Images {
             let handle = handle.clone();
             ImageCache::new(Arc::new(move || handle.update(|_, tx| tx.instant())))
         });
-        let (seen, preview) =
-            self.previews.entry(source).or_insert_with(|| (true, image.preview(decoder)));
+        let (seen, preview) = self
+            .previews
+            .entry(source)
+            .or_insert_with(|| (true, image.preview(decoder)));
         *seen = true;
         Some(preview.clone())
     }

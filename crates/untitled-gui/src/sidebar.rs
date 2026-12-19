@@ -3,12 +3,16 @@ use std::fs::create_dir;
 #[cfg(test)]
 use std::fs::remove_file;
 #[cfg(test)]
+use std::fs::rename;
+#[cfg(test)]
 use std::fs::write;
 use std::{
     cell::{Cell, OnceCell, RefCell},
     cmp::Reverse,
+    collections::HashSet,
     fs::{File, metadata, read_dir},
     io::{Read, Result},
+    iter::once,
     mem::take,
     ops::Range,
     path::{Path, PathBuf},
@@ -41,6 +45,8 @@ use untitled_host::open_external;
 #[cfg(test)]
 use crate::tests::editor;
 #[cfg(test)]
+use crate::tests::panel_key;
+#[cfg(test)]
 use crate::tests::repeat_key;
 use crate::{K, Mods, Workspace, palette::prompt_edit, view::Metrics};
 
@@ -61,7 +67,13 @@ struct BrowserEntry {
 
 impl BrowserEntry {
     fn new(path: PathBuf, directory: bool) -> Self {
-        Self { path, directory, open: false, text: OnceCell::new(), folded_name: OnceCell::new() }
+        Self {
+            path,
+            directory,
+            open: false,
+            text: OnceCell::new(),
+            folded_name: OnceCell::new(),
+        }
     }
 
     fn matches_name(&self, query: &str) -> bool {
@@ -218,7 +230,7 @@ impl Browser {
     }
 
     pub fn folders(&self) -> impl Iterator<Item = &Path> {
-        std::iter::once(self.dir.as_path()).filter(|p| !p.as_os_str().is_empty()).chain(
+        once(self.dir.as_path()).filter(|p| !p.as_os_str().is_empty()).chain(
             self.entries
                 .iter()
                 .take_while(|e| e.directory)
@@ -227,16 +239,20 @@ impl Browser {
         )
     }
 
-    pub fn refresh(&mut self, paths: &std::collections::HashSet<PathBuf>) -> bool {
+    pub fn refresh(&mut self, paths: &HashSet<PathBuf>) -> bool {
         let mut changed = false;
         for path in paths {
             if !self.folders().any(|dir| Some(dir) == path.parent())
-                || path.file_name().is_none_or(|name| name.to_string_lossy().starts_with('.'))
+                || path
+                    .file_name()
+                    .is_none_or(|name| name.to_string_lossy().starts_with('.'))
             {
                 continue;
             }
-            let kind =
-                metadata(path).ok().filter(|m| m.is_dir() || m.is_file()).map(|m| m.is_dir());
+            let kind = metadata(path)
+                .ok()
+                .filter(|m| m.is_dir() || m.is_file())
+                .map(|m| m.is_dir());
             let old = self.entries.iter().find(|e| e.path == *path).map(|e| e.directory);
             if old == kind {
                 continue;
@@ -458,7 +474,7 @@ fn held_files_actions_only_repeat_as_filter_text() {
     let path = dir.path().join("note.md");
     write(&path, "note").unwrap();
     rt.state.session.get_mut().add(Some(path)).unwrap();
-    crate::tests::panel_key(&mut rt, 'b');
+    panel_key(&mut rt, 'b');
     press(&mut rt, Key::Text("p".into()));
     repeat_key(&mut rt, PhysicalKeyCode::KeyP, Key::Text("p".into()));
     assert!(rt.state.browser.expanded);
@@ -524,7 +540,7 @@ fn files_follows_the_active_path_and_refreshes_open_folders_without_moving_selec
     write(&a, "# Hello").unwrap();
     assert!(b.refresh(&[a.clone()].into()));
     assert!(b.tree.visible_row(&b.id(&a)).is_some());
-    std::fs::rename(&a, &z).unwrap();
+    rename(&a, &z).unwrap();
     assert!(b.refresh(&[a.clone(), z.clone()].into()));
     assert!(b.tree.visible_row(&b.id(&a)).is_none());
     assert!(b.tree.visible_row(&b.id(&z)).is_some());
@@ -743,15 +759,20 @@ impl Browser {
         let files = (state.panels.files && file_path(editor).is_some())
             .then(|| self.files(state, width, metrics, kit));
         let cache = self.outline.borrow();
-        let Some((version, headings)) =
-            cache.as_ref().filter(|(_, headings)| state.panels.outline && !headings.is_empty())
+        let Some((version, headings)) = cache
+            .as_ref()
+            .filter(|(_, headings)| state.panels.outline && !headings.is_empty())
         else {
             return files.unwrap();
         };
         let head = editor.buffer.head();
         let position = if editor.reading {
             state.previews.borrow().visible_start
-        } else if self.wheel_anchor.as_ref().is_some_and(|(v, at)| v == version && *at == head) {
+        } else if self
+            .wheel_anchor
+            .as_ref()
+            .is_some_and(|(v, at)| v == version && *at == head)
+        {
             let layout = editor.buffer.layout(editor.wrap_cols);
             layout.row_start(editor.top.min(layout.last_row()))
         } else {
@@ -761,25 +782,27 @@ impl Browser {
         let last = self.outline_view.clone();
         let handle = state.handle.clone();
         let line = metrics.line;
-        let mut list =
-            col().key("outline").grow(1.).min_h(0.).scroll(ScrollSpec::default()).on_scroll_offset(
-                move |pos| {
-                    let height = pos.viewport[1];
-                    let view = Some((current, height, line));
-                    if last.replace(view) == view || height <= 0. {
-                        return;
-                    }
-                    // Keep two full neighbours when possible, without recentering every row.
-                    let margin = ((height / line - 1.) / 2.).floor().clamp(0., 2.) * line;
-                    let y = current.saturating_sub(1) as f32 * line;
-                    let upper = (y - margin).max(0.);
-                    let lower = (y + line + margin - height).min(upper);
-                    let target = pos.offset[1].clamp(lower, upper).min(pos.max[1]);
-                    if target != pos.offset[1] {
-                        handle.update(move |_, tx| tx.scroll_to_instant("outline", 0., target));
-                    }
-                },
-            );
+        let mut list = col()
+            .key("outline")
+            .grow(1.)
+            .min_h(0.)
+            .scroll(ScrollSpec::default())
+            .on_scroll_offset(move |pos| {
+                let height = pos.viewport[1];
+                let view = Some((current, height, line));
+                if last.replace(view) == view || height <= 0. {
+                    return;
+                }
+                // Keep two full neighbours when possible, without recentering every row.
+                let margin = ((height / line - 1.) / 2.).floor().clamp(0., 2.) * line;
+                let y = current.saturating_sub(1) as f32 * line;
+                let upper = (y - margin).max(0.);
+                let lower = (y + line + margin - height).min(upper);
+                let target = pos.offset[1].clamp(lower, upper).min(pos.max[1]);
+                if target != pos.offset[1] {
+                    handle.update(move |_, tx| tx.scroll_to_instant("outline", 0., target));
+                }
+            });
         for (i, heading) in headings.iter().enumerate() {
             let at = heading.offset;
             let version = version.clone();

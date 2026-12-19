@@ -37,7 +37,7 @@ pub fn is_markdown(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown"))
 }
 
-use std::{cell::RefCell, env::current_dir, io, rc::Weak};
+use std::{cell::RefCell, env::current_dir, io, iter::once, rc::Weak};
 
 use action::{Action, Binding};
 pub use buffer::TrackedRanges;
@@ -74,7 +74,10 @@ pub enum MenuRow {
 
 impl MenuRow {
     pub fn selected(&self) -> bool {
-        matches!(self, Self::Completion { selected: true, .. } | Self::Candidate { selected: true, .. })
+        matches!(
+            self,
+            Self::Completion { selected: true, .. } | Self::Candidate { selected: true, .. }
+        )
     }
 }
 
@@ -161,7 +164,12 @@ impl KeyHelp {
         use helix_core::movement::Direction;
 
         let instruction = |description| {
-            vec![KeyHint { keys: Vec::new(), description, submenu: false, command: None }]
+            vec![KeyHint {
+                keys: Vec::new(),
+                description,
+                submenu: false,
+                command: None,
+            }]
         };
         let actions: &[(Action, &str)] = match self.pending {
             Pending::Goto => &[
@@ -227,9 +235,10 @@ impl KeyHelp {
                     | (Pending::View, Binding::View(k))
                     | (Pending::Match(MatchKey::Menu), Binding::Match(k))
                     | (Pending::Match(MatchKey::Paragraph(Direction::Forward)), Binding::Next(k))
-                    | (Pending::Match(MatchKey::Paragraph(Direction::Backward)), Binding::Prev(k)) => {
-                        Some(k.to_string())
-                    }
+                    | (
+                        Pending::Match(MatchKey::Paragraph(Direction::Backward)),
+                        Binding::Prev(k),
+                    ) => Some(k.to_string()),
                     _ => None,
                 })
                 .collect();
@@ -241,7 +250,9 @@ impl KeyHelp {
             .copied()
             .map(hint)
             .chain(PrefixCommand::hints(self.pending))
-            .chain((self.pending == Pending::Goto).then(|| hint((GotoLastModification, "Last edit"))))
+            .chain(
+                (self.pending == Pending::Goto).then(|| hint((GotoLastModification, "Last edit"))),
+            )
             .collect()
     }
 }
@@ -266,7 +277,7 @@ struct SearchPreview {
     mode: Mode,
     reverse: bool,
     stepped: bool,
-    matches: std::cell::OnceCell<usize>,
+    matches: OnceCell<usize>,
 }
 
 #[derive(Deserialize)]
@@ -531,7 +542,9 @@ impl Editor {
                 }
             }
             lines.extend(candidates.into_iter().map(|row| MenuRow::Candidate {
-                text: row.text, selected: row.selected, digit: row.digit,
+                text: row.text,
+                selected: row.selected,
+                digit: row.digit,
             }));
             return lines;
         }
@@ -556,7 +569,7 @@ impl Editor {
                     .collect();
             }
         };
-        std::iter::once(prompt).take(rows).collect()
+        once(prompt).take(rows).collect()
     }
     pub fn cursor_status(&self, head: &Cell<'_>, cells: &Layout<'_>) -> CursorStatus {
         let row = head.line + 1;

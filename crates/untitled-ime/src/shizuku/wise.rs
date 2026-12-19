@@ -797,7 +797,7 @@ mod tests {
             match (parsed, kan) {
                 (None, "-") => {}
                 (Some(n), "-") => {
-                    assert!(n.abs() > 1_000_000_000_000, "{input} は漢数字なしのはず")
+                    assert!(n.abs() > 1_000_000_000_000, "{input} は漢数字なしのはず");
                 }
                 (Some(n), k) => {
                     assert_eq!(cols[1].parse::<i64>().unwrap(), n, "{input}");

@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag};
 
 use crate::Alert;
@@ -36,7 +38,10 @@ pub fn sections(markdown: &str) -> Vec<Section> {
 }
 
 pub fn reply_sections(markdown: &str) -> Vec<Section> {
-    split_sections(markdown, true).into_iter().map(|s| s.section).collect()
+    split_sections(markdown, true)
+        .into_iter()
+        .map(|s| s.section)
+        .collect()
 }
 
 fn comparison(source: &str) -> Option<Section> {
@@ -109,9 +114,10 @@ fn split_sections(markdown: &str, reply: bool) -> Vec<LocatedSection> {
         let source = &markdown[range.clone()];
         let mut lines = Vec::new();
         let section = match tag {
-            Tag::Heading { level: level @ (HeadingLevel::H1 | HeadingLevel::H2), .. } => {
-                Section::Heading(level as u8, source.to_owned())
-            }
+            Tag::Heading {
+                level: level @ (HeadingLevel::H1 | HeadingLevel::H2),
+                ..
+            } => Section::Heading(level as u8, source.to_owned()),
             Tag::Table(_) => Section::Table(source.to_owned()),
             Tag::Paragraph | Tag::Heading { .. } | Tag::CodeBlock(_) | Tag::List(_) if !reply => {
                 Section::Markdown(source.to_owned())
@@ -184,7 +190,7 @@ fn split_sections(markdown: &str, reply: bool) -> Vec<LocatedSection> {
     }
     // Carry only definitions used by this section across renderer boundaries.
     let mut references = references.into_iter().peekable();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     let mut previous = 0;
     for LocatedSection { end, section, .. } in &mut result {
         seen.clear();

@@ -53,7 +53,9 @@ impl Editor {
                 .windows(2)
                 .take_while(|pair| {
                     let end = pair[0].end_byte();
-                    text[end..pair[1].start_byte()].find('|').is_some_and(|pipe| end + pipe < at)
+                    text[end..pair[1].start_byte()]
+                        .find('|')
+                        .is_some_and(|pipe| end + pipe < at)
                 })
                 .count();
             let adjacent = if back { index.checked_sub(1) } else { Some(index + 1) };
@@ -158,7 +160,10 @@ impl Editor {
                 .collect::<Vec<_>>()
         };
         let end = row.start + text[row.clone()].trim_end().len();
-        let column = pipes(row).into_iter().take_while(|&p| p < byte && p + 1 < end).count();
+        let column = pipes(row)
+            .into_iter()
+            .take_while(|&p| p < byte && p + 1 < end)
+            .count();
         let doc = self.buffer.document();
         let mut target = 0;
         let mut changes = Vec::new();
@@ -226,7 +231,11 @@ impl Editor {
         let mut lines = if collapse {
             None
         } else {
-            let table = rows.iter().map(|(r, _)| &text[r.clone()]).collect::<Vec<_>>().join("\n");
+            let table = rows
+                .iter()
+                .map(|(r, _)| &text[r.clone()])
+                .collect::<Vec<_>>()
+                .join("\n");
             formatted = match markdown(&table, true) {
                 Ok(Some(output)) if output.lines().count() == rows.len() => output,
                 Ok(_) => return,

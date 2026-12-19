@@ -212,7 +212,10 @@ pub(super) fn prepare_session(
         .iter()
         .map(|(_, j)| j.document.clone())
         .collect();
-    let mut workspace = Workspace { session: session.with_tabs(tabs), positions: BTreeMap::new() };
+    let mut workspace = Workspace {
+        session: session.with_tabs(tabs),
+        positions: BTreeMap::new(),
+    };
     let committed = Arc::new(AtomicBool::new(false));
     let mut archived = Vec::new();
     let documents = documents

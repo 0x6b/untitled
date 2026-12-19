@@ -427,14 +427,14 @@ impl Editor {
         let tx = compare_ropes(&doc, &Rope::from_str(output));
         self.apply(doc, sel, &tx, Placement::Transaction);
     }
-    pub fn accept_disk_text(&mut self, text: String) {
+    pub fn accept_disk_text(&mut self, text: &str) {
         self.cancel_japanese();
         if self.mode() == Mode::Search {
             self.finish_search(false);
         }
         let doc = self.buffer.document();
         let sel = self.buffer.selection(&doc);
-        let tx = compare_ropes(&doc, &Rope::from_str(&text));
+        let tx = compare_ropes(&doc, &Rope::from_str(text));
         let form = match &mut self.input {
             InputState::Insert(state) => {
                 *state = InsertState::Fresh;
@@ -1838,7 +1838,7 @@ mod line_command_tests {
         e.key(K::Enter);
         assert_eq!(e.buffer.text.as_str(), "two words: \"quoted\" keep", "{}", e.msg);
 
-        keys(&mut e, r#"|printf 'discard this'; printf '%s' '失敗: bad argument' >&2; exit 7"#);
+        keys(&mut e, r"|printf 'discard this'; printf '%s' '失敗: bad argument' >&2; exit 7");
         e.key(K::Enter);
         assert_eq!(e.buffer.text.as_str(), "two words: \"quoted\" keep");
         assert!(e.msg.contains("exit status: 7") || e.msg.contains("exit code: 7"), "{}", e.msg);

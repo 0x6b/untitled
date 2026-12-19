@@ -2,6 +2,7 @@
 use std::io::sink;
 use std::{
     collections::HashSet,
+    fmt::Write as _,
     io::{Result, Write},
     mem::swap,
     ops::Range,
@@ -24,14 +25,16 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 use untitled_core::{
     editor::{
-        CursorStatus, Editor, KeyHelp, MenuRow, Mode, Pending, PickerPage, PickerRow, TextVersion, is_json,
+        CursorStatus, Editor, KeyHelp, MenuRow, Mode, Pending, PickerPage, PickerRow, TextVersion,
+        is_json,
         named::{PrefixCommand, command_bindings},
-        panes::Panes, session::Session,
+        panes::Panes,
+        session::Session,
     },
     theme::{HighlightCache, Theme},
 };
 use untitled_host::startup;
-use untitled_layout::whitespace_mark;
+use untitled_layout::{candidate_panel, whitespace_mark};
 
 #[derive(Default)]
 struct Colors {
@@ -137,7 +140,9 @@ impl From<MenuRow> for TerminalRow {
         let selected = row.selected();
         let label = match row {
             MenuRow::Candidate { digit, text, .. } => format!("{digit}. {text}"),
-            MenuRow::Registration { reading, text, preedit } => format!("Register {reading}: {text}{preedit}▏"),
+            MenuRow::Registration { reading, text, preedit } => {
+                format!("Register {reading}: {text}{preedit}▏")
+            }
             MenuRow::RegistrationHelp => "Enter: confirm / save · Esc: cancel".into(),
             MenuRow::Notice(text) | MenuRow::Completion { name: text, .. } => text,
             MenuRow::FindCharacter => "Type the character to find".into(),
@@ -148,11 +153,19 @@ impl From<MenuRow> for TerminalRow {
 }
 
 fn picker_rows(page: PickerPage<'_>, height: usize) -> Vec<TerminalRow> {
-    let mut lines: Vec<_> = page.preview.into_iter().take(height.saturating_sub(8))
-        .map(|label| TerminalRow { label, selected: false, binding: None }).collect();
+    let mut lines: Vec<_> = page
+        .preview
+        .into_iter()
+        .take(height.saturating_sub(8))
+        .map(|label| TerminalRow { label, selected: false, binding: None })
+        .collect();
     let len = page.rows.len();
     if len == 0 {
-        lines.push(TerminalRow { label: page.status.into(), selected: false, binding: None });
+        lines.push(TerminalRow {
+            label: page.status.into(),
+            selected: false,
+            binding: None,
+        });
     }
     for (i, row) in page.rows.into_iter().enumerate() {
         let index = page.start + i;
@@ -175,7 +188,11 @@ fn picker_rows(page: PickerPage<'_>, height: usize) -> Vec<TerminalRow> {
                 format!("{path}:{line}:{column}  ·  {snippet}")
             }
         };
-        lines.push(TerminalRow { label, selected: index == page.selected, binding: None });
+        lines.push(TerminalRow {
+            label,
+            selected: index == page.selected,
+            binding: None,
+        });
     }
     lines
 }
@@ -185,7 +202,11 @@ fn heading_markers_indicate_hidden_rows() {
     for (start, marker) in [(0, "↓"), (1, "↕"), (2, "↑")] {
         let page = PickerPage {
             rows: vec![PickerRow::Heading { parents: vec!["本"], title: "章", line: 2 }],
-            preview: vec![], selected: start, start, count: 3, status: "",
+            preview: vec![],
+            selected: start,
+            start,
+            count: 3,
+            status: "",
         };
         let rows = picker_rows(page, 1);
         assert_eq!(rows[0].label, format!("{marker} 本 › 章"));
@@ -196,14 +217,15 @@ fn heading_markers_indicate_hidden_rows() {
 fn align_shortcuts(rows: &mut [TerminalRow]) {
     let width = rows.iter().map(|row| row.label.len()).max().unwrap_or(0);
     for row in rows {
-        let bindings = command_bindings(&row.label, |cmd| matches!(cmd, PrefixCommand::Workspace(_)));
+        let bindings =
+            command_bindings(&row.label, |cmd| matches!(cmd, PrefixCommand::Workspace(_)));
         if !bindings.keys.is_empty() {
             let keys = bindings.keys.join(" / ");
             let start = width + 2;
             row.binding = Some(start..start + keys.len());
             row.label = format!("{:width$}  {keys}", row.label);
             if let Some(condition) = bindings.condition {
-                row.label.push_str(&format!(" ({condition})"));
+                write!(row.label, " ({condition})").unwrap();
             }
         }
     }
@@ -212,7 +234,9 @@ fn align_shortcuts(rows: &mut [TerminalRow]) {
 #[test]
 fn command_shortcuts_align_and_leave_conditions_unstyled() {
     let mut rows = ["new", "toggle-task", "toggle-input-origins"].map(|name| TerminalRow {
-        label: name.into(), selected: false, binding: None,
+        label: name.into(),
+        selected: false,
+        binding: None,
     });
     align_shortcuts(&mut rows);
     assert_eq!(rows[0].label, "new                   Space n");
@@ -464,7 +488,8 @@ fn draw(
     if ime {
         let clause = start.row.saturating_sub(top)..(panel_row + 1).saturating_sub(top);
         if w - margin >= 6
-            && let Some((first, lines)) = untitled_layout::candidate_panel(lines, clause, rows, 2, |row| row.selected)
+            && let Some((first, lines)) =
+                candidate_panel(lines, clause, rows, 2, |row| row.selected)
         {
             let panel_height = lines.len() + 2;
             let width =
@@ -514,7 +539,9 @@ fn draw(
             }
         }
     } else {
-        for (i, TerminalRow { label, selected, binding }) in lines.into_iter().take(rows).enumerate() {
+        for (i, TerminalRow { label, selected, binding }) in
+            lines.into_iter().take(rows).enumerate()
+        {
             let y = menu_top + i;
             gutters[y].clear();
             let row = &mut body[y];
@@ -579,7 +606,8 @@ fn draw(
             let style = theme[style];
             used = label.len().min(w);
             if ed.msg.is_empty() && ed.pending() != Pending::Reload {
-                let CursorStatus { selections, row, column, percent } = ed.cursor_status(head, &original);
+                let CursorStatus { selections, row, column, percent } =
+                    ed.cursor_status(head, &original);
                 let mut details = format!("{selections} sel  {row}:{column}  {percent}%");
                 if w >= 52 {
                     details.push_str(if ed.buffer.has_crlf() { "  CRLF" } else { "  LF" });

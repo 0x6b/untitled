@@ -10,9 +10,8 @@ use std::{
 
 use untitled_store::{self as store, invalid_graph};
 
-use super::revision_sqlite::decode_editor;
 pub use super::revision_sqlite::read;
-use super::{Editor, HistoryDirection, Revision};
+use super::{Editor, HistoryDirection, Revision, revision_sqlite::decode_editor};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]

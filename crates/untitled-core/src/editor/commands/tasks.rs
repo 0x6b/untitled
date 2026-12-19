@@ -13,7 +13,10 @@ impl Markdown {
             b"[x]" | b"[X]" => " ",
             _ => return None,
         };
-        let node = self.tree(text).root_node().named_descendant_for_byte_range(at, at + 1)?;
+        let node = self
+            .tree(text)
+            .root_node()
+            .named_descendant_for_byte_range(at, at + 1)?;
         matches!(node.kind(), "task_list_marker_checked" | "task_list_marker_unchecked")
             .then_some(replacement)
     }

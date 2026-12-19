@@ -11,13 +11,16 @@ use std::{
 };
 
 use crossterm::event::{KeyCode as K, KeyModifiers, ModifierKeyCode};
-use crate::history::{self, History, read};
 use jiff::{ToSpan, ZonedDateTime, civil::Date};
-use crate::shizuku::{
-    MAX_LENGTH, USER_DICTIONARY, convert, convert_with_clauses, halfwidth, reading_score,
-    to_katakana, user_dictionary,
-};
 use unicode_segmentation::UnicodeSegmentation;
+
+use crate::{
+    history::{self, History, read},
+    shizuku::{
+        MAX_LENGTH, USER_DICTIONARY, convert, convert_with_clauses, halfwidth, reading_score,
+        to_katakana, user_dictionary,
+    },
+};
 
 pub const USER_DICTIONARY_TEMPLATE: &str = "\
 # Untitled Japanese user dictionary (UTF-8)\n\
@@ -1435,9 +1438,10 @@ mod tests {
         );
         load_history(&path);
         start(&mut input, "返還");
-        assert_eq!(input.menu_rows(12)[0], CandidateRow {
-            digit: '1', text: "返還".into(), selected: true,
-        });
+        assert_eq!(
+            input.menu_rows(12)[0],
+            CandidateRow { digit: '1', text: "返還".into(), selected: true }
+        );
         key(&mut input, K::Esc);
         key(&mut input, K::Esc);
         for c in "henkanm".chars() {

@@ -182,7 +182,7 @@ impl Workspace {
         if !resume {
             editor.ghosttext_source = Some(GhostTextSource { host, page_url, field_id });
             editor.set_mode(Mode::Insert);
-            editor.accept_disk_text(text);
+            editor.accept_disk_text(&text);
             if let Some(selection) = selection {
                 editor.set_external_selection(selection.to_bytes(editor.buffer.text()));
             }
@@ -267,7 +267,7 @@ impl Workspace {
                     }
                     if let Some(text) = update.text {
                         if text != editor.buffer.text() {
-                            editor.accept_disk_text(text);
+                            editor.accept_disk_text(&text);
                             editor.msg = "GhostText updated from browser".into();
                             draft_changed = true;
                         }

@@ -809,8 +809,8 @@ fn disconnected_ghosttext_restores_shared_baseline_and_undo() -> Result<()> {
         page_url: None,
         field_id: None,
     });
-    e.accept_disk_text("旧案".into());
-    e.accept_disk_text("新案".into());
+    e.accept_disk_text("旧案");
+    e.accept_disk_text("新案");
     e.ghosttext_connected = false;
     s.persist(&db)?;
 
@@ -850,7 +850,7 @@ fn closed_ghosttext_replays_the_saved_head_as_a_detached_scratch() -> Result<()>
         field_id: Some(field_id),
     });
     assert_eq!(e.title(), "👻browser.example");
-    e.accept_disk_text("ブラウザー👩‍💻".into());
+    e.accept_disk_text("ブラウザー👩‍💻");
     keys(e, "i旧案\x1b");
     assert_eq!(e.buffer.text.as_str(), "ブラウザー👩‍💻旧案");
     keys(e, "ui新案\x1bu");

@@ -48,7 +48,11 @@ pub struct Message {
 
 impl Message {
     pub fn new(role: Role, content: impl Into<String>) -> Self {
-        Self { role, content: content.into(), created_at: Some(Timestamp::now().as_second()) }
+        Self {
+            role,
+            content: content.into(),
+            created_at: Some(Timestamp::now().as_second()),
+        }
     }
 }
 
@@ -102,7 +106,11 @@ impl ThreadRow {
             .exec(db)
             .await?
             .into_iter()
-            .map(|m| Message { role: m.role, content: m.body, created_at: m.created_at })
+            .map(|m| Message {
+                role: m.role,
+                content: m.body,
+                created_at: m.created_at,
+            })
             .collect();
         Ok(Thread {
             id: self.id,
@@ -250,7 +258,11 @@ impl Store {
             .map(|row| {
                 let (thread, position, preview) =
                     <(i64, i64, String)>::load(row).map_err(Error::other)?;
-                Ok(SearchHit { thread, position: position.try_into().ok(), preview })
+                Ok(SearchHit {
+                    thread,
+                    position: position.try_into().ok(),
+                    preview,
+                })
             })
             .collect()
     }

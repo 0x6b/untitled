@@ -181,7 +181,7 @@ mod tests {
         let words: Vec<u64> = s
             .as_bytes()
             .chunks(64)
-            .map(|c| c.iter().fold(0u64, |a, &b| (a << 1) | (b == b'1') as u64))
+            .map(|c| c.iter().fold(0u64, |a, &b| (a << 1) | u64::from(b == b'1')))
             .collect();
         let l = Louds::from_words(words, vec![0; 80]);
         assert_eq!(l.select0(1), Some(70));

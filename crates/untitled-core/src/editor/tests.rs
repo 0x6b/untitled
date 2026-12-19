@@ -1,3 +1,8 @@
+#[cfg(all(feature = "ime", test))]
+use std::borrow::Cow;
+
+#[cfg(test)]
+use named::command_bindings;
 use serde_json::from_str;
 use session::Session;
 #[cfg(test)]
@@ -54,7 +59,11 @@ fn key_help_keeps_alternatives_submenus_and_capabilities_separate() {
     let window = space.iter().find(|hint| hint.submenu).unwrap();
     assert_eq!(window.keys, ["w"]);
     assert_eq!(window.command, Some(PrefixCommand::WindowMenu));
-    assert!(space.iter().any(|hint| matches!(hint.command, Some(PrefixCommand::Gui(_)))));
+    assert!(
+        space
+            .iter()
+            .any(|hint| matches!(hint.command, Some(PrefixCommand::Gui(_))))
+    );
     let window = Pending::Window.key_help().unwrap();
     assert_eq!(window.prefix, ["Ctrl-w"]);
     assert!(window.hints().iter().any(|hint| hint.keys == ["+"]));
@@ -96,7 +105,13 @@ fn command_completion_returns_unformatted_visible_names() {
     let rows = e.menu_rows(3);
     assert!(matches!(&rows[0], MenuRow::Completion { name, .. } if name == "open-preview"));
     assert!(matches!(&rows[1], MenuRow::Completion { name, .. } if name == "toggle-task"));
-    assert_eq!(rows[2], MenuRow::Completion { name: "toggle-input-origins".into(), selected: false });
+    assert_eq!(
+        rows[2],
+        MenuRow::Completion {
+            name: "toggle-input-origins".into(),
+            selected: false
+        }
+    );
 }
 
 #[test]
@@ -125,7 +140,8 @@ fn command_completion_shows_shortcuts_for_the_active_frontend() {
         ("paste-as-markdown", true, "Space p"),
         ("paste-as-markdown", false, "Space p"),
     ] {
-        let bindings = named::command_bindings(name, |cmd| gui || matches!(cmd, PrefixCommand::Workspace(_)));
+        let bindings =
+            command_bindings(name, |cmd| gui || matches!(cmd, PrefixCommand::Workspace(_)));
         assert_eq!(bindings.keys.join(" / "), expected, "{name}");
     }
 }
@@ -461,7 +477,7 @@ fn wrapped_motion_tracks_reload_undo_and_resize() {
         e.buffer.head
     };
     assert_eq!(next_row(&mut e), 4);
-    e.accept_disk_text("a\ncdefghi".into()); // same byte length, different row starts
+    e.accept_disk_text("a\ncdefghi"); // same byte length, different row starts
     assert_eq!(next_row(&mut e), 2);
     e.key(K::Char('u'));
     assert_eq!(next_row(&mut e), 4);
@@ -743,7 +759,10 @@ fn picker_filters_committed_japanese_and_preserves_results_with_ime_on() {
     let mods = KeyModifiers::NONE;
     assert!(e.japanese_key(K::F(14), mods));
     e.rows = 10;
-    assert!(matches!(e.picker_page().unwrap().rows[1], PickerRow::Heading { title: "English", .. }));
+    assert!(matches!(
+        e.picker_page().unwrap().rows[1],
+        PickerRow::Heading { title: "English", .. }
+    ));
     for c in "nihongo".chars() {
         assert!(e.japanese_key(K::Char(c), mods));
     }
@@ -1001,11 +1020,9 @@ fn japanese_candidate_commit_is_one_undo_step_across_carets() {
     assert!(e.japanese_key(K::Char(' '), KeyModifiers::SHIFT)); // wrap backward
     assert!(e.japanese_key(K::Char(' '), KeyModifiers::NONE)); // wrap forward
     assert!(e.japanese_key(K::Char(' '), KeyModifiers::NONE));
-    assert!(
-        e.menu_rows(6)
-            .iter()
-            .any(|row| matches!(row, MenuRow::Candidate { text, selected: true, .. } if text == "返還"))
-    );
+    assert!(e.menu_rows(6).iter().any(
+        |row| matches!(row, MenuRow::Candidate { text, selected: true, .. } if text == "返還")
+    ));
     assert!(e.japanese_key(K::Enter, KeyModifiers::NONE));
     assert_eq!(e.buffer.text.as_str(), "a!返還猫\r\nb!返還犬");
     assert!(!e.japanese_key(K::Esc, KeyModifiers::NONE));
@@ -1225,7 +1242,11 @@ fn japanese_punctuation_opens_candidates_and_fullwidth_input_stays_halfwidth() {
             assert!(e.japanese_key(K::Char(c), M::NONE));
         }
         assert_eq!(e.japanese_preedit().unwrap(), format!("変換{suffix}"));
-        assert!(e.menu_rows(12).iter().all(|row| matches!(row, MenuRow::Candidate { text, .. } if text.ends_with(suffix))));
+        assert!(
+            e.menu_rows(12).iter().all(
+                |row| matches!(row, MenuRow::Candidate { text, .. } if text.ends_with(suffix))
+            )
+        );
         assert!(!e.menu_rows(12).is_empty());
         assert!(e.japanese_key(K::Esc, M::NONE));
         assert!(e.japanese_key(K::Esc, M::NONE));
@@ -1291,11 +1312,7 @@ fn japanese_clause_focus_resize_and_cancel_leave_the_buffer_untouched() {
     assert_eq!(focused(&e), "天気ですね");
     assert!(e.japanese_preedit().unwrap().starts_with(&edited));
     let snapshot = |e: &mut Editor| {
-        (
-            e.japanese_preedit().map(std::borrow::Cow::into_owned),
-            e.japanese_active_clause(),
-            e.menu_rows(12),
-        )
+        (e.japanese_preedit().map(Cow::into_owned), e.japanese_active_clause(), e.menu_rows(12))
     };
     let before = snapshot(&mut e);
     for (key, modifiers) in [

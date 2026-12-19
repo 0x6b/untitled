@@ -50,7 +50,7 @@ Run a supported named editor action from Normal mode by typing <kbd>:</kbd> foll
 
 <kbd>Space</kbd> <kbd>f</kbd> and <kbd>Space</kbd> <kbd>F</kbd> list files that look like UTF-8 text in the first 512 bytes, regardless of extension. They look for the preview line in the first 8 KiB. Use `:open` to bypass the filter.
 
-In the desktop file picker, <kbd>Ctrl</kbd>+<kbd>s</kbd> opens the selection below the current pane and <kbd>Ctrl</kbd>+<kbd>v</kbd> opens it to the right. <kbd>Ctrl</kbd>+<kbd>p</kbd> or <kbd>Ctrl</kbd>+<kbd>t</kbd> toggles the preview. Plain <kbd>p</kbd> filters the file list.
+In either file picker, <kbd>Ctrl</kbd>+<kbd>s</kbd> opens the selection below the current pane and <kbd>Ctrl</kbd>+<kbd>v</kbd> opens it to the right. <kbd>Ctrl</kbd>+<kbd>t</kbd> toggles the preview in both frontends. The desktop editor also accepts <kbd>Ctrl</kbd>+<kbd>p</kbd>. Plain <kbd>p</kbd> filters the file list.
 
 <kbd>Space</kbd> <kbd>/</kbd> searches project files from the same root as <kbd>Space</kbd> <kbd>f</kbd> and respects ignore files. The query is literal and smart-case. Use <kbd>↑</kbd>/<kbd>↓</kbd> to select a result and <kbd>Enter</kbd> to jump to it.
 

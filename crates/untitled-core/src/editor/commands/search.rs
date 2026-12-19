@@ -39,7 +39,10 @@ impl Editor {
             return None;
         }
         Some(*preview.matches.get_or_init(|| {
-            regex.find_iter(Input::new(self.buffer.text.as_str())).take(1001).count()
+            regex
+                .find_iter(Input::new(self.buffer.text.as_str()))
+                .take(1001)
+                .count()
         }))
     }
 

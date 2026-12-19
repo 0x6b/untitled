@@ -1,8 +1,10 @@
 use std::{
     collections::HashMap,
     path::Path,
-    sync::Arc,
-    sync::mpsc::{Sender, channel},
+    sync::{
+        Arc, mpsc,
+        mpsc::{Sender, channel},
+    },
     thread::{sleep, spawn},
     time::Duration,
 };
@@ -20,6 +22,8 @@ use untitled_tools::{Action, Document, Receipt, Target, ToolResult};
 
 use crate::Workspace;
 #[cfg(test)]
+use crate::tests::editor;
+#[cfg(test)]
 use crate::{Panel, app};
 
 enum Update {
@@ -30,12 +34,12 @@ enum Update {
 
 fn run(
     mut document: Document,
-    messages: Vec<untitled_openai::Message>,
+    messages: &[untitled_openai::Message],
     tx: &async_channel::Sender<Update>,
-    confirmations: &std::sync::mpsc::Receiver<ToolResult<Receipt>>,
+    confirmations: &mpsc::Receiver<ToolResult<Receipt>>,
 ) -> Result<(), String> {
     untitled_openai::chat(
-        &messages,
+        messages,
         ed::functions(&document),
         |name, args| {
             if let Some(source) = ed::read_source(&document, name, args) {
@@ -157,7 +161,7 @@ impl Conversation {
         // Keep the target and tracked ranges on the UI thread. Batch stream updates so
         // the UI only needs to save and lay out Markdown once per batch.
         spawn(move || {
-            let worker = spawn(move || run(document, messages, &tx, &confirmations));
+            let worker = spawn(move || run(document, &messages, &tx, &confirmations));
             while let Ok(first) = rx.recv_blocking() {
                 sleep(Duration::from_millis(40));
                 let mut updates = vec![first];
@@ -205,7 +209,8 @@ impl Conversation {
                     }
                 }
                 Update::Apply(action) => {
-                    let result = ed::apply(action, &request.target, session, reviews, request.message);
+                    let result =
+                        ed::apply(action, &request.target, session, reviews, request.message);
                     let _ = request.confirm.send(result.map(|(value, title)| {
                         let notice = match &value {
                             Receipt::Opened(_) => format!("Opened {title}"),
@@ -255,7 +260,7 @@ impl Conversation {
 #[test]
 fn streaming_reply_completes_an_alert_without_formatting_the_prompt() {
     let dir = tempdir().unwrap();
-    let mut rt = crate::tests::editor("draft");
+    let mut rt = editor("draft");
     let token = Arc::new(());
     let mut id = 0;
     rt.update(|s, tx| {

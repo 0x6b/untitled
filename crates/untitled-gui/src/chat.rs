@@ -82,8 +82,10 @@ impl Sidebar {
         if self.active.running() {
             self.background.insert(self.active.thread.id, take(&mut self.active));
         }
-        self.active =
-            self.background.remove(&thread.id).unwrap_or_else(|| Conversation::resume(thread));
+        self.active = self
+            .background
+            .remove(&thread.id)
+            .unwrap_or_else(|| Conversation::resume(thread));
         self.screen = Screen::Compose;
         self.feedback = None;
         self.prompt = Editor::default();
@@ -121,12 +123,10 @@ impl Sidebar {
         };
         let Ok(thread) = thread else { return false };
         self.document = doc.map(str::to_owned);
-        self.resume(
-            thread.unwrap_or_else(|| Thread {
-                document: self.document.clone(),
-                ..Default::default()
-            }),
-        );
+        self.resume(thread.unwrap_or_else(|| Thread {
+            document: self.document.clone(),
+            ..Default::default()
+        }));
         true
     }
 
@@ -269,7 +269,9 @@ impl Sidebar {
 
 impl Chat {
     pub fn searching(&self) -> bool {
-        self.0.as_ref().is_some_and(|side| matches!(side.screen, Screen::Find(_)))
+        self.0
+            .as_ref()
+            .is_some_and(|side| matches!(side.screen, Screen::Find(_)))
     }
 
     pub fn prompt(&self) -> Option<&Editor> {
@@ -741,7 +743,11 @@ impl Sidebar {
             let style = kit.ty.ui;
             let ink = kit.c.text_base;
             let plain = move |s: &str| {
-                text(s.to_owned()).font(style).color(ink).wrap_anywhere().selectable(true)
+                text(s.to_owned())
+                    .font(style)
+                    .color(ink)
+                    .wrap_anywhere()
+                    .selectable(true)
             };
             let bubble = if content.len() > 4096 {
                 // Keep byte ranges, not a second copy of every offscreen line.
@@ -755,17 +761,21 @@ impl Sidebar {
                     })
                     .collect();
                 bubble.w(width * 0.8).child(
-                    col().key("lines").w_full().growth(GrowthSpec::default()).virtual_rows(
-                        lines.len(),
-                        font * 1.4,
-                        |_: &Workspace, line| line.to_string().into(),
-                        move |s: &Workspace, line| {
-                            let messages = &s.chat.0.as_ref().unwrap().active.thread.messages;
-                            plain(&messages[i].content[lines[line].clone()])
-                                .w_full()
-                                .min_h(font * 1.4)
-                        },
-                    ),
+                    col()
+                        .key("lines")
+                        .w_full()
+                        .growth(GrowthSpec::default())
+                        .virtual_rows(
+                            lines.len(),
+                            font * 1.4,
+                            |_: &Workspace, line| line.to_string().into(),
+                            move |s: &Workspace, line| {
+                                let messages = &s.chat.0.as_ref().unwrap().active.thread.messages;
+                                plain(&messages[i].content[lines[line].clone()])
+                                    .w_full()
+                                    .min_h(font * 1.4)
+                            },
+                        ),
                 )
             } else {
                 bubble.child(plain(content))
@@ -786,7 +796,11 @@ impl Sidebar {
         }
         if let Some((_, summary)) = self.feedback.as_ref().filter(|(at, _)| *at == i) {
             item = item.child(
-                text(summary.clone()).font(kit.ty.ui).color(kit.c.text_base).w_full().wrap(),
+                text(summary.clone())
+                    .font(kit.ty.ui)
+                    .color(kit.c.text_base)
+                    .w_full()
+                    .wrap(),
             );
         }
         if i + (if chat.awaiting_reply() { 1 } else { 2 }) == messages.len()
@@ -856,11 +870,15 @@ impl Chat {
         let cols = ((width - 30.) / cell).max(4.) as usize;
         side.cols.set(cols);
         let finding = self.searching();
-        let rows = ((height / line) as usize).saturating_sub(if finding { 4 } else { 3 }).max(1);
+        let rows = ((height / line) as usize)
+            .saturating_sub(if finding { 4 } else { 3 })
+            .max(1);
         let viewport = |body: El, cursor: usize, count: usize| {
             let last = count.saturating_sub(rows);
-            let first =
-                side.scroll_top.unwrap_or_else(|| cursor.saturating_sub(rows / 2)).min(last);
+            let first = side
+                .scroll_top
+                .unwrap_or_else(|| cursor.saturating_sub(rows / 2))
+                .min(last);
             let body = body.on_wheel(move |s: &mut Workspace, w, tx| {
                 if w.mods.ctrl || w.dy == 0. || s.composing() {
                     return false;
@@ -882,7 +900,8 @@ impl Chat {
         let mut notice =
             if chat.unsaved { "Chat not saved".to_owned() } else { chat.notice.clone() };
         let action = |icon, label: &'static str, key, mods| {
-            metrics.panel_button(icon)
+            metrics
+                .panel_button(icon)
                 .label(label)
                 .on_press(move |s: &mut Workspace, tx: &mut Tx| {
                     if s.composing() || s.chat.prompt().is_some_and(Editor::has_japanese_preedit) {
@@ -1192,7 +1211,10 @@ mod tests {
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(0.02);
-        rt.key(KeyEvent { key: Key::Text("猫".into()), mods: rune::Mods::NONE });
+        rt.key(KeyEvent {
+            key: Key::Text("猫".into()),
+            mods: rune::Mods::NONE,
+        });
         rt.frame(0.02);
         let field = rt.find("prompt").unwrap().1;
         assert!(rt.find("Close search").unwrap().1 < field);
@@ -1218,9 +1240,14 @@ mod tests {
 
     #[test]
     fn message_times_use_local_calendar_days() {
-        let now = "2027-01-01T01:00:00+09:00[Asia/Tokyo]".parse::<ZonedDateTime>().unwrap();
+        let now = "2027-01-01T01:00:00+09:00[Asia/Tokyo]"
+            .parse::<ZonedDateTime>()
+            .unwrap();
         let label = |utc: &str| {
-            let time = utc.parse::<Timestamp>().unwrap().to_zoned_datetime(now.time_zone().clone());
+            let time = utc
+                .parse::<Timestamp>()
+                .unwrap()
+                .to_zoned_datetime(now.time_zone().clone());
             message_time(&time, &now)
         };
         assert_eq!(label("2026-12-31T15:59:01Z"), "Just now");
@@ -1277,7 +1304,11 @@ mod tests {
         assert!(rt.find("copy-message-0").is_none());
         assert!(rt.state.chat.0.as_ref().unwrap().replies.borrow().len() < 100);
         assert!(
-            rt.elements().iter().filter(|e| e.text.as_deref() == Some("long line")).count() < 100
+            rt.elements()
+                .iter()
+                .filter(|e| e.text.as_deref() == Some("long line"))
+                .count()
+                < 100
         );
     }
 
@@ -1330,7 +1361,10 @@ mod tests {
         chat.quote(s.session.get_mut().active());
         chat.save();
         let first = chat.active.thread.id;
-        chat.resume(Thread { document: chat.document.clone(), ..Default::default() });
+        chat.resume(Thread {
+            document: chat.document.clone(),
+            ..Default::default()
+        });
         chat.insert("second");
         chat.save();
         assert!(!s.chat.can_leave_prompt(first));

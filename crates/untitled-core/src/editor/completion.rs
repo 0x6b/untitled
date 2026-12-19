@@ -76,8 +76,10 @@ impl Editor {
 
     /// Arrows select a row immediately; Tab may fill only the shared prefix.
     pub fn palette_key(&mut self, key: K, extra: &[&'static str]) -> bool {
-        if self.mode() == Mode::Command && matches!(key, K::Up | K::Down)
-            && self.completion.is_none() && !self.cmd.contains(' ')
+        if self.mode() == Mode::Command
+            && matches!(key, K::Up | K::Down)
+            && self.completion.is_none()
+            && !self.cmd.contains(' ')
         {
             let names = self.command_matches(extra);
             if names.is_empty() {

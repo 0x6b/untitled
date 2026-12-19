@@ -117,11 +117,7 @@ impl Target {
             pane: session.panes.focus(),
             tab,
             head: session.tabs[tab].buffer.head(),
-            versions: session
-                .tabs
-                .iter()
-                .map(|e| e.buffer.text_version().clone())
-                .collect(),
+            versions: session.tabs.iter().map(|e| e.buffer.text_version().clone()).collect(),
         }
     }
 

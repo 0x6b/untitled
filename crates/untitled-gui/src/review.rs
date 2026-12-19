@@ -1,6 +1,13 @@
+#[cfg(feature = "textlint")]
+use std::thread::spawn;
 use std::{borrow::Cow, fmt::Write as _};
 
-use rune::{El, ScrollSpec, Span, Tx, col, color::Color, row, text};
+use rune::{
+    El, ScrollSpec, Span, Tx, col,
+    color::Color,
+    row, text,
+    text::{RichLayoutOptions, measure_with},
+};
 use rune_kit::{
     Kit, ScrollBar, SidebarHeader,
     glyphs::{CHECK, CHEVRON_DOWN, CHEVRON_UP, CLOSE},
@@ -70,19 +77,19 @@ impl Workspace {
         let review = Review::start_lint(&mut editor.buffer);
         let selection = editor.external_selection();
         let token = review.token();
-        self.reviews.get_mut().insert(editor.buffer.document_id().clone(), review);
+        self.reviews
+            .get_mut()
+            .insert(editor.buffer.document_id().clone(), review);
         if self.terminal.get_mut().visible() {
             self.toggle_terminal();
         }
         let handle = self.handle.clone();
-        std::thread::spawn(move || {
-            let (text, result) = Builder::new_current_thread().build().unwrap().block_on(lint(text));
+        spawn(move || {
+            let (text, result) =
+                Builder::new_current_thread().build().unwrap().block_on(lint(text));
             handle.update(move |s, tx| {
-                if let Some(review) = s
-                    .reviews
-                    .get_mut()
-                    .values_mut()
-                    .find(|r| r.token().ptr_eq(&token))
+                if let Some(review) =
+                    s.reviews.get_mut().values_mut().find(|r| r.token().ptr_eq(&token))
                     && let Some(editor) =
                         s.session.get_mut().tabs.iter_mut().find(|e| review.owns(&e.buffer))
                 {
@@ -118,7 +125,11 @@ pub fn change_colors(kit: &Kit) -> (Color, Color) {
 }
 
 pub fn change_frame(color: Color) -> El {
-    col().w_full().padding(6.).fill(color.alpha(0.10)).border_sides([0., 0., 0., 3.], color)
+    col()
+        .w_full()
+        .padding(6.)
+        .fill(color.alpha(0.10))
+        .border_sides([0., 0., 0., 3.], color)
 }
 
 pub fn source_changes(review: &Review, kit: &Kit) -> El {
@@ -267,19 +278,27 @@ impl ReviewCard for Review {
         let width = width.min(460.);
         let padding = (10., 6.);
         let inner = (width - 2. * (padding.0 + 1.)).max(1.);
-        let (_, body) = rune::text::measure_with(
+        let (_, body) = measure_with(
             reason,
             &[],
             kit.ty.ui,
             Some(inner),
-            rune::text::RichLayoutOptions::default().wrap_anywhere(),
+            RichLayoutOptions::default().wrap_anywhere(),
         );
         let height = (line + body.ceil() + 2. * (padding.1 + 1.)).max(line * 3.);
-        let reason =
-            text(reason.to_owned()).font(kit.ty.ui).color(kit.c.text_base).w_full().wrap_anywhere();
+        let reason = text(reason.to_owned())
+            .font(kit.ty.ui)
+            .color(kit.c.text_base)
+            .w_full()
+            .wrap_anywhere();
         let content = col().key("proposal-reason").w_full().px(padding.0).py(padding.1);
         let content = if height > limit {
-            content.grow(1.).min_h(0.).scroll(ScrollSpec::default()).child(reason).scroll_bar(kit)
+            content
+                .grow(1.)
+                .min_h(0.)
+                .scroll(ScrollSpec::default())
+                .child(reason)
+                .scroll_bar(kit)
         } else {
             content.child(reason)
         };
@@ -293,6 +312,12 @@ impl ReviewCard for Review {
             .fill(kit.c.layer_02)
             .child(header)
             .child(content);
-        (col().w_full().items_end().child(kit.elevate(panel, &kit.elevation.floating)), height)
+        (
+            col()
+                .w_full()
+                .items_end()
+                .child(kit.elevate(panel, &kit.elevation.floating)),
+            height,
+        )
     }
 }

@@ -43,10 +43,10 @@ impl Panels {
             Panel::Preview => unreachable!("preview uses the editor area"),
         }
         // Keep any automatically hidden panels in the reference for expansion.
-        if let Some(base) = self.reference.get() {
-            if w.files == 0. {
-                w.files = base.files;
-            }
+        if let Some(base) = self.reference.get()
+            && w.files == 0.
+        {
+            w.files = base.files;
         }
         self.reference.set(Some(w));
     }

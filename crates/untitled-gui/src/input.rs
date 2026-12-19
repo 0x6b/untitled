@@ -8,6 +8,7 @@ use rune::{Clause, Ime, Key, KeyEvent, PhysicalKeyCode};
 use untitled_core::editor::InputOrigin;
 
 use super::*;
+use crate::sidebar::file_path;
 
 #[derive(Default, PartialEq)]
 pub(super) enum ShiftTap {
@@ -84,9 +85,7 @@ impl Workspace {
             Panel::Outline => self.panels.outline = !self.panels.outline,
             Panel::Files => {
                 self.panels.files = !self.panels.files;
-                if self.panels.files
-                    && crate::sidebar::file_path(self.session.get_mut().active()).is_some()
-                {
+                if self.panels.files && file_path(self.session.get_mut().active()).is_some() {
                     self.focus_editor(tx);
                     self.session.get_mut().active().cancel_japanese();
                     self.browser_focused = true;
@@ -336,7 +335,8 @@ impl Workspace {
                 && !self.chat_focused
                 && !self.browser_focused
                 && !self.terminal.get_mut().focused()
-                && self.session.get_mut().active().mode() == Mode::Files)
+                && (self.session.get_mut().active().mode() == Mode::Files
+                    || self.session.get_mut().active().pending() == Pending::Window))
             || ev.is_command('c') && self.reading()
         {
             return false;
@@ -387,7 +387,9 @@ impl Workspace {
         if matches!(key, K::Char('+' | '=' | '-')) {
             mods.remove(Mods::SHIFT);
         }
-        let shortcut = if let K::Char(c) = key && mods == (Mods::CONTROL | Mods::SHIFT) {
+        let shortcut = if let K::Char(c) = key
+            && mods == (Mods::CONTROL | Mods::SHIFT)
+        {
             K::Char(c.to_ascii_lowercase())
         } else {
             key
@@ -415,6 +417,13 @@ impl Workspace {
         if self.browser_focused {
             self.browser_key(key, mods, tx.key_repeat());
             return;
+        }
+        if mods == Mods::CONTROL
+            && !self.terminal.get_mut().focused()
+            && self.session.get_mut().active().pending() == Pending::Window
+            && PrefixCommand::bound(Pending::Window, key).is_some()
+        {
+            binding = None;
         }
         if tx.key_repeat()
             && matches!(
@@ -559,7 +568,9 @@ impl Workspace {
             if ed.palette_key(key, GuiCommand::NAMES) {
                 return;
             }
-            if key == K::Enter && let Some(cmd) = GuiCommand::lookup(ed.cmd.trim()) {
+            if key == K::Enter
+                && let Some(cmd) = GuiCommand::lookup(ed.cmd.trim())
+            {
                 ed.finish_command();
                 return self.gui(cmd, tx);
             }

@@ -219,7 +219,9 @@ impl Editor {
 
         match self.mode() {
             Mode::Pattern | Mode::Keep | Mode::Remove | Mode::Search | Mode::Files => true,
-            Mode::Command if matches!(self.input, super::InputState::Command { palette: true }) => true,
+            Mode::Command if matches!(self.input, super::InputState::Command { palette: true }) => {
+                true
+            }
             Mode::Command => self.cmd.split_once(' ').is_some_and(|(name, _)| {
                 matches!(name, "open" | "w") && self.prompt_pos() > name.len()
             }),

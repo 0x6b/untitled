@@ -51,6 +51,7 @@ use std::{
 use chat::Chat;
 use clap::Parser;
 use colors::Colors;
+use context::Menu;
 use crossterm::event::{KeyCode as K, KeyModifiers as Mods};
 use ghosttext::GhostText;
 use inline_images::Images;
@@ -58,8 +59,10 @@ use input::ShiftTap;
 use ipc::{Endpoint, forward, open};
 #[cfg(all(target_os = "macos", feature = "ime"))]
 use macos_ime::install;
+use markdown::Lightbox;
 use nes::Nes;
 use pane::{Caret, Wheel};
+use panels::Panels;
 use prediction::Prediction;
 use presentation::MarkdownPresentation;
 use preview::Previews;
@@ -70,7 +73,7 @@ use rune::Key;
 use rune::KeyEvent;
 use rune::{App, AppHandle, AppSpec, PointerPress, QuitResponse, Titlebar, Tx};
 use rune_kit::shell::TabDragState;
-use sidebar::Browser;
+use sidebar::{Browser, file_path};
 use terminal::Terminal;
 use untitled_assistant::review::Review;
 use untitled_core::{
@@ -104,9 +107,9 @@ struct Workspace {
     handle: AppHandle<Self>,
     register: Vec<String>,
     clipboard: RichClipboard,
-    editor_menu: Option<context::Menu>,
-    lightbox: Option<markdown::Lightbox>,
-    panels: panels::Panels,
+    editor_menu: Option<Menu>,
+    lightbox: Option<Lightbox>,
+    panels: Panels,
     chat: Chat,
     chat_focused: bool,
     browser_focused: bool,
@@ -193,7 +196,7 @@ impl Workspace {
             return;
         }
         let order = session.file_browser_order;
-        let path = sidebar::file_path(session.active()).filter(|_| self.panels.files);
+        let path = file_path(session.active()).filter(|_| self.panels.files);
         self.browser.follow(path, order, self.browser_focused);
         if path.is_some() {
             self.browser.sync(tx);
@@ -213,7 +216,7 @@ impl Workspace {
         {
             self.browser.wheel_anchor = None;
         }
-        if let Some(context::Menu::Editor(_, target)) = &self.editor_menu
+        if let Some(Menu::Editor(_, target)) = &self.editor_menu
             && ed.buffer.text_version() != &target.version
         {
             self.editor_menu = None;
@@ -431,8 +434,11 @@ fn app(session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<Works
         include_bytes!("../../../assets/fonts/NotoColorEmoji.ttf"),
     ];
     spec.families = ("Warpnine Mono", "Warpnine Mono");
-    let app = App::new(spec)
-        .titlebar(Titlebar::new(TITLE_HEIGHT).own_frame(true).controls(!cfg!(target_os = "linux")));
+    let app = App::new(spec).titlebar(
+        Titlebar::new(TITLE_HEIGHT)
+            .own_frame(true)
+            .controls(!cfg!(target_os = "linux")),
+    );
     let handle = app.handle();
     let ready = handle.clone();
     app.args(Vec::new())

@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, ops::Range, sync::Weak};
+use std::{collections::BTreeMap, mem::take, ops::Range, slice::from_ref, sync::Weak};
 
 use imara_diff::{Algorithm, Diff, InternedInput};
 use rune::{Color, El, Span, col, text};
@@ -6,7 +6,7 @@ use rune_kit::{Kit, markdown::Rendered};
 use unicode_segmentation::UnicodeSegmentation;
 use untitled_assistant::review::Review;
 use untitled_core::editor::Editor;
-use untitled_markdown::{LocatedSection, Section, sections};
+use untitled_markdown::{LocatedSection, Section, located_sections, sections};
 
 use super::Previews;
 use crate::{
@@ -37,8 +37,7 @@ impl Previews {
     pub fn prepare(&mut self, editor: &Editor, review: Option<&Review>) {
         let version = editor.buffer.text_version();
         if self.embedded.as_ref().is_none_or(|(v, _)| v != version) {
-            self.embedded =
-                Some((version.clone(), untitled_markdown::located_sections(editor.buffer.text())));
+            self.embedded = Some((version.clone(), located_sections(editor.buffer.text())));
             self.heights.clear();
             self.proposal = None;
         }
@@ -48,7 +47,11 @@ impl Previews {
         };
         let token = review.token();
         let active = review.preview().active;
-        if self.proposal.as_ref().is_some_and(|p| p.token.ptr_eq(&token) && p.active == active) {
+        if self
+            .proposal
+            .as_ref()
+            .is_some_and(|p| p.token.ptr_eq(&token) && p.active == active)
+        {
             return;
         }
         let (_, blocks) = self.embedded.as_ref().unwrap();
@@ -136,7 +139,7 @@ fn changes(
             let display = Display::Blocks {
                 remove: addition.is_none(),
                 prepend: prefix.is_some(),
-                after: std::mem::take(&mut after),
+                after: take(&mut after),
             };
             rows.insert(i, Change { at, display });
         }
@@ -218,7 +221,7 @@ impl Change {
                         md.images(s.preview_images(editor))
                     })
                 };
-                let original = std::slice::from_ref(&block.section);
+                let original = from_ref(&block.section);
                 let before = if *remove {
                     render(original, red).key("before-change")
                 } else {

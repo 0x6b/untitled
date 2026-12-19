@@ -88,9 +88,14 @@ fn same_second_pastes_keep_both_png_files_beside_the_document() -> io::Result<()
 fn local_thumbnails_bound_both_file_and_decoded_size() -> io::Result<()> {
     let root = tempdir()?;
     let path = root.path().join("test.png");
-    let load = || IMAGE_RUNTIME.as_ref().unwrap().block_on(ImageSource::Local(path.clone()).load());
-    let cache = rune::ImageCache::new(std::sync::Arc::new(|| {}));
-    let small = RgbaImage::from_pixel(3, 2, image::Rgba([255, 0, 0, 255]));
+    let load = || {
+        IMAGE_RUNTIME
+            .as_ref()
+            .unwrap()
+            .block_on(ImageSource::Local(path.clone()).load())
+    };
+    let cache = ImageCache::new(Arc::new(|| {}));
+    let small = RgbaImage::from_pixel(3, 2, Rgba([255, 0, 0, 255]));
     small.save(&path).unwrap();
     let ready = load().unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(ready.inline.size(), (3, 2));
@@ -101,12 +106,15 @@ fn local_thumbnails_bound_both_file_and_decoded_size() -> io::Result<()> {
     let ready = load().unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(ready.preview(&cache).wait().unwrap(), [360, 800]);
     let mut original = RgbaImage::new(1024, 128);
-    original.put_pixel(777, 99, image::Rgba([13, 42, 200, 128]));
+    original.put_pixel(777, 99, Rgba([13, 42, 200, 128]));
     original.save(&path).unwrap();
     let ready = load().unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(ready.inline.size(), (512, 64));
     assert_eq!(ready.preview(&cache).wait().unwrap(), [1024, 128]);
-    let full = IMAGE_RUNTIME.as_ref().unwrap().block_on(ImageSource::Local(path.clone()).original());
+    let full = IMAGE_RUNTIME
+        .as_ref()
+        .unwrap()
+        .block_on(ImageSource::Local(path.clone()).original());
     assert!(matches!(full, Ok(image) if image.to_rgba8() == original));
     DynamicImage::new_rgba8(4097, 1).save(&path).unwrap();
     assert!(matches!(load(), Err(Code("EFBIG"))));
@@ -210,9 +218,16 @@ impl Display for ThumbnailError {
 
 #[cfg(test)]
 use std::env::current_dir;
+#[cfg(test)]
+use std::sync::Arc;
 
 #[cfg(test)]
+use image::Rgba;
+#[cfg(test)]
+use rune::ImageCache;
+#[cfg(test)]
 use tempfile::tempdir;
+
 #[cfg(test)]
 use crate::presentation::MarkdownPresentation;
 
@@ -375,7 +390,10 @@ pub struct ImageRows {
 
 impl ImageRows {
     pub fn image(&self, row: usize) -> Option<&InlineImage> {
-        self.images.binary_search_by_key(&row, |i| i.row).ok().map(|i| &self.images[i])
+        self.images
+            .binary_search_by_key(&row, |i| i.row)
+            .ok()
+            .map(|i| &self.images[i])
     }
 
     // Coordinates are in ordinary text-row heights, measured from the document origin.
@@ -432,7 +450,12 @@ impl ImageRows {
 fn reversing_scroll_keeps_the_visible_part_of_an_image() {
     let row = 20_000_000;
     let rows = ImageRows {
-        images: vec![InlineImage { row, left: 0., width: 80., state: ThumbnailState::Loading }],
+        images: vec![InlineImage {
+            row,
+            left: 0.,
+            width: 80.,
+            state: ThumbnailState::Loading,
+        }],
         review: None,
     };
     let (top, clipped) = rows.scroll_frame(row, 0., row + 1, 0.5);

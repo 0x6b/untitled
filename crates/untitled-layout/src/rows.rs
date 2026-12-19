@@ -156,7 +156,8 @@ fn edit_groups<'a>(
 
 #[test]
 fn incremental_rows_match_full_layout_after_batched_edits() {
-    let old = "  猫abcdef\tg\r\n短い\n\t👩‍💻xyz\n\n  long wrapped line with 猫と犬 and e\u{301} at the end";
+    let old =
+        "  猫abcdef\tg\r\n短い\n\t👩‍💻xyz\n\n  long wrapped line with 猫と犬 and e\u{301} at the end";
     let offsets: Vec<_> = old.char_indices().map(|(i, _)| i).chain(once(old.len())).collect();
     let inserts = ["", "\n", "猫", "\r\n", "\t", "a\nb", "e\u{301}", "\u{301}", "\u{200d}"];
     let mut seed = 42u32;
@@ -380,7 +381,13 @@ impl RowIndex {
             self.cols = cols;
             let rows = Rc::make_mut(&mut self.rows);
             rows.clear();
-            let first = RowStart { at: 0, col: 0, line: 0, grapheme: 0, indent: Some(0) };
+            let first = RowStart {
+                at: 0,
+                col: 0,
+                line: 0,
+                grapheme: 0,
+                indent: Some(0),
+            };
             rows.extend(row_starts(text, cols, self.wide, self.wrap_indent, first));
         }
         Layout {

@@ -273,7 +273,8 @@ pub fn build(
                         caps = caps.child(Keybind::new(&[key]).keep_case().build(kit));
                     }
                     if let Some(condition) = bindings.condition {
-                        caps = caps.child(text(condition).font(kit.ty.ui_compact).color(kit.c.text_muted));
+                        caps = caps
+                            .child(text(condition).font(kit.ty.ui_compact).color(kit.c.text_muted));
                     }
                     item = item.trailing(caps);
                 }

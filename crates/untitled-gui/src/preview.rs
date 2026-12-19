@@ -11,6 +11,7 @@ use std::{
     net::{Ipv4Addr, TcpListener},
     path::{Component, PathBuf},
     rc::Rc,
+    slice::from_ref,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -26,12 +27,17 @@ use axum::{
 #[cfg(test)]
 use image::DynamicImage;
 use image::{ImageFormat, guess_format};
+use proposal::Proposal;
 #[cfg(test)]
 use reqwest::Client;
 #[cfg(test)]
 use reqwest::Url;
-use rune::{El, GrowthSpec, ScrollSource, ScrollSpec, Tx, col, row};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, ScrollBar, glyphs::COPY};
+#[cfg(test)]
+use rune::WheelEvent;
+use rune::{Color, El, GrowthSpec, ScrollSource, ScrollSpec, Tx, col, row};
+use rune_kit::{
+    ControlSize, IconButton, IconButtonVariant, Kit, ScrollBar, glyphs::COPY, markdown::Rendered,
+};
 use serde_json::to_string;
 #[cfg(test)]
 use tempfile::tempdir;
@@ -47,8 +53,11 @@ use untitled_core::editor::{DocumentId, Editor, TextVersion};
 use untitled_markdown::{HtmlTarget, LocatedSection, Section};
 use uuid::Uuid;
 
+#[cfg(test)]
+use crate::tests;
 use crate::{
-    Workspace,
+    Mode, Panel, Workspace,
+    context::Menu,
     inline_images::read_local,
     markdown::MarkdownView,
     review::{ReviewCard, source_changes},
@@ -195,7 +204,7 @@ struct Preview {
 #[derive(Default)]
 pub struct Previews {
     pub prefix: bool,
-    proposal: Option<proposal::Proposal>,
+    proposal: Option<Proposal>,
     pub(super) editor_position: Option<(DocumentId, usize)>,
     pub(super) visible_start: usize,
     pub(super) keyboard_scroll: bool,
@@ -213,8 +222,8 @@ fn long_preview_windows_sections_and_table_rows() {
         ("## Topic\n\nText\n\n".repeat(250), "section-0", "section-499"),
         (format!("| h |\n|---|\n{}", "| cell |\n".repeat(500)), "row-0", "row-499"),
     ] {
-        let mut rt = crate::tests::editor(&source);
-        rt.update(|s, tx| s.toggle(crate::Panel::Preview, tx));
+        let mut rt = tests::editor(&source);
+        rt.update(|s, tx| s.toggle(Panel::Preview, tx));
         for _ in 0..5 {
             rt.frame(0.02);
         }
@@ -227,7 +236,7 @@ fn long_preview_windows_sections_and_table_rows() {
         assert!(rt.find(last).is_some(), "{last}");
         assert!(rt.find(first).is_none(), "{first}");
         assert_eq!(rt.state.session.get_mut().active().top, 0);
-        rt.wheel_event(rune::WheelEvent::new(0., 150.).at(580., 120.));
+        rt.wheel_event(WheelEvent::new(0., 150.).at(580., 120.));
         for _ in 0..10 {
             rt.frame(0.02);
         }
@@ -239,8 +248,9 @@ fn long_preview_windows_sections_and_table_rows() {
 fn section_rows(ed: &Editor, blocks: &[LocatedSection], i: usize) -> (usize, usize) {
     let layout = ed.buffer.layout(ed.wrap_cols);
     let start = layout.at(blocks[i].start).row;
-    let end =
-        blocks.get(i + 1).map_or_else(|| layout.last_row() + 1, |next| layout.at(next.start).row);
+    let end = blocks
+        .get(i + 1)
+        .map_or_else(|| layout.last_row() + 1, |next| layout.at(next.start).row);
     (start, end.saturating_sub(start).max(1))
 }
 
@@ -293,11 +303,12 @@ impl Workspace {
                     .map(|c| c.at)
                     .or_else(|| {
                         hit.and_then(|hit| {
-                            let src = match &block.section {
-                                Section::Markdown(src) | Section::Heading(_, src) => src,
-                                _ => return None,
+                            let (Section::Markdown(src) | Section::Heading(_, src)) =
+                                &block.section
+                            else {
+                                return None;
                             };
-                            let rendered = rune_kit::markdown::Rendered::new(src);
+                            let rendered = Rendered::new(src);
                             let mut texts = rendered.texts();
                             let text = texts.next()?;
                             if texts.next().is_some() {
@@ -311,9 +322,9 @@ impl Workspace {
                         })
                     })
                     .unwrap_or(block.start);
-                ed.set_mode(crate::Mode::Normal);
+                ed.set_mode(Mode::Normal);
                 ed.set_external_selection(at..at);
-                s.toggle(crate::Panel::Preview, tx);
+                s.toggle(Panel::Preview, tx);
                 s.focus_editor(tx);
                 s.changed(tx);
             },
@@ -379,7 +390,9 @@ impl Workspace {
                     scroll.set(Some((pos.offset[1] / height).clamp(0., 1.)));
                 } else if initial && (top != 0 || pos.offset[1] != 0.) {
                     handle.update(move |s, tx| {
-                        if s.session.get_mut().tabs.is_empty() || !s.session.get_mut().active().reading {
+                        if s.session.get_mut().tabs.is_empty()
+                            || !s.session.get_mut().active().reading
+                        {
                             return;
                         }
                         let ed = s.session.get_mut().active();
@@ -405,8 +418,12 @@ impl Workspace {
                 }
             });
         let kit_for_row = kit.clone();
-        let sections =
-            col().key("sections").w_full().gap(16.).growth(GrowthSpec::default()).virtual_rows(
+        let sections = col()
+            .key("sections")
+            .w_full()
+            .gap(16.)
+            .growth(GrowthSpec::default())
+            .virtual_rows(
                 blocks.len().max(usize::from(previews.proposal.is_some())),
                 56.,
                 |_: &Workspace, i| format!("section-{i}").into(),
@@ -424,7 +441,7 @@ impl Workspace {
                         let content = if let Some(&selected) =
                             cache.proposal.as_ref().and_then(|p| p.markers.get(&i))
                         {
-                            let ink = rune::Color::srgb(m.theme["review.mark"].fg.unwrap());
+                            let ink = Color::srgb(m.theme["review.mark"].fg.unwrap());
                             col()
                                 .key(format!("review-mark-{i}"))
                                 .w_full()
@@ -459,7 +476,7 @@ impl Workspace {
                             }
                         })
                         .on_double_press(move |s: &mut Workspace, tx: &mut Tx| {
-                            s.edit_preview(i, tx)
+                            s.edit_preview(i, tx);
                         })
                         .on_layout_tx(move |s: &mut Workspace, rect, tx| {
                             let composing = s.composing();
@@ -533,7 +550,7 @@ impl Workspace {
         i: usize,
         block: &LocatedSection,
     ) -> El {
-        view.render(col().w_full(), std::slice::from_ref(&block.section), |md, _| {
+        view.render(col().w_full(), from_ref(&block.section), |md, _| {
             let version = editor.buffer.text_version().clone();
             let code = kit.clone();
             let diff = kit.clone();
@@ -545,7 +562,7 @@ impl Workspace {
                     s.changed(tx);
                 })
                 .on_link_secondary(|s: &mut Workspace, url, point, tx| {
-                    s.editor_menu = Some(crate::context::Menu::PreviewLink(point, url.into()));
+                    s.editor_menu = Some(Menu::PreviewLink(point, url.into()));
                     s.changed(tx);
                 })
                 .on_task_tx(move |s: &mut Workspace, _, offset, _, tx| {
@@ -568,7 +585,9 @@ impl Workspace {
 
 impl Previews {
     pub fn url(&self, editor: &Editor) -> Option<String> {
-        self.tabs.get(editor.buffer.document_id()).map(|preview| preview.url.clone())
+        self.tabs
+            .get(editor.buffer.document_id())
+            .map(|preview| preview.url.clone())
     }
     pub fn open(&mut self, editor: &Editor) -> Result<String> {
         if let Some(url) = self.url(editor) {
@@ -664,7 +683,10 @@ fn preview_serves_only_local_images_for_live_documents() -> Result<()> {
     let src = "./images/猫%201.png";
     let page = get("");
     assert!(
-        page.headers()["content-security-policy"].to_str().unwrap().contains("img-src 'self';")
+        page.headers()["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .contains("img-src 'self';")
     );
     assert_eq!(get(src).status(), StatusCode::NOT_FOUND);
 

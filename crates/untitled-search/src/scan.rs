@@ -4,6 +4,7 @@ use std::{
     cell::LazyCell,
     collections::HashMap,
     io::{Error, Result},
+    ops::Range,
     path::{Path, PathBuf},
     result,
     sync::{
@@ -32,7 +33,7 @@ pub struct Hit {
     pub column: usize,
     pub snippet: String,
     /// UTF-8 byte range after trimming, clipping and replacing control characters.
-    pub highlight: std::ops::Range<usize>,
+    pub highlight: Range<usize>,
 }
 
 /// Dropping a job cancels the scan and releases a blocked sender.

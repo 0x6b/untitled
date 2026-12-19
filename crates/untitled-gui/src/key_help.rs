@@ -2,13 +2,7 @@ use rune::{El, ScrollSpec, col, icon, row, text};
 use rune_kit::{Keybind, Kit, Placement, Popover, ScrollBar, glyphs::CHEVRON_RIGHT};
 use untitled_core::editor::KeyHelp;
 
-pub fn overlay(
-    kit: &Kit,
-    help: KeyHelp,
-    width: f32,
-    height: f32,
-    pane: usize,
-) -> Vec<El> {
+pub fn overlay(kit: &Kit, help: KeyHelp, width: f32, height: f32, pane: usize) -> Vec<El> {
     let cap = |key: &str| Keybind::new(&[key]).keep_case().build(kit);
     let chevron = || icon(&CHEVRON_RIGHT, 12.).color(kit.c.text_muted);
     let hints = help.hints();

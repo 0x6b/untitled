@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 use untitled_core::editor::{DocumentId, session::Session};
-use untitled_openai::function;
-use untitled_store::chat;
+use untitled_openai::{Message, function};
+use untitled_store::{chat, chat::Thread};
 use untitled_tools::{Action, Document, Receipt, Target, ToolResult};
 
 use crate::review::Review;
@@ -35,12 +35,12 @@ pub fn apply(
         Ok(())
     })?;
     if let Receipt::Opened(name) | Receipt::Created(name) = &receipt {
-        title = name.clone();
+        title.clone_from(name);
     }
     Ok((receipt, title))
 }
 
-pub fn messages(thread: &chat::Thread, review: Option<&Review>) -> Vec<untitled_openai::Message> {
+pub fn messages(thread: &Thread, review: Option<&Review>) -> Vec<Message> {
     let mut messages = thread.messages.clone();
     if let Some((position, feedback)) = review.and_then(|r| r.feedback_context(thread.id))
         && let Some(message) = messages.get_mut(position)
@@ -50,7 +50,7 @@ pub fn messages(thread: &chat::Thread, review: Option<&Review>) -> Vec<untitled_
     }
     messages
         .into_iter()
-        .map(|m| untitled_openai::Message {
+        .map(|m| Message {
             role: match m.role {
                 chat::Role::User => untitled_openai::Role::User,
                 chat::Role::Assistant => untitled_openai::Role::Assistant,
@@ -87,6 +87,8 @@ mod tests {
     use serde_json::{from_str, json};
     use tempfile::tempdir;
     use untitled_core::editor::{Editor, Mode};
+    #[cfg(test)]
+    use untitled_store::chat::Store;
 
     use super::*;
 
@@ -335,7 +337,7 @@ mod tests {
         use untitled_store::chat::{Message, Role, Thread};
         let dir = tempdir().unwrap();
         let path = dir.path().join("chat.sqlite");
-        let mut store = chat::Store::open(&path).unwrap();
+        let mut store = Store::open(&path).unwrap();
         let db = dir.path().join("session.sqlite");
         let mut session = Session::restore(&db).unwrap();
         session.add(None).unwrap();

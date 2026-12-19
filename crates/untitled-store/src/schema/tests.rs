@@ -29,7 +29,7 @@ fn sql(path: &Path, statements: &[&str]) -> Result<i64> {
 }
 
 fn session(path: &Path) -> Result<()> {
-    load::<(), ()>(path, |_| vec![], |_, _, _| unreachable!()).map(drop)
+    load::<(), ()>(path, |()| vec![], |_, _, _| unreachable!()).map(drop)
 }
 
 #[test]

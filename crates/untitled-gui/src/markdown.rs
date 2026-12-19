@@ -2,7 +2,7 @@ use rune::{
     Cursor, El, Family, GrowthSpec, Icon, Image, SurfaceFit, TextStyle, Tx, col, color::Color, el,
     icon, row, text,
 };
-use rune_kit::{Kit, Markdown, MarkdownStyle, mermaid};
+use rune_kit::{Kit, Markdown, MarkdownStyle, mermaid::drawing};
 use unicode_width::UnicodeWidthStr;
 use untitled_markdown::{Alert, Section, alert_title};
 
@@ -16,22 +16,24 @@ pub enum Lightbox {
 
 impl Lightbox {
     fn attach(self, card: El) -> El {
-        card.cursor(Cursor::ZoomIn).on_press(move |s: &mut Workspace, tx: &mut Tx| {
-            s.lightbox = Some(self.clone());
-            tx.instant();
-        })
+        card.cursor(Cursor::ZoomIn)
+            .on_press(move |s: &mut Workspace, tx: &mut Tx| {
+                s.lightbox = Some(self.clone());
+                tx.instant();
+            })
     }
 
     pub fn overlay(&self, kit: &Kit, width: f32, height: f32) -> El {
         let w = (width - 32.).max(1.);
         let h = (height - 64.).max(1.);
         let content = match self {
-            Self::Picture(image) => {
-                el().absolute(16., 32.).size(w, h).pixels_fit(image.pixels(), SurfaceFit::Fit)
-            }
+            Self::Picture(image) => el()
+                .absolute(16., 32.)
+                .size(w, h)
+                .pixels_fit(image.pixels(), SurfaceFit::Fit),
             Self::Diagram(src) => {
                 let style = MarkdownStyle::from_kit(kit).diagram_min_scale(0.);
-                mermaid::drawing(src, &style, w).map_or_else(
+                drawing(src, &style, w).map_or_else(
                     || text(src.clone()),
                     |drawing| {
                         let [dw, dh] = drawing.size;
@@ -50,7 +52,12 @@ impl Lightbox {
             .size(width, height)
             .fill(kit.c.layer_01)
             .child(content)
-            .child(text("Esc · Close").absolute(12., 6.).font(kit.ty.ui).color(kit.c.text_base))
+            .child(
+                text("Esc · Close")
+                    .absolute(12., 6.)
+                    .font(kit.ty.ui)
+                    .color(kit.c.text_base),
+            )
             .child(
                 el().absolute(0., 0.)
                     .size(width, height)
@@ -142,7 +149,12 @@ impl MarkdownView {
             style = style
                 .heading_font(
                     level,
-                    TextStyle { size, line_height: size * 1.25, weight: 600., ..body },
+                    TextStyle {
+                        size,
+                        line_height: size * 1.25,
+                        weight: 600.,
+                        ..body
+                    },
                 )
                 .heading_margin(level, gap * 1.5, gap);
         }
@@ -168,39 +180,43 @@ impl MarkdownView {
         let fits = |s: &str| s.width() as f32 * body.size / 2.;
         let horizontal = choices.len() == 2
             && column >= 12. * body.size
-            && choices.iter().all(|(h, s)| fits(h) + 28. <= column && fits(s) <= column * 2.);
+            && choices
+                .iter()
+                .all(|(h, s)| fits(h) + 28. <= column && fits(s) <= column * 2.);
         let layout = if horizontal { row().gap(16.) } else { col().gap(12.) };
-        layout.w_full().children(choices.iter().zip('A'..='Z').map(|((title, content), letter)| {
-            let badge = row()
-                .items_center()
-                .justify_center()
-                .w(body.line_height)
-                .h(body.line_height)
-                .radius(4.)
-                .fill(self.accent.alpha(0.09))
-                .child(
-                    text(letter.to_string())
-                        .font(TextStyle::new(body.size * 0.85, 600.))
-                        .color(self.accent),
+        layout
+            .w_full()
+            .children(choices.iter().zip('A'..='Z').map(|((title, content), letter)| {
+                let badge = row()
+                    .items_center()
+                    .justify_center()
+                    .w(body.line_height)
+                    .h(body.line_height)
+                    .radius(4.)
+                    .fill(self.accent.alpha(0.09))
+                    .child(
+                        text(letter.to_string())
+                            .font(TextStyle::new(body.size * 0.85, 600.))
+                            .color(self.accent),
+                    );
+                let header = row().w_full().items_center().gap(7.).child(badge).child(
+                    text(title.clone())
+                        .font(heading)
+                        .color(self.muted)
+                        .shrink()
+                        .wrap_anywhere()
+                        .selectable(true),
                 );
-            let header = row().w_full().items_center().gap(7.).child(badge).child(
-                text(title.clone())
-                    .font(heading)
-                    .color(self.muted)
-                    .shrink()
-                    .wrap_anywhere()
-                    .selectable(true),
-            );
-            let option = col().gap(4.).child(header).child(
-                text(content.clone())
-                    .font(body)
-                    .color(self.ink)
-                    .w_full()
-                    .wrap_anywhere()
-                    .selectable(true),
-            );
-            if horizontal { option.w(column) } else { option.w_full() }
-        }))
+                let option = col().gap(4.).child(header).child(
+                    text(content.clone())
+                        .font(body)
+                        .color(self.ink)
+                        .w_full()
+                        .wrap_anywhere()
+                        .selectable(true),
+                );
+                if horizontal { option.w(column) } else { option.w_full() }
+            }))
     }
 
     pub fn render(

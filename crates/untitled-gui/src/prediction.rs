@@ -20,7 +20,7 @@ impl Workspace {
             let result = choose_phrase(&request.line, &request.prefix, &request.texts());
             handle.update_if(move |v, _| {
                 v.prediction
-                    .apply(request, result, v.session.get_mut().ime_decisions)
+                    .apply(&request, result, v.session.get_mut().ime_decisions)
             });
         });
     }

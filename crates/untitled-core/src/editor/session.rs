@@ -171,7 +171,7 @@ pub(super) fn user_dictionary_path() -> Result<PathBuf> {
 impl Editor {
     pub fn reload_from_disk(&mut self) {
         match fs::read_to_string(&self.path) {
-            Ok(text) => self.accept_disk_text(text),
+            Ok(text) => self.accept_disk_text(&text),
             Err(e) => self.msg = format!("Not reloaded: {e}"),
         }
     }
@@ -186,7 +186,7 @@ impl Editor {
         let warning_changed = take(&mut self.disk_conflict);
         match current {
             Some(text) if Some(&text) != self.buffer.baseline.as_ref() => {
-                self.accept_disk_text(Arc::unwrap_or_clone(text));
+                self.accept_disk_text(&text);
                 Ok(true)
             }
             None if self.buffer.baseline.is_some() => {
@@ -415,10 +415,7 @@ pub(super) enum CheckpointKind {
 
 impl CheckpointKind {
     pub(super) fn capture(&self, e: &Editor) -> CheckpointTab {
-        let mut tab = CheckpointTab {
-            text: e.buffer.text.clone(),
-            ..Default::default()
-        };
+        let mut tab = CheckpointTab { text: e.buffer.text.clone(), ..Default::default() };
         let view = Arc::get_mut(&mut tab.view).unwrap();
         view.scratch_number = e.scratch_number;
         if e.ghosttext_connected {
@@ -793,7 +790,7 @@ impl Session {
             }
             persist_document(path, &updated, current.is_some())?;
             if let Some(tab) = tab {
-                tab.accept_disk_text(updated);
+                tab.accept_disk_text(&updated);
             }
         }
         set_user_dictionary(path.to_owned());
@@ -1196,9 +1193,9 @@ fn ghosttext_checkpoints_restore_only_the_current_text_as_a_scratch() -> Result<
         page_url: Some("https://browser.example/path?mode=edit#draft".into()),
         field_id: None,
     });
-    e.accept_disk_text("previous browser text".into());
+    e.accept_disk_text("previous browser text");
     let text = "日本語\n👩‍💻 latest browser text\n";
-    e.accept_disk_text(text.into());
+    e.accept_disk_text(text);
     e.msg = "GhostText updated from browser".into();
 
     for staged in [true, false] {

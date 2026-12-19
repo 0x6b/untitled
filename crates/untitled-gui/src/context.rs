@@ -1,3 +1,6 @@
+#[cfg(any(target_os = "macos", windows))]
+use std::process::Command;
+
 use rune::{El, el, row};
 use rune_kit::{Button, ControlSize, Dialog, Kit, MenuItem, PopupRowMetrics, context_menu};
 use untitled_core::editor::{action::Action, context::EditContext, named::WorkspaceCommand};
@@ -16,12 +19,15 @@ fn item(
     shortcut: &str,
     action: impl Fn(&mut Workspace, &mut Tx) + 'static,
 ) -> MenuItem {
-    MenuItem::new(label).key(label).shortcut(shortcut).on_select_tx(move |s: &mut Workspace, tx| {
-        s.editor_menu = None;
-        s.focus_editor(tx);
-        action(s, tx);
-        s.changed(tx);
-    })
+    MenuItem::new(label)
+        .key(label)
+        .shortcut(shortcut)
+        .on_select_tx(move |s: &mut Workspace, tx| {
+            s.editor_menu = None;
+            s.focus_editor(tx);
+            action(s, tx);
+            s.changed(tx);
+        })
 }
 
 impl Menu {
@@ -91,7 +97,7 @@ impl Menu {
         if path.parent().is_some() {
             menu = menu
                 .item(item("Copy File Path", "", move |s, tx| {
-                    tx.copy(s.session.get_mut().tabs[i].path.display().to_string())
+                    tx.copy(s.session.get_mut().tabs[i].path.display().to_string());
                 }))
                 .item(item("Copy Relative Path", "", move |s, tx| {
                     let ed = &s.session.get_mut().tabs[i];
@@ -102,14 +108,13 @@ impl Menu {
                 .item(item("Reveal in File Manager", "", move |s, _| {
                     let path = &s.session.get_mut().tabs[i].path;
                     #[cfg(windows)]
-                    let result = std::process::Command::new("explorer.exe")
+                    let result = Command::new("explorer.exe")
                         .arg("/select,")
                         .arg(path)
                         .spawn()
                         .map(drop);
                     #[cfg(target_os = "macos")]
-                    let result =
-                        std::process::Command::new("open").arg("-R").arg(path).spawn().map(drop);
+                    let result = Command::new("open").arg("-R").arg(path).spawn().map(drop);
                     #[cfg(not(any(windows, target_os = "macos")))]
                     let result = open_external(path.parent().unwrap());
                     if let Err(e) = result {
@@ -133,11 +138,8 @@ impl Menu {
         if session.tabs.len() > 1 {
             menu = menu.item(item("Close Others", "", move |s, tx| s.request_close(Some(i), tx)));
         }
-        menu.item(item("Close All", "", |s, tx| s.request_close(None, tx))).item(item(
-            "Reopen Closed Tab",
-            "",
-            |s, tx| s.gui(GuiCommand::ReopenClosedTab, tx),
-        ))
+        menu.item(item("Close All", "", |s, tx| s.request_close(None, tx)))
+            .item(item("Reopen Closed Tab", "", |s, tx| s.gui(GuiCommand::ReopenClosedTab, tx)))
     }
     fn markdown_items(mut menu: rune_kit::Menu, target: &EditContext) -> rune_kit::Menu {
         let at = target.at;
@@ -170,11 +172,11 @@ impl Menu {
         }
         if target.table {
             menu = menu.item(item("Add Column Right", "", move |s, _| {
-                s.session.get_mut().active().add_column_right(at)
+                s.session.get_mut().active().add_column_right(at);
             }));
             for (label, collapse) in [("Format Table", false), ("Collapse Table", true)] {
                 menu = menu.item(item(label, "", move |s, _| {
-                    s.session.get_mut().active().format_table_at(at, collapse)
+                    s.session.get_mut().active().format_table_at(at, collapse);
                 }));
             }
         }
@@ -232,7 +234,7 @@ impl Menu {
         }
         menu.separator()
             .item(item("Format", "Space m", |s, _| {
-                s.session.get_mut().active().format_buffer(false)
+                s.session.get_mut().active().format_buffer(false);
             }))
             .item(item("Toggle Preview", "Space v", |s, tx| s.toggle(Panel::Preview, tx)))
     }

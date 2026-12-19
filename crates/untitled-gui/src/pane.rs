@@ -1,8 +1,11 @@
-use std::{collections::HashSet, fmt::Write, iter::once, time::SystemTime};
+use std::{collections::HashSet, fmt::Write, iter::once, rc::Rc, time::SystemTime};
 
+use context::Menu;
 use inline_images::{HEIGHT, ImageRows, InlineImage};
+use review::source_changes;
 use rune::{
-    Cursor, Cx, El, KeyEvent, Mods, Phase, TextStyle, col, color::Color, el, memo, row, text,
+    Cursor, Cx, El, KeyEvent, Mods, Phase, ScrollSpec, Span, TextStyle, col, color::Color, el,
+    memo, row, text,
 };
 use rune_kit::{
     Badge, Keybind, Kit, PopupItem, PopupList, PopupRowMetrics, ScrollBar, popover::raised,
@@ -13,7 +16,7 @@ use unicode_width::UnicodeWidthStr;
 use untitled_assistant::prediction::Suggestion;
 use untitled_core::editor::{CursorStatus, Editor, InputOrigin, MenuRow, TextVersion};
 use untitled_host::startup;
-use untitled_layout::whitespace_mark;
+use untitled_layout::{candidate_panel, whitespace_mark};
 use view::{Metrics, PANEL_BUTTONS, caret_color, wheel_steps};
 
 use super::*;
@@ -142,9 +145,13 @@ struct Scroll {
 
 fn menu_label(item: &MenuRow) -> String {
     match item {
-        MenuRow::Registration { reading, text, preedit } => format!("Register {reading}: {text}{preedit}▏"),
+        MenuRow::Registration { reading, text, preedit } => {
+            format!("Register {reading}: {text}{preedit}▏")
+        }
         MenuRow::RegistrationHelp => "Enter: confirm / save · Esc: cancel".into(),
-        MenuRow::Notice(text) | MenuRow::Completion { name: text, .. } | MenuRow::Candidate { text, .. } => text.clone(),
+        MenuRow::Notice(text)
+        | MenuRow::Completion { name: text, .. }
+        | MenuRow::Candidate { text, .. } => text.clone(),
         MenuRow::FindCharacter => "Type the character to find".into(),
         MenuRow::ReplaceCharacter => "Type the replacement character".into(),
     }
@@ -162,8 +169,7 @@ pub fn candidates(items: &[MenuRow], kit: &Kit, m: Metrics) -> (PopupList<Worksp
             let MenuRow::Candidate { digit, text: word, selected } = item else {
                 let label = menu_label(item);
                 width = width.max(label.width() as f32 * m.font * 0.6 + 20.);
-                return PopupItem::section_header(format!("hint-{i}"), label)
-                    .height(m.line);
+                return PopupItem::section_header(format!("hint-{i}"), label).height(m.line);
             };
             let word = word.as_str();
             let digit = digit.to_string();
@@ -344,7 +350,9 @@ impl Workspace {
                 let start = cells.row_start(r);
                 let end =
                     if r == cells.last_row() { cells.text.len() } else { cells.row_start(r + 1) };
-                if let Some((at, target)) = presentation.images.at_row(boundary(start), boundary(end)) {
+                if let Some((at, target)) =
+                    presentation.images.at_row(boundary(start), boundary(end))
+                {
                     let x = cells.at(to_display(at)).col as f32 * cw;
                     let state = self.images.borrow_mut().thumbnail(target, &self.handle);
                     let width =
@@ -656,8 +664,8 @@ impl Workspace {
                     .w_full()
                     .grow(1.)
                     .min_h(0.)
-                    .scroll(rune::ScrollSpec::default())
-                    .child(review::source_changes(review, kit))
+                    .scroll(ScrollSpec::default())
+                    .child(source_changes(review, kit))
                     .scroll_bar(kit)
             });
             page = page.child(
@@ -721,7 +729,7 @@ impl Workspace {
         let last_hit = (images.text_top(cells.last_row()) - y0 + offset).min(hits.len() - 1);
         let painted_top = original.at(boundary(cells.row_start(top))).row;
         let scrolling = motion.is_some();
-        let hits = std::rc::Rc::new(hits);
+        let hits = Rc::new(hits);
         let menu_hits = hits.clone();
         page = page
             .on_secondary_press(move |s: &mut Workspace, point, tx| {
@@ -756,7 +764,7 @@ impl Workspace {
                 let Some(at) = at else { return };
                 session.panes.focus_on(p);
                 let target = session.active().target_at(at);
-                s.editor_menu = Some(context::Menu::Editor(point, target));
+                s.editor_menu = Some(Menu::Editor(point, target));
                 s.focus_editor(tx);
                 s.changed(tx);
             })
@@ -859,7 +867,7 @@ impl Workspace {
             let end =
                 images.text_top(cells.at(range.start + last).row).saturating_sub(y0) + offset + 1;
             if let Some((top, items)) =
-                untitled_layout::candidate_panel(menu, start..end, rows, 0, MenuRow::selected)
+                candidate_panel(menu, start..end, rows, 0, MenuRow::selected)
             {
                 let h = items.len() as f32 * line;
                 let mut kit = kit.clone();
@@ -956,7 +964,7 @@ impl Workspace {
             let start = status.len();
             status.push_str(&placeholder.replace(char::is_control, "�"));
             spans.push(
-                rune::Span::new(start, status.len())
+                Span::new(start, status.len())
                     .color(Color::srgb(theme["ui.statusline.details"].fg.unwrap())),
             );
         }
@@ -976,7 +984,8 @@ impl Workspace {
             && !ed.disk_conflict
             && cols >= 30
         {
-            let CursorStatus { selections, row, column, percent } = ed.cursor_status(&head, &original);
+            let CursorStatus { selections, row, column, percent } =
+                ed.cursor_status(&head, &original);
             write!(details, "{selections} sel  {row}:{column}  {percent}%").unwrap();
             if cols >= 52 {
                 details.push_str(if ed.buffer.has_crlf() { "  CRLF" } else { "  LF" });

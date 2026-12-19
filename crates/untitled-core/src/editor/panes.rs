@@ -1,6 +1,8 @@
 use std::slice::from_ref;
 
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
+use serde_json::to_string;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -148,7 +150,7 @@ fn legacy_focus_requires_a_visible_pane() {
     assert_eq!(panes.ratio(), 0.5);
     panes.resize_focused(0.1);
     assert_eq!(panes.ratio(), 0.4);
-    let saved = serde_json::to_string(&panes).unwrap();
+    let saved = to_string(&panes).unwrap();
     assert!(!saved.contains("ratio"));
     assert_eq!(from_str::<Panes>(&saved).unwrap().ratio(), 0.5);
     panes.closed(0, 2);

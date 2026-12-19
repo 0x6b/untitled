@@ -1,9 +1,10 @@
 use std::f32::consts::FRAC_PI_4;
 
+use context::Menu;
 use inline_images::paste_png;
 use palette::build;
 use pane::candidates;
-use rune::{Cx, El, SurfaceFit, TextStyle, WheelEvent, col, color::Color, el, row};
+use rune::{Cx, El, Icon, SurfaceFit, TextStyle, WheelEvent, col, color::Color, el, row, text};
 use rune_kit::{
     Button, ControlSize, Dialog, IconButton, IconButtonVariant, KeybindMetrics, Kit, Placement,
     Toast, ToastRegion,
@@ -19,6 +20,7 @@ use untitled_core::{
 };
 
 use super::*;
+use crate::sidebar::file_path;
 
 const DIVIDER: f32 = 1.;
 pub const PANEL_BUTTONS: f32 = 90.;
@@ -30,7 +32,8 @@ const MAX_ZOOM: i8 = 14;
 impl Workspace {
     pub(super) fn zoom(&mut self, steps: isize) {
         let zoom = &mut self.session.get_mut().zoom_steps;
-        *zoom = isize::from(*zoom).saturating_add(steps)
+        *zoom = isize::from(*zoom)
+            .saturating_add(steps)
             .clamp(isize::from(MIN_ZOOM), isize::from(MAX_ZOOM)) as i8;
     }
 }
@@ -109,7 +112,7 @@ impl Metrics {
             let avatar = if ed.ghosttext_source.is_some() && !ed.ghosttext_connected {
                 title.drain(..title.len() - title.trim_start_matches('👻').len());
                 el().size(16., 16.)
-                    .child(rune::text("👻").font(self.mono()).dim(0.5))
+                    .child(text("👻").font(self.mono()).dim(0.5))
                     .child(
                         el().size(17., 1.5)
                             .absolute(0., 7.)
@@ -136,7 +139,7 @@ impl Metrics {
                     }
                     slot.on_secondary_press(move |s: &mut Workspace, point, tx| {
                         if !s.composing() {
-                            s.editor_menu = Some(context::Menu::Tab(point, i));
+                            s.editor_menu = Some(Menu::Tab(point, i));
                             s.changed(tx);
                         }
                     })
@@ -214,7 +217,7 @@ impl Metrics {
             .build(kit)
     }
 
-    pub fn panel_button(self, icon: &'static rune::Icon) -> IconButton {
+    pub fn panel_button(self, icon: &'static Icon) -> IconButton {
         IconButton::new(icon)
             .control_size(ControlSize::Mini)
             .side(self.line.min(20.))
@@ -285,7 +288,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let tabs = m.tabs(&session, s, cx, &kit);
     let h = (height - TITLE_HEIGHT - line).max(0.);
     let paper = Color::srgb(theme["ui.background"].bg.unwrap());
-    let files = s.panels.files && crate::sidebar::file_path(session.active()).is_some();
+    let files = s.panels.files && file_path(session.active()).is_some();
     let outline = s.panels.outline && s.browser.has_headings(session.active());
     let widths = s.panels.layout(width, &session, files || outline);
     let main = widths.editor;
@@ -295,7 +298,9 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     if preview {
         let ed = session.active();
         let reviews = s.reviews.borrow();
-        let review = reviews.get(ed.buffer.document_id()).filter(|r| r.visible && !terminal);
+        let review = reviews
+            .get(ed.buffer.document_id())
+            .filter(|r| r.visible && !terminal);
         s.previews.borrow_mut().prepare(ed, review);
     } else {
         s.previews.borrow_mut().editor_position = None;
@@ -305,7 +310,10 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let min_editor = (line * if stacked { 8. } else { 4. }).min(available * 0.55);
     let max_panel = available - min_editor;
     let min_panel = (3. * line).min(max_panel);
-    let panel_h = session.terminal_height.unwrap_or(height * 0.4).clamp(min_panel, max_panel);
+    let panel_h = session
+        .terminal_height
+        .unwrap_or(height * 0.4)
+        .clamp(min_panel, max_panel);
     let pane_h = if terminal { available - panel_h } else { h };
     let panes = session.panes;
     s.previews.borrow_mut().sync(&session.tabs);
@@ -318,7 +326,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .items_center()
             .clip_soft(0.)
             .pl(5.)
-            .child(rune::text(label).font(m.mono()).color(kit.c.text_muted).grow(1.));
+            .child(text(label).font(m.mono()).color(kit.c.text_muted).grow(1.));
         (s.embedded_preview(ed, &kit, main, m), Some(bar))
     } else if panes.tabs().len() == 1 {
         s.pane(&mut session, cx, &kit, 0, m, (left, 0., main, pane_h))
@@ -459,7 +467,8 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         menu.build(&session, &kit, &mut layer);
     }
     let target = if s.chat_focused {
-        let placement = if s.chat.searching() { Placement::BottomStart } else { Placement::TopStart };
+        let placement =
+            if s.chat.searching() { Placement::BottomStart } else { Placement::TopStart };
         s.chat.prompt().map(|ed| (ed, "prompt", placement))
     } else if s.browser_focused {
         s.browser

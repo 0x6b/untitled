@@ -146,7 +146,7 @@ impl Prediction {
 
     pub fn apply(
         &mut self,
-        request: Request,
+        request: &Request,
         result: Result<Option<usize>, String>,
         decisions: bool,
     ) -> bool {
@@ -166,7 +166,11 @@ impl Prediction {
 
 #[cfg(test)]
 mod tests {
-    use crossterm::event::{KeyCode as K, KeyModifiers as Mods};
+
+    #[cfg(test)]
+    use crossterm::event::KeyCode;
+    #[cfg(test)]
+    use crossterm::event::KeyModifiers;
     use tempfile::tempdir;
     use untitled_core::editor::session::Session;
 
@@ -177,12 +181,12 @@ mod tests {
         let dir = tempdir().unwrap();
         let mut session =
             Session::open_locked(&dir.path().join("session.sqlite"), vec![], |_| {}).unwrap();
-        session.japanese_key(K::F(2), Mods::NONE);
+        session.japanese_key(KeyCode::F(2), KeyModifiers::NONE);
         let e = session.active();
         e.commit_prediction("よろしく".into(), "よろしく".into());
         let mut p = Prediction::default();
         for c in "yorosi".chars() {
-            e.japanese_key(K::Char(c), Mods::NONE);
+            e.japanese_key(KeyCode::Char(c), KeyModifiers::NONE);
         }
         assert_eq!(context(e), "よろしく");
         e.ghosttext_connected = true;
@@ -193,12 +197,12 @@ mod tests {
         p.cancel_lookup();
         let current = p.update(e, true).unwrap();
         assert!(stale.cancelled());
-        assert!(!p.apply(stale, Ok(Some(0)), true));
+        assert!(!p.apply(&stale, Ok(Some(0)), true));
         assert!(p.suggestion(e).is_none());
-        assert!(p.apply(current, Err("offline".into()), true));
+        assert!(p.apply(&current, Err("offline".into()), true));
         assert_eq!(p.suggestion(e), Some(Suggestion::Append("く")));
         assert!(p.update(e, false).is_none());
-        e.japanese_key(K::Char('s'), Mods::NONE);
+        e.japanese_key(KeyCode::Char('s'), KeyModifiers::NONE);
         assert!(p.update(e, false).is_none());
         assert_eq!(p.suggestion(e), Some(Suggestion::Append("く")));
         assert!(p.accept(e));
