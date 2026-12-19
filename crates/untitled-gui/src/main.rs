@@ -195,8 +195,7 @@ impl Workspace {
         self.changed(tx);
     }
 
-    fn changed(&mut self, tx: &mut Tx) {
-        tx.instant();
+    fn save_on_focus_change(&mut self) {
         let session = self.session.get_mut();
         if session.tabs.is_empty() {
             return;
@@ -208,6 +207,15 @@ impl Workspace {
             save_on_leave(&mut session.tabs, previous, failure);
         }
         self.last_focus = (current, self.chat_focused);
+    }
+
+    fn changed(&mut self, tx: &mut Tx) {
+        tx.instant();
+        self.save_on_focus_change();
+        let session = self.session.get_mut();
+        if session.tabs.is_empty() {
+            return;
+        }
         let order = session.file_browser_order;
         let path = file_path(session.active()).filter(|_| self.panels.files);
         self.browser.follow(path, order, self.browser_focused);

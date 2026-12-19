@@ -566,6 +566,8 @@ impl Workspace {
     }
 
     fn send(&mut self, tx: &mut Tx) {
+        // :send-chat can focus Ed and capture the manuscript in the same key event.
+        self.save_on_focus_change();
         self.chat_follow();
         let Some(chat) = &mut self.chat.0 else { return };
         if !self.chat_focused || chat.detached() || !chat.flush() {
@@ -1576,6 +1578,29 @@ mod tests {
     use crate::app;
     #[cfg(test)]
     use crate::tests;
+
+    #[test]
+    fn send_chat_from_the_manuscript_saves_before_dispatch() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("draft.md");
+        write(&path, "first\n").unwrap();
+        let mut session = Session::default();
+        session.add(Some(path.clone())).unwrap();
+        let mut rt = app(session, dir.path().join("session.sqlite"), None)
+            .headless_runtime((1100., 720.), Env::new(false, 1.));
+        let s = &mut rt.state;
+        let tx = &mut Tx::default();
+        s.show_ed(tx);
+        s.chat_paste("/commit");
+        s.focus_editor(tx);
+        s.changed(tx);
+        s.session.get_mut().active().apply_format("first   word");
+        s.gui(GuiCommand::SendChat, tx);
+        // The offline command must already see a saved file and try to find a repository.
+        let chat = &s.chat.0.as_ref().unwrap().active;
+        assert!(chat.commit.is_none() && !chat.notice.is_empty());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "first word\n");
+    }
 
     #[test]
     fn completion_never_runs_a_choice_or_takes_focus_from_the_draft() {
