@@ -49,7 +49,7 @@ fn stores_adopt_unversioned_data_and_refuse_newer_versions() -> Result<()> {
             _ => unreachable!(),
         };
         open()?;
-        let version = if name == "chat" { 5 } else { 1 };
+        let version = if name == "chat" { 6 } else { 1 };
         assert_eq!(sql(&path, &["PRAGMA user_version"])?, version);
         if name == "chat" {
             sql(
@@ -57,6 +57,7 @@ fn stores_adopt_unversioned_data_and_refuse_newer_versions() -> Result<()> {
                 &[
                     "DROP TABLE review_items",
                     "ALTER TABLE threads DROP COLUMN parent_decisions",
+                    "DROP TABLE skill_uses",
                     "ALTER TABLE threads DROP COLUMN parent_message_count",
                     "ALTER TABLE threads DROP COLUMN parent_thread_id",
                     "ALTER TABLE threads DROP COLUMN title_source",

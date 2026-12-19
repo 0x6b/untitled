@@ -22,6 +22,30 @@ impl Store {
 }
 
 #[test]
+fn skills_follow_the_request_across_streaming_saves_and_reopening() -> Result<()> {
+    let dir = tempdir()?;
+    let db = dir.path().join("chat.sqlite");
+    let mut store = Store::open(&db)?;
+    let mut thread = Thread::default();
+    for automatic in [false, true] {
+        let at = thread.messages.len();
+        thread.messages.push(Message::new(Role::User, "依頼"));
+        store.save(&mut thread)?;
+        thread.messages.push(Message::new(Role::Assistant, "返答"));
+        store.save(&mut thread)?;
+        thread.messages[at].skill = Some(SkillUse {
+            name: "tighten".into(),
+            automatic,
+            resources: vec!["references/例.md".into()],
+        });
+        store.save(&mut thread)?;
+    }
+    drop(store);
+    assert_eq!(Store::open(&db)?.load(thread.id)?, thread);
+    Ok(())
+}
+
+#[test]
 fn searching_never_creates_a_database_and_treats_wildcards_literally() -> Result<()> {
     let dir = Builder::new().prefix("原稿 # %").tempdir()?;
     let session = dir.path().join("session.sqlite");
@@ -160,6 +184,7 @@ fn review_migration_does_not_infer_decisions_or_rewrite_briefs() -> Result<()> {
     store.save(&mut parent)?;
     let child = store.handoff(&parent, "原稿", "旧版\n概要".into())?;
     let edges = store.branches(parent.id)?;
+    store.execute("DROP TABLE skill_uses")?;
     store.execute("DROP TABLE review_items")?;
     store.execute("ALTER TABLE threads DROP COLUMN parent_decisions")?;
     store.execute("PRAGMA user_version=4")?;
@@ -175,7 +200,9 @@ fn review_migration_does_not_infer_decisions_or_rewrite_briefs() -> Result<()> {
 
 #[test]
 fn review_and_receipt_commit_together_and_survive_stream_replacement() -> Result<()> {
-    let mut store = Store::open(Path::new(":memory:"))?;
+    let dir = tempdir()?;
+    let db = dir.path().join("chat.sqlite");
+    let mut store = Store::open(&db)?;
     let mut reply = Message::new(Role::Assistant, "Sent suggestions to Review.");
     reply.review = vec![
         ReviewItem {
@@ -193,6 +220,10 @@ fn review_and_receipt_commit_together_and_survive_stream_replacement() -> Result
     store.save(&mut thread)?;
     thread.messages[0].content = "提案しました".into();
     store.save(&mut thread)?;
+    store.execute("DROP TABLE skill_uses")?;
+    store.execute("PRAGMA user_version=5")?;
+    drop(store);
+    let mut store = Store::open(&db)?;
     assert_eq!(store.load(thread.id)?, thread);
     thread.document = Some("B".into());
     assert!(store.save(&mut thread).is_err());

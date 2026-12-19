@@ -7,7 +7,7 @@ use std::{
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use serde_json::to_string;
+use serde_json::{from_str, to_string};
 use toasty::{
     Db, Model, models,
     schema::{Load, db::Type},
@@ -38,11 +38,20 @@ pub enum Role {
     Assistant,
 }
 
+/// Local provenance only. Neither skill instructions nor resource bodies belong in chat.sqlite.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillUse {
+    pub name: String,
+    pub automatic: bool,
+    pub resources: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Message {
     pub role: Role,
     pub content: String,
     pub review: Vec<ReviewItem>,
+    pub skill: Option<SkillUse>,
     /// Unix seconds when the message began. Older conversations have no timestamps.
     pub created_at: Option<i64>,
 }
@@ -53,6 +62,7 @@ impl Message {
             role,
             content: content.into(),
             review: Vec::new(),
+            skill: None,
             created_at: Some(Timestamp::now().as_second()),
         }
     }
@@ -148,13 +158,14 @@ impl ThreadRow {
     async fn with_messages(self, db: &mut Db) -> toasty::Result<Thread> {
         let mut messages: Vec<_> = MessageRow::filter(MessageRow::fields().thread_id().eq(self.id))
             .order_by(MessageRow::fields().position().asc())
-            .exec(db)
+            .exec(&mut *db)
             .await?
             .into_iter()
             .map(|m| Message {
                 role: m.role,
                 content: m.body,
                 review: Vec::new(),
+                skill: None,
                 created_at: m.created_at,
             })
             .collect();
@@ -163,7 +174,7 @@ impl ThreadRow {
              WHERE thread_id = ?1 ORDER BY position, item",
         )
         .bind(self.id)
-        .exec(db)
+        .exec(&mut *db)
         .await?;
         for row in rows {
             let (position, item, edits, accepted) = <(i64, i64, String, Option<i64>)>::load(row)?;
@@ -171,17 +182,22 @@ impl ThreadRow {
                 .filter(|m| m.role == Role::Assistant && m.review.len() == item as usize)
                 .ok_or_else(|| toasty::Error::invalid_statement("Invalid review position"))?;
             message.review.push(ReviewItem {
-                edits: serde_json::from_str(&edits)
+                edits: from_str(&edits)
                     .map_err(|_| toasty::Error::invalid_statement("Invalid review edits"))?,
                 accepted: accepted.map(|v| v != 0),
             });
         }
-        Ok(Thread {
-            id: self.id,
-            document: self.document,
-            draft: self.draft,
-            messages,
-        })
+        for row in sql::query("SELECT position, metadata FROM skill_uses WHERE thread_id = ?1")
+            .bind(self.id)
+            .exec(db)
+            .await?
+        {
+            let (position, metadata) = <(i64, String)>::load(row)?;
+            if let Some(message) = messages.get_mut(position as usize) {
+                message.skill = from_str(&metadata).ok();
+            }
+        }
+        Ok(Thread { id: self.id, document: self.document, draft: self.draft, messages })
     }
 }
 
@@ -196,6 +212,12 @@ const REVIEWS: &str = "CREATE TABLE review_items (
     CHECK ((accepted IS NULL) = (sequence IS NULL)), UNIQUE(thread_id, sequence),
     PRIMARY KEY (thread_id, position, item),
     FOREIGN KEY (thread_id, position) REFERENCES messages(thread_id, position)
+)";
+
+const SKILL_USES: &str = "CREATE TABLE skill_uses (
+    thread_id INTEGER NOT NULL, position INTEGER NOT NULL, metadata TEXT NOT NULL,
+    PRIMARY KEY (thread_id, position),
+    FOREIGN KEY (thread_id, position) REFERENCES messages(thread_id, position) ON DELETE CASCADE
 )";
 
 // Preserve the existing constraints for new and pre-Toasty databases.
@@ -216,6 +238,7 @@ const CREATE: &[&str] = &[
         PRIMARY KEY (thread_id, position)
     )",
     REVIEWS,
+    SKILL_USES,
 ];
 const MIGRATIONS: &[&[&str]] = &[
     &[
@@ -234,6 +257,7 @@ const MIGRATIONS: &[&[&str]] = &[
         "ALTER TABLE threads ADD COLUMN parent_message_count INTEGER CHECK ((parent_thread_id IS NULL) = (parent_message_count IS NULL) AND parent_message_count > 0)",
     ],
     &[REVIEWS, "ALTER TABLE threads ADD COLUMN parent_decisions INTEGER NOT NULL DEFAULT 0"],
+    &[SKILL_USES],
 ];
 
 impl Store {
@@ -387,6 +411,7 @@ impl Store {
                 role: Role::Assistant,
                 content,
                 review: Vec::new(),
+                skill: None,
                 created_at: Some(now),
             }],
         })
@@ -581,6 +606,17 @@ impl Store {
                             .bind(to_string(&change.edits).unwrap())
                             .exec(&mut tx)
                             .await?;
+                    }
+                }
+                // A tool can finish after the first reply delta. Its provenance belongs to
+                // the preceding user message even when the streaming tail is an assistant.
+                for (position, message) in thread.messages.iter().enumerate().skip(start.saturating_sub(2)) {
+                    if let Some(skill) = &message.skill {
+                        sql::query("INSERT INTO skill_uses (thread_id, position, metadata) VALUES (?1, ?2, ?3)
+                            ON CONFLICT(thread_id, position) DO UPDATE SET metadata = excluded.metadata
+                            WHERE metadata != excluded.metadata")
+                            .bind(id).bind(position as i64).bind(to_string(skill).unwrap())
+                            .exec(&mut tx).await?;
                     }
                 }
                 tx.commit().await?;

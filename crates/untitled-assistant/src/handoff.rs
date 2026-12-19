@@ -126,12 +126,14 @@ mod tests {
                     content: "結びを変えたい".into(),
                     review: Vec::new(),
                     created_at: None,
+                    skill: None,
                 },
                 Message {
                     role: Role::Assistant,
                     content: "雪に変えますか？".into(),
                     review: Vec::new(),
                     created_at: None,
+                    skill: None,
                 },
             ],
             ..Thread::default()
