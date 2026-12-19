@@ -95,6 +95,7 @@ enum Panel {
     Preview,
     Ed,
     Files,
+    Outline,
 }
 
 struct Workspace {
@@ -173,7 +174,8 @@ impl Workspace {
                 {
                     s.deferred_disk = Some(path);
                 }
-                let changed = refresh(&mut session.tabs, &paths, failure);
+                let files = s.panels.files && s.browser.refresh(&paths);
+                let changed = refresh(&mut session.tabs, &paths, failure) || files;
                 if changed {
                     s.changed(tx);
                 }
@@ -186,12 +188,15 @@ impl Workspace {
 
     fn changed(&mut self, tx: &mut Tx) {
         tx.instant();
-        if self.panels.files {
-            self.browser.sync(tx);
-        }
         let session = self.session.get_mut();
         if session.tabs.is_empty() {
             return;
+        }
+        let order = session.file_browser_order;
+        let path = sidebar::file_path(session.active()).filter(|_| self.panels.files);
+        self.browser.follow(path, order, self.browser_focused);
+        if path.is_some() {
+            self.browser.sync(tx);
         }
         if self.preedit.is_empty()
             && let Some(path) = self.deferred_disk.take()
@@ -200,6 +205,14 @@ impl Workspace {
         }
         session.active().check_image_label();
         let ed = session.active();
+        if self
+            .browser
+            .wheel_anchor
+            .as_ref()
+            .is_some_and(|(v, at)| v != ed.buffer.text_version() || *at != ed.buffer.head())
+        {
+            self.browser.wheel_anchor = None;
+        }
         if let Some(context::Menu::Editor(_, target)) = &self.editor_menu
             && ed.buffer.text_version() != &target.version
         {
@@ -215,7 +228,7 @@ impl Workspace {
         if let Some(review) = self.reviews.get_mut().get_mut(ed.buffer.document_id())
             && review.visible
         {
-            if !self.panels.preview {
+            if !ed.reading {
                 review.follow_cursor(ed.buffer.head());
             }
             review.select_pending();
@@ -225,7 +238,8 @@ impl Workspace {
             tx.set_title(title);
         }
         if let Some(watch) = &mut self.watch {
-            watch.track(session.tabs.iter().filter_map(|e| e.path.parent()));
+            let folders = self.browser.folders().filter(|_| self.panels.files);
+            watch.track(session.tabs.iter().filter_map(|e| e.path.parent()).chain(folders));
         }
         if session.project_search_running() && !self.searching {
             self.searching = true;

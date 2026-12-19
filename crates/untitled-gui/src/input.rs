@@ -25,7 +25,9 @@ pub(super) fn copy(clipboard: &mut RichClipboard, value: String, tx: &mut Tx) {
 
 impl Workspace {
     pub fn reading(&self) -> bool {
-        self.panels.preview
+        let session = self.session.borrow();
+        !session.tabs.is_empty()
+            && session.tabs[session.panes.active()].reading
             && !self.chat_focused
             && !self.browser_focused
             && !self.terminal.borrow().focused()
@@ -67,37 +69,39 @@ impl Workspace {
     }
 
     pub fn toggle(&mut self, panel: Panel, tx: &mut Tx) {
-        let close = self.panels.visible(panel);
         if panel == Panel::Preview {
             let ed = self.session.get_mut().active();
-            if !close && (!ed.mode().is_editing() || ed.has_japanese_preedit()) {
+            if !ed.reading && (!ed.mode().is_editing() || ed.has_japanese_preedit()) {
                 return;
             }
-            self.panels.preview = !close;
+            ed.reading = !ed.reading;
             self.previews.get_mut().prefix = false;
             self.previews.get_mut().editor_position = None;
             return;
         }
         self.panels.reset();
-        if close {
-            if panel == Panel::Files {
-                self.panels.files = false;
-                if self.browser_focused {
+        match panel {
+            Panel::Outline => self.panels.outline = !self.panels.outline,
+            Panel::Files => {
+                self.panels.files = !self.panels.files;
+                if self.panels.files
+                    && crate::sidebar::file_path(self.session.get_mut().active()).is_some()
+                {
+                    self.focus_editor(tx);
+                    self.session.get_mut().active().cancel_japanese();
+                    self.browser_focused = true;
+                } else if self.browser_focused {
                     self.focus_editor(tx);
                 }
-            } else {
+            }
+            Panel::Ed if self.panels.ed => {
                 self.panels.ed = false;
                 if self.chat_focused {
                     self.focus_editor(tx);
                 }
             }
-            return;
-        }
-        if panel == Panel::Files {
-            self.focus_editor(tx);
-            self.open_browser();
-        } else {
-            self.show_ed(tx);
+            Panel::Ed => self.show_ed(tx),
+            Panel::Preview => unreachable!(),
         }
     }
 
@@ -108,6 +112,7 @@ impl Workspace {
             Chat => self.toggle(Panel::Ed, tx),
             Quote => self.quote_in_ed(tx),
             ToggleFiles => self.toggle(Panel::Files, tx),
+            ToggleOutline => self.toggle(Panel::Outline, tx),
             TogglePreview => self.toggle(Panel::Preview, tx),
             OpenPreview => {
                 let ed = session.active();
@@ -332,11 +337,7 @@ impl Workspace {
                 && !self.browser_focused
                 && !self.terminal.get_mut().focused()
                 && self.session.get_mut().active().mode() == Mode::Files)
-            || ev.is_command('c')
-                && self.panels.visible(Panel::Preview)
-                && !self.chat_focused
-                && !self.browser_focused
-                && !self.terminal.get_mut().focused()
+            || ev.is_command('c') && self.reading()
         {
             return false;
         }
@@ -373,7 +374,7 @@ impl Workspace {
             Key::End => K::End,
             _ => return false,
         };
-        if tx.key_repeat() && matches!(key, K::F(2 | 8 | 9 | 13 | 14)) {
+        if tx.key_repeat() && matches!(key, K::F(2 | 13 | 14)) {
             return true;
         }
         self.input(key, mods, tx);
@@ -386,9 +387,26 @@ impl Workspace {
         if matches!(key, K::Char('+' | '=' | '-')) {
             mods.remove(Mods::SHIFT);
         }
-        let binding = PrefixCommand::shortcut(key, mods);
-        if let Some(Gui(cmd @ (GuiCommand::Chat | GuiCommand::ToggleFiles))) = binding {
-            return self.gui(cmd, tx);
+        let shortcut = if let K::Char(c) = key && mods == (Mods::CONTROL | Mods::SHIFT) {
+            K::Char(c.to_ascii_lowercase())
+        } else {
+            key
+        };
+        let mut binding = PrefixCommand::shortcut(shortcut, mods);
+        if let Some(Gui(
+            cmd @ (GuiCommand::Chat | GuiCommand::ToggleFiles | GuiCommand::ToggleOutline),
+        )) = binding
+        {
+            if self.terminal.get_mut().focused()
+                || self.session.get_mut().active().pending() == Pending::Window
+            {
+                binding = None;
+            } else {
+                if !tx.key_repeat() {
+                    self.gui(cmd, tx);
+                }
+                return;
+            }
         }
         if self.chat_focused {
             self.chat_key(key, mods, tx);
@@ -423,16 +441,17 @@ impl Workspace {
             self.terminal_key(key, mods);
             return;
         }
+        let preview = self.session.get_mut().active().reading;
         if mods == Mods::ALT
             && matches!(key, K::Char('a' | 'd'))
-            && (self.panels.preview
+            && (preview
                 || matches!(self.session.get_mut().active().mode(), Mode::Normal | Mode::Select))
             && !self.terminal.get_mut().visible()
         {
             if !tx.key_repeat() {
                 // In source mode the caret, not a potentially offscreen card, selects the edit.
                 let ed = self.session.get_mut().active();
-                if !self.panels.preview
+                if !preview
                     && let Some(review) = self.reviews.get_mut().get_mut(ed.buffer.document_id())
                     && review.follow_cursor(ed.buffer.head()).is_none()
                 {
@@ -442,8 +461,13 @@ impl Workspace {
             }
             return;
         }
-        if self.panels.preview && self.session.get_mut().active().mode() != Mode::Command {
-            if take(&mut self.previews.get_mut().prefix) {
+        if preview && self.session.get_mut().active().mode() != Mode::Command {
+            if matches!(binding, Some(PrefixCommand::TabNumber(_) | PrefixCommand::Workspace(_))) {
+                self.previews.get_mut().prefix = false;
+                if let Some(outcome) = self.session.get_mut().workspace_key(key, mods) {
+                    self.finish(outcome, tx);
+                }
+            } else if take(&mut self.previews.get_mut().prefix) {
                 match key {
                     K::Char('v') => self.toggle(Panel::Preview, tx),
                     K::Char('d') => self.gui(GuiCommand::ToggleReview, tx),
@@ -458,6 +482,16 @@ impl Workspace {
             {
                 self.gui(cmd, tx);
             } else if mods.is_empty() || mods == Mods::SHIFT {
+                self.previews.get_mut().keyboard_scroll = matches!(
+                    key,
+                    K::Char('j' | 'k')
+                        | K::Down
+                        | K::Up
+                        | K::PageDown
+                        | K::PageUp
+                        | K::Home
+                        | K::End
+                );
                 match key {
                     K::Char(' ') => self.previews.get_mut().prefix = true,
                     K::Esc => self.toggle(Panel::Preview, tx),

@@ -420,6 +420,8 @@ pub struct Editor {
     pub msg: String,
     pub top: usize,
     #[serde(skip)]
+    pub reading: bool,
+    #[serde(skip)]
     pub wrap_cols: usize,
 }
 

@@ -131,6 +131,11 @@ fn terminal_preedit_keeps_focus_across_tab_and_shortcut_input() {
     let mut rt = editor("abc");
     rt.state.session.get_mut().new_scratch();
     rt.state.terminal.get_mut().focused = true;
+    for key in ['b', 'o', 'e'] {
+        crate::tests::panel_key(&mut rt, key);
+    }
+    assert!(!rt.state.panels.files && !rt.state.panels.outline && !rt.state.panels.ed);
+    assert!(rt.state.terminal.get_mut().focused());
     rt.ime(Ime::Preedit("東京".into(), None, Default::default()));
     rt.frame(0.02);
     assert!(rt.state.composing());

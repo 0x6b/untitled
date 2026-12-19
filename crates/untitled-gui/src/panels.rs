@@ -11,7 +11,7 @@ const MIN_ED: f32 = 240.;
 #[derive(Default)]
 pub struct Panels {
     pub files: bool,
-    pub preview: bool,
+    pub outline: bool,
     pub ed: bool,
     pub left: RefCell<PaneState>,
     pub right: RefCell<PaneState>,
@@ -32,7 +32,7 @@ impl Panels {
     pub fn resize(&mut self, panel: Panel, size: f32) {
         let mut w = self.visible.get();
         match panel {
-            Panel::Files => {
+            Panel::Files | Panel::Outline => {
                 w.editor += w.files - size;
                 w.files = size;
             }
@@ -55,30 +55,21 @@ impl Panels {
         self.reference.set(None);
     }
 
-    pub fn visible(&self, panel: Panel) -> bool {
-        let widths = self.visible.get();
-        match panel {
-            Panel::Files => widths.files > 0.,
-            Panel::Preview => self.preview,
-            Panel::Ed => widths.ed > 0.,
-        }
-    }
-
-    pub fn layout(&self, width: f32, session: &Session) -> Widths {
+    pub fn layout(&self, width: f32, session: &Session, left: bool) -> Widths {
         let default_ed = (width / 3.).round().clamp(420., 640.);
         let base = self.reference.get().unwrap_or_else(|| {
             let mut w = Widths::default();
             let reserve = (width * 0.25).ceil();
             let budget = width - reserve;
             if self.ed {
-                let files = if self.files { MIN_FILES } else { 0. };
+                let files = if self.files || self.outline { MIN_FILES } else { 0. };
                 w.ed = session
                     .sidebar_width
                     .unwrap_or(default_ed)
                     .round()
                     .clamp(MIN_ED, (budget - files).max(MIN_ED));
             }
-            if self.files {
+            if self.files || self.outline {
                 w.files = session
                     .files_width
                     .unwrap_or(FILES)
@@ -105,6 +96,10 @@ impl Panels {
             w.files += spare;
         } else {
             w.editor = width;
+        }
+        if !left {
+            w.editor += w.files;
+            w.files = 0.;
         }
         for (state, size, default, min) in
             [(&self.left, w.files, FILES, MIN_FILES), (&self.right, w.ed, default_ed, MIN_ED)]

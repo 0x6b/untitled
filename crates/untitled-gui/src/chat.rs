@@ -376,7 +376,7 @@ impl Workspace {
 
     pub fn show_ed(&mut self, tx: &mut Tx) {
         self.focus_editor(tx);
-        if !self.panels.visible(crate::Panel::Ed) {
+        if !self.panels.ed {
             self.panels.ed = true;
             self.panels.reset();
         }
