@@ -493,7 +493,7 @@ fn automatic_skill_and_late_resource_link_to_the_original_request() {
     write(dir.path().join("ED.md"), "guidance").unwrap();
     write(root.join("SKILL.md"), "---\nname: check\ndescription: test\n---\nbody").unwrap();
     let resource = "references/style.md";
-    write(root.join(resource), "example").unwrap();
+    write(root.join(resource), "| 例 |\r\n|---|\r\n| **first** |\r\n| `second` |").unwrap();
     let mut rt = editor("draft");
     rt.update(|s, tx| {
         s.file = dir.path().join("session.sqlite");
@@ -517,7 +517,12 @@ fn automatic_skill_and_late_resource_link_to_the_original_request() {
         s.ed_updates(
             id,
             &token,
-            vec![Update::Read(Source::Skill("check".into())), Update::Text("reply".into())],
+            vec![
+                Update::Read(Source::Skill("check".into())),
+                Update::Text(format!(
+                    "[first]({resource}#L3) [second]({resource}#L4) [unread](references/other.md#L1) [zero]({resource}#L0)"
+                )),
+            ],
             tx,
         );
         for _ in 0..2 {
@@ -530,21 +535,31 @@ fn automatic_skill_and_late_resource_link_to_the_original_request() {
         assert!(skill.automatic);
         assert_eq!(skill.resources, [resource]);
         assert!(saved.messages[1].skill.is_none());
+        s.chat_paste("次の質問");
         tx.instant();
     });
     rt.frame(0.05);
     rt.frame(0.3);
-    assert!(rt.find("Skill: $check · Auto").is_some());
-    let (x, y) = rt.find("Read: references/style.md").unwrap();
+    assert!(rt.find_by_role("link", "Skill: $check · Auto").is_ok());
+    assert!(rt.find_by_role("link", "unread").is_err());
+    assert!(rt.find_by_role("link", "zero").is_err());
+    rt.click_by_role("link", "Read: references/style.md:3");
+    rt.frame(0.05);
+    assert!(rt.find("ed-reference").unwrap().0 > rt.find("editor").unwrap().0);
+    let (_, first) = rt.find("cited-line").unwrap();
+    rt.click_by_role("link", "second");
+    rt.frame(0.05);
+    assert!(rt.find("cited-line").unwrap().1 > first);
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), "draft");
+    assert_eq!(rt.state.chat.prompt().unwrap().cmd, "次の質問");
+    assert_eq!(rt.state.session.get_mut().tabs.len(), 1);
+    let (x, y) = rt.find("close-preview").unwrap();
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.05);
-    assert_eq!(
-        rt.state.session.get_mut().active().path,
-        root.join(resource).canonicalize().unwrap(),
-        "click at {x},{y}"
-    );
+    assert!(rt.find("ed-reference").is_none());
+    assert!(rt.find_by_role("link", "first").is_ok());
 }
 
 #[test]

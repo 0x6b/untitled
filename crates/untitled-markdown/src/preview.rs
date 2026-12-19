@@ -37,6 +37,13 @@ pub fn sections(markdown: &str) -> Vec<Section> {
     located_sections(markdown).into_iter().map(|s| s.section).collect()
 }
 
+pub fn link_destinations(markdown: &str) -> impl Iterator<Item = String> + '_ {
+    parser(markdown).filter_map(|event| match event {
+        Event::Start(Tag::Link { dest_url, .. }) => Some(dest_url.into_string()),
+        _ => None,
+    })
+}
+
 pub fn reply_sections(markdown: &str) -> Vec<Section> {
     split_sections(markdown, true)
         .into_iter()

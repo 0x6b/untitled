@@ -249,7 +249,7 @@ The `name` must match the folder name. Use 1–64 lowercase ASCII letters, digit
 
 Add `argument-hint: '[目標の文字数]'` to the front matter to show what to type after the skill name. The hint appears in `$` completions and `/ed skills`. Tab inserts only the name and a space. You can add instructions even if a skill has no hint.
 
-In `/ed skills`, click a skill or use ↑, ↓ and Enter to open its `SKILL.md` in a tab. Esc returns to the draft. Chat history labels skills you chose **Manual** and skills Ed chose **Auto**. Click the skill name or a **Read** path to open the current definition or resource. History stores the skill name, how it was selected and the paths Ed read, without copying file contents. Links only open files in the loaded definitions.
+In `/ed skills`, click a skill or use ↑, ↓ and Enter to edit its `SKILL.md` in a tab. Esc returns to the draft. Chat history labels skills you chose **Manual** and skills Ed chose **Auto**. Click the skill name or a **Read** path to preview the current definition or resource. Press Esc or click **×** to close the preview. History stores the skill name, how it was selected and the paths Ed read, without copying file contents. Links only open files in the loaded definitions.
 
 **Ed sends writing guidance and preferences to OpenAI with each request.** For automatic selection it sends skill names and descriptions first. The active skill supplies its instructions and a list of files under its `references/` and `assets/` folders. Ed can send the contents of those files on demand. Use only UTF-8 text, no links, and keep the definitions and resources together within 1 MiB. Ed does not run skill scripts.
 
@@ -326,7 +326,7 @@ Files hides on Scratch and GhostText tabs. Outline hides when there are no headi
 | <kbd>s</kbd> | Cycle from name order to newest modified, then newest created, then back to name. Folders always come first in name order. |
 | Drag the sidebar's right divider | Resize Files. The editor remembers the widths of Files and Ed separately across restarts. |
 
-The preview follows the <kbd>j</kbd> / <kbd>k</kbd> selection and shows up to the first 8 KiB of the file. It renders `.md` and `.markdown` files as Markdown and shows other files as plain text. Folders have no preview.
+The preview follows the <kbd>j</kbd> / <kbd>k</kbd> selection and shows up to the first 8 KiB of the file. Like Ed’s reference preview, it renders `.md` and `.markdown` files as Markdown and shows other files as plain text. Folders have no preview.
 
 Scroll with the mouse wheel over the preview. It opens next to Files and covers the leftmost 70% of the editor without changing the document's wrapping or scroll position. The preview closes when focus leaves the sidebar.
 

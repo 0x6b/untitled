@@ -23,11 +23,12 @@ use std::{
 use rune::PhysicalKeyCode;
 #[cfg(test)]
 use rune::Runtime;
-use rune::{Color, El, Ime, ScrollSpec, TextStyle, Tx, col, el, text};
+use rune::{Color, El, Ime, ScrollSpec, TextHighlight, TextStyle, Tx, col, el, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, FileNode, FileTree, IconButton, IconButtonVariant, Kit,
     Markdown, MissingImage, ScrollBar, SidebarHeader, TextInput, Tree, TreeItem, TreeModel, TreeStyle,
     glyphs::{CLOSE, EYE},
+    markdown::Highlight,
     shell::{Sidebar, SplitPane},
 };
 #[cfg(test)]
@@ -120,9 +121,10 @@ pub struct Browser {
     split: Option<f32>,
 }
 
-struct FilePreview {
+pub(super) struct FilePreview {
     path: PathBuf,
     text: String,
+    target: Option<(usize, Range<usize>)>,
 }
 
 impl FilePreview {
@@ -146,7 +148,22 @@ impl FilePreview {
         let text = source
             .replace("\r\n", "\n")
             .replace(|c: char| c != '\n' && c.is_control(), " ");
-        Self { path, text }
+        Self { path, text, target: None }
+    }
+
+    pub(super) fn reference(path: &str, source: &str, line: Option<usize>, tx: &mut Tx) -> Self {
+        let mut file = Self::new(path.into(), source);
+        if let Some(line) = line {
+            let mut starts = once(0).chain(file.text.match_indices('\n').map(|(i, _)| i + 1));
+            if let Some(start) = starts.nth(line - 1) {
+                let end = starts.next().map_or(file.text.len(), |next| next - 1);
+                file.target = Some((line, start..end));
+                tx.scroll_center_in_instant("ed-reference", "cited-line");
+                return file;
+            }
+        }
+        tx.scroll_to_instant("ed-reference", 0., 0.);
+        file
     }
 }
 
@@ -1044,20 +1061,37 @@ impl FilePreview {
         let ink = Color::srgb(inactive.fg.unwrap());
         let mono = TextStyle::new(font, 400.).mono();
         let (title, body) = if let Some(file) = preview {
-            let title = file_name(&file.path);
+            let mut title = file_name(&file.path);
+            if let Some((number, _)) = &file.target {
+                title = format!("{title}:{number}");
+            }
+            let target = file.target.as_ref().map(|(_, range)| range.clone());
+            let accent = kit.c.border_focus.alpha(0.2);
             let body = if is_markdown(&file.path) {
                 let view = MarkdownView::new(kit, width - 24., Some(font));
-                Markdown::new(&file.text)
+                let mut md = Markdown::new(&file.text)
                     .selectable(true)
-                    .missing_image(MissingImage::AltText)
-                    .render(&view.style)
+                    .missing_image(MissingImage::AltText);
+                if let Some(range) = target {
+                    md = md.highlights([(range, Highlight::new().bg(accent).key("cited-line"))]);
+                }
+                md.render(&view.style)
             } else {
-                text(file.text.clone())
+                let mut body = text(file.text.clone())
                     .selectable(true)
                     .w_full()
                     .wrap()
                     .font(mono)
-                    .color(ink)
+                    .color(ink);
+                if let Some(range) = target {
+                    let mark = if range.is_empty() {
+                        TextHighlight::caret(range.start, kit.c.border_focus)
+                    } else {
+                        TextHighlight::new(range, accent)
+                    };
+                    body = body.text_highlight(mark.key("cited-line"));
+                }
+                body
             };
             (title, body)
         } else {

@@ -31,6 +31,7 @@ use crate::{
     GuiCommand, K, Mods, Workspace,
     ed::Conversation,
     markdown::MarkdownView,
+    sidebar::FilePreview,
     view::{Metrics, caret_color, wheel_steps},
 };
 
@@ -116,6 +117,7 @@ struct Find {
 
 struct Sidebar {
     store: Store,
+    reference: Option<FilePreview>,
     history: History,
     handoff: Option<Arc<Pending>>,
     links: Vec<Link>,
@@ -139,6 +141,7 @@ struct Sidebar {
 impl Sidebar {
     fn resume(&mut self, thread: Thread) {
         self.handoff = None;
+        self.reference = None;
         self.history.close();
         self.replies.get_mut().clear();
         if self.active.running() {
@@ -384,6 +387,16 @@ impl Chat {
             .is_some_and(|side| matches!(side.screen, Screen::Find(_)))
     }
 
+    pub(super) fn reference(&self) -> Option<&FilePreview> {
+        self.0.as_ref()?.reference.as_ref()
+    }
+
+    pub(super) fn close_reference(&mut self) {
+        if let Some(chat) = &mut self.0 {
+            chat.reference = None;
+        }
+    }
+
     pub fn prompt(&self) -> Option<&Editor> {
         let side = self.0.as_ref()?;
         if let Some(commit) = &side.active.commit {
@@ -446,6 +459,7 @@ impl Workspace {
             };
             let mut chat = Sidebar {
                 store,
+                reference: None,
                 history: History::default(),
                 handoff: None,
                 links: Vec::new(),
@@ -490,6 +504,7 @@ impl Workspace {
         chat.focused = self.chat_focused;
         if !self.panels.ed || !chat.focused || !matches!(chat.screen, Screen::Compose) {
             chat.handoff = None;
+            chat.reference = None;
         }
         chat.completion.update(&chat.prompt, self.definitions.as_ref());
         // Ctrl+Enter submits even when the slash menu is still open. Esc must stop the worker.
@@ -822,7 +837,7 @@ impl Workspace {
                 K::Down | K::Char('j') if *selected + 1 < entries.len() => *selected += 1,
                 K::Enter => {
                     let name = entries[*selected].0.clone();
-                    self.open_skill(&name, None, tx);
+                    self.open_skill(&name, None, None, tx);
                 }
                 _ => (),
             },
@@ -896,6 +911,7 @@ impl Workspace {
                     return true;
                 }
                 match (key, mods) {
+                    (K::Esc, _) if chat.reference.take().is_some() => (),
                     (K::Esc, _) if chat.handoff.take().is_some() => {
                         chat.active.notice = "Stopped".into();
                     }
@@ -1091,7 +1107,9 @@ impl Sidebar {
             };
             item = item.child(bubble.self_end());
             if let Some(skill) = &m.skill {
-                item = item.child(links(skill, kit).key("skill-links"));
+                let reply = messages.get(i + 1).filter(|next| next.role == Role::Assistant);
+                let reply = reply.map_or("", |m| m.content.as_str());
+                item = item.child(links(skill, reply, kit).key("skill-links"));
             }
         } else {
             let streaming = chat.running() && i + 1 == messages.len();
@@ -1101,7 +1119,12 @@ impl Sidebar {
             } else {
                 replies.entry(i).or_insert_with(|| reply_sections(content))
             };
+            let skill = messages[..i].last().and_then(|request| request.skill.as_ref());
             let reply = markdown.render(col().w_full(), blocks, |md, last| {
+                let md = match skill {
+                    Some(skill) if !skill.resources.is_empty() => skills::reference_links(md, skill),
+                    _ => md,
+                };
                 md.missing_image(MissingImage::AltText).streaming(streaming && last)
             });
             item = item.child(reply);
@@ -1272,7 +1295,7 @@ impl Workspace {
                             .help(label.clone())
                             .truncate()
                             .on_press(move |s: &mut Workspace, tx: &mut Tx| {
-                                s.open_skill(&name, None, tx);
+                                s.open_skill(&name, None, None, tx);
                             }),
                     );
                 }

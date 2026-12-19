@@ -4,25 +4,54 @@ use untitled_core::editor::session::Session;
 use super::*;
 use crate::context::Menu;
 
-pub(super) fn links(skill: &SkillUse, kit: &Kit) -> El {
-    let link = |label: String, resource: Option<String>| {
+fn citation(url: &str) -> Option<(&str, usize)> {
+    let (path, number) = url.rsplit_once("#L")?;
+    let line = number.parse::<usize>().ok()?;
+    (line > 0 && number.bytes().all(|b| b.is_ascii_digit())).then_some((path, line))
+}
+
+pub(super) fn reference_links(md: rune_kit::Markdown, skill: &SkillUse) -> rune_kit::Markdown {
+    let resources = skill.resources.clone();
+    let name = skill.name.clone();
+    md.link_targets(move |url| {
+        citation(url).is_some_and(|(path, _)| resources.iter().any(|p| p == path))
+    })
+    .on_link_tx(move |s: &mut Workspace, url, tx| {
+        if let Some((path, line)) = citation(url) {
+            s.open_skill(&name, Some(path), Some(line), tx);
+        }
+    })
+    .on_link_key((&skill.name, &skill.resources))
+}
+
+pub(super) fn links(skill: &SkillUse, reply: &str, kit: &Kit) -> El {
+    let link = |label: String, resource: Option<String>, line: Option<usize>| {
         let name = skill.name.clone();
         text(label.clone())
-            .key(label)
+            .link(rune::Link::new(0..label.len(), label))
             .font(kit.ty.ui_compact)
             .color(kit.c.border_focus)
             .self_end()
             .wrap_anywhere()
-            .on_press(move |s: &mut Workspace, tx: &mut Tx| {
-                s.open_skill(&name, resource.as_deref(), tx);
+            .on_link(move |s: &mut Workspace, _, tx| {
+                s.open_skill(&name, resource.as_deref(), line, tx);
             })
     };
     let mode = if skill.automatic { "Auto" } else { "Manual" };
     let mut list = col()
         .w_full()
-        .child(link(format!("Skill: ${} · {mode}", skill.name), None));
+        .child(link(format!("Skill: ${} · {mode}", skill.name), None, None));
+    let destinations: Vec<_> = untitled_markdown::link_destinations(reply).collect();
     for path in &skill.resources {
-        list = list.child(link(format!("Read: {path}"), Some(path.clone())));
+        let line = destinations
+            .iter()
+            .filter_map(|url| citation(url))
+            .find_map(|(file, line)| (file == path).then_some(line));
+        let mut label = format!("Read: {path}");
+        if let Some(line) = line {
+            write!(label, ":{line}").unwrap();
+        }
+        list = list.child(link(label, Some(path.clone()), line));
     }
     list
 }
@@ -69,7 +98,13 @@ impl Workspace {
         }
     }
 
-    pub(super) fn open_skill(&mut self, name: &str, resource: Option<&str>, tx: &mut Tx) {
+    pub(super) fn open_skill(
+        &mut self,
+        name: &str,
+        resource: Option<&str>,
+        line: Option<usize>,
+        tx: &mut Tx,
+    ) {
         if self.composing() || self.chat.prompt().is_some_and(Editor::has_japanese_preedit) {
             return;
         }
@@ -78,12 +113,23 @@ impl Workspace {
             .definitions
             .as_ref()
             .ok_or_else(|| "Cannot locate Ed directory".to_owned())
-            .and_then(|defs| defs.skill_file(name, resource))
-            .and_then(|path| self.session.get_mut().add(Some(path)).map_err(|e| e.to_string()));
+            .and_then(|defs| defs.skill_file(name, resource));
         match result {
-            Ok(()) => {
+            Ok(file) if matches!(chat.screen, Screen::Skills { .. }) && file.path.is_some() => {
+                if let Err(error) = self.session.get_mut().add(file.path) {
+                    chat.active.notice = error.to_string();
+                } else {
+                    chat.screen = Screen::Compose;
+                    self.focus_editor(tx);
+                }
+            }
+            Ok(file) => {
                 chat.screen = Screen::Compose;
+                chat.reference = Some(FilePreview::reference(
+                    resource.unwrap_or("SKILL.md"), &file.text, line, tx,
+                ));
                 self.focus_editor(tx);
+                self.chat_focused = true;
             }
             Err(error) => chat.active.notice = error,
         }

@@ -4,6 +4,7 @@ use std::os::unix;
 #[cfg(windows)]
 use std::os::windows;
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     fmt::Write as _,
     fs::{File, create_dir_all, read_dir},
@@ -31,7 +32,12 @@ struct Skill {
     description: String,
     argument_hint: Option<String>,
     body: String,
-    resources: BTreeMap<String, String>,
+    resources: BTreeMap<String, Cow<'static, str>>,
+}
+
+pub struct SkillFile {
+    pub path: Option<PathBuf>,
+    pub text: Cow<'static, str>,
 }
 
 impl Skill {
@@ -128,7 +134,7 @@ impl Definitions {
 
     /// History is not a filesystem authority. Resolve only current catalog entries and
     /// check every path component again in case a link replaced it since reload.
-    pub fn skill_file(&self, name: &str, resource: Option<&str>) -> Result<PathBuf, String> {
+    pub fn skill_file(&self, name: &str, resource: Option<&str>) -> Result<SkillFile, String> {
         let skill = self
             .catalog
             .as_ref()
@@ -138,8 +144,13 @@ impl Definitions {
             .ok_or_else(|| format!("Skill ${name} is no longer loaded"))?;
         let file = match resource {
             None => "SKILL.md",
-            Some(path) if skill.resources.contains_key(path) => path,
-            Some(_) => return Err("Resource is no longer listed".into()),
+            Some(path) => match skill.resources.get(path) {
+                Some(Cow::Borrowed(source)) => {
+                    return Ok(SkillFile { path: None, text: Cow::Borrowed(source) });
+                }
+                Some(Cow::Owned(_)) => path,
+                None => return Err("Resource is no longer listed".into()),
+            },
         };
         let mut path = self.directory()?.to_owned();
         for part in ["skills", name].into_iter().chain(file.split('/')) {
@@ -148,8 +159,8 @@ impl Definitions {
                 return Err(format!("{}: file not found", path.display()));
             }
         }
-        text(&path, &mut (1024 * 1024))?;
-        Ok(path)
+        let text = text(&path, &mut (1024 * 1024))?;
+        Ok(SkillFile { path: Some(path), text: Cow::Owned(text) })
     }
 
     pub fn skill_descriptions(&self) -> impl Iterator<Item = (&str, &str, Option<&str>)> {
@@ -309,7 +320,7 @@ fn entries(dir: &Path) -> Result<Vec<PathBuf>, String> {
 fn resources(
     root: &Path,
     dir: &Path,
-    files: &mut BTreeMap<String, String>,
+    files: &mut BTreeMap<String, Cow<'static, str>>,
     remaining: &mut u64,
 ) -> Result<(), String> {
     for path in entries(dir)? {
@@ -324,7 +335,7 @@ fn resources(
                 .unwrap()
                 .to_str()
                 .ok_or_else(|| format!("{}: invalid filename", path.display()))?;
-            files.insert(relative.replace(MAIN_SEPARATOR, "/"), text(&path, remaining)?);
+            files.insert(relative.replace(MAIN_SEPARATOR, "/"), Cow::Owned(text(&path, remaining)?));
         }
     }
     Ok(())
@@ -577,7 +588,10 @@ mod tests {
         let root = fixture(temp.path());
         let mut defs = Definitions::open(temp.path().to_owned());
         let resource = "assets/template.txt";
-        assert_eq!(defs.skill_file("tighten", Some(resource)).unwrap(), root.join(resource));
+        assert_eq!(
+            defs.skill_file("tighten", Some(resource)).unwrap().path,
+            Some(root.join(resource))
+        );
         assert!(defs.skill_file("tighten", Some("../../ED.md")).is_err());
         assert!(defs.skill_file("..", None).is_err());
         let moved = root.join("moved");

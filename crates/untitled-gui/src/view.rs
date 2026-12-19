@@ -21,7 +21,7 @@ use untitled_core::{
 use untitled_presentation::tab_title;
 
 use super::*;
-use crate::sidebar::file_path;
+use crate::sidebar::{FilePreview, file_path};
 
 const DIVIDER: f32 = 1.;
 pub const PANEL_BUTTONS: f32 = 90.;
@@ -345,7 +345,17 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     };
     let visible = (main * 0.3).round();
     let preview_width = main - visible;
-    let overlay = if files && left > 0. {
+    let overlay = if let Some(reference) = s.chat.reference() {
+        Some(FilePreview::overlay(
+            Some(reference),
+            "ed-reference".into(),
+            preview_width,
+            pane_h,
+            m,
+            &kit,
+            |s| s.chat.close_reference(),
+        ))
+    } else if files && left > 0. {
         s.browser.overlay(preview_width, pane_h, m, &kit)
     } else {
         None
@@ -356,10 +366,16 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .fill(paper);
     if let Some(overlay) = overlay {
         // Clip the covered side without moving the document or changing its wrap width.
-        content = el().size(visible, pane_h).clip_soft(0.).child(content.absolute(-preview_width, 0.));
-        let edge = preview_width - 1.;
+        let from_left = s.chat.reference().is_none();
+        let offset = if from_left { preview_width } else { 0. };
+        content = el().size(visible, pane_h).clip_soft(0.).child(content.absolute(-offset, 0.));
+        let edge = if from_left { preview_width - 1. } else { 0. };
         let overlay = overlay.child(el().size(1., pane_h).fill(kit.c.border_muted).absolute(edge, 0.));
-        editor = editor.child(overlay).child(content);
+        editor = if from_left {
+            editor.child(overlay).child(content)
+        } else {
+            editor.child(content).child(overlay)
+        };
     } else {
         editor = editor.child(content);
     }
