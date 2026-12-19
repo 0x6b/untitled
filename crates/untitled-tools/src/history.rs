@@ -8,8 +8,8 @@ use untitled_core::editor::archive::{Kind, documents, read, revisions, visit};
 use untitled_store::chat::{Role, context, search};
 
 use super::{
-    Action, Document, Lines, ToolResult,
-    lines::{TextPage, excerpt},
+    Action, Document, ToolResult,
+    lines::{Lines, TextPage, excerpt},
     tools::*,
 };
 

@@ -1,6 +1,12 @@
-use std::sync::LazyLock;
+use std::{sync::LazyLock, time::Duration};
 
-use super::{Client, Duration, Policy, Response, Value, api_key, json};
+use reqwest::{
+    blocking::{Client, Response},
+    redirect::Policy,
+};
+use serde_json::{Value, json};
+
+use super::responses::api_key;
 
 /// Return an index into the local shortlist. Never insert model-supplied text.
 pub fn choose_phrase(
