@@ -93,12 +93,13 @@ fn strict(schema: &mut Value) {
 /// Keep tool results and encrypted reasoning local to this turn.
 pub fn chat(
     messages: &[Message],
+    local: &str,
     tools: Value,
     mut call: impl FnMut(&str, &Value) -> Value,
     mut delta: impl FnMut(&str) -> bool,
 ) -> Result<(), String> {
     let key = api_key("Ed")?;
-    let mut request = chat_request(&model("OPENAI_CHAT_MODEL", DEFAULT_MODEL), messages);
+    let mut request = chat_request(&model("OPENAI_CHAT_MODEL", DEFAULT_MODEL), messages, local);
     request["tools"] = tools;
     for _ in 0..32 {
         if !delta("") {
@@ -147,8 +148,9 @@ fn chat_body(model: &str, messages: &[Message], instructions: &str) -> Value {
     body
 }
 
-fn chat_request(model: &str, messages: &[Message]) -> Value {
-    let mut body = chat_body(model, messages, include_str!("ed.md"));
+fn chat_request(model: &str, messages: &[Message], local: &str) -> Value {
+    let instructions = format!("{}\n## Local writing guidance\n\n{local}", include_str!("ed.md"));
+    let mut body = chat_body(model, messages, &instructions);
     body["stream"] = json!(true);
     body["include"] = json!(["reasoning.encrypted_content"]);
     body["parallel_tool_calls"] = json!(false);
@@ -312,7 +314,7 @@ mod tests {
     #[test]
     fn only_terra_uses_low_reasoning_for_chat() {
         for model in ["gpt-6.1-terra", "other-model"] {
-            let body = chat_request(model, &[]);
+            let body = chat_request(model, &[], "");
             assert_eq!(body["model"], model);
             if model == "gpt-6.1-terra" {
                 assert_eq!(body["reasoning"]["effort"], "low");
@@ -329,7 +331,10 @@ mod tests {
             Message { role: Role::Assistant, content: "Hi!".into() },
             Message { role: Role::User, content: "日本語で".into() },
         ];
-        let body = chat_request("test-model", &messages);
+        let body = chat_request("test-model", &messages, "local preference");
+        let instructions = body["instructions"].as_str().unwrap();
+        assert!(instructions.contains("propose_edits"));
+        assert!(instructions.ends_with("local preference"));
         assert_eq!(body["store"], false);
         assert_eq!(body["stream"], true);
         assert_eq!(
@@ -349,7 +354,7 @@ mod tests {
         let event = json!({"type":"response.completed","response":{"output":output}});
         let stream = format!("data: {event}\n\n");
         let items = read_chat(stream.as_bytes(), |_| panic!()).unwrap();
-        let mut request = chat_request("test", &[]);
+        let mut request = chat_request("test", &[], "");
         assert!(
             continue_chat(&mut request, items, &mut |name, _| {
                 assert_eq!(name, "read_selection");

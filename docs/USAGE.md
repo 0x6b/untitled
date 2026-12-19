@@ -191,6 +191,14 @@ Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> or run `:ed` (also `:chat`) 
 
 To ask about a passage, select it and press <kbd>Space</kbd> <kbd>r</kbd>, run `:quote`, or right-click and choose **Quote in Ed**. Ed inserts the primary selection into the draft without sending it. Add your question and press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> to send.
 
+Start the draft with `/` and press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> to list commands. `/new`, `/history`, `/copy`, `/quote` and `/search` run locally. `/search 第三章 結び` opens an editable search across all conversations for the whole phrase, including the space. `/search` alone opens an empty search field.
+
+Use `/ed open-directory` to find Ed’s configuration folder. On first launch, untitled creates `ED.md` only if the folder is absent. Edit that file for writing guidance and optionally add `PREFERENCES.md`. Save your files and run `/ed reload`. If any file fails to load, Ed shows the error and keeps the last working set. Requests already underway keep their original definitions.
+
+To add `/tighten`, create `skills/tighten/SKILL.md` with YAML front matter (`name: tighten` and a `description` of when to use it, between two `---` lines), then write the instructions below. Run `/ed reload` and `/ed skills` to check the listing. `/tighten 会話文はそのままで` selects that skill for one request. Ed can also choose a skill from a plain-language request.
+
+**Ed sends writing guidance and preferences to OpenAI with each request.** For automatic selection it sends skill names and descriptions first. The active skill supplies its instructions and a list of files under its `references/` and `assets/` folders. Ed can send the contents of those files on demand. Use only UTF-8 text, no links, and keep the definitions and resources together within 1 MiB. Ed does not run skill scripts.
+
 **Ed can send unsaved text from any open tab to OpenAI.** Ed reads tabs as they were when you sent the message. Only the active tab at that point can receive proposals. With multiple selections, Ed can read all selected passages in document order. Each proposed edit must stay within one selected passage. Ed can still read surrounding text, Markdown headings, literal matches, or pages of text by line number. The sidebar shows what Ed read for the latest request.
 
 Try “Take the last sentence from the notes tab and insert it after the introduction here.” Ed can propose inserting text before or after a passage without replacing it. You can review each insertion separately.

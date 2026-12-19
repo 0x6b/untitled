@@ -15,7 +15,7 @@ use rune::Env;
 use rune::{AppHandle, Tx};
 #[cfg(test)]
 use tempfile::tempdir;
-use untitled_assistant::{ed, review::Review};
+use untitled_assistant::{definitions::Turn, ed, review::Review};
 use untitled_core::editor::{DocumentId, session::Session};
 use untitled_store::chat::{Message, Role, Store, Thread};
 use untitled_tools::{Action, Document, Receipt, Target, ToolResult};
@@ -28,22 +28,37 @@ use crate::{Panel, app};
 
 enum Update {
     Text(String),
-    Read(&'static str),
+    Read(String),
     Apply(Action),
 }
 
 fn run(
     mut document: Document,
+    mut turn: Turn,
     messages: &[untitled_openai::Message],
     tx: &async_channel::Sender<Update>,
     confirmations: &mpsc::Receiver<ToolResult<Receipt>>,
 ) -> Result<(), String> {
+    let mut tools = ed::functions(&document);
+    let instructions = turn.prepare(&mut tools);
     untitled_openai::chat(
         messages,
-        ed::functions(&document),
+        &instructions,
+        tools,
         |name, args| {
+            if let Some(result) = turn.invoke(name, args) {
+                if result.get("error").is_none() {
+                    let source = if name == "use_skill" {
+                        format!("/{} (auto)", args["name"].as_str().unwrap())
+                    } else {
+                        args["path"].as_str().unwrap().to_owned()
+                    };
+                    let _ = tx.try_send(Update::Read(source));
+                }
+                return result;
+            }
             if let Some(source) = ed::read_source(&document, name, args) {
-                let _ = tx.try_send(Update::Read(source));
+                let _ = tx.try_send(Update::Read(source.into()));
             }
             document.invoke(name, args, |action| {
                 tx.try_send(Update::Apply(action)).map_err(|_| "Stopped")?;
@@ -64,7 +79,7 @@ fn run(
 pub struct Conversation {
     pub thread: Thread,
     pub sent_selection: bool,
-    pub sources: Vec<&'static str>,
+    pub sources: Vec<String>,
     pub notice: String,
     pub unsaved: bool,
     request: Option<Request>,
@@ -135,6 +150,7 @@ impl Conversation {
 
     pub fn start(
         &mut self,
+        turn: Turn,
         session: &mut Session,
         db: &Path,
         review: Option<&Review>,
@@ -161,7 +177,7 @@ impl Conversation {
         // Keep the target and tracked ranges on the UI thread. Batch stream updates so
         // the UI only needs to save and lay out Markdown once per batch.
         spawn(move || {
-            let worker = spawn(move || run(document, &messages, &tx, &confirmations));
+            let worker = spawn(move || run(document, turn, &messages, &tx, &confirmations));
             while let Ok(first) = rx.recv_blocking() {
                 sleep(Duration::from_millis(40));
                 let mut updates = vec![first];

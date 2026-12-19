@@ -15,6 +15,7 @@ use rune_kit::{
     glyphs::{CLOCK, CLOSE, COPY, SEARCH},
     shell,
 };
+use untitled_assistant::definitions::{Definitions, RESERVED};
 use untitled_core::{
     editor::{Editor, Mode},
     theme::{Theme, highlight_scopes},
@@ -32,6 +33,29 @@ use crate::{
 
 #[derive(Default)]
 pub struct Chat(Option<Sidebar>);
+
+fn slash(input: &str) -> Option<(&str, &str)> {
+    let command = input.strip_prefix('/')?;
+    Some(
+        command
+            .split_once(char::is_whitespace)
+            .map_or((command, ""), |(name, rest)| (name, rest.trim())),
+    )
+}
+
+fn manage(definitions: &mut Definitions, arg: &str) -> Result<String, String> {
+    match arg {
+        "" => Ok("/ed reload · Reload saved definitions\n/ed skills · List skills\n/ed open-directory · Open Ed folder".into()),
+        "reload" => definitions.reload().map(|_| "Ed definitions reloaded".into()),
+        "skills" => definitions.skills(),
+        "open-directory" => {
+            let directory = definitions.directory()?;
+            untitled_host::open_external(directory).map_err(|e| e.to_string())?;
+            Ok(directory.display().to_string())
+        }
+        _ => Err("Unknown management command. See /ed.".into()),
+    }
+}
 
 #[derive(Default)]
 enum Screen {
@@ -144,10 +168,19 @@ impl Sidebar {
     }
 
     fn save(&mut self) {
-        if self.active.thread.draft != self.prompt.cmd {
-            self.active.thread.draft.clone_from(&self.prompt.cmd);
+        // Don't create a conversation for a local command, even while typing its prefix.
+        let local = slash(&self.prompt.cmd)
+            .is_some_and(|(name, _)| RESERVED.iter().any(|c| c.starts_with(name)));
+        let draft = if local { "" } else { &self.prompt.cmd };
+        if self.active.thread.draft != draft {
+            self.active.thread.draft = draft.to_owned();
             self.active.persist(&mut self.store);
         }
+    }
+
+    fn clear_command(&mut self) {
+        self.prompt.prompt_replace(0..self.prompt.cmd.len(), "");
+        self.save();
     }
 
     fn insert(&mut self, value: &str) {
@@ -341,6 +374,9 @@ impl Workspace {
                 feedback: None,
             };
             chat.resume(thread.unwrap_or_else(|| Thread { document, ..Default::default() }));
+            if let Some(error) = self.definitions.as_ref().and_then(Definitions::load_error) {
+                chat.active.notice = error.to_owned();
+            }
             self.chat.0 = Some(chat);
         }
         self.chat_follow();
@@ -416,17 +452,90 @@ impl Workspace {
         }
     }
 
-    fn send(&mut self) {
+    fn send(&mut self, tx: &mut Tx) {
         self.chat_follow();
         let Some(chat) = &mut self.chat.0 else { return };
-        if !self.chat_focused || chat.active.running() || !chat.flush() {
+        if !self.chat_focused || !chat.flush() {
             return;
         }
-        if !chat.prompt.cmd.trim().is_empty() {
-            chat.active
-                .thread
-                .messages
-                .push(Message::new(Role::User, take(&mut chat.active.thread.draft)));
+        let command = slash(&chat.prompt.cmd);
+        if let Some((name, arg)) = command
+            && (name.is_empty() || RESERVED.contains(&name))
+        {
+            let result = match name {
+                "" => Ok(format!(
+                    "/new · /history · /search · /copy · /quote\n/ed · Manage Ed\n{}",
+                    self.definitions
+                        .as_ref()
+                        .map(|d| d.skills().unwrap_or_else(|e| e))
+                        .unwrap_or_default()
+                )),
+                "ed" => self
+                    .definitions
+                    .as_mut()
+                    .ok_or_else(|| "Cannot locate Ed directory".to_string())
+                    .and_then(|d| manage(d, arg)),
+                "handoff" => Err("/handoff is reserved".into()),
+                "search" => {
+                    let query = arg.to_owned();
+                    chat.clear_command();
+                    chat.find(true);
+                    if let Screen::Find(search) = &mut chat.screen {
+                        search.input.prompt_replace(0..0, &query);
+                    }
+                    chat.refresh_results();
+                    return;
+                }
+                _ if !arg.is_empty() => Err(format!("/{name} takes no arguments")),
+                "new" | "history" if chat.active.running() => Err("Reply in progress".into()),
+                "quote" => {
+                    chat.clear_command();
+                    chat.quote(self.session.get_mut().active());
+                    chat.save();
+                    return;
+                }
+                _ => {
+                    let action = match name {
+                        "new" => GuiCommand::NewChat,
+                        "history" => GuiCommand::ListChats,
+                        "copy" => GuiCommand::CopyChat,
+                        _ => unreachable!(),
+                    };
+                    chat.clear_command();
+                    return self.chat_command(action, tx);
+                }
+            };
+            if result.is_ok() {
+                chat.clear_command();
+            }
+            chat.active.notice = result.unwrap_or_else(|e| e);
+            return;
+        }
+        if chat.active.running() {
+            return;
+        }
+        let Some(definitions) = &self.definitions else {
+            chat.active.notice = "Cannot locate Ed directory".into();
+            return;
+        };
+        let sending = !chat.prompt.cmd.trim().is_empty();
+        let manual = if sending {
+            command.map(|(name, _)| name)
+        } else if chat.active.awaiting_reply() {
+            slash(&chat.active.thread.messages.last().unwrap().content).map(|(name, _)| name)
+        } else {
+            return;
+        };
+        let turn = match definitions.turn(manual) {
+            Ok(turn) => turn,
+            Err(error) => {
+                chat.active.notice = error;
+                return;
+            }
+        };
+        if sending {
+            chat.active.thread.messages.push(Message::new(Role::User, chat.prompt.cmd.clone()));
+            chat.active.thread.draft.clear();
             chat.prompt.prompt_replace(0..chat.prompt.cmd.len(), "");
             chat.active.persist(&mut chat.store);
         }
@@ -435,7 +544,7 @@ impl Workspace {
         }
         let session = self.session.get_mut();
         let review = self.reviews.get_mut().get(session.active().buffer.document_id());
-        chat.active.start(session, &self.file, review, self.handle.clone());
+        chat.active.start(turn, session, &self.file, review, self.handle.clone());
     }
 
     fn copy_chat(&mut self, position: Option<usize>, tx: &mut Tx) {
@@ -471,7 +580,7 @@ impl Workspace {
             StopChat => chat.active.stop(),
             SendChat => {
                 chat.screen = Screen::Compose;
-                self.send();
+                self.send(tx);
             }
             NewChat | ListChats => {
                 if chat.active.running() {
@@ -1222,6 +1331,74 @@ mod tests {
     use crate::app;
     #[cfg(test)]
     use crate::tests;
+
+    #[test]
+    fn local_commands_never_create_messages_or_search_their_own_query() {
+        let dir = tempdir().unwrap();
+        let mut rt = tests::editor("abc");
+        rt.update(|s, tx| {
+            s.file = dir.path().join("session.sqlite");
+            s.definitions = Some(Definitions::open(dir.path().join("ed")));
+            s.toggle(Panel::Ed, tx);
+            let submit = |s: &mut Workspace, tx: &mut Tx, input: &str| {
+                s.chat_paste(input);
+                s.chat_key(K::Enter, Mods::CONTROL, tx);
+            };
+            for input in ["/ed", "/ed reload", "/ed skills"] {
+                submit(s, tx, input);
+                let side = s.chat.0.as_ref().unwrap();
+                assert!(!side.active.notice.is_empty());
+                assert!(side.prompt.cmd.is_empty());
+                assert!(side.store.summaries().unwrap().is_empty());
+            }
+            s.chat
+                .0
+                .as_mut()
+                .unwrap()
+                .store
+                .save(&mut Thread {
+                    messages: vec![Message::new(Role::Assistant, "第三章  結び")],
+                    ..Default::default()
+                })
+                .unwrap();
+            submit(s, tx, "/search");
+            let Screen::Find(search) = &s.chat.0.as_ref().unwrap().screen else { panic!() };
+            assert!(search.all && search.query.is_empty());
+            s.chat_key(K::Esc, Mods::NONE, tx);
+            submit(s, tx, "/search 第三章  結び");
+            let side = s.chat.0.as_ref().unwrap();
+            let Screen::Find(search) = &side.screen else { panic!() };
+            assert_eq!(search.input.cmd, "第三章  結び");
+            assert_eq!(search.hits.len(), 1);
+            assert!(side.active.thread.draft.is_empty());
+            assert!(side.active.thread.messages.is_empty() && !side.active.running());
+            tx.instant();
+        });
+        rt.frame(0.02);
+        assert!(rt.find("hit-0").is_some());
+    }
+
+    #[test]
+    fn unknown_commands_and_failed_reload_keep_the_input() {
+        let dir = tempdir().unwrap();
+        let mut rt = tests::editor("abc");
+        rt.update(|s, tx| {
+            s.file = dir.path().join("session.sqlite");
+            s.definitions = Some(Definitions::open(dir.path().join("ed")));
+            std::fs::write(dir.path().join("ed/ED.md"), "").unwrap();
+            s.toggle(Panel::Ed, tx);
+            for input in ["/ed reload", "/handoff", "/help", "/se", "/ed restore-defaults"] {
+                let side = s.chat.0.as_mut().unwrap();
+                side.clear_command();
+                s.chat_paste(input);
+                s.chat_key(K::Enter, Mods::CONTROL, tx);
+                let side = s.chat.0.as_ref().unwrap();
+                assert_eq!(side.prompt.cmd, input);
+                assert!(side.active.thread.messages.is_empty() && !side.active.running());
+                assert!(!side.active.notice.is_empty());
+            }
+        });
+    }
 
     #[test]
     fn search_opens_exact_matches_and_keeps_queries_out_of_drafts() {

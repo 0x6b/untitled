@@ -88,6 +88,7 @@ rune-kit = { git = "https://github.com/anomalyco/rune", rev = "d72137dd89095dedb
 schemars = "1.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+serde_yaml_ng = "0.10"
 tempfile = "3"
 terminal-colorsaurus = "1"
 textlint-v8 = { version = "0.5.2", default-features = false }

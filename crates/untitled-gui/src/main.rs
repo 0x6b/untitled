@@ -112,6 +112,7 @@ struct Workspace {
     lightbox: Option<Lightbox>,
     panels: Panels,
     chat: Chat,
+    definitions: Option<untitled_assistant::definitions::Definitions>,
     chat_focused: bool,
     browser_focused: bool,
     reviews: RefCell<HashMap<DocumentId, Review>>,
@@ -427,6 +428,10 @@ fn main() -> Result<()> {
 }
 
 fn app(session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<Workspace> {
+    #[cfg(not(test))]
+    let ed_dir = dirs::config_dir().map(|dir| dir.join("untitled/ed"));
+    #[cfg(test)]
+    let ed_dir = file.parent().filter(|p| p.is_absolute()).map(|dir| dir.join("ed"));
     let mut spec = AppSpec::new("Untitled", (760., 420.), || unreachable!(), view::view);
     spec.min_size = Some((360., 200.));
     spec.fonts = &[
@@ -455,6 +460,7 @@ fn app(session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<Works
             lightbox: None,
             panels: Default::default(),
             chat: Default::default(),
+            definitions: ed_dir.map(untitled_assistant::definitions::Definitions::open),
             chat_focused: false,
             browser_focused: false,
             reviews: Default::default(),
