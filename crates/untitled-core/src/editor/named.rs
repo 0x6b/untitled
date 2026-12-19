@@ -173,11 +173,13 @@ impl PrefixCommand {
         let K::Char(key) = key else { return None };
         Self::bindings(prefix).iter().find(|b| b.0 == key).map(|b| b.1)
     }
-    pub(super) fn hints(prefix: Pending, gui: bool) -> impl Iterator<Item = String> {
-        Self::bindings(prefix)
-            .iter()
-            .filter(move |(_, command, _)| gui || !matches!(command, Self::Gui(_)))
-            .map(|(key, _, hint)| format!("{key}  {hint}"))
+    pub(super) fn hints(prefix: Pending) -> impl Iterator<Item = KeyHint> {
+        Self::bindings(prefix).iter().map(|&(key, command, description)| KeyHint {
+            keys: vec![key.to_string()],
+            description,
+            submenu: command == Self::WindowMenu,
+            command: Some(command),
+        })
     }
 }
 
@@ -203,12 +205,7 @@ impl Builtin {
     }
 }
 
-pub(super) fn completion_label(name: &str, width: usize, gui: bool) -> String {
-    let keys = command_bindings(name, gui);
-    if keys.is_empty() { name.to_owned() } else { format!("{name:width$}  {}", keys.join(" / ")) }
-}
-
-pub fn command_bindings(name: &str, gui: bool) -> Vec<String> {
+pub fn command_bindings(name: &str, supports_shortcut: impl Fn(PrefixCommand) -> bool) -> Vec<String> {
     if let Some(action) = Action::parse(name) {
         return action.bindings().iter().map(ToString::to_string).collect();
     }
@@ -232,7 +229,7 @@ pub fn command_bindings(name: &str, gui: bool) -> Vec<String> {
         }
     }
     for &(key, mods, bound) in PrefixCommand::SHORTCUTS {
-        if bound != command || !(gui || matches!(bound, PrefixCommand::Workspace(_))) {
+        if bound != command || !supports_shortcut(bound) {
             continue;
         }
         let mut label = String::new();

@@ -397,7 +397,7 @@ impl Workspace {
         if key == K::Enter
             && mods == Mods::CONTROL
             && self.session.get_mut().active().ghosttext_connected
-            && self.session.get_mut().active().mode().status_label().is_some()
+            && self.session.get_mut().active().mode().is_editing()
         {
             if !tx.key_repeat() {
                 self.submit_browser_field();

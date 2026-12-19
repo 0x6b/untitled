@@ -8,6 +8,42 @@ use std::iter::from_fn;
 
 pub use utf16::{ResolvedRange, Surrogate, Utf16Range};
 
+/// Fit a page around the entire clause without renumbering the visible candidates.
+pub fn candidate_panel<T>(
+    mut page: Vec<T>,
+    clause: Range<usize>,
+    rows: usize,
+    border: usize,
+    selected: impl Fn(&T) -> bool,
+) -> Option<(usize, Vec<T>)> {
+    let above = clause.start;
+    let below = rows.saturating_sub(clause.end);
+    let upwards = page.len() + border > below && above > below;
+    let space = if upwards { above } else { below };
+    let len = page.len().min(space.saturating_sub(border));
+    if len == 0 {
+        return None;
+    }
+    let selected = page.iter().position(selected).unwrap_or(0);
+    let start = (selected + 1).saturating_sub(len);
+    page.truncate(start + len);
+    page.drain(..start);
+    let top = if upwards { above - len - border } else { clause.end };
+    Some((top, page))
+}
+
+#[test]
+fn candidate_panel_fits_around_the_whole_clause_and_keeps_selection_visible() {
+    let page = || vec![1, 2, 3, 4];
+    let panel = |clause, rows, border| candidate_panel(page(), clause, rows, border, |&i| i == 4);
+    assert_eq!(panel(6..8, 12, 0), Some((8, page())));
+    assert_eq!(panel(6..8, 11, 0), Some((2, page())));
+    assert_eq!(panel(6..8, 13, 2), Some((0, page())));
+    assert_eq!(panel(11..12, 12, 2), Some((5, page())));
+    assert_eq!(panel(4..5, 8, 2), Some((0, vec![3, 4])));
+    assert_eq!(panel(2..3, 5, 2), None);
+}
+
 /// Ranges refer to the original text; ends include all earlier edits in the batch.
 pub struct ByteEdit {
     pub old: Range<usize>,

@@ -3,6 +3,7 @@ pub mod archive;
 mod buffer;
 mod commands;
 mod completion;
+pub mod context;
 mod japanese;
 mod link;
 pub mod named;
@@ -21,7 +22,6 @@ use std::{
     collections::VecDeque,
     hash::{Hash, Hasher},
     mem::take,
-    ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -47,7 +47,7 @@ use crossterm::event::{KeyCode as K, KeyModifiers};
 use helix_core::Rope;
 #[cfg(feature = "ime")]
 use japanese::PreviousCommit;
-use named::{Builtin, PrefixCommand, completion_label};
+use named::{Builtin, PrefixCommand};
 use picker::Picker;
 pub use picker::{PickerPage, PickerRow, text_file_prefix};
 use regex_cursor::engines::meta::Regex;
@@ -65,42 +65,12 @@ use uuid::Uuid;
 pub struct MenuRow {
     pub label: Cow<'static, str>,
     pub selected: bool,
-    pub binding: Option<Range<usize>>,
+    pub digit: Option<char>,
 }
 
 impl MenuRow {
-    /// Place a candidate page around the visible clause without changing the viewport.
-    pub fn candidate_panel(
-        mut page: Vec<Self>,
-        clause: Range<usize>,
-        rows: usize,
-        border: usize,
-    ) -> Option<(usize, Vec<Self>)> {
-        let above = clause.start;
-        let below = rows.saturating_sub(clause.end);
-        let upwards = page.len() + border > below && above > below;
-        let space = if upwards { above } else { below };
-        let len = page.len().min(space.saturating_sub(border));
-        if len == 0 {
-            return None;
-        }
-        // Keep the original page numbers in sync with the IME's digit shortcuts.
-        let selected = page.iter().position(|row| row.selected).unwrap_or(0);
-        let start = (selected + 1).saturating_sub(len);
-        page.truncate(start + len);
-        page.drain(..start);
-        let top = if upwards { above - len - border } else { clause.end };
-        Some((top, page))
-    }
-
     fn plain(label: impl Into<Cow<'static, str>>, selected: bool) -> Self {
-        Self { label: label.into(), selected, binding: None }
-    }
-
-    fn hint(label: impl Into<Cow<'static, str>>) -> Self {
-        let label = label.into();
-        let binding = label.find("  ").map(|end| 0..end);
-        Self { label, selected: false, binding }
+        Self { label: label.into(), selected, digit: None }
     }
 }
 
@@ -119,23 +89,16 @@ pub enum Mode {
     Shell(bool), // insert output instead of piping the selection
 }
 impl Mode {
-    pub fn status_label(self) -> Option<(&'static str, &'static str)> {
-        let (label, scope) = match self {
-            Self::Normal => (" NOR ", "ui.statusline.normal"),
-            Self::Insert => (" INS ", "ui.statusline.insert"),
-            Self::Select => (" SEL ", "ui.statusline.select"),
-            Self::Command
-            | Self::Files
-            | Self::Pattern
-            | Self::Keep
-            | Self::Remove
-            | Self::Search
-            | Self::Shell(_) => {
-                return None;
-            }
-        };
-        Some((label, scope))
+    pub fn is_editing(self) -> bool {
+        matches!(self, Self::Normal | Self::Insert | Self::Select)
     }
+}
+
+pub struct CursorStatus {
+    pub selections: usize,
+    pub row: usize,
+    pub column: usize,
+    pub percent: usize,
 }
 
 #[derive(Default, Copy, Clone, PartialEq)]
@@ -151,25 +114,131 @@ pub enum Pending {
     Reload,
 }
 
+#[derive(Clone, Copy)]
+pub struct KeyHelp {
+    pub prefix: &'static [&'static str],
+    pub title: &'static str,
+    pending: Pending,
+}
+
+pub struct KeyHint {
+    /// Alternative next keys. Empty for an instruction without a binding.
+    pub keys: Vec<String>,
+    pub description: &'static str,
+    pub submenu: bool,
+    pub command: Option<PrefixCommand>,
+}
+
 impl Pending {
-    /// Canonical key sequence for the current next-key hints.
-    pub fn hint_prefix(self) -> Option<&'static str> {
+    pub fn key_help(self) -> Option<KeyHelp> {
         use helix_core::{movement::Direction, textobject::TextObject};
-        Some(match self {
-            Self::Space => "Space",
-            Self::Window => "Ctrl-w",
-            Self::Goto => "g",
-            Self::View => "z",
-            Self::Match(MatchKey::Menu) => "m",
-            Self::Match(MatchKey::Object(TextObject::Inside)) => "m i",
-            Self::Match(MatchKey::Object(TextObject::Around)) => "m a",
-            Self::Match(MatchKey::Add) => "m s",
-            Self::Match(MatchKey::Delete) => "m d",
-            Self::Match(MatchKey::Replace | MatchKey::With(_)) => "m r",
-            Self::Match(MatchKey::Paragraph(Direction::Forward)) => "]",
-            Self::Match(MatchKey::Paragraph(Direction::Backward)) => "[",
+        let (prefix, title): (&[&str], _) = match self {
+            Self::Space => (&["Space"], "Commands"),
+            Self::Window => (&["Ctrl-w"], "Window"),
+            Self::Goto => (&["g"], "Go to"),
+            Self::View => (&["z"], "View"),
+            Self::Match(MatchKey::Menu) => (&["m"], "Match"),
+            Self::Match(MatchKey::Object(TextObject::Inside)) => (&["m", "i"], "Select inside"),
+            Self::Match(MatchKey::Object(TextObject::Around)) => (&["m", "a"], "Select around"),
+            Self::Match(MatchKey::Add) => (&["m", "s"], "Add surround"),
+            Self::Match(MatchKey::Delete) => (&["m", "d"], "Delete surround"),
+            Self::Match(MatchKey::Replace | MatchKey::With(_)) => (&["m", "r"], "Replace surround"),
+            Self::Match(MatchKey::Paragraph(Direction::Forward)) => (&["]"], "Paragraph"),
+            Self::Match(MatchKey::Paragraph(Direction::Backward)) => (&["["], "Paragraph"),
             _ => return None,
-        })
+        };
+        Some(KeyHelp { prefix, title, pending: self })
+    }
+}
+
+impl KeyHelp {
+    pub fn hints(self) -> Vec<KeyHint> {
+        use action::Action::*;
+        use helix_core::movement::Direction;
+
+        let instruction = |description| {
+            vec![KeyHint { keys: Vec::new(), description, submenu: false, command: None }]
+        };
+        let actions: &[(Action, &str)] = match self.pending {
+            Pending::Goto => &[
+                (GotoFileStart, "File start or numbered line"),
+                (GotoLine, "Numbered line"),
+                (GotoLastLine, "File end"),
+                (GotoLineStart, "Line start"),
+                (GotoLineEnd, "Line end"),
+                (GotoFirstNonwhitespace, "First nonblank"),
+                (GotoColumn, "Column"),
+                (MoveLineDown, "Line down"),
+                (MoveLineUp, "Line up"),
+                (GotoWindowTop, "Screen top"),
+                (GotoWindowCenter, "Screen center"),
+                (GotoWindowBottom, "Screen bottom"),
+            ],
+            Pending::View => &[(AlignViewCenter, "Center cursor line")],
+            Pending::Match(MatchKey::Menu) => &[
+                (SelectTextobjectInner, "Select inside"),
+                (SelectTextobjectAround, "Select around"),
+                (SurroundAdd, "Add surround"),
+                (SurroundDelete, "Delete surround"),
+                (SurroundReplace, "Replace surround"),
+            ],
+            Pending::Match(MatchKey::Paragraph(Direction::Forward)) => {
+                &[(GotoNextParagraph, "Paragraph")]
+            }
+            Pending::Match(MatchKey::Paragraph(Direction::Backward)) => {
+                &[(GotoPrevParagraph, "Paragraph")]
+            }
+            Pending::Match(MatchKey::Object(_)) => {
+                return [
+                    ("w", "Word"),
+                    ("W", "WORD"),
+                    ("p", "Paragraph"),
+                    ("m", "Closest surround"),
+                    ("<char>", "Explicit surround"),
+                ]
+                .into_iter()
+                .map(|(key, description)| KeyHint {
+                    keys: vec![key.to_owned()],
+                    description,
+                    submenu: false,
+                    command: None,
+                })
+                .collect();
+            }
+            Pending::Match(MatchKey::Add) => return instruction("Type the surround character"),
+            Pending::Match(MatchKey::Delete | MatchKey::Replace) => {
+                return instruction("Type the existing surround (m for closest)");
+            }
+            Pending::Match(MatchKey::With(_)) => {
+                return instruction("Type the new surround character");
+            }
+            _ => &[],
+        };
+        let hint = |(action, description): (Action, &'static str)| {
+            let keys = action
+                .bindings()
+                .iter()
+                .filter_map(|b| match (self.pending, b) {
+                    (Pending::Goto, Binding::Goto(k))
+                    | (Pending::View, Binding::View(k))
+                    | (Pending::Match(MatchKey::Menu), Binding::Match(k))
+                    | (Pending::Match(MatchKey::Paragraph(Direction::Forward)), Binding::Next(k))
+                    | (Pending::Match(MatchKey::Paragraph(Direction::Backward)), Binding::Prev(k)) => {
+                        Some(k.to_string())
+                    }
+                    _ => None,
+                })
+                .collect();
+            let submenu = self.pending == Pending::Match(MatchKey::Menu);
+            KeyHint { keys, description, submenu, command: None }
+        };
+        actions
+            .iter()
+            .copied()
+            .map(hint)
+            .chain(PrefixCommand::hints(self.pending))
+            .chain((self.pending == Pending::Goto).then(|| hint((GotoLastModification, "Last edit"))))
+            .collect()
     }
 }
 
@@ -440,129 +509,45 @@ impl Editor {
         if let Some(ime) = &self.japanese
             && ime.active_clause().is_some()
         {
-            let mut lines = ime.menu_rows(rows);
+            let mut lines: Vec<_> = ime.menu_rows(rows).into_iter().map(|row| MenuRow {
+                label: row.text.into(), selected: row.selected, digit: row.digit,
+            }).collect();
             if (ime.registering() || self.mode() == Mode::Insert) && !self.msg.is_empty() {
-                lines.insert(0, (self.msg.clone(), false));
+                lines.insert(0, MenuRow::plain(self.msg.clone(), false));
             }
-            return lines
-                .into_iter()
-                .map(|(label, selected)| MenuRow::plain(label, selected))
-                .collect();
+            return lines;
         }
         Vec::new()
     }
-    /// Each row carries its label, selection state, and the byte range of its key binding.
-    pub fn menu_rows(&mut self, rows: usize, gui: bool) -> Vec<MenuRow> {
+    pub fn completing_command(&self) -> bool {
+        self.completion.as_ref().is_some_and(|menu| menu.start == 0)
+            && self.japanese_active_clause().is_none()
+    }
+    pub fn menu_rows(&mut self, rows: usize) -> Vec<MenuRow> {
         if self.japanese_active_clause().is_some() {
             return self.conversion_rows(rows);
         }
         let limit = rows.min(8);
-        if let InputState::Picker(picker) = &mut self.input {
-            return picker.menu_rows(rows, limit);
-        }
-        let hints: &[&str] = match self.pending() {
-            prefix @ (Pending::Space | Pending::Window | Pending::Goto | Pending::View) => {
-                use action::Action::*;
-                let actions: &[(Action, &str)] = match prefix {
-                    Pending::Goto => &[
-                        (GotoFileStart, "File start or numbered line"),
-                        (GotoLine, "Numbered line"),
-                        (GotoLastLine, "File end"),
-                        (GotoLineStart, "Line start"),
-                        (GotoLineEnd, "Line end"),
-                        (GotoFirstNonwhitespace, "First nonblank"),
-                        (GotoColumn, "Column"),
-                        (MoveLineDown, "Line down"),
-                        (MoveLineUp, "Line up"),
-                        (GotoWindowTop, "Screen top"),
-                        (GotoWindowCenter, "Screen center"),
-                        (GotoWindowBottom, "Screen bottom"),
-                    ],
-                    Pending::View => &[(AlignViewCenter, "Center cursor line")],
-                    _ => &[],
-                };
-                let hint = |(action, desc): &(Action, &str)| {
-                    let keys = action
-                        .bindings()
-                        .iter()
-                        .filter_map(|b| match (prefix, b) {
-                            (Pending::Goto, Binding::Goto(k))
-                            | (Pending::View, Binding::View(k)) => Some(k.to_string()),
-                            _ => None,
-                        })
-                        .collect::<Vec<_>>();
-                    format!("{}  {desc}", keys.join(", "))
-                };
-                return actions
-                    .iter()
-                    .map(hint)
-                    .chain(PrefixCommand::hints(prefix, gui))
-                    .chain(
-                        (prefix == Pending::Goto)
-                            .then(|| hint(&(GotoLastModification, "Last edit"))),
-                    )
-                    .take(rows)
-                    .map(MenuRow::hint)
-                    .collect();
-            }
-            Pending::Match(MatchKey::Menu) => &[
-                "i  Select inside",
-                "a  Select around",
-                "s  Add surround",
-                "d  Delete surround",
-                "r  Replace surround",
-            ],
-            Pending::Match(MatchKey::Object(_)) => &[
-                "w  Word",
-                "W  WORD",
-                "p  Paragraph",
-                "m  Closest surround",
-                "<char>  Explicit surround",
-            ],
-            Pending::Match(MatchKey::Add) => &["Type the surround character"],
-            Pending::Match(MatchKey::Delete | MatchKey::Replace) => {
-                &["Type the existing surround (m for closest)"]
-            }
-            Pending::Match(MatchKey::With(_)) => &["Type the new surround character"],
-            Pending::Match(MatchKey::Paragraph(_)) => &["p  Paragraph"],
-            Pending::Match(MatchKey::Find(_, _)) => &["Type the character to find"],
-            Pending::Replace => &["Type the replacement character"],
+        let prompt = match self.pending() {
+            Pending::Match(MatchKey::Find(_, _)) => "Type the character to find",
+            Pending::Replace => "Type the replacement character",
             _ => {
-                if self.completion.as_ref().is_some_and(|menu| menu.start != 0) {
-                    return self
-                        .candidates(limit)
-                        .map(|(name, sel)| MenuRow::plain(name.to_owned(), sel))
-                        .collect();
-                }
-                let width = self.candidates(limit).map(|(name, _)| name.len()).max().unwrap_or(0);
                 return self
                     .candidates(limit)
-                    .map(|(name, selected)| {
-                        let label = completion_label(name, width, gui);
-                        let start = width + 2;
-                        let binding = label
-                            .get(start..)
-                            .filter(|s| !s.is_empty())
-                            .map(|suffix| start..start + suffix.find(" (").unwrap_or(suffix.len()));
-                        MenuRow { label: label.into(), selected, binding }
-                    })
+                    .map(|(name, selected)| MenuRow::plain(name.to_owned(), selected))
                     .collect();
             }
         };
-        hints.iter().copied().take(rows).map(MenuRow::hint).collect()
+        std::iter::once(MenuRow::plain(prompt, false)).take(rows).collect()
     }
-    pub fn status_details(&self, head: &Cell<'_>, cells: &Layout<'_>, full: bool) -> String {
+    pub fn cursor_status(&self, head: &Cell<'_>, cells: &Layout<'_>) -> CursorStatus {
         let row = head.line + 1;
-        let column = head.grapheme + 1;
-        let percent = row * 100 / (cells.last_line() + 1);
-        let selections = self.buffer.spans.cursors(cells).count();
-        let mut details = format!("{selections} sel  {row}:{column}  {percent}%");
-        if full {
-            let ending = if self.buffer.has_crlf() { "CRLF" } else { "LF" };
-            use std::fmt::Write as _;
-            write!(details, "  {ending}").unwrap();
+        CursorStatus {
+            selections: self.buffer.spans.cursors(cells).count(),
+            row,
+            column: head.grapheme + 1,
+            percent: row * 100 / (cells.last_line() + 1),
         }
-        details
     }
     #[cfg(test)]
     fn key(&mut self, k: K) -> bool {

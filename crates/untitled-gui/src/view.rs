@@ -68,7 +68,7 @@ impl Metrics {
     }
     pub fn overflow_message(self, ed: &Editor, width: f32) -> bool {
         use unicode_width::UnicodeWidthStr;
-        ed.mode().status_label().is_some()
+        ed.mode().is_editing()
             && ed.pending() == Pending::None
             && !ed.has_japanese_preedit()
             && !ed.msg.is_empty()

@@ -217,7 +217,7 @@ pub fn build(
                                     .color(kit.c.text_muted),
                             )
                     }
-                    PickerRow::Search { path, line, snippet, highlight } => {
+                    PickerRow::Search { path, line, snippet, highlight, .. } => {
                         let file = path.file_name().unwrap_or_default().to_string_lossy();
                         let location = format!("{file}:{line}");
                         let mut body = text(snippet.to_owned())
@@ -271,9 +271,9 @@ pub fn build(
                     let mut caps = row().gap(4.).items_center();
                     // Rune uses the shared preview shortcut for its embedded pane.
                     let keys = match name.as_ref() {
-                        TOGGLE_PREVIEW => command_bindings("open-preview", true),
+                        TOGGLE_PREVIEW => command_bindings("open-preview", |_| true),
                         "open-preview" => Vec::new(),
-                        _ => command_bindings(&name, true),
+                        _ => command_bindings(&name, |_| true),
                     };
                     for key in keys.iter().take(if width < 420. { 1 } else { 3 }) {
                         caps = caps.child(Keybind::new(&[key]).keep_case().build(kit));

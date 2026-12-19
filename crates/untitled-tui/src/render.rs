@@ -24,7 +24,9 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 use untitled_core::{
     editor::{
-        Editor, MenuRow, Mode, Pending, TextVersion, is_json, panes::Panes, session::Session,
+        CursorStatus, Editor, KeyHelp, MenuRow, Mode, Pending, PickerPage, PickerRow, TextVersion, is_json,
+        named::{PrefixCommand, command_bindings},
+        panes::Panes, session::Session,
     },
     theme::{HighlightCache, Theme},
 };
@@ -123,6 +125,121 @@ fn tab_bar(session: &Session, width: usize, theme: &Theme) -> Result<TabBar> {
     queue!(bar, SetAttribute(Attribute::Reset))?;
     Ok(TabBar { bytes: bar, hits })
 }
+
+struct TerminalRow {
+    label: String,
+    selected: bool,
+    binding: Option<Range<usize>>,
+}
+
+impl From<MenuRow> for TerminalRow {
+    fn from(row: MenuRow) -> Self {
+        let label = match row.digit {
+            Some(digit) => format!("{digit}. {}", row.label),
+            None => row.label.into_owned(),
+        };
+        Self { label, selected: row.selected, binding: None }
+    }
+}
+
+fn picker_rows(page: PickerPage<'_>, height: usize) -> Vec<TerminalRow> {
+    let mut lines: Vec<_> = page.preview.into_iter().take(height.saturating_sub(8))
+        .map(|label| TerminalRow { label, selected: false, binding: None }).collect();
+    let len = page.rows.len();
+    if len == 0 {
+        lines.push(TerminalRow { label: page.status.into(), selected: false, binding: None });
+    }
+    for (i, row) in page.rows.into_iter().enumerate() {
+        let index = page.start + i;
+        let label = match row {
+            PickerRow::File { path, preview: "" } => path.to_owned(),
+            PickerRow::File { path, preview } => format!("{path}  ·  {preview}"),
+            PickerRow::Heading { path, .. } if page.count > len => {
+                let marker = match (i == 0 && index > 0, i + 1 == len && index + 1 < page.count) {
+                    (true, true) => '↕',
+                    (true, false) => '↑',
+                    (false, true) => '↓',
+                    (false, false) => ' ',
+                };
+                format!("{marker} {path}")
+            }
+            PickerRow::Heading { path, .. } => path.to_owned(),
+            PickerRow::Search { path, line, column, snippet, .. } => {
+                let path = path.to_string_lossy().replace(char::is_control, "�");
+                format!("{path}:{line}:{column}  ·  {snippet}")
+            }
+        };
+        lines.push(TerminalRow { label, selected: index == page.selected, binding: None });
+    }
+    lines
+}
+
+#[test]
+fn heading_markers_indicate_hidden_rows() {
+    for (start, marker) in [(0, "↓"), (1, "↕"), (2, "↑")] {
+        let page = PickerPage {
+            rows: vec![PickerRow::Heading { path: "章", title: "章", depth: 1, line: 2 }],
+            preview: vec![], selected: start, start, count: 3, status: "",
+        };
+        let rows = picker_rows(page, 1);
+        assert_eq!(rows[0].label, format!("{marker} 章"));
+        assert!(rows[0].selected);
+    }
+}
+
+fn align_shortcuts(rows: &mut [TerminalRow]) {
+    let width = rows.iter().map(|row| row.label.len()).max().unwrap_or(0);
+    for row in rows {
+        let keys = command_bindings(&row.label, |cmd| matches!(cmd, PrefixCommand::Workspace(_)));
+        if !keys.is_empty() {
+            let keys = keys.join(" / ");
+            let start = width + 2;
+            row.binding = Some(start..start + keys.find(" (").unwrap_or(keys.len()));
+            row.label = format!("{:width$}  {keys}", row.label);
+        }
+    }
+}
+
+#[test]
+fn command_shortcuts_align_and_leave_conditions_unstyled() {
+    let mut rows = ["new", "toggle-task", "toggle-input-origins"].map(|name| TerminalRow {
+        label: name.into(), selected: false, binding: None,
+    });
+    align_shortcuts(&mut rows);
+    assert_eq!(rows[0].label, "new                   Space n");
+    assert_eq!(rows[1].label, "toggle-task           Enter (inside task marker)");
+    assert_eq!(&rows[1].label[rows[1].binding.clone().unwrap()], "Enter");
+    assert_eq!(rows[2].binding, None);
+}
+
+fn hint_rows(help: KeyHelp, rows: usize) -> Vec<TerminalRow> {
+    help.hints()
+        .into_iter()
+        .filter(|hint| !matches!(hint.command, Some(PrefixCommand::Gui(_))))
+        .take(rows)
+        .map(|hint| {
+            let mut label = hint.keys.join(", ");
+            let binding = (!label.is_empty()).then_some(0..label.len());
+            if binding.is_some() {
+                label.push_str("  ");
+            }
+            label.push_str(hint.description);
+            TerminalRow { label, selected: false, binding }
+        })
+        .collect()
+}
+
+#[test]
+fn key_help_filters_gui_commands_and_emphasizes_all_alternatives() {
+    let space = hint_rows(Pending::Space.key_help().unwrap(), usize::MAX);
+    assert!(space.iter().any(|row| row.label == "w  Window commands"));
+    assert!(!space.iter().any(|row| row.label == "v  Preview"));
+    let view = hint_rows(Pending::View.key_help().unwrap(), 1);
+    assert_eq!(view[0].label, "z, c  Center cursor line");
+    assert_eq!(view[0].binding, Some(0..4));
+    assert!(hint_rows(Pending::Goto.key_help().unwrap(), 0).is_empty());
+}
+
 fn draw(
     ed: &mut Editor,
     terminal_out: &mut impl Write,
@@ -137,9 +254,23 @@ fn draw(
     let w = usize::from(w.max(1));
     let rows = usize::from(h.saturating_sub(1));
     ed.rows = rows;
-    let lines = if focused { ed.menu_rows(rows, false) } else { Vec::new() };
+    let lines = if !focused {
+        Vec::new()
+    } else if let Some(help) = ed.pending().key_help()
+        && ed.japanese_active_clause().is_none()
+    {
+        hint_rows(help, rows)
+    } else if let Some(page) = ed.picker_page() {
+        picker_rows(page, rows)
+    } else {
+        let mut lines: Vec<_> = ed.menu_rows(rows).into_iter().map(TerminalRow::from).collect();
+        if ed.completing_command() {
+            align_shortcuts(&mut lines);
+        }
+        lines
+    };
     let ime = focused && ed.mode() == Mode::Insert && ed.japanese_enabled();
-    let menu_top = if ime { rows } else { rows - lines.len() };
+    let menu_top = if ime { rows } else { rows.saturating_sub(lines.len()) };
     let margin = ed.buffer.gutter(w);
     ed.wrap_cols = w - margin;
     let original = ed.buffer.layout(ed.wrap_cols);
@@ -324,7 +455,7 @@ fn draw(
     if ime {
         let clause = start.row.saturating_sub(top)..(panel_row + 1).saturating_sub(top);
         if w - margin >= 6
-            && let Some((first, lines)) = MenuRow::candidate_panel(lines, clause, rows, 2)
+            && let Some((first, lines)) = untitled_layout::candidate_panel(lines, clause, rows, 2, |row| row.selected)
         {
             let panel_height = lines.len() + 2;
             let width =
@@ -344,7 +475,7 @@ fn draw(
                     let (left, right) = if i == 0 { ('╭', '╮') } else { ('╰', '╯') };
                     queue!(row, Print(format!("{left}{}{right}", "─".repeat(width - 2))))?;
                 } else {
-                    let MenuRow { label, selected, .. } = &lines[i - 1];
+                    let TerminalRow { label, selected, .. } = &lines[i - 1];
                     let style = theme[if *selected { "ui.menu.selected" } else { "ui.menu" }];
                     queue!(
                         row,
@@ -374,7 +505,7 @@ fn draw(
             }
         }
     } else {
-        for (i, MenuRow { label, selected, binding }) in lines.into_iter().enumerate() {
+        for (i, TerminalRow { label, selected, binding }) in lines.into_iter().take(rows).enumerate() {
             let y = menu_top + i;
             gutters[y].clear();
             let row = &mut body[y];
@@ -409,7 +540,7 @@ fn draw(
     if let Some(out) = body.get_mut(rows) {
         let mut status = if ed.pending() == Pending::Reload {
             "Reload and discard edits? [y/N]".into()
-        } else if ed.mode().status_label().is_none() {
+        } else if !ed.mode().is_editing() {
             ed.command_line()
         } else {
             let marker = if ed.disk_conflict { " [disk!]" } else { "" };
@@ -429,11 +560,21 @@ fn draw(
         )?;
         let mut used = 0;
         let mut details_start = None;
-        if let Some((label, style)) = ed.mode().status_label() {
+        let badge = match ed.mode() {
+            Mode::Normal => Some((" NOR ", "ui.statusline.normal")),
+            Mode::Insert => Some((" INS ", "ui.statusline.insert")),
+            Mode::Select => Some((" SEL ", "ui.statusline.select")),
+            _ => None,
+        };
+        if let Some((label, style)) = badge {
             let style = theme[style];
             used = label.len().min(w);
             if ed.msg.is_empty() && ed.pending() != Pending::Reload {
-                let details = ed.status_details(head, &original, w >= 52);
+                let CursorStatus { selections, row, column, percent } = ed.cursor_status(head, &original);
+                let mut details = format!("{selections} sel  {row}:{column}  {percent}%");
+                if w >= 52 {
+                    details.push_str(if ed.buffer.has_crlf() { "  CRLF" } else { "  LF" });
+                }
                 if let Some(padding) = w.checked_sub(used + status.width() + details.width()) {
                     status.push_str(&" ".repeat(padding));
                     details_start = Some(status.len());
@@ -474,7 +615,7 @@ fn draw(
         }
     }
     queue!(update, SetAttribute(Attribute::Reset))?;
-    if caret.row - top < menu_top && ed.mode().status_label().is_some() {
+    if caret.row - top < menu_top && ed.mode().is_editing() {
         queue!(
             update,
             at((caret.col + margin) as u16, (caret.row - top) as u16),

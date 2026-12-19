@@ -72,20 +72,22 @@ pub struct PickerPage<'a> {
     pub preview: Vec<String>,
     pub selected: usize,
     pub start: usize,
+    pub count: usize,
     pub status: &'static str,
 }
 
+#[derive(Debug, PartialEq)]
 pub enum PickerRow<'a> {
     File { path: &'a str, preview: &'a str },
     Heading { path: &'a str, title: &'a str, depth: usize, line: usize },
-    Search { path: &'a Path, line: usize, snippet: &'a str, highlight: std::ops::Range<usize> },
+    Search { path: &'a Path, line: usize, column: usize, snippet: &'a str, highlight: std::ops::Range<usize> },
 }
 
 pub struct Picker {
     source: Source,
     names: Vec<String>,
     // A missing entry is uninspected; None is a rejected file.
-    labels: HashMap<usize, Option<(String, usize)>>,
+    labels: HashMap<usize, Option<(String, String)>>,
     matcher: Matcher,
     utf32: Vec<char>,
     // Sort by descending score, then by index in the sorted file list.
@@ -312,33 +314,6 @@ impl Picker {
         };
         true
     }
-    pub(super) fn menu_rows(&mut self, rows: usize, limit: usize) -> Vec<MenuRow> {
-        let mut lines: Vec<_> = self
-            .preview_lines()
-            .take(rows - limit)
-            .map(|line| MenuRow::plain(line.to_owned(), false))
-            .collect();
-        lines.extend(
-            self.lines(limit)
-                .map(|(name, sel)| MenuRow::plain(name.to_owned(), sel)),
-        );
-        if let Source::Headings { top, .. } = self.source
-            && self.hits.len() > limit
-        {
-            for (i, line) in lines.iter_mut().enumerate() {
-                let above = i == 0 && top > 0;
-                let below = i + 1 == limit && top + limit < self.hits.len();
-                let marker = match (above, below) {
-                    (true, true) => "↕ ",
-                    (true, false) => "↑ ",
-                    (false, true) => "↓ ",
-                    (false, false) => "  ",
-                };
-                line.label.to_mut().insert_str(0, marker);
-            }
-        }
-        lines
-    }
     fn page_start(&mut self, max: usize) -> usize {
         let start = if let Source::Headings { top, .. } = &mut self.source {
             *top = (*top)
@@ -360,26 +335,6 @@ impl Picker {
             Source::Search(search) => search.status(),
         }
     }
-    fn lines(&mut self, max: usize) -> impl Iterator<Item = (&str, bool)> {
-        let start = self.page_start(max);
-        let empty = (self.len() == 0).then(|| (self.status(), false));
-        let picker = &*self;
-        let rows = (start..picker.len()).map(move |i| {
-            let label = if let Source::Search(search) = &picker.source {
-                search.results[i].label.as_str()
-            } else {
-                let (_, j) = picker.hits[i];
-                picker
-                    .labels
-                    .get(&j)
-                    .and_then(Option::as_ref)
-                    .map(|(label, _)| label.as_str())
-                    .unwrap_or(&picker.names[j])
-            };
-            (label, i == picker.selected)
-        });
-        empty.into_iter().chain(rows).take(max)
-    }
 }
 
 /// Read the same bounded text sample used to decide whether to show a file in the picker.
@@ -394,14 +349,14 @@ pub fn text_file_prefix(file: &mut File) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-fn file_label(root: &Path, name: &str) -> Option<(String, usize)> {
+fn file_label(root: &Path, name: &str) -> Option<(String, String)> {
     let mut file = File::open(root.join(name)).ok()?;
     let mut bytes = text_file_prefix(&mut file)?;
     if bytes.len() == 512 {
         file.take(8192 - 512).read_to_end(&mut bytes).ok()?;
     }
     Some(if bytes.contains(&0) {
-        (name.to_owned(), name.len())
+        (name.to_owned(), String::new())
     } else {
         picker_label(name, &String::from_utf8_lossy(&bytes))
     })
@@ -411,55 +366,65 @@ fn suffixes(path: &Path) -> impl Iterator<Item = &Path> {
     path.ancestors().skip(1).map(|p| path.strip_prefix(p).unwrap())
 }
 
-fn picker_label(name: &str, text: &str) -> (String, usize) {
+fn picker_label(name: &str, text: &str) -> (String, String) {
     let Some(line) = text.lines().map(str::trim).find(|line| !line.is_empty()) else {
-        return (name.to_owned(), name.len());
+        return (name.to_owned(), String::new());
     };
     let preview: String = line
         .chars()
         .take(120)
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
-    (format!("{name}  ·  {preview}"), name.len())
+    (name.to_owned(), preview)
+}
+
+#[cfg(test)]
+fn paths(e: &mut Editor, height: usize) -> Vec<(&str, bool)> {
+    e.rows = height;
+    let page = e.picker_page().unwrap();
+    page.rows.into_iter().enumerate().map(|(i, row)| {
+        let (PickerRow::Heading { path, .. } | PickerRow::File { path, .. }) = row else { panic!() };
+        (path, page.start + i == page.selected)
+    }).collect()
 }
 
 #[test]
-fn toc_scrolls_one_heading_at_a_time_and_marks_hidden_rows() {
-    for gui in [false, true] {
+fn toc_scrolls_one_heading_at_a_time() {
+    for height in [8, 12] {
         let text = (1..=20).map(|i| format!("# Chapter {i}\n")).collect::<String>();
         let mut e = Editor::default();
         e.buffer.text = text.clone().into();
         e.start_toc();
         let check = |e: &mut Editor, first, last, selected| {
-            let rows = e.menu_rows(12, gui);
+            let rows = paths(e, height);
             assert_eq!(rows.len(), 8);
-            assert_eq!(rows[0].label, first);
-            assert_eq!(rows[7].label, last);
-            assert_eq!(rows.iter().position(|row| row.selected), Some(selected));
+            assert_eq!(rows[0].0, first);
+            assert_eq!(rows[7].0, last);
+            assert_eq!(rows.iter().position(|row| row.1), Some(selected));
         };
-        check(&mut e, "  Chapter 1", "↓ Chapter 8", 0);
+        check(&mut e, "Chapter 1", "Chapter 8", 0);
         for _ in 0..7 {
             e.key(K::Down);
         }
-        check(&mut e, "  Chapter 1", "↓ Chapter 8", 7);
+        check(&mut e, "Chapter 1", "Chapter 8", 7);
         e.key(K::Down);
-        check(&mut e, "↑ Chapter 2", "↓ Chapter 9", 7);
+        check(&mut e, "Chapter 2", "Chapter 9", 7);
         e.key(K::Down);
-        check(&mut e, "↑ Chapter 3", "↓ Chapter 10", 7);
+        check(&mut e, "Chapter 3", "Chapter 10", 7);
         for _ in 0..7 {
             e.key(K::Up);
         }
-        check(&mut e, "↑ Chapter 3", "↓ Chapter 10", 0);
+        check(&mut e, "Chapter 3", "Chapter 10", 0);
         e.key(K::Up);
-        check(&mut e, "↑ Chapter 2", "↓ Chapter 9", 0);
-        assert_eq!(e.menu_rows(1, gui), [MenuRow::plain("↕ Chapter 2", true)]);
+        check(&mut e, "Chapter 2", "Chapter 9", 0);
+        assert_eq!(paths(&mut e, 1), [("Chapter 2", true)]);
         e.key(K::End);
-        check(&mut e, "↑ Chapter 13", "  Chapter 20", 7);
+        check(&mut e, "Chapter 13", "Chapter 20", 7);
         e.key(K::Down);
-        check(&mut e, "  Chapter 1", "↓ Chapter 8", 0);
+        check(&mut e, "Chapter 1", "Chapter 8", 0);
         e.key(K::Up);
         e.clipboard_paste("20".into());
-        assert_eq!(e.menu_rows(8, gui), [MenuRow::plain("Chapter 20", true)]);
+        assert_eq!(paths(&mut e, 8), [("Chapter 20", true)]);
         e.key(K::Enter);
         assert_eq!(e.buffer.head, text.find("# Chapter 20").unwrap());
     }
@@ -481,9 +446,8 @@ fn toc_filters_the_draft_and_jumps_to_the_selected_duplicate() {
     for c in [' ', 's'] {
         assert!(e.space_key(K::Char(c), |_| unreachable!()));
     }
-    let InputState::Picker(picker) = &mut e.input else { panic!("heading picker") };
     assert_eq!(
-        picker.lines(8).collect::<Vec<_>>(),
+        paths(&mut e, 8),
         [
             ("設計", false),
             ("設計 › Windows", false),
@@ -502,9 +466,9 @@ fn toc_filters_the_draft_and_jumps_to_the_selected_duplicate() {
     e.apply_format(&revised);
     e.apply_format(&format!("# 前書き\n\n{revised}"));
     e.start_toc();
-    let rows = e.menu_rows(8, false);
-    assert_eq!(rows[0].label, "前書き");
-    assert_eq!(rows[1].label, "概要");
+    let rows = paths(&mut e, 8);
+    assert_eq!(rows[0].0, "前書き");
+    assert_eq!(rows[1].0, "概要");
 }
 
 #[test]
@@ -531,13 +495,13 @@ fn picker_respects_ignore_rules_and_preserves_dirty_buffer() -> Result<()> {
         ..Default::default()
     };
     e.start_picker(false)?;
-    let InputState::Picker(picker) = &mut e.input else { panic!("file picker") };
-    let rows = picker.lines(8).collect::<Vec<_>>();
+    e.rows = 8;
+    let rows = e.picker_page().unwrap().rows;
     assert_eq!(rows.len(), 5);
-    assert!(rows.iter().any(|(s, _)| s.starts_with("README  ·  notes")));
-    assert!(rows.iter().any(|(s, _)| s.starts_with("memo.json  ·  {}")));
-    assert!(!rows.iter().any(|(s, _)| s.starts_with("binary.md")));
-    assert!(rows.contains(&("memo.TXT  ·  初稿 です", false)));
+    assert!(rows.contains(&PickerRow::File { path: "README", preview: "notes" }));
+    assert!(rows.contains(&PickerRow::File { path: "memo.json", preview: "{}" }));
+    assert!(!rows.iter().any(|r| matches!(r, PickerRow::File { path: "binary.md", .. })));
+    assert!(rows.contains(&PickerRow::File { path: "memo.TXT", preview: "初稿 です" }));
     e.clipboard_paste("設計".into());
     e.key(K::Tab);
     assert_eq!(e.picked_path(), Some(root.join("設計メモ.md")));
@@ -564,11 +528,12 @@ fn file_picker_checks_offscreen_paths_when_they_first_match() -> Result<()> {
     }
     let mut e = Editor { path: root.join("draft"), ..Default::default() };
     e.start_picker(false)?;
-    assert_eq!(e.menu_rows(1, false), [MenuRow::plain("b  ·  first", true)]);
+    e.rows = 1;
+    assert_eq!(e.picker_page().unwrap().rows, [PickerRow::File { path: "b", preview: "first" }]);
     write(root.join("c"), "now text")?;
     e.clipboard_paste("c".into());
     assert_eq!(e.picked_path(), Some(root.join("c")));
-    assert_eq!(e.menu_rows(1, false), [MenuRow::plain("c  ·  now text", true)]);
+    assert_eq!(e.picker_page().unwrap().rows, [PickerRow::File { path: "c", preview: "now text" }]);
     e.key(K::Backspace);
     e.key(K::BackTab);
     assert_eq!(e.picked_path(), Some(root.join("d")));
@@ -586,9 +551,8 @@ fn buffer_labels_stay_distinct_when_filtering_by_a_hidden_parent() {
         ..Default::default()
     };
     session.start_buffer_picker();
-    let InputState::Picker(picker) = &mut session.active().input else { panic!("buffer picker") };
     assert_eq!(
-        picker.lines(8).collect::<Vec<_>>(),
+        paths(session.active(), 8),
         [
             ("work/docs/README.md", true),
             ("home/docs/README.md", false),
@@ -596,8 +560,8 @@ fn buffer_labels_stay_distinct_when_filtering_by_a_hidden_parent() {
             ("[scratch]", false)
         ]
     );
-    picker.filter("archive");
-    assert_eq!(picker.lines(8).collect::<Vec<_>>(), [("work/docs/README.md", true)]);
+    session.active().clipboard_paste("archive".into());
+    assert_eq!(paths(session.active(), 8), [("work/docs/README.md", true)]);
 }
 
 impl Session {
@@ -672,7 +636,8 @@ impl Session {
                 }
                 Source::Search(search) => {
                     if let Some(result) = search.results.get(p.selected) {
-                        let (path, position) = (result.path.to_path_buf(), result.position);
+                        let path = result.path.to_path_buf();
+                        let position = Position::new(result.line, result.column);
                         self.active().close_picker();
                         if let Err(err) = self.add(Some(path)) {
                             self.active().msg = err.to_string();
@@ -725,6 +690,7 @@ impl Editor {
         self.buffer.set_selection(&doc, Selection::single(pos, pos));
     }
     pub fn picker_page(&mut self) -> Option<PickerPage<'_>> {
+        if self.japanese_active_clause().is_some() { return None; }
         let InputState::Picker(p) = &mut self.input else { return None };
         let limit = self.rows.clamp(1, 8);
         let preview = p.preview_lines().map(str::to_owned).collect();
@@ -734,9 +700,10 @@ impl Editor {
             Source::Search(s) => {
                 let hit = &s.results[i];
                 PickerRow::Search {
-                    path: &hit.path,
-                    line: hit.position.row + 1,
-                    snippet: &hit.label[hit.snippet_start..],
+                    path: hit.path.strip_prefix(&s.root).unwrap_or(&hit.path),
+                    line: hit.line + 1,
+                    column: hit.column + 1,
+                    snippet: &hit.snippet,
                     highlight: hit.highlight.clone(),
                 }
             }
@@ -748,12 +715,11 @@ impl Editor {
                 PickerRow::Heading { path, title, depth: h.depth, line: h.line }
             }
             Source::Files(_) | Source::Buffers => {
-                let (label, end) = p.labels[&p.hits[i].1].as_ref().unwrap();
-                let (path, suffix) = label.split_at(*end);
-                PickerRow::File { path, preview: suffix.strip_prefix("  ·  ").unwrap_or_default() }
+                let (path, preview) = p.labels[&p.hits[i].1].as_ref().unwrap();
+                PickerRow::File { path, preview }
             }
         }).collect();
-        Some(PickerPage { rows, preview, start, selected: p.selected, status: p.status() })
+        Some(PickerPage { rows, preview, start, count: p.len(), selected: p.selected, status: p.status() })
     }
 
     pub fn select_picker_row(&mut self, index: usize) -> bool {

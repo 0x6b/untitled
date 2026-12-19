@@ -8,7 +8,7 @@ use rune_kit::{Badge, Keybind, Kit, PopupItem, PopupList, PopupRowMetrics, popov
 use thread::spawn;
 use timing::{caret_remaining, scroll_remaining};
 use unicode_width::UnicodeWidthStr;
-use untitled_core::editor::{Editor, InputOrigin, MenuRow, TextVersion};
+use untitled_core::editor::{CursorStatus, Editor, InputOrigin, MenuRow, TextVersion};
 use untitled_host::startup;
 use untitled_layout::whitespace_mark;
 use view::{Metrics, PANEL_BUTTONS, caret_color, wheel_steps};
@@ -146,19 +146,17 @@ pub fn candidates(items: &[MenuRow], kit: &Kit, m: Metrics) -> (PopupList<Worksp
         .max_height(items.len() as f32 * m.line)
         .items(items.iter().enumerate().map(|(i, item)| {
             // Clipped pages retain their original digit shortcuts. Hints have no digit.
-            let Some((digit, word)) = item
-                .label
-                .split_once(". ")
-                .filter(|(key, _)| matches!(key.as_bytes(), [b'1'..=b'9']))
-            else {
+            let Some(digit) = item.digit else {
                 width = width.max(item.label.width() as f32 * m.font * 0.6 + 20.);
                 return PopupItem::section_header(format!("hint-{i}"), item.label.to_string())
                     .height(m.line);
             };
+            let word = item.label.as_ref();
+            let digit = digit.to_string();
             width = width.max(word.width() as f32 * m.font * 0.6 + 44.);
-            PopupItem::new(digit, word)
+            PopupItem::new(digit.as_str(), word)
                 .height(m.line)
-                .leading(Keybind::new(&[digit]).build(kit))
+                .leading(Keybind::new(&[&digit]).build(kit))
                 .label_with(
                     text(word.to_owned())
                         .font(if item.selected {
@@ -210,7 +208,7 @@ impl Workspace {
         ed.rows = rows;
         let prefix = ed
             .pending()
-            .hint_prefix()
+            .key_help()
             .filter(|_| editing && ed.japanese_active_clause().is_none());
         let mut show_help = None;
         if let Some(prefix) = prefix {
@@ -220,7 +218,7 @@ impl Workspace {
             if now < due {
                 cx.wake_at_wall_time(due);
             } else {
-                show_help = Some((prefix, ed.menu_rows(usize::MAX, true)));
+                show_help = Some(prefix);
             }
         } else if focused {
             self.help_due.set(None);
@@ -231,7 +229,7 @@ impl Workspace {
             && !palette
             && (ed.mode() == Mode::Insert || ed.japanese_active_clause().is_none())
         {
-            ed.menu_rows(rows, true)
+            ed.menu_rows(rows)
         } else {
             Vec::new()
         };
@@ -400,7 +398,7 @@ impl Workspace {
             if editing
                 && motion.is_none()
                 && display.is_none()
-                && ed.mode().status_label().is_some()
+                && ed.mode().is_editing()
                 && !cx.is_reduced_motion()
             {
                 let mut pos = Position {
@@ -660,7 +658,7 @@ impl Workspace {
                 }
                 let session = s.session.get_mut();
                 let ed = &session.tabs[tab];
-                if ed.mode().status_label().is_none()
+                if !ed.mode().is_editing()
                     || ed.pending() != Pending::None
                     || ed.has_japanese_preedit()
                 {
@@ -685,11 +683,8 @@ impl Workspace {
                     .or_else(|| hit.get(index).map(|&(_, byte)| byte));
                 let Some(at) = at else { return };
                 session.panes.focus_on(p);
-                let ed = session.active();
-                if !ed.external_selections().any(|range| range.contains(&at)) {
-                    ed.set_external_selection(at..at);
-                }
-                s.editor_menu = Some(context::Menu::editor(point, ed, at));
+                let target = session.active().target_at(at);
+                s.editor_menu = Some(context::Menu::Editor(point, target));
                 s.focus_editor(tx);
                 s.changed(tx);
             })
@@ -756,7 +751,7 @@ impl Workspace {
                 if d.phase == Phase::Up {
                     ed.release_text(inside && !d.cancelled() && heading.is_none());
                 } else if let Some(at) = heading {
-                    if d.phase == Phase::Down && ed.mode().status_label().is_some() {
+                    if d.phase == Phase::Down && ed.mode().is_editing() {
                         ed.cancel_japanese();
                         ed.set_external_selection(at..at);
                         ed.top = ed.buffer.layout(ed.wrap_cols).at(at).row;
@@ -788,7 +783,9 @@ impl Workspace {
                 .map_or(0, |(at, _)| at);
             let end =
                 images.text_top(cells.at(range.start + last).row).saturating_sub(y0) + offset + 1;
-            if let Some((top, items)) = MenuRow::candidate_panel(menu, start..end, rows, 0) {
+            if let Some((top, items)) =
+                untitled_layout::candidate_panel(menu, start..end, rows, 0, |row| row.selected)
+            {
                 let h = items.len() as f32 * line;
                 let mut kit = kit.clone();
                 kit.metrics.popup_row =
@@ -806,12 +803,8 @@ impl Workspace {
             let menu_top = rows.saturating_sub(menu.len());
             for (i, item) in menu.into_iter().enumerate() {
                 let style = theme[if item.selected { "ui.menu.selected" } else { "ui.menu" }];
-                let mut label = text(item.label.into_owned());
-                if let Some(keys) = item.binding {
-                    label = label.spans(vec![rune::Span::new(keys.start, keys.end).bold()]);
-                }
                 page = page.child(
-                    label
+                    text(item.label.into_owned())
                         .key(format!("menu-{p}-{i}"))
                         .font(m.mono())
                         .color(Color::srgb(style.fg.unwrap()))
@@ -827,10 +820,10 @@ impl Workspace {
             return (page, None);
         }
         let mut help = Vec::new();
-        if let Some((prefix, hints)) = show_help {
+        if let Some(prefix) = show_help {
             let (x, y) = ime_pos;
             page = page.child(el().key("hint-caret").size(1., line).absolute(x, y));
-            help = key_help::overlay(kit, prefix, &hints, width, y.max(height - y - line), p);
+            help = key_help::overlay(kit, prefix, width, y.max(height - y - line), p);
         }
         // Keep the popover outside the editor's wheel and drag handlers.
         let page = col().size(width, height).child(page).children(help);
@@ -843,9 +836,14 @@ impl Workspace {
         let mut caret = None;
         let mut status = if palette {
             String::new()
-        } else if let Some((label, scope)) = ed.mode().status_label() {
+        } else if let Some((label, scope)) = match ed.mode() {
+            Mode::Normal => Some(("NOR", "ui.statusline.normal")),
+            Mode::Insert => Some(("INS", "ui.statusline.insert")),
+            Mode::Select => Some(("SEL", "ui.statusline.select")),
+            _ => None,
+        } {
             bar = bar.pl(5.).child(
-                Badge::new(label.trim())
+                Badge::new(label)
                     .colors(
                         Color::srgb(theme[scope].bg.unwrap()),
                         Color::srgb(theme[scope].fg.unwrap()),
@@ -866,7 +864,7 @@ impl Workspace {
             status.insert_str(0, warning);
             caret = caret.map(|at| at + warning.len());
         }
-        let prompt = !palette && ed.mode().status_label().is_none();
+        let prompt = !palette && !ed.mode().is_editing();
         if let Some(at) = caret {
             let x = status[..at].width() as f32 * m.cell;
             let mut cursor = el().size(2., line).fill(caret_color(theme, ed.japanese_enabled()));
@@ -903,7 +901,11 @@ impl Workspace {
             && !ed.disk_conflict
             && cols >= 30
         {
-            details.push_str(&ed.status_details(&head, &original, cols >= 52));
+            let CursorStatus { selections, row, column, percent } = ed.cursor_status(&head, &original);
+            write!(details, "{selections} sel  {row}:{column}  {percent}%").unwrap();
+            if cols >= 52 {
+                details.push_str(if ed.buffer.has_crlf() { "  CRLF" } else { "  LF" });
+            }
         }
         bar = bar.child(
             text(status)
