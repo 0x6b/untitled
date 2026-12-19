@@ -481,6 +481,38 @@ fn file_picker_shortcuts_take_priority_over_save_and_paste() {
 }
 
 #[test]
+fn files_returns_on_save_as_and_reveals_the_active_tab() {
+    let dir = tempdir().unwrap();
+    let mut rt = editor("# 新規\n");
+    panel_key(&mut rt, 'b');
+    panel_key(&mut rt, 'o');
+    assert!(rt.find("files-tree").is_none() && rt.find("outline").is_some());
+    for i in 0..40 {
+        write(dir.path().join(format!("{i:02}.md")), "note").unwrap();
+    }
+    let path = dir.path().join("z.md");
+    for key in [Key::Escape, Key::Text(format!(":w {}", path.display())), Key::Enter] {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.2);
+    }
+    assert!(path.is_file(), "{}", rt.state.session.get_mut().active().msg);
+    rt.frame(0.2);
+    assert!(rt.find("files-outline").is_some());
+    let (_, y) = rt.find("active-file").unwrap();
+    assert!((50.0..240.0).contains(&y), "active file at {y}");
+    rt.update(|s, tx| {
+        s.session.get_mut().new_scratch();
+        s.changed(tx);
+    });
+    rt.frame(0.2);
+    assert!(rt.find("sidebar-resize").is_none());
+    rt.key(KeyEvent { key: Key::Tab, mods: rune::Mods::CTRL });
+    rt.frame(0.2);
+    rt.frame(0.2);
+    assert!(rt.find("active-file").is_some() && rt.find("outline").is_some());
+}
+
+#[test]
 fn files_returns_from_a_leaf_to_its_folder() {
     let dir = tempdir().unwrap();
     let folder = dir.path().join("drafts");
@@ -496,7 +528,7 @@ fn files_returns_from_a_leaf_to_its_folder() {
         rt.frame(0.1);
         rt.elements().iter().any(|e| e.text.as_deref() == Some("note.md"))
     };
-    press(Key::Down);
+    press(Key::Up);
     assert!(press(Key::Text("l".into())));
     press(Key::Text("j".into()));
     assert!(!press(Key::Text("h".into())));
@@ -523,7 +555,8 @@ fn files_reveals_keyboard_selection_and_previews_the_same_virtual_row() {
     rt.frame(0.1);
     assert!(rt.find("files-tree").is_some());
     assert!(rt.find("\"30.md\"").is_none_or(|(_, y)| y > 420.));
-    for _ in 0..30 {
+    assert!(rt.find("active-file").is_some());
+    for _ in 1..30 {
         rt.key(KeyEvent { key: Key::Down, mods: rune::Mods::NONE });
         rt.frame(0.02);
     }

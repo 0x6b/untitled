@@ -85,7 +85,8 @@ impl Workspace {
                 self.panels.files = !self.panels.files;
                 if self.panels.files && crate::sidebar::file_path(self.session.get_mut().active()).is_some() {
                     self.focus_editor(tx);
-                    self.open_browser();
+                    self.session.get_mut().active().cancel_japanese();
+                    self.browser_focused = true;
                 } else if self.browser_focused {
                     self.focus_editor(tx);
                 }

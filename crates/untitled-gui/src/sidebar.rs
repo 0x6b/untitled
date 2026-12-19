@@ -57,6 +57,10 @@ struct BrowserEntry {
 }
 
 impl BrowserEntry {
+    fn new(path: PathBuf, directory: bool) -> Self {
+        Self { path, directory, open: false, text: OnceCell::new(), folded_name: OnceCell::new() }
+    }
+
     fn matches_name(&self, query: &str) -> bool {
         query.is_empty()
             || self
@@ -85,6 +89,7 @@ impl BrowserEntry {
 #[derive(Default)]
 pub struct Browser {
     dir: PathBuf,
+    active: Option<PathBuf>,
     entries: Vec<BrowserEntry>,
     tree: TreeModel<FileNode<usize>>,
     error: Option<String>,
@@ -200,17 +205,83 @@ impl Browser {
                         let kind = entry.file_type().ok()?;
                         let directory = kind.is_dir() || kind.is_symlink() && path.is_dir();
                         (directory || kind.is_file() || kind.is_symlink() && path.is_file())
-                            .then_some(BrowserEntry {
-                                path,
-                                directory,
-                                open: false,
-                                text: OnceCell::new(),
-                                folded_name: OnceCell::new(),
-                            })
+                            .then_some(BrowserEntry::new(path, directory))
                     }),
             );
         }
         self.sort(self.order);
+    }
+
+    pub fn folders(&self) -> impl Iterator<Item = &Path> {
+        std::iter::once(self.dir.as_path()).filter(|p| !p.as_os_str().is_empty()).chain(
+            self.entries.iter().take_while(|e| e.directory).filter(|e| e.open).map(|e| e.path.as_path()),
+        )
+    }
+
+    pub fn refresh(&mut self, paths: &std::collections::HashSet<PathBuf>) -> bool {
+        let mut changed = false;
+        for path in paths {
+            if !self.folders().any(|dir| Some(dir) == path.parent())
+                || path.file_name().is_none_or(|name| name.to_string_lossy().starts_with('.'))
+            {
+                continue;
+            }
+            let kind = metadata(path).ok().filter(|m| m.is_dir() || m.is_file()).map(|m| m.is_dir());
+            let old = self.entries.iter().find(|e| e.path == *path).map(|e| e.directory);
+            if old == kind {
+                continue;
+            }
+            self.entries.retain(|e| !e.path.starts_with(path));
+            if let Some(directory) = kind {
+                self.entries.push(BrowserEntry::new(path.clone(), directory));
+            }
+            changed = true;
+        }
+        if changed {
+            let cursor = self.tree.cursor().map(str::to_owned);
+            self.sort(self.order);
+            if let Some(id) = cursor.filter(|id| self.tree.visible_row(id).is_some()) {
+                self.tree.select(&id);
+            }
+            self.reveal = false;
+        }
+        changed
+    }
+
+    pub fn follow(&mut self, path: Option<&Path>, order: FileOrder, focused: bool) {
+        if self.active.as_deref() == path {
+            return;
+        }
+        let Some(path) = path else {
+            self.active = None;
+            return;
+        };
+        let dir = path.parent().unwrap();
+        if dir != self.dir || self.active.is_none() {
+            let open: Vec<_> = self.entries.iter().filter(|e| e.open && dir == self.dir).map(|e| e.path.clone()).collect();
+            let split = self.split;
+            *self = Self::read(dir, order);
+            self.split = split;
+            for folder in open {
+                if self.entries.iter().any(|e| e.path == folder && e.directory) {
+                    self.toggle_folder(&folder);
+                }
+            }
+        } else {
+            self.editing_filter = None;
+            self.filter.clear();
+            if !self.entries.iter().any(|e| e.path == path) {
+                self.refresh(&[path.to_owned()].into());
+            }
+            self.apply_filter();
+        }
+        self.focused = focused;
+        self.active = Some(path.to_owned());
+        let id = self.id(path);
+        if self.tree.visible_row(&id).is_some() {
+            self.tree.select(&id);
+            self.reveal = true;
+        }
     }
 
     fn sort(&mut self, order: FileOrder) {
@@ -417,6 +488,39 @@ fn browser_expands_only_open_folders_and_refreshes_on_reopen() {
 }
 
 #[test]
+fn files_follows_the_active_path_and_refreshes_open_folders_without_moving_selection() {
+    let dir = tempdir().unwrap();
+    let folder = dir.path().join("原稿");
+    create_dir(&folder).unwrap();
+    let mut b = Browser::default();
+    for name in ["a.md", "b.md"] {
+        let path = dir.path().join(name);
+        write(&path, name).unwrap();
+        b.follow(Some(&path), FileOrder::Name, false);
+        assert_eq!(b.selected(), Some((false, path.as_path())));
+        if name == "a.md" {
+            b.toggle_folder(&folder);
+        }
+    }
+    b.step(-1);
+    let selected = b.tree.cursor().unwrap().to_owned();
+    let a = folder.join("draft.md");
+    let z = folder.join("final.md");
+    write(&a, "# Hello").unwrap();
+    assert!(b.refresh(&[a.clone()].into()));
+    assert!(b.tree.visible_row(&b.id(&a)).is_some());
+    std::fs::rename(&a, &z).unwrap();
+    assert!(b.refresh(&[a.clone(), z.clone()].into()));
+    assert!(b.tree.visible_row(&b.id(&a)).is_none());
+    assert!(b.tree.visible_row(&b.id(&z)).is_some());
+    remove_file(&z).unwrap();
+    assert!(b.refresh(&[z.clone()].into()));
+    assert!(b.tree.visible_row(&b.id(&z)).is_none());
+    assert_eq!(b.tree.cursor(), Some(selected.as_str()));
+    assert!(!b.reveal);
+}
+
+#[test]
 fn browser_filters_names_before_inspecting_files() {
     let dir = tempdir().unwrap();
     let note = dir.path().join("Ａ猫.md");
@@ -438,22 +542,6 @@ fn browser_filters_names_before_inspecting_files() {
 }
 
 impl Workspace {
-    pub fn open_browser(&mut self) {
-        let session = self.session.get_mut();
-        match session.active().working_dir() {
-            Ok(dir) => {
-                self.terminal.get_mut().blur();
-                self.browser_focused = true;
-                self.chat_focused = false;
-                session.active().cancel_japanese();
-                self.browser = Browser::read(&dir, session.file_browser_order);
-                self.panels.files = true;
-                self.panels.reset();
-            }
-            Err(err) => session.active().msg = format!("Files: {err}"),
-        }
-    }
-
     fn open_browser_entry(&mut self, path: &Path, directory: bool) {
         let session = self.session.get_mut();
         if directory && path.starts_with(&self.browser.dir) {
@@ -464,7 +552,10 @@ impl Workspace {
                 b.tree.select(&id);
             }
         } else if directory {
-            self.browser = Browser::read(path, session.file_browser_order);
+            let mut parent = Browser::read(path, session.file_browser_order);
+            parent.active = self.browser.active.take();
+            parent.split = self.browser.split;
+            self.browser = parent;
         } else {
             match session.add(Some(path.to_owned())) {
                 Ok(()) => {
@@ -776,6 +867,7 @@ impl Browser {
         let mut style =
             TreeStyle::from_kit(kit).label(metrics.mono(), kit.c.text_base, kit.c.text_base);
         style.row_height = line;
+        let accent = kit.c.border_focus;
         let tree = Tree::new(
             |s: &Workspace| &s.browser.tree,
             |s: &mut Workspace| &mut s.browser.tree,
@@ -785,7 +877,10 @@ impl Browser {
         .style(style)
         .scroll_bar(true)
         .row(|node, row| TreeItem::new(&node.name).icon(node.icon(row.expanded == Some(true))))
-        .row_el(|s, node, _, row| {
+        .row_el(move |s, node, _, row| {
+            if node.data.is_some_and(|i| s.browser.active.as_ref() == Some(&s.browser.entries[i].path)) {
+                return row.child(el().key("active-file").absolute(0., 0.).size(2., line).fill(accent));
+            }
             if s.browser.readable(node) {
                 return row;
             }

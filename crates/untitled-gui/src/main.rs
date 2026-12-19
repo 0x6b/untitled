@@ -174,7 +174,8 @@ impl Workspace {
                 {
                     s.deferred_disk = Some(path);
                 }
-                let changed = refresh(&mut session.tabs, &paths, failure);
+                let files = s.panels.files && s.browser.refresh(&paths);
+                let changed = refresh(&mut session.tabs, &paths, failure) || files;
                 if changed {
                     s.changed(tx);
                 }
@@ -187,12 +188,15 @@ impl Workspace {
 
     fn changed(&mut self, tx: &mut Tx) {
         tx.instant();
-        if self.panels.files {
-            self.browser.sync(tx);
-        }
         let session = self.session.get_mut();
         if session.tabs.is_empty() {
             return;
+        }
+        let order = session.file_browser_order;
+        let path = sidebar::file_path(session.active()).filter(|_| self.panels.files);
+        self.browser.follow(path, order, self.browser_focused);
+        if path.is_some() {
+            self.browser.sync(tx);
         }
         if self.preedit.is_empty()
             && let Some(path) = self.deferred_disk.take()
@@ -226,7 +230,8 @@ impl Workspace {
             tx.set_title(title);
         }
         if let Some(watch) = &mut self.watch {
-            watch.track(session.tabs.iter().filter_map(|e| e.path.parent()));
+            let folders = self.browser.folders().filter(|_| self.panels.files);
+            watch.track(session.tabs.iter().filter_map(|e| e.path.parent()).chain(folders));
         }
         if session.project_search_running() && !self.searching {
             self.searching = true;
