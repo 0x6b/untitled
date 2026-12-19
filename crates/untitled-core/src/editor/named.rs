@@ -32,6 +32,8 @@ commands!(Builtin {
     Format: "format" | "fmt",
     FormatAll: "format-with-tables",
     CollapseTables: "collapse-tables",
+    FormatTable: "format-table",
+    CollapseTable: "collapse-table",
     AddColumnRight: "add-column-right",
     ToggleTask: "toggle-task",
     Write: "w",
@@ -426,6 +428,9 @@ impl Editor {
                 Err(_) => self.msg = "Use :goto N (starting at 1)".into(),
             },
             CollapseTables => self.collapse_tables(),
+            FormatTable | CollapseTable => {
+                self.format_table_at(self.buffer.head(), command == CollapseTable);
+            }
             AddColumnRight => self.add_column_right(self.buffer.head()),
             ToggleTask => self.toggle_tasks(false),
             Version => self.msg = concat!("Untitled ", env!("CARGO_PKG_VERSION")).into(),

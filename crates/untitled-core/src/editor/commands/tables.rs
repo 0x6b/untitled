@@ -136,6 +136,8 @@ impl Editor {
     pub fn format_table_at(&mut self, byte: usize, collapse: bool) {
         if let Some(range) = self.table_at(byte) {
             self.format_table_rows(range, collapse);
+        } else {
+            self.msg = "No table at cursor".into();
         }
     }
 
@@ -337,14 +339,22 @@ fn clicked_table_format_preserves_other_blocks_and_is_undoable() {
     let at = text.find('猫').unwrap();
     assert_eq!(&text[e.table_at(at).unwrap()], table);
     assert!(e.table_at(text.find("x |").unwrap()).is_none());
-    e.format_table_at(at, true);
+    e.set_external_selection(at..at);
+    for c in ":collapse-table".chars() {
+        e.key(K::Char(c));
+    }
+    e.key(K::Enter);
     assert_eq!(
         e.buffer.text.as_str(),
         format!("{before}| Name | N |\r\n> | - | -: |\r\n> | 猫 | 42 |\r\n{after}")
     );
     e.key(K::Char('u'));
     assert_eq!(e.buffer.text.as_str(), text);
-    e.format_table_at(at, false);
+    e.set_external_selection(at..at);
+    for c in ":format-table".chars() {
+        e.key(K::Char(c));
+    }
+    e.key(K::Enter);
     assert!(e.buffer.text.starts_with(&format!("{before}| Name")));
     assert!(e.buffer.text.contains("\r\n> | 猫"));
     assert!(e.buffer.text.ends_with(after));
