@@ -671,9 +671,6 @@ impl Session {
         }
         true
     }
-    pub fn font_size(&self) -> f32 {
-        16. + 2. * f32::from(self.zoom_steps.clamp(-5, 14))
-    }
     pub fn restore(path: &Path) -> Result<Self> {
         let mut s = if cfg!(test) && !is_database(path) {
             load(path)?.unwrap_or_default()

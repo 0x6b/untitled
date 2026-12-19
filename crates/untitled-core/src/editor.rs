@@ -18,7 +18,6 @@ pub mod session;
 #[cfg(test)]
 mod tests;
 use std::{
-    borrow::Cow,
     cell::OnceCell,
     collections::VecDeque,
     hash::{Hash, Hasher},
@@ -63,15 +62,19 @@ use untitled_layout::{Cell, Layout, RowIndex};
 use uuid::Uuid;
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct MenuRow {
-    pub label: Cow<'static, str>,
-    pub selected: bool,
-    pub digit: Option<char>,
+pub enum MenuRow {
+    Completion { name: String, selected: bool },
+    Candidate { digit: char, text: String, selected: bool },
+    Registration { reading: String, text: String, preedit: String },
+    RegistrationHelp,
+    Notice(String),
+    FindCharacter,
+    ReplaceCharacter,
 }
 
 impl MenuRow {
-    fn plain(label: impl Into<Cow<'static, str>>, selected: bool) -> Self {
-        Self { label: label.into(), selected, digit: None }
+    pub fn selected(&self) -> bool {
+        matches!(self, Self::Completion { selected: true, .. } | Self::Candidate { selected: true, .. })
     }
 }
 
@@ -510,12 +513,24 @@ impl Editor {
         if let Some(ime) = &self.japanese
             && ime.active_clause().is_some()
         {
-            let mut lines: Vec<_> = ime.menu_rows(rows).into_iter().map(|row| MenuRow {
-                label: row.text.into(), selected: row.selected, digit: row.digit,
-            }).collect();
+            let mut lines = Vec::new();
             if (ime.registering() || self.mode() == Mode::Insert) && !self.msg.is_empty() {
-                lines.insert(0, MenuRow::plain(self.msg.clone(), false));
+                lines.push(MenuRow::Notice(self.msg.clone()));
             }
+            let candidates = ime.menu_rows(rows);
+            if let Some(draft) = ime.registration_draft() {
+                lines.push(MenuRow::Registration {
+                    reading: draft.reading.to_owned(),
+                    text: draft.text.to_owned(),
+                    preedit: draft.preedit.unwrap_or_default().into_owned(),
+                });
+                if candidates.is_empty() {
+                    lines.push(MenuRow::RegistrationHelp);
+                }
+            }
+            lines.extend(candidates.into_iter().map(|row| MenuRow::Candidate {
+                text: row.text, selected: row.selected, digit: row.digit,
+            }));
             return lines;
         }
         Vec::new()
@@ -530,16 +545,16 @@ impl Editor {
         }
         let limit = rows.min(8);
         let prompt = match self.pending() {
-            Pending::Match(MatchKey::Find(_, _)) => "Type the character to find",
-            Pending::Replace => "Type the replacement character",
+            Pending::Match(MatchKey::Find(_, _)) => MenuRow::FindCharacter,
+            Pending::Replace => MenuRow::ReplaceCharacter,
             _ => {
                 return self
                     .candidates(limit)
-                    .map(|(name, selected)| MenuRow::plain(name.to_owned(), selected))
+                    .map(|(name, selected)| MenuRow::Completion { name: name.to_owned(), selected })
                     .collect();
             }
         };
-        std::iter::once(MenuRow::plain(prompt, false)).take(rows).collect()
+        std::iter::once(prompt).take(rows).collect()
     }
     pub fn cursor_status(&self, head: &Cell<'_>, cells: &Layout<'_>) -> CursorStatus {
         let row = head.line + 1;

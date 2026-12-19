@@ -80,11 +80,6 @@ impl Workspace {
         }
     }
 
-    pub fn zoom(&mut self, steps: i8) {
-        let session = self.session.get_mut();
-        session.zoom_steps = session.zoom_steps.saturating_add(steps).clamp(-5, 14);
-    }
-
     pub(super) fn gui(&mut self, command: GuiCommand, tx: &mut Tx) {
         use GuiCommand::*;
         let session = self.session.get_mut();

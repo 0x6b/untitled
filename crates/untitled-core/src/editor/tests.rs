@@ -94,9 +94,9 @@ fn command_completion_returns_unformatted_visible_names() {
     );
     assert!(e.completing_command());
     let rows = e.menu_rows(3);
-    assert_eq!(rows[0].label, "open-preview");
-    assert_eq!(rows[1].label, "toggle-task");
-    assert_eq!(rows[2], MenuRow::plain("toggle-input-origins", false));
+    assert!(matches!(&rows[0], MenuRow::Completion { name, .. } if name == "open-preview"));
+    assert!(matches!(&rows[1], MenuRow::Completion { name, .. } if name == "toggle-task"));
+    assert_eq!(rows[2], MenuRow::Completion { name: "toggle-input-origins".into(), selected: false });
 }
 
 #[test]
@@ -959,7 +959,7 @@ fn japanese_candidate_commit_is_one_undo_step_across_carets() {
     assert!(
         e.menu_rows(6)
             .iter()
-            .any(|row| row.selected && row.label.ends_with("返還"))
+            .any(|row| matches!(row, MenuRow::Candidate { text, selected: true, .. } if text == "返還"))
     );
     assert!(e.japanese_key(K::Enter, KeyModifiers::NONE));
     assert_eq!(e.buffer.text.as_str(), "a!返還猫\r\nb!返還犬");
@@ -1129,7 +1129,7 @@ fn japanese_shift_space_and_transliteration_use_the_same_preedit() {
     assert!(e.japanese_key(K::Char(' '), M::SHIFT));
     assert!(e.japanese_key(K::Char(' '), M::NONE));
     let rows = e.menu_rows(4);
-    assert_eq!(rows[0], MenuRow { label: "返還".into(), selected: true, digit: Some('1') });
+    assert_eq!(rows[0], MenuRow::Candidate { text: "返還".into(), selected: true, digit: '1' });
     assert!(e.japanese_key(K::Char('1'), M::NONE));
     assert_eq!(e.buffer.text.as_str(), "返還");
 }
@@ -1180,7 +1180,7 @@ fn japanese_punctuation_opens_candidates_and_fullwidth_input_stays_halfwidth() {
             assert!(e.japanese_key(K::Char(c), M::NONE));
         }
         assert_eq!(e.japanese_preedit().unwrap(), format!("変換{suffix}"));
-        assert!(e.menu_rows(12).iter().all(|row| row.label.ends_with(suffix)));
+        assert!(e.menu_rows(12).iter().all(|row| matches!(row, MenuRow::Candidate { text, .. } if text.ends_with(suffix))));
         assert!(!e.menu_rows(12).is_empty());
         assert!(e.japanese_key(K::Esc, M::NONE));
         assert!(e.japanese_key(K::Esc, M::NONE));
@@ -1247,7 +1247,7 @@ fn japanese_clause_focus_resize_and_cancel_leave_the_buffer_untouched() {
     assert!(e.japanese_preedit().unwrap().starts_with(&edited));
     let snapshot = |e: &mut Editor| {
         (
-            e.japanese_preedit().map(Cow::into_owned),
+            e.japanese_preedit().map(std::borrow::Cow::into_owned),
             e.japanese_active_clause(),
             e.menu_rows(12),
         )
