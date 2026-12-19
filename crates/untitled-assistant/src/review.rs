@@ -1,12 +1,13 @@
-use std::{borrow::Cow, fmt::Write as _, ops::Range, rc::Rc};
+use std::{
+    ops::Range,
+    rc::Rc,
+    sync::{Arc, Weak},
+};
 
 use imara_diff::{Algorithm, Diff, InternedInput};
 use serde_json::{Value, json};
 use unicode_segmentation::UnicodeSegmentation;
-use untitled_core::{
-    editor::{Buffer, DocumentId, Editor, TrackedRanges},
-    theme::{Theme, highlight_scopes},
-};
+use untitled_core::editor::{Buffer, DocumentId, Editor, TrackedRanges};
 use untitled_tools::ChangeSet;
 
 #[derive(Clone, Copy)]
@@ -38,7 +39,6 @@ impl Graphemes {
     }
 
     // A point diagnostic, even at EOF, should mark a visible grapheme if possible.
-    #[cfg(feature = "textlint")]
     pub fn covering(&self, range: Range<usize>) -> GraphemeRange {
         let boundaries = &self.0;
         let start = boundaries
@@ -66,14 +66,30 @@ struct Item {
     accepted: Option<bool>,
 }
 
-struct Fix {
+pub struct Fix {
     range: usize,
-    before: String,
-    after: String,
+    pub before: String,
+    pub after: String,
+}
+
+pub enum Status {
+    Running,
+    Changed,
+    Failed(String),
+    Ready,
+}
+
+pub struct Preview<'a> {
+    pub source: Source,
+    pub status: &'a Status,
+    pub active: Option<usize>,
+    pub total: usize,
+    pub reason: Option<&'a str>,
+    pub fixes: &'a [Fix],
 }
 
 pub struct Review {
-    pub request: Option<Request>,
+    token: Arc<()>,
     source: Source,
     ed_message: Option<(i64, usize)>,
     document: DocumentId,
@@ -81,7 +97,7 @@ pub struct Review {
     pub visible: bool,
     items: Vec<Item>,
     active: Option<usize>,
-    status: Option<String>,
+    status: Status,
 }
 
 impl Review {
@@ -92,7 +108,7 @@ impl Review {
             editor.set_external_selection(start..start);
         }
         Self {
-            request: None,
+            token: Arc::new(()),
             source,
             ed_message: None,
             document: editor.buffer.document_id().clone(),
@@ -100,14 +116,13 @@ impl Review {
             visible: true,
             items: Vec::new(),
             active: None,
-            status: Some(
-                match source {
-                    Source::OpenAi => "Waiting for OpenAI…",
-                    Source::Textlint => "Running textlint…",
-                }
-                .into(),
-            ),
+            status: Status::Running,
         }
+    }
+
+    /// Match worker completions and cached findings without sending the document across threads.
+    pub fn token(&self) -> Weak<()> {
+        Arc::downgrade(&self.token)
     }
 
     pub fn finish(
@@ -120,7 +135,7 @@ impl Review {
         let mut findings = match result {
             Ok(findings) => findings,
             Err(message) => {
-                self.status = Some(message);
+                self.status = Status::Failed(message);
                 return;
             }
         };
@@ -128,15 +143,7 @@ impl Review {
             (!matches!(self.source, Source::Textlint) || buffer.text().len() == selected.len())
                 && buffer.text().get(scope.clone()) == Some(selected)
         }) else {
-            self.status = Some(
-                match self.source {
-                    Source::OpenAi => {
-                        "Selection changed during review. Select text and run Review again."
-                    }
-                    Source::Textlint => "Buffer changed during linting. Run :lint again.",
-                }
-                .into(),
-            );
+            self.status = Status::Changed;
             return;
         };
         findings.sort_by_key(|finding| finding.range.0.start);
@@ -173,7 +180,7 @@ impl Review {
             })
             .collect();
         self.ranges = buffer.track_ranges(ranges);
-        self.status = None;
+        self.status = Status::Ready;
     }
 
     pub fn owns(&self, buffer: &Buffer) -> bool {
@@ -183,7 +190,7 @@ impl Review {
     pub fn busy(&self) -> bool {
         // Before finish, even an invalidated scope still has a worker in flight.
         let ranges = self.ranges.borrow();
-        (self.items.is_empty() && ranges.len() == 1)
+        matches!(self.status, Status::Running)
             || (0..self.items.len()).any(|i| self.pending(&ranges, i))
     }
 
@@ -211,7 +218,7 @@ impl Review {
             })
             .collect();
         Self {
-            request: None,
+            token: Arc::new(()),
             source: Source::OpenAi,
             ed_message: Some(message),
             document: buffer.document_id().clone(),
@@ -219,7 +226,7 @@ impl Review {
             visible: true,
             items,
             active: Some(0),
-            status: None,
+            status: Status::Ready,
         }
     }
 
@@ -316,7 +323,7 @@ impl Review {
         self.items[i].accepted = Some(accept);
     }
 
-    fn pending_marks(&self) -> impl Iterator<Item = (Range<usize>, bool)> {
+    pub fn marks(&self) -> Vec<(Range<usize>, bool)> {
         let ranges = self.ranges.borrow();
         let mut marks = Vec::new();
         for (i, item) in self.items.iter().enumerate() {
@@ -331,17 +338,12 @@ impl Review {
         }
         // A set can straddle another set's markers.
         marks.sort_by_key(|(r, _)| r.start);
-        marks.into_iter()
-    }
-
-    #[cfg(test)]
-    pub fn marks(&self) -> Vec<(Range<usize>, bool)> {
-        self.pending_marks().collect()
+        marks
     }
 
     /// Query source bytes in nondecreasing order, including repeated IME positions.
     pub fn mark_at(&self) -> impl FnMut(usize) -> Option<bool> {
-        let mut marks = self.pending_marks().peekable();
+        let mut marks = self.marks().into_iter().peekable();
         let mut end = 0;
         let mut active_end = 0;
         move |byte| {
@@ -357,45 +359,24 @@ impl Review {
         }
     }
 
-    fn preview(&self) -> (String, &str, &[Fix]) {
+    pub fn pending_count(&self) -> usize {
+        let ranges = self.ranges.borrow();
+        (0..self.items.len()).filter(|&i| self.pending(&ranges, i)).count()
+    }
+
+    pub fn preview(&self) -> Preview<'_> {
         let ranges = self.ranges.borrow();
         let item = self
             .active
             .filter(|&i| self.pending(&ranges, i))
             .map(|i| &self.items[i]);
-        let left = (0..self.items.len()).filter(|&i| self.pending(&ranges, i)).count();
-        let mut title = match self.source {
-            Source::OpenAi => "Review",
-            Source::Textlint => "Lint",
-        }
-        .to_owned();
-        if let Some(i) = self.active {
-            let _ = write!(title, " · {}/{}", i + 1, self.items.len());
-        }
-        if let Some(item) = item.filter(|item| item.fixes.len() > 1) {
-            let _ = write!(title, " · {} linked edits", item.fixes.len());
-        }
-        if self.status.is_none() {
-            let _ = write!(title, " · {left} pending");
-        }
-        if let Some(status) = &self.status {
-            (title, status, &[])
-        } else if let Some(item) = item {
-            (title, &item.reason, &item.fixes)
-        } else {
-            let status = if self.items.is_empty() {
-                match self.source {
-                    Source::OpenAi => "No findings in this selection.",
-                    Source::Textlint => "No lint findings in this buffer.",
-                }
-            } else if left == 0 {
-                "All findings reviewed."
-            } else if self.active.is_none() {
-                "No finding selected."
-            } else {
-                "Finding resolved."
-            };
-            (title, status, &[])
+        Preview {
+            source: self.source,
+            status: &self.status,
+            active: self.active,
+            total: self.items.len(),
+            reason: item.map(|item| item.reason.as_str()),
+            fixes: item.map_or(&[], |item| &item.fixes),
         }
     }
 }
@@ -431,17 +412,7 @@ pub fn resolve_openai(selected: &str, findings: Vec<untitled_openai::Finding>) -
         .collect()
 }
 
-// Make the paragraph breaks removed by a merge visible instead of showing blank rows.
-fn preview_text(text: &str) -> Cow<'_, str> {
-    let body = text.trim_end_matches(['\r', '\n']);
-    if body.len() == text.len() {
-        return text.into();
-    }
-    let breaks = text[body.len()..].graphemes(true).count();
-    format!("{body}{}", "↵".repeat(breaks)).into()
-}
-
-fn changes(before: &str, after: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
+pub fn changes(before: &str, after: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
     let mut input = InternedInput::default();
     input.update_before(before.graphemes(true));
     input.update_after(after.graphemes(true));
@@ -648,6 +619,6 @@ mod tests {
         editor.replace(start - 2, start - 1, "Q");
         finish(&mut review, &mut editor, "abc xyz", vec![fixture(0, "xyz", Some("XYZ"))]);
         assert!(review.marks().is_empty());
-        assert!(review.status.unwrap().starts_with("Selection changed"));
+        assert!(matches!(review.status, super::Status::Changed));
     }
 }

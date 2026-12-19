@@ -6,6 +6,7 @@ members = [
     "crates/untitled-gui",
     "crates/untitled-ime",
     "crates/untitled-ghosttext",
+    "crates/untitled-assistant",
     "crates/untitled-openai",
     "crates/untitled-tools",
     "crates/untitled-layout",
@@ -28,6 +29,7 @@ version = "0.11.0"
 license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
+untitled-assistant = { path = "crates/untitled-assistant" }
 untitled-core = { path = "crates/untitled-core", default-features = false }
 untitled-format = { path = "crates/untitled-format" }
 untitled-ghosttext = { path = "crates/untitled-ghosttext" }

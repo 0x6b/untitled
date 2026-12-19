@@ -1,4 +1,4 @@
-use std::{rc::Weak, sync::Arc, thread::spawn};
+use std::{borrow::Cow, fmt::Write as _, sync::Weak, thread::spawn};
 
 use rune::{El, ScrollSpec, Span, TextStyle, Tx, col, color::Color, row, text};
 use rune_kit::{
@@ -9,15 +9,16 @@ use rune_kit::{
 };
 #[cfg(feature = "textlint")]
 use tokio::runtime::Builder;
-use untitled_core::editor::named::GuiCommand;
+use unicode_segmentation::UnicodeSegmentation;
+use untitled_assistant::review::{Fix, Review, Source, Status, changes, resolve_openai};
+use untitled_core::{
+    editor::named::GuiCommand,
+    theme::{Theme, highlight_scopes},
+};
 
 #[cfg(feature = "textlint")]
 use crate::textlint::lint;
 use crate::{Mode, Workspace, view::Metrics};
-
-// DocumentId stays on the UI thread. Only the current request can complete a review.
-type Request = Arc<()>;
-include!("review_model.rs");
 
 impl Workspace {
     pub fn review_command(&mut self, cmd: GuiCommand) {
@@ -58,9 +59,8 @@ impl Workspace {
             return;
         }
         let selected = editor.buffer.text()[scope.clone()].to_owned();
-        let mut review = Review::start(editor, scope, source);
-        let token = Arc::new(());
-        review.request = Some(token.clone());
+        let review = Review::start(editor, scope, source);
+        let token = review.token();
         reviews.insert(id, review);
         if self.terminal.get_mut().visible() {
             self.toggle_terminal();
@@ -87,11 +87,10 @@ impl Workspace {
                     .reviews
                     .get_mut()
                     .values_mut()
-                    .find(|r| r.request.as_ref().is_some_and(|t| Arc::ptr_eq(t, &token)))
+                    .find(|r| r.token().ptr_eq(&token))
                     && let Some(editor) =
                         s.session.get_mut().tabs.iter_mut().find(|e| review.owns(&e.buffer))
                 {
-                    review.request = None;
                     review.finish(&mut editor.buffer, &selected, result);
                     s.changed(tx);
                 }
@@ -103,22 +102,23 @@ impl Workspace {
 #[derive(Default)]
 pub struct ReviewDiff {
     state: DiffState,
-    finding: Option<(Weak<TrackedRanges>, usize)>,
+    finding: Option<(Weak<()>, usize)>,
 }
 
 impl ReviewDiff {
-    fn matches(&self, review: &Review) -> bool {
-        self.finding.as_ref().is_some_and(|(ranges, index)| {
-            ranges.as_ptr() == Rc::as_ptr(&review.ranges) && Some(*index) == review.active
+    fn matches(&self, review: &Review, active: Option<usize>) -> bool {
+        self.finding.as_ref().is_some_and(|(token, index)| {
+            token.ptr_eq(&review.token()) && Some(*index) == active
         })
     }
 
     pub fn sync(&mut self, review: &Review) {
-        let Some(i) = review.active else { return };
-        if self.matches(review) {
+        let preview = review.preview();
+        let Some(i) = preview.active else { return };
+        if self.matches(review, preview.active) {
             return;
         }
-        let [fix] = review.items[i].fixes.as_slice() else {
+        let [fix] = preview.fixes else {
             return;
         };
         self.state.set_mode(DiffMode::Unified);
@@ -132,12 +132,34 @@ impl ReviewDiff {
             &fragment(&fix.before),
             &fragment(&fix.after),
         )]);
-        self.finding = Some((Rc::downgrade(&review.ranges), i));
+        self.finding = Some((review.token(), i));
     }
 }
 
-impl Review {
-    pub fn panel(
+// Make the paragraph breaks removed by a merge visible instead of showing blank rows.
+fn preview_text(text: &str) -> Cow<'_, str> {
+    let body = text.trim_end_matches(['\r', '\n']);
+    if body.len() == text.len() {
+        return text.into();
+    }
+    let breaks = text[body.len()..].graphemes(true).count();
+    format!("{body}{}", "↵".repeat(breaks)).into()
+}
+
+pub trait ReviewPanel {
+    fn panel(
+        &self,
+        state: &Workspace,
+        kit: &Kit,
+        height: f32,
+        metrics: Metrics,
+        at_marker: bool,
+        can_navigate: bool,
+    ) -> El;
+}
+
+impl ReviewPanel for Review {
+    fn panel(
         &self,
         state: &Workspace,
         kit: &Kit,
@@ -149,14 +171,50 @@ impl Review {
         let theme: &Theme = metrics.theme;
         let font = metrics.font;
         let line = metrics.line;
-        let (title, reason, fixes) = self.preview();
-        let pending = (0..self.items.len()).any(|i| self.pending(&self.ranges.borrow(), i));
+        let preview = self.preview();
+        let fixes = preview.fixes;
+        let pending = self.pending_count();
+        let mut title = match preview.source {
+            Source::OpenAi => "Review",
+            Source::Textlint => "Lint",
+        }
+        .to_owned();
+        if let Some(i) = preview.active {
+            let _ = write!(title, " · {}/{}", i + 1, preview.total);
+        }
+        if fixes.len() > 1 {
+            let _ = write!(title, " · {} linked edits", fixes.len());
+        }
+        if matches!(preview.status, Status::Ready) {
+            let _ = write!(title, " · {pending} pending");
+        }
+        let reason = match preview.status {
+            Status::Running => match preview.source {
+                Source::OpenAi => "Waiting for OpenAI…",
+                Source::Textlint => "Running textlint…",
+            },
+            Status::Changed => match preview.source {
+                Source::OpenAi => "Selection changed during review. Select text and run Review again.",
+                Source::Textlint => "Buffer changed during linting. Run :lint again.",
+            },
+            Status::Failed(message) => message.as_str(),
+            Status::Ready => match preview.reason {
+                Some(reason) => reason,
+                None if preview.total == 0 => match preview.source {
+                    Source::OpenAi => "No findings in this selection.",
+                    Source::Textlint => "No lint findings in this buffer.",
+                },
+                None if pending == 0 => "All findings reviewed.",
+                None if preview.active.is_none() => "No finding selected.",
+                None => "Finding resolved.",
+            },
+        };
         let arrow = |next| {
             IconButton::new(if next { &CHEVRON_DOWN } else { &CHEVRON_UP })
                 .label(if next { "Next" } else { "Previous" })
                 .control_size(ControlSize::Small)
                 .variant(IconButtonVariant::Ghost)
-                .disabled(!pending || !can_navigate)
+                .disabled(pending == 0 || !can_navigate)
                 .on_press(move |s: &mut Workspace, tx: &mut Tx| {
                     s.focus_editor(tx);
                     s.session.get_mut().active().set_mode(Mode::Normal);
@@ -208,7 +266,7 @@ impl Review {
             .fill(Color::srgb(theme["review.panel"].bg.unwrap()))
             .child(header);
         // Linked replacements are separate fragments of the same document, not a single hunk.
-        if fixes.len() == 1 && state.review_diff.matches(self) {
+        if fixes.len() == 1 && state.review_diff.matches(self, preview.active) {
             return panel
                 .child(
                     col()
@@ -231,7 +289,7 @@ impl Review {
                         |s: &Workspace| &s.review_diff.state,
                         |s: &mut Workspace| &mut s.review_diff.state,
                     )
-                    .key(format!("finding-{:?}", self.active))
+                    .key(format!("finding-{:?}", preview.active))
                     .header_height(0.)
                     .scroll_bar(true)
                     .code_font(TextStyle { size: font, line_height: line, ..kit.ty.mono })
@@ -241,7 +299,7 @@ impl Review {
         let ink = Color::srgb(theme["ui.text"].fg.unwrap());
         let label = |value| text(value).font(TextStyle::new(font, 400.).mono()).color(ink);
         let mut body = col()
-            .key(format!("review-body-{:?}", self.active))
+            .key(format!("review-body-{:?}", preview.active))
             .w_full()
             .grow(1.)
             .shrink()

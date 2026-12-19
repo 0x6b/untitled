@@ -7009,6 +7009,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
 
 [[package]]
+name = "untitled-assistant"
+version = "0.11.0"
+dependencies = [
+ "crossterm",
+ "imara-diff",
+ "serde_json",
+ "tempfile",
+ "unicode-segmentation",
+ "untitled-core",
+ "untitled-openai",
+ "untitled-store",
+ "untitled-tools",
+]
+
+[[package]]
 name = "untitled-core"
 version = "0.11.0"
 dependencies = [
@@ -7092,6 +7107,7 @@ dependencies = [
  "ttf-parser",
  "unicode-segmentation",
  "unicode-width 0.2.3",
+ "untitled-assistant",
  "untitled-core",
  "untitled-ghosttext",
  "untitled-host",

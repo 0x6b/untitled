@@ -1,30 +1,68 @@
-use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
-
-use rune::{AppHandle, Tx};
-use untitled_core::editor::{DocumentId, Editor, session::Session};
-use untitled_store::chat::{Message, Role, Store, Thread};
-use untitled_tools::{Receipt, Target, ToolResult};
-
-use crate::{Panel, Workspace, review::Review};
-
-mod shared;
 use std::{
+    collections::HashMap,
+    path::Path,
+    sync::Arc,
     sync::mpsc::{Sender, channel},
     thread::{sleep, spawn},
+    time::Duration,
 };
 
 use async_channel::{Receiver, unbounded};
 #[cfg(test)]
 use rune::Env;
-use shared::{Document, Update, apply, run};
+use rune::{AppHandle, Tx};
 #[cfg(test)]
 use tempfile::tempdir;
+use untitled_assistant::{ed, review::Review};
+use untitled_core::editor::{DocumentId, Editor, session::Session};
+use untitled_store::chat::{Message, Role, Store, Thread};
+use untitled_tools::{Action, Document, Receipt, Target, ToolResult};
 
 #[cfg(test)]
 use crate::app;
+use crate::{Panel, Workspace};
 
 pub fn label(editor: &Editor) -> String {
-    shared::label(editor)
+    let title = editor.title();
+    if editor.external_selections().next().is_none() {
+        title
+    } else {
+        format!("Selection · {title}")
+    }
+}
+
+enum Update {
+    Text(String),
+    Read(&'static str),
+    Apply(Action),
+}
+
+fn run(
+    mut document: Document,
+    messages: Vec<untitled_openai::Message>,
+    tx: &async_channel::Sender<Update>,
+    confirmations: &std::sync::mpsc::Receiver<ToolResult<Receipt>>,
+) -> Result<(), String> {
+    untitled_openai::chat(
+        &messages,
+        ed::functions(&document),
+        |name, args| {
+            if let Some(source) = ed::read_source(&document, name, args) {
+                let _ = tx.try_send(Update::Read(source));
+            }
+            document.invoke(name, args, |action| {
+                tx.try_send(Update::Apply(action)).map_err(|_| "Stopped")?;
+                confirmations.recv().map_err(|_| "Stopped")?
+            })
+        },
+        |text| {
+            if text.is_empty() {
+                !tx.is_closed()
+            } else {
+                tx.try_send(Update::Text(text.to_owned())).is_ok()
+            }
+        },
+    )
 }
 
 #[derive(Default)]
@@ -108,13 +146,7 @@ impl Conversation {
         handle: AppHandle<Workspace>,
     ) {
         let id = self.thread.id;
-        let mut messages = self.thread.messages.clone();
-        if let Some((position, feedback)) = review.and_then(|r| r.feedback_context(id))
-            && let Some(message) = messages.get_mut(position)
-        {
-            message.content.push_str("\n\nWriter's decisions in Review: ");
-            message.content.push_str(&feedback);
-        }
+        let messages = ed::messages(&self.thread, review);
         self.target = label(session.active());
         self.sources.clear();
         self.notice.clear();
@@ -182,8 +214,13 @@ impl Conversation {
                     }
                 }
                 Update::Apply(action) => {
-                    let result = apply(action, &request.target, session, reviews, request.message);
-                    let _ = request.confirm.send(result.map(|(value, notice)| {
+                    let result = ed::apply(action, &request.target, session, reviews, request.message);
+                    let _ = request.confirm.send(result.map(|(value, title)| {
+                        let notice = match &value {
+                            Receipt::Opened(_) => format!("Opened {title}"),
+                            Receipt::Created(_) => format!("Created {title}"),
+                            Receipt::Proposed(_) => format!("Review in {title} · Alt+n"),
+                        };
                         let proposal = matches!(value, Receipt::Proposed(_));
                         proposed_here |=
                             proposal && session.active().buffer.document_id() == &request.document;
@@ -229,7 +266,6 @@ impl Conversation {
 #[test]
 fn only_a_proposal_for_the_focused_prompt_returns_to_the_editor() {
     use serde_json::json;
-    use untitled_tools::Action;
 
     use crate::{K, Mods};
 
