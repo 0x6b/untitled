@@ -60,7 +60,7 @@ fn comparison(source: &str) -> Option<Section> {
 pub struct LocatedSection {
     pub section: Section,
     pub start: usize,
-    end: usize,
+    pub end: usize,
     // Alert bodies omit the label and each line's quote prefix.
     lines: Vec<(usize, usize)>,
 }
@@ -78,7 +78,7 @@ pub fn located_sections(markdown: &str) -> Vec<LocatedSection> {
     split_sections(markdown, false)
 }
 
-// Only split out top-level blocks that need their own frame in the native renderer.
+// Keep editable preview blocks addressable without breaking nested lists and quotes.
 fn split_sections(markdown: &str, reply: bool) -> Vec<LocatedSection> {
     let mut events = parser(markdown).into_offset_iter();
     let mut references = Vec::new();
@@ -113,6 +113,9 @@ fn split_sections(markdown: &str, reply: bool) -> Vec<LocatedSection> {
                 Section::Heading(level as u8, source.to_owned())
             }
             Tag::Table(_) => Section::Table(source.to_owned()),
+            Tag::Paragraph | Tag::Heading { .. } | Tag::CodeBlock(_) | Tag::List(_) if !reply => {
+                Section::Markdown(source.to_owned())
+            }
             Tag::CodeBlock(CodeBlockKind::Fenced(lang)) if reply && lang.as_ref() == "compare" => {
                 let Some(block) = comparison(source) else { continue };
                 block

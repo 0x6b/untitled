@@ -282,7 +282,6 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let widths = s.panels.layout(width, &session);
     let main = widths.editor;
     let left = widths.files;
-    let center = main + widths.preview;
     let terminal = s.terminal.borrow().visible();
     let mut reviews = s.reviews.borrow_mut();
     let ed = session.active();
@@ -297,7 +296,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let saved = if terminal { session.terminal_height } else { session.review_height };
     let panel_h = saved.unwrap_or(height * 0.4).clamp(min_panel, max_panel);
     let bottom = if terminal {
-        Some(s.terminal.borrow_mut().panel(center, panel_h, cell, line, font))
+        Some(s.terminal.borrow_mut().panel(main, panel_h, cell, line, font))
     } else {
         review.map(|r| {
             let ed = session.active();
@@ -311,7 +310,14 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     drop(reviews);
     let pane_h = if bottom.is_some() { available - panel_h } else { h };
     let panes = session.panes;
-    let (mut content, status) = if panes.tabs().len() == 1 {
+    s.previews.borrow_mut().sync(&session.tabs);
+    let (mut content, status) = if s.panels.preview {
+        let ed = session.active();
+        let label = if s.previews.borrow().prefix { "Space …" } else { "Preview" };
+        let bar = row().key("status-bar").size(width, line).items_center().clip_soft(0.).pl(5.)
+            .child(rune::text(label).font(m.mono()).color(kit.c.text_muted).grow(1.));
+        (s.embedded_preview(ed, &kit, main), Some(bar))
+    } else if panes.tabs().len() == 1 {
         s.pane(&mut session, cx, &kit, 0, m, (left, 0., main, pane_h))
     } else {
         let span = ((if stacked { pane_h } else { main }) - DIVIDER).max(0.);
@@ -355,32 +361,11 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         content = el().size(visible, pane_h).clip_soft(0.).child(content);
     }
     let mut editor = row()
-        .key("editor")
+        .key(if s.panels.preview { "reading" } else { "editor" })
         .size(main, pane_h)
         .fill(paper)
         .child(content)
         .children(overlay);
-    s.previews.borrow_mut().sync(&session.tabs);
-    if widths.preview > 0. {
-        let preview = s.embedded_preview(session.active(), &kit, widths.preview);
-        editor = SplitPane::horizontal(main / center, editor, preview)
-            .key("preview-split")
-            .handle_key("preview-resize")
-            .label("Resize preview")
-            .divider_width(0.)
-            .min_sizes(crate::panels::MIN_PREVIEW, crate::panels::MIN_PREVIEW)
-            .on_change_tx(|s: &mut Workspace, ratio, tx| {
-                s.panels.resize(Panel::Preview, 1. - ratio);
-                tx.instant();
-            })
-            .on_double_press_tx(|s: &mut Workspace, tx| {
-                s.panels.resize(Panel::Preview, 0.5);
-                tx.instant();
-            })
-            .build(&kit);
-    } else {
-        s.previews.borrow_mut().editor_position = None;
-    }
     if let Some(bottom) = bottom {
         let resize = move |s: &mut Workspace, size, tx: &mut Tx| {
             let session = s.session.get_mut();
@@ -565,7 +550,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         })
         .on_drop_files(Workspace::open_files)
         .on_paste_content(|s: &mut Workspace, content, tx| {
-            if s.lightbox.is_some() || s.composing() {
+            if s.lightbox.is_some() || s.composing() || s.reading() {
                 return;
             }
             let value = content.text();

@@ -654,6 +654,7 @@ impl Browser {
                         return;
                     }
                     ed.set_external_selection(at..at);
+                    s.reveal_preview(at, tx);
                     s.focus_editor(tx);
                     s.changed(tx);
                 });

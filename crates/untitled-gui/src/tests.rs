@@ -33,19 +33,19 @@ fn panels_collapse_in_order_and_restore_without_reflowing_the_manuscript() {
         rt.key(KeyEvent { key, mods: rune::Mods::NONE });
         rt.frame(0.2);
     }
-    for (width, left, preview, ed) in [
-        (1440., 220., true, true),
-        (1200., 0., true, true),
-        (900., 0., false, true),
-        (550., 0., false, false),
-        (1440., 220., true, true),
+    for (width, left, ed) in [
+        (1440., 220., true),
+        (1200., 0., true),
+        (900., 0., false),
+        (550., 0., false),
+        (1440., 220., true),
     ] {
         rt.set_viewport((width, 900.), 1.);
         rt.frame(0.2);
-        let [x, _, w, _] = rt.presented("editor").unwrap().0;
-        assert_eq!((x, w), (left, if ed { 370. } else { width }));
+        let [x, _, w, _] = rt.presented("preview").unwrap().0;
+        assert_eq!((x, w), (left, if ed { 740. } else { width }));
         assert_eq!(rt.find("files-tree").is_some(), left > 0.);
-        assert_eq!(rt.find("preview").is_some(), preview);
+        assert!(rt.find("editor").is_none());
         assert_eq!(rt.find("prompt").is_some(), ed);
     }
     rt.key(KeyEvent { key: Key::Function(8), mods: rune::Mods::NONE });
@@ -252,8 +252,8 @@ fn preview_diagram_captures_input_until_escape_or_click() {
     rt.update(|s, tx| s.toggle(Panel::Preview, tx));
     rt.frame(0.2);
     for escape in [true, false] {
-        rt.pointer_down(580., 80.);
-        rt.pointer_up(580., 80.);
+        rt.pointer_down(380., 80.);
+        rt.pointer_up(380., 80.);
         rt.frame(0.2);
         assert!(rt.find("lightbox").is_some());
         rt.key(KeyEvent { key: Key::Text("x".into()), mods: rune::Mods::NONE });
@@ -278,12 +278,34 @@ fn embedded_preview_updates_alerts_when_the_marker_changes() {
     rt.update(|s, tx| s.toggle(Panel::Preview, tx));
     rt.frame(0.2);
     assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Note")));
-    rt.state.session.get_mut().active().set_external_selection(4..8);
-    rt.key(KeyEvent { key: Key::Text("WARNING".into()), mods: rune::Mods::NONE });
+    rt.update(|s, tx| {
+        s.session.get_mut().active().replace(4, 8, "WARNING");
+        s.changed(tx);
+    });
     rt.frame(0.2);
     assert_eq!(rt.state.session.get_mut().active().buffer.text(), "> [!WARNING]\n> Save your work.");
     assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Warning")));
     assert!(!rt.elements().iter().any(|e| e.text.as_deref() == Some("Note")));
+}
+
+#[test]
+fn preview_protects_the_source_and_double_click_returns_to_the_rendered_character() {
+    let src = "# 題\n\n最初の段落。\n\nあ**いう**えお";
+    let mut rt = editor(src);
+    rt.update(|s, tx| s.toggle(Panel::Preview, tx));
+    rt.frame(0.2);
+    rt.key(KeyEvent { key: Key::Text("dd".into()), mods: rune::Mods::NONE });
+    rt.ime(Ime::Commit("入力".into()));
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), src);
+    let [x, y, _, _] = rt.presented("section-2").unwrap().0;
+    for _ in 0..2 {
+        rt.pointer_down(x + 50., y + 10.);
+        rt.pointer_up(x + 50., y + 10.);
+        rt.frame(0.05);
+    }
+    rt.frame(0.2);
+    assert!(rt.find("editor").is_some());
+    assert_eq!(rt.state.session.get_mut().active().buffer.head(), src.find('え').unwrap());
 }
 
 #[test]
@@ -768,17 +790,13 @@ fn file_splitter_tracks_window_distance_across_redraws() {
         rt.frame(0.02);
     };
     select(&mut rt, "native-preview");
-    let (preview, y) = rt.find("preview-resize").unwrap();
-    rt.pointer_down(preview, y);
-    rt.pointer_move(preview + 40., y);
-    rt.pointer_up(preview + 40., y);
-    rt.frame(0.02);
+    let preview = rt.presented("preview").unwrap().0;
     select(&mut rt, "files");
     assert!(rt.find("sidebar-resize").is_none());
     assert!(rt.find("preview").is_some());
     select(&mut rt, "files");
     assert_eq!(rt.find("sidebar-resize").unwrap().0, x - 80.);
-    assert_eq!(rt.find("preview-resize").unwrap().0, preview + 40.);
+    assert_eq!(rt.presented("preview").unwrap().0, preview);
 }
 
 #[cfg(feature = "ime")]

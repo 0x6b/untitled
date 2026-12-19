@@ -6,7 +6,6 @@ use crate::{Panel, Session};
 
 const FILES: f32 = 220.;
 const MIN_FILES: f32 = 120.;
-pub const MIN_PREVIEW: f32 = 160.;
 const MIN_ED: f32 = 240.;
 
 #[derive(Default)]
@@ -16,7 +15,6 @@ pub struct Panels {
     pub ed: bool,
     pub left: RefCell<PaneState>,
     pub right: RefCell<PaneState>,
-    preview_ratio: Option<f32>,
     // Only explicit toggles and divider drags change the reference layout. Resizing
     // the window must not overwrite the user's widths or forget collapsed panes.
     reference: Cell<Option<Widths>>,
@@ -27,38 +25,27 @@ pub struct Panels {
 pub struct Widths {
     pub files: f32,
     pub editor: f32,
-    pub preview: f32,
     pub ed: f32,
 }
 
 impl Panels {
     pub fn resize(&mut self, panel: Panel, size: f32) {
         let mut w = self.visible.get();
-        let mut center = w.editor + w.preview;
         match panel {
             Panel::Files => {
-                center += w.files - size;
+                w.editor += w.files - size;
                 w.files = size;
             }
             Panel::Ed => {
-                center += w.ed - size;
+                w.editor += w.ed - size;
                 w.ed = size;
             }
-            Panel::Preview => self.preview_ratio = Some(size),
+            Panel::Preview => unreachable!("preview uses the editor area"),
         }
-        if w.preview > 0. {
-            w.preview = (center * self.preview_ratio.unwrap_or(0.5))
-                .round()
-                .clamp(MIN_PREVIEW, center - MIN_PREVIEW);
-        }
-        w.editor = center - w.preview;
         // Keep any automatically hidden panels in the reference for expansion.
         if let Some(base) = self.reference.get() {
             if w.files == 0. {
                 w.files = base.files;
-            }
-            if w.preview == 0. {
-                w.preview = base.preview;
             }
         }
         self.reference.set(Some(w));
@@ -72,7 +59,7 @@ impl Panels {
         let widths = self.visible.get();
         match panel {
             Panel::Files => widths.files > 0.,
-            Panel::Preview => widths.preview > 0.,
+            Panel::Preview => self.preview,
             Panel::Ed => widths.ed > 0.,
         }
     }
@@ -81,9 +68,7 @@ impl Panels {
         let default_ed = (width / 3.).round().clamp(420., 640.);
         let base = self.reference.get().unwrap_or_else(|| {
             let mut w = Widths::default();
-            // Reserve both halves before sizing the sidebars. Even when a pane
-            // cannot fit now, remember it so the resize pass can restore it.
-            let reserve = if self.preview { 2. * MIN_PREVIEW } else { (width * 0.25).ceil() };
+            let reserve = (width * 0.25).ceil();
             let budget = width - reserve;
             if self.ed {
                 let files = if self.files { MIN_FILES } else { 0. };
@@ -100,21 +85,13 @@ impl Panels {
                     .round()
                     .clamp(MIN_FILES, (budget - w.ed).max(MIN_FILES));
             }
-            let center = (width - w.ed - w.files).max(reserve);
-            if self.preview {
-                w.preview = (center * self.preview_ratio.unwrap_or(0.5))
-                    .round()
-                    .clamp(MIN_PREVIEW, center - MIN_PREVIEW);
-            }
-            w.editor = center - w.preview;
+            w.editor = (width - w.ed - w.files).max(reserve);
             self.reference.set(Some(w));
             w
         });
         let mut w = base;
-        let mut spare = width - base.editor - base.ed - base.preview - base.files;
-        for (size, min) in
-            [(&mut w.files, MIN_FILES), (&mut w.preview, MIN_PREVIEW), (&mut w.ed, MIN_ED)]
-        {
+        let mut spare = width - base.editor - base.ed - base.files;
+        for (size, min) in [(&mut w.files, MIN_FILES), (&mut w.ed, MIN_ED)] {
             if spare >= 0. || *size == 0. {
                 continue;
             }
@@ -124,8 +101,6 @@ impl Panels {
         }
         if w.ed > 0. {
             w.ed += spare;
-        } else if w.preview > 0. {
-            w.preview += spare;
         } else if w.files > 0. {
             w.files += spare;
         } else {
@@ -136,11 +111,7 @@ impl Panels {
         {
             let mut pane = state.borrow_mut();
             if size > 0. && !pane.is_resizing() {
-                let extra = if w.preview > 0. {
-                    w.editor + w.preview - 2. * MIN_PREVIEW
-                } else {
-                    w.editor * 0.6
-                };
+                let extra = w.editor * 0.6;
                 *pane = PaneState::new(default)
                     .range(min, size + extra)
                     .with_width(size)

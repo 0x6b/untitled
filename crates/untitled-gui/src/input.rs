@@ -24,6 +24,10 @@ pub(super) fn copy(clipboard: &mut RichClipboard, value: String, tx: &mut Tx) {
 }
 
 impl Workspace {
+    pub fn reading(&self) -> bool {
+        self.panels.preview && !self.chat_focused && !self.browser_focused && !self.terminal.borrow().focused()
+    }
+
     pub fn composing(&self) -> bool {
         !self.preedit.is_empty() || self.browser.composing() || self.terminal.borrow().composing()
     }
@@ -61,12 +65,17 @@ impl Workspace {
 
     pub fn toggle(&mut self, panel: Panel, tx: &mut Tx) {
         let close = self.panels.visible(panel);
-        self.panels.reset();
         if panel == Panel::Preview {
+            let ed = self.session.get_mut().active();
+            if !close && (!ed.mode().is_editing() || ed.has_japanese_preedit()) {
+                return;
+            }
             self.panels.preview = !close;
+            self.previews.get_mut().prefix = false;
             self.previews.get_mut().editor_position = None;
             return;
         }
+        self.panels.reset();
         if close {
             if panel == Panel::Files {
                 self.panels.files = false;
@@ -160,7 +169,7 @@ impl Workspace {
     }
 
     pub fn modifiers(&mut self, m: rune::Mods, tx: &mut Tx) {
-        if self.lightbox.is_some() || self.composing() {
+        if self.lightbox.is_some() || self.composing() || self.reading() {
             self.shift_tap = ShiftTap::Idle;
             return;
         }
@@ -194,7 +203,7 @@ impl Workspace {
     }
 
     pub fn ime(&mut self, ev: &Ime, tx: &mut Tx) -> bool {
-        if self.lightbox.is_some() {
+        if self.lightbox.is_some() || self.reading() {
             return true;
         }
         if self.terminal.get_mut().focused() {
@@ -408,6 +417,43 @@ impl Workspace {
         }
         if self.terminal.get_mut().focused() {
             self.terminal_key(key, mods);
+            return;
+        }
+        if self.panels.preview {
+            if take(&mut self.previews.get_mut().prefix) {
+                match key {
+                    K::Char('v') => self.toggle(Panel::Preview, tx),
+                    K::Char('d') => self.gui(GuiCommand::ToggleReview, tx),
+                    _ => (),
+                }
+            } else if let Some(Gui(cmd @ (GuiCommand::NextReview | GuiCommand::PreviousReview | GuiCommand::ZoomIn | GuiCommand::ZoomOut))) = binding {
+                self.gui(cmd, tx);
+            } else if mods == Mods::ALT && matches!(key, K::Char('a' | 'd')) {
+                if !tx.key_repeat() && !self.terminal.get_mut().visible() {
+                    let ed = self.session.get_mut().active();
+                    if let Some(review) = self.reviews.get_mut().get_mut(ed.buffer.document_id()) {
+                        review.decide(ed, key == K::Char('a'));
+                    }
+                }
+            } else if mods.is_empty() || mods == Mods::SHIFT {
+                match key {
+                    K::Char(' ') => self.previews.get_mut().prefix = true,
+                    K::Esc | K::Char(':') => {
+                        self.toggle(Panel::Preview, tx);
+                        if key == K::Char(':') {
+                            self.session.get_mut().active().set_mode(Mode::Normal);
+                            self.input(key, mods, tx);
+                        }
+                    }
+                    K::Char('j') | K::Down => tx.scroll_by_f64("preview", None, Some(48.)),
+                    K::Char('k') | K::Up => tx.scroll_by_f64("preview", None, Some(-48.)),
+                    K::PageDown => tx.scroll_page("preview", 1),
+                    K::PageUp => tx.scroll_page("preview", -1),
+                    K::Home => tx.scroll_to_instant("preview", 0., 0.),
+                    K::End => tx.scroll_to_bottom_instant("preview"),
+                    _ => (),
+                }
+            }
             return;
         }
         if key == K::Enter
