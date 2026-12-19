@@ -42,7 +42,7 @@ use tokio::{
 };
 use tokio_stream::{StreamExt, wrappers::WatchStream};
 use untitled_core::editor::{DocumentId, Editor, TextVersion};
-use untitled_markdown::{HtmlTarget, LocatedSection, located_sections};
+use untitled_markdown::{HtmlTarget, LocatedSection, Section, located_sections};
 use uuid::Uuid;
 
 use crate::{Workspace, inline_images::read_local, markdown::MarkdownView};
@@ -186,6 +186,7 @@ struct Preview {
 
 #[derive(Default)]
 pub struct Previews {
+    pub prefix: bool,
     pub(super) editor_position: Option<(DocumentId, usize)>,
     viewport_y: f32,
     scroll: Rc<Cell<Option<f32>>>,
@@ -244,6 +245,44 @@ fn with_copy(card: El, source: &str, kit: &Kit) -> El {
 }
 
 impl Workspace {
+    pub fn reveal_preview(&mut self, at: usize, tx: &mut Tx) {
+        if self.panels.preview && let Some((_, blocks)) = &self.previews.get_mut().embedded {
+            let i = blocks.partition_point(|b| b.start <= at).saturating_sub(1);
+            tx.scroll_key_to(format!("section-{i}"), 8.);
+        }
+    }
+
+    fn edit_preview(&mut self, i: usize, tx: &mut Tx) {
+        let Some(p) = tx.press_point() else { return };
+        let version = self.session.get_mut().active().buffer.text_version().clone();
+        tx.text_at_in(format!("section-{i}"), p.window_x, p.window_y, false, move |s: &mut Workspace, hit, tx| {
+            if !s.panels.preview || s.composing() || s.session.get_mut().tabs.is_empty() { return; }
+            let ed = s.session.get_mut().active();
+            let Some((cached, blocks)) = &s.previews.get_mut().embedded else { return };
+            if cached != &version || ed.buffer.text_version() != &version || ed.has_japanese_preedit() { return; }
+            let Some(block) = blocks.get(i) else { return };
+            let at = hit.and_then(|hit| {
+                let src = match &block.section {
+                    Section::Markdown(src) | Section::Heading(_, src) => src,
+                    _ => return None,
+                };
+                let rendered = rune_kit::markdown::Rendered::new(src);
+                let mut texts = rendered.texts();
+                let text = texts.next()?;
+                if texts.next().is_some() { return None; }
+                let start = hit.offset();
+                let end = start + text.get(start..)?.chars().next()?.len_utf8();
+                let range = rendered.source_ranges(src, 0, start..end).into_iter().next()?;
+                block.source_byte(range.start)
+            }).unwrap_or(block.start);
+            ed.set_mode(crate::Mode::Normal);
+            ed.set_external_selection(at..at);
+            s.toggle(crate::Panel::Preview, tx);
+            s.focus_editor(tx);
+            s.changed(tx);
+        });
+    }
+
     pub fn open_preview_link(&mut self, url: &str, tx: &mut Tx) {
         if self.composing() {
             return;
@@ -302,7 +341,7 @@ impl Workspace {
                     scroll.set(Some((pos.offset[1] / height).clamp(0., 1.)));
                 } else if initial && (top != 0 || pos.offset[1] != 0.) {
                     handle.update(move |s, tx| {
-                        if s.panel != Some(crate::Panel::Preview)
+                        if !s.panels.visible(crate::Panel::Preview)
                             || s.session.get_mut().tabs.is_empty()
                         {
                             return;
@@ -340,7 +379,9 @@ impl Workspace {
                     let editor = &session.tabs[session.panes.active()];
                     let cache = s.previews.borrow();
                     let (_, blocks) = cache.embedded.as_ref().unwrap();
-                    s.preview_section(editor, &kit_for_row, &view, i, &blocks[i]).on_layout_tx(
+                    s.preview_section(editor, &kit_for_row, &view, i, &blocks[i])
+                        .on_double_press(move |s: &mut Workspace, tx: &mut Tx| s.edit_preview(i, tx))
+                        .on_layout_tx(
                         move |s: &mut Workspace, rect, tx| {
                             let composing = s.composing();
                             let cache = s.previews.get_mut();

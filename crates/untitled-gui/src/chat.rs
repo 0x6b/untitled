@@ -24,7 +24,7 @@ use untitled_markdown::{Section, reply_sections};
 use untitled_store::chat::{Message, Role, SearchHit, Store, Thread, ThreadSummary, path};
 
 use crate::{
-    K, Mods, Panel, Workspace,
+    K, Mods, Workspace,
     ed::Conversation,
     markdown::MarkdownView,
     view::{Metrics, caret_color, wheel_steps},
@@ -374,8 +374,18 @@ impl Workspace {
         self.chat.0.as_mut().is_none_or(Sidebar::flush)
     }
 
+    pub fn show_ed(&mut self, tx: &mut Tx) {
+        self.focus_editor(tx);
+        if !self.panels.visible(crate::Panel::Ed) {
+            self.panels.ed = true;
+            self.panels.reset();
+        }
+        self.chat_focused = true;
+        self.chat_open();
+    }
+
     pub fn quote_in_ed(&mut self, tx: &mut Tx) {
-        self.toggle(Panel::Ed, tx);
+        self.show_ed(tx);
         if self.chat_focused
             && let Some(chat) = &mut self.chat.0
         {
@@ -878,8 +888,8 @@ impl Chat {
                     if s.composing() || s.chat.prompt().is_some_and(Editor::has_japanese_preedit) {
                         return;
                     }
+                    s.focus_editor(tx);
                     s.chat_focused = true;
-                    s.terminal.get_mut().blur();
                     s.chat_key(key, mods, tx);
                     s.changed(tx);
                 })
@@ -928,8 +938,8 @@ impl Chat {
                                 && !search.input.has_japanese_preedit()
                             {
                                 search.selected = i;
+                                s.focus_editor(tx);
                                 s.chat_focused = true;
-                                s.terminal.get_mut().blur();
                                 s.chat_key(K::Enter, Mods::NONE, tx);
                                 s.changed(tx);
                             }
@@ -970,8 +980,8 @@ impl Chat {
                                 if s.composing() {
                                     return;
                                 }
+                                s.focus_editor(tx);
                                 s.chat_focused = true;
-                                s.terminal.get_mut().blur();
                                 if let Some(Sidebar {
                                     screen: Screen::History { selected, .. },
                                     ..
@@ -1089,8 +1099,8 @@ impl Chat {
                     if s.composing() {
                         return;
                     }
+                    s.focus_editor(tx);
                     s.chat_focused = true;
-                    s.terminal.get_mut().blur();
                     s.changed(tx);
                 });
             let extra = if finding { 0 } else { 5 };

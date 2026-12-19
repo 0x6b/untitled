@@ -19,6 +19,76 @@ use untitled_tools::ChangeSet;
 
 use super::*;
 
+#[test]
+fn panels_collapse_in_order_and_restore_without_reflowing_the_manuscript() {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("session.sqlite");
+    let mut session = Session::restore(&file).unwrap();
+    session.new_scratch();
+    let mut rt = app(session, file, None).headless_runtime((1440., 900.), Env::new(true, 1.));
+    rt.frame(0.);
+    for key in
+        [Key::Function(9), Key::Function(8), Key::Escape, Key::Escape, Key::Text(" v".into())]
+    {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.2);
+    }
+    for (width, left, ed) in [
+        (1440., 220., true),
+        (1200., 0., true),
+        (900., 0., false),
+        (550., 0., false),
+        (1440., 220., true),
+    ] {
+        rt.set_viewport((width, 900.), 1.);
+        rt.frame(0.2);
+        let [x, _, w, _] = rt.presented("preview").unwrap().0;
+        assert_eq!((x, w), (left, if ed { 740. } else { width }));
+        assert_eq!(rt.find("files-tree").is_some(), left > 0.);
+        assert!(rt.find("editor").is_none());
+        assert_eq!(rt.find("prompt").is_some(), ed);
+    }
+    rt.key(KeyEvent { key: Key::Function(8), mods: rune::Mods::NONE });
+    rt.frame(0.2);
+    assert!(rt.find("prompt").is_none());
+    assert!(rt.find("preview").is_some() && rt.find("files-tree").is_some());
+    for width in [500., 1440.] {
+        rt.set_viewport((width, 900.), 1.);
+        rt.frame(0.2);
+        assert!(rt.find("prompt").is_none());
+    }
+    rt.key(KeyEvent { key: Key::Function(8), mods: rune::Mods::NONE });
+    rt.frame(0.2);
+    assert!(rt.state.chat_focused);
+    rt.set_viewport((550., 900.), 1.);
+    rt.frame(0.2);
+    rt.frame(0.2);
+    assert!(!rt.state.chat_focused);
+}
+
+#[test]
+fn outline_jumps_to_unsaved_headings_and_skips_fenced_code() {
+    let src = "# 原稿\n\n```\n# example\n```\n\n結論\n----\n";
+    let mut rt = editor(src);
+    rt.key(KeyEvent { key: Key::Function(9), mods: rune::Mods::NONE });
+    rt.frame(0.2);
+    assert!(rt.find(&format!("heading-{}", src.find("# example").unwrap())).is_none());
+    let at = src.find("結論").unwrap();
+    let (x, y) = rt.find(&format!("heading-{at}")).unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.2);
+    assert!(!rt.state.browser_focused);
+    let ed = rt.state.session.get_mut().active();
+    assert_eq!(ed.buffer.head(), at);
+    rt.update(|s, tx| {
+        s.session.get_mut().active().replace(0, src.len(), "本文");
+        s.changed(tx);
+    });
+    rt.frame(0.2);
+    assert!(rt.find("outline").is_none());
+}
+
 pub(super) fn repeat_key(rt: &mut Runtime<Workspace>, code: PhysicalKeyCode, key: Key) {
     let mods = rune::Mods::NONE;
     rt.physical_with_fallback(
@@ -179,11 +249,11 @@ fn preview_command_completes_and_toggles_the_same_pane_as_space_v() {
 fn preview_diagram_captures_input_until_escape_or_click() {
     let src = "```mermaid\nflowchart TD\nA --> B\n```";
     let mut rt = editor(src);
-    rt.state.panel = Some(Panel::Preview);
+    rt.update(|s, tx| s.toggle(Panel::Preview, tx));
     rt.frame(0.2);
     for escape in [true, false] {
-        rt.pointer_down(580., 80.);
-        rt.pointer_up(580., 80.);
+        rt.pointer_down(380., 80.);
+        rt.pointer_up(380., 80.);
         rt.frame(0.2);
         assert!(rt.find("lightbox").is_some());
         rt.key(KeyEvent { key: Key::Text("x".into()), mods: rune::Mods::NONE });
@@ -205,15 +275,37 @@ fn preview_diagram_captures_input_until_escape_or_click() {
 #[test]
 fn embedded_preview_updates_alerts_when_the_marker_changes() {
     let mut rt = editor("> [!NOTE]\n> Save your work.");
-    rt.state.panel = Some(Panel::Preview);
+    rt.update(|s, tx| s.toggle(Panel::Preview, tx));
     rt.frame(0.2);
     assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Note")));
-    rt.state.session.get_mut().active().set_external_selection(4..8);
-    rt.key(KeyEvent { key: Key::Text("WARNING".into()), mods: rune::Mods::NONE });
+    rt.update(|s, tx| {
+        s.session.get_mut().active().replace(4, 8, "WARNING");
+        s.changed(tx);
+    });
     rt.frame(0.2);
     assert_eq!(rt.state.session.get_mut().active().buffer.text(), "> [!WARNING]\n> Save your work.");
     assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Warning")));
     assert!(!rt.elements().iter().any(|e| e.text.as_deref() == Some("Note")));
+}
+
+#[test]
+fn preview_protects_the_source_and_double_click_returns_to_the_rendered_character() {
+    let src = "# 題\n\n最初の段落。\n\nあ**いう**えお";
+    let mut rt = editor(src);
+    rt.update(|s, tx| s.toggle(Panel::Preview, tx));
+    rt.frame(0.2);
+    rt.key(KeyEvent { key: Key::Text("dd".into()), mods: rune::Mods::NONE });
+    rt.ime(Ime::Commit("入力".into()));
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), src);
+    let [x, y, _, _] = rt.presented("section-2").unwrap().0;
+    for _ in 0..2 {
+        rt.pointer_down(x + 50., y + 10.);
+        rt.pointer_up(x + 50., y + 10.);
+        rt.frame(0.05);
+    }
+    rt.frame(0.2);
+    assert!(rt.find("editor").is_some());
+    assert_eq!(rt.state.session.get_mut().active().buffer.head(), src.find('え').unwrap());
 }
 
 #[test]
@@ -407,10 +499,10 @@ fn palette_filters_before_tab_and_waits_for_enter_to_run() {
     rt.key(KeyEvent { key: Key::Down, mods: rune::Mods::NONE });
     rt.frame(0.2);
     assert_eq!(rt.state.session.get_mut().active().cmd, "toggle-file-browser");
-    assert!(rt.state.panel.is_none());
+    assert!(rt.find("files-tree").is_none());
     rt.key(KeyEvent { key: Key::Enter, mods: rune::Mods::NONE });
     rt.frame(0.2);
-    assert!(rt.state.panel == Some(Panel::Files));
+    assert!(rt.find("files-tree").is_some());
 }
 
 #[test]
@@ -696,15 +788,15 @@ fn file_splitter_tracks_window_distance_across_redraws() {
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(0.02);
-        rt.find("sidebar-resize").unwrap()
     };
-    let (preview, y) = select(&mut rt, "native-preview");
-    rt.pointer_down(preview, y);
-    rt.pointer_move(preview + 40., y);
-    rt.pointer_up(preview + 40., y);
-    rt.frame(0.02);
-    assert_eq!(select(&mut rt, "files").0, x - 80.);
-    assert_eq!(select(&mut rt, "native-preview").0, preview + 40.);
+    select(&mut rt, "native-preview");
+    let preview = rt.presented("preview").unwrap().0;
+    select(&mut rt, "files");
+    assert!(rt.find("sidebar-resize").is_none());
+    assert!(rt.find("preview").is_some());
+    select(&mut rt, "files");
+    assert_eq!(rt.find("sidebar-resize").unwrap().0, x - 80.);
+    assert_eq!(rt.presented("preview").unwrap().0, preview);
 }
 
 #[cfg(feature = "ime")]

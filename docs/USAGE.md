@@ -179,7 +179,7 @@ GROUP BY model, outcome;
 
 ## Desktop chat
 
-Press <kbd>F8</kbd> or run `:ed` (also `:chat`) to open or focus Ed in the right sidebar. Set `OPENAI_API_KEY` before launching the GUI. Ed and Review default to `gpt-6.1-terra` with `low` reasoning effort. `OPENAI_CHAT_MODEL` overrides the model independently of Review. Choose a model that supports function calling. Other models use their own default reasoning effort.
+Press <kbd>F8</kbd> or run `:ed` (also `:chat`) to show or hide Ed on the right. Set `OPENAI_API_KEY` before launching the GUI. Ed and Review default to `gpt-6.1-terra` with `low` reasoning effort. `OPENAI_CHAT_MODEL` overrides the model independently of Review. Choose a model that supports function calling. Other models use their own default reasoning effort.
 
 **Ed can send unsaved text from any open tab to OpenAI.** Ed reads tabs as they were when you sent the message. Only the active tab at that point can receive proposals. With multiple selections, Ed can read all selected passages in document order. Each proposed edit must stay within one selected passage. Ed can still read surrounding text, Markdown headings, literal matches, or pages of text by line number. The sidebar shows what Ed read for the latest request.
 
@@ -223,7 +223,11 @@ Ed saves messages and drafts unencrypted in `chat.sqlite` next to the session da
 
 ## Desktop file browser
 
-Press <kbd>F9</kbd> or run `:toggle-file-browser` to show or hide the right sidebar. The tree starts in the active file's folder, or the working directory for an unnamed draft. It hides names starting with `.` and lists files that look like UTF-8 text in the first 512 bytes.
+Press <kbd>F9</kbd> or run `:toggle-file-browser` to show or hide Files on the left. The tree starts in the active file's folder, or the working directory for an unnamed draft. It hides names starting with `.` and lists files that look like UTF-8 text in the first 512 bytes.
+
+When the active document has Markdown headings, Outline appears under Files and highlights the current section. Click a heading to jump to it. Drag the divider between Files and Outline to change their heights.
+
+Files, the live preview and Ed toggle independently. As you narrow the window, the editor keeps the manuscript width by hiding Files first, then the live preview, then Ed. Widening the window restores those panels. Panels you closed stay closed.
 
 | Key or gesture | Action |
 |---|---|
@@ -234,7 +238,7 @@ Press <kbd>F9</kbd> or run `:toggle-file-browser` to show or hide the right side
 | <kbd>p</kbd> outside filter editing | Toggle the read-only preview. |
 | <kbd>Esc</kbd> outside filter editing | Close the preview first, leaving the filter in place. If the preview is closed, clear the filter or close the sidebar when there is no filter. |
 | <kbd>s</kbd> | Cycle from name order to newest modified, then newest created, then back to name. Folders always come first in name order. |
-| Drag the sidebar's left divider | Resize the sidebar. The editor restores the saved width after restarting. |
+| Drag the sidebar's right divider | Resize Files. The editor remembers the widths of Files and Ed separately across restarts. |
 
 The preview follows the <kbd>j</kbd> / <kbd>k</kbd> selection and shows up to the first 8 KiB of the file. It uses the editor's syntax colors for `.md` and `.markdown` files and shows other files as plain text. Folders have no preview.
 
@@ -262,7 +266,7 @@ With a single cursor, paste starts Insert mode inside `[]`. Type alt text and pr
 
 ## Markdown preview and editing
 
-In the desktop sidebar preview, click a task checkbox to edit the original Markdown. Undo it in the editor with <kbd>u</kbd>. Click a link to follow it, or right-click to copy its address. The copy button beside a code block copies the code without the fences.
+In the live preview, click a task checkbox to edit the original Markdown. Undo it in the editor with <kbd>u</kbd>. Click a link to follow it, or right-click to copy its address. The copy button beside a code block copies the code without the fences.
 
 Scrolling either pane moves the other to the corresponding section. Within a section, the preview estimates the position from the fraction of its height scrolled. Images and wrapped text can shift the alignment.
 
@@ -270,7 +274,7 @@ The browser preview renders common GitHub-style HTML, including `<details>`, `<r
 
 | Key or command | Where | Action |
 |---|---|---|
-| <kbd>Space</kbd> <kbd>v</kbd> (Normal or Select) / `:toggle-preview` | GUI | Toggle the live Markdown preview in the right sidebar. |
+| <kbd>Space</kbd> <kbd>v</kbd> (Normal or Select) / `:toggle-preview` | GUI | Toggle the live Markdown preview in the right half of the editor area. Double-click the divider to restore an equal split. |
 | `:open-preview` | GUI | Open a live Markdown preview of this tab in the default browser, including unsaved edits. Closing the editor tab ends its preview. |
 | **Preview ↗** | GUI status line, tab with a live preview | Reopen the same preview URL. |
 | `:format-with-tables` | GUI or terminal | Like `:fmt`, but also formats Markdown tables. Ordinary formatting and saving leave tables as written. |

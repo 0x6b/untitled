@@ -350,6 +350,8 @@ pub struct Session<T = Editor> {
     #[serde(default)]
     pub sidebar_width: Option<f32>,
     #[serde(default)]
+    pub files_width: Option<f32>,
+    #[serde(default)]
     pub review_height: Option<f32>,
     #[serde(default)]
     pub terminal_height: Option<f32>,
@@ -550,6 +552,7 @@ impl<T> Session<T> {
             nes_enabled: self.nes_enabled,
             file_browser_order: self.file_browser_order,
             sidebar_width: self.sidebar_width,
+            files_width: self.files_width,
             review_height: self.review_height,
             terminal_height: self.terminal_height,
             appearance: self.appearance,

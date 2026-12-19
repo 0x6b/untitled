@@ -60,10 +60,11 @@ enum Source {
     Search(Search),
 }
 
-struct Heading {
-    offset: usize,
+pub struct Heading {
+    pub offset: usize,
+    pub depth: usize,
     parent: Option<usize>,
-    title: String,
+    pub title: String,
     line: usize,
 }
 
@@ -118,12 +119,14 @@ impl Picker {
         let files = Files { root, ..Default::default() };
         Ok(Self::new(Source::Files(files), names, previous, 0, Config::DEFAULT.match_paths()))
     }
-    fn headings(buffer: &mut Buffer, previous: Mode) -> Self {
-        let text = buffer.text.as_str();
-        let tree = buffer.markdown.tree(text);
+}
+
+impl Buffer {
+    pub fn headings(&mut self) -> Vec<Heading> {
+        let text = self.text.as_str();
+        let tree = self.markdown.tree(text);
         let mut cursor = tree.walk();
         let mut parents: Vec<(usize, usize)> = Vec::new();
-        let mut names: Vec<String> = Vec::new();
         let mut offsets = Vec::new();
         'walk: loop {
             let node = cursor.node();
@@ -156,14 +159,10 @@ impl Picker {
                 }
                 parents.retain(|(l, _)| *l < level);
                 let parent = parents.last().map(|&(_, i)| i);
-                // Keep the original fuzzy search keys, independent of how either UI presents them.
-                names.push(match parent {
-                    Some(i) => format!("{} › {title}", names[i]),
-                    None => title.clone(),
-                });
                 parents.push((level, offsets.len()));
                 offsets.push(Heading {
                     offset: node.start_byte(),
+                    depth: parents.len() - 1,
                     parent,
                     title,
                     line: node.start_position().row + 1,
@@ -176,6 +175,20 @@ impl Picker {
                     break 'walk;
                 }
             }
+        }
+        offsets
+    }
+}
+
+impl Picker {
+    fn headings(buffer: &mut Buffer, previous: Mode) -> Self {
+        let offsets = buffer.headings();
+        let mut names = Vec::with_capacity(offsets.len());
+        for h in &offsets {
+            names.push(match h.parent {
+                Some(i) => format!("{} › {}", names[i], h.title),
+                None => h.title.clone(),
+            });
         }
         let selected = offsets.partition_point(|h| h.offset <= buffer.head).saturating_sub(1);
         Self::new(

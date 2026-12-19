@@ -20,6 +20,7 @@ thread_local! {
 mod nes;
 mod palette;
 mod pane;
+mod panels;
 mod prediction;
 mod presentation;
 mod preview;
@@ -68,7 +69,7 @@ use rune::Key;
 #[cfg(all(target_os = "macos", feature = "ime"))]
 use rune::KeyEvent;
 use rune::{App, AppHandle, AppSpec, PointerPress, QuitResponse, Titlebar, Tx};
-use rune_kit::shell::{PaneState, TabDragState};
+use rune_kit::shell::TabDragState;
 use sidebar::Browser;
 use terminal::Terminal;
 use untitled_assistant::review::Review;
@@ -104,9 +105,7 @@ struct Workspace {
     clipboard: RichClipboard,
     editor_menu: Option<context::Menu>,
     lightbox: Option<markdown::Lightbox>,
-    panel: Option<Panel>,
-    inspector: RefCell<PaneState>,
-    preview_ratio: f32,
+    panels: panels::Panels,
     chat: Chat,
     chat_focused: bool,
     browser_focused: bool,
@@ -188,7 +187,7 @@ impl Workspace {
 
     fn changed(&mut self, tx: &mut Tx) {
         tx.instant();
-        if self.panel == Some(Panel::Files) {
+        if self.panels.files {
             self.browser.sync(tx);
         }
         let session = self.session.get_mut();
@@ -431,9 +430,7 @@ fn app(session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<Works
             clipboard: Default::default(),
             editor_menu: None,
             lightbox: None,
-            panel: None,
-            inspector: Default::default(),
-            preview_ratio: 0.48,
+            panels: Default::default(),
             chat: Default::default(),
             chat_focused: false,
             browser_focused: false,

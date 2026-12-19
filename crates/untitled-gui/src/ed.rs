@@ -18,9 +18,9 @@ use untitled_core::editor::{DocumentId, session::Session};
 use untitled_store::chat::{Message, Role, Store, Thread};
 use untitled_tools::{Action, Document, Receipt, Target, ToolResult};
 
+use crate::Workspace;
 #[cfg(test)]
-use crate::app;
-use crate::{Panel, Workspace};
+use crate::{Panel, app};
 
 enum Update {
     Text(String),
@@ -93,7 +93,7 @@ impl Workspace {
         let applied = updates.iter().any(|u| matches!(u, Update::Apply(_)));
         let proposed = chat.receive(updates, self.session.get_mut(), self.reviews.get_mut(), store);
         if proposed
-            && self.panel == Some(Panel::Ed)
+            && self.panels.ed
             && self.chat_focused
             && self.preedit.is_empty()
             && self.chat.can_leave_prompt(id)
@@ -368,7 +368,7 @@ fn only_a_proposal_for_the_focused_prompt_returns_to_the_editor() {
             assert_eq!(result, json!({"proposed":1}), "{case}");
         }
         assert_eq!(s.chat_focused, case != "prompt", "{case}");
-        assert!(s.panel == Some(Panel::Ed));
+        assert!(s.panels.ed);
         assert!(s.chat.conversation(id).unwrap().0.running());
     }
 }
