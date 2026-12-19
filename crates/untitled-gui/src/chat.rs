@@ -3,11 +3,15 @@ use std::{
     collections::HashMap,
     mem::take,
     ops::Range,
+    time::{Duration, SystemTime},
 };
 
-use rune::{El, GrowthSpec, ScrollSpec, Span, TextStyle, Tx, col, color::Color, el, row, text};
+use jiff::{Timestamp, ZonedDateTime};
+use rune::{
+    Cx, El, GrowthSpec, ScrollSpec, Span, TextStyle, Tx, col, color::Color, el, icon, row, text,
+};
 use rune_kit::{
-    ControlSize, IconButton, IconButtonVariant, Kit, MissingImage, ScrollBar, SidebarHeader,
+    IconButton, IconButtonVariant, Kit, MissingImage, ScrollBar, SidebarHeader,
     glyphs::{CLOCK, CLOSE, COPY, SEARCH},
     shell,
 };
@@ -16,7 +20,7 @@ use untitled_core::{
     theme::{Theme, highlight_scopes},
 };
 use untitled_layout::RowIndex;
-use untitled_markdown::{Section, sections};
+use untitled_markdown::{Section, reply_sections};
 use untitled_store::chat::{Message, Role, SearchHit, Store, Thread, ThreadSummary, path};
 
 use crate::{
@@ -70,7 +74,6 @@ struct Sidebar {
     has_selection: bool,
     focused: bool,
     feedback: Option<(usize, String)>,
-    disclose: bool,
 }
 
 impl Sidebar {
@@ -334,7 +337,6 @@ impl Workspace {
                 has_selection: false,
                 focused: true,
                 feedback: None,
-                disclose: true,
             };
             chat.resume(thread.unwrap_or_else(|| Thread { document, ..Default::default() }));
             self.chat.0 = Some(chat);
@@ -412,14 +414,13 @@ impl Workspace {
             chat.active
                 .thread
                 .messages
-                .push(Message { role: Role::User, content: take(&mut chat.active.thread.draft) });
+                .push(Message::new(Role::User, take(&mut chat.active.thread.draft)));
             chat.prompt.prompt_replace(0..chat.prompt.cmd.len(), "");
             chat.active.persist(&mut chat.store);
         }
         if chat.active.unsaved || !chat.active.awaiting_reply() {
             return;
         }
-        chat.disclose = false;
         let session = self.session.get_mut();
         let review = self.reviews.get_mut().get(session.active().buffer.document_id());
         chat.active.start(session, &self.file, review, self.handle.clone());
@@ -672,15 +673,13 @@ fn transcript(messages: &[Message]) -> String {
     value
 }
 
-fn copy_button(kit: &Kit, id: i64, position: Option<usize>) -> El {
-    IconButton::new(&COPY)
+fn copy_button(kit: &Kit, button: IconButton, id: i64, position: Option<usize>) -> El {
+    button
         .label(if position.is_some() {
             "Copy message as Markdown"
         } else {
             "Copy conversation as Markdown"
         })
-        .control_size(ControlSize::Small)
-        .variant(IconButtonVariant::Ghost)
         .on_press(move |s: &mut Workspace, tx: &mut Tx| {
             let Some(side) = &mut s.chat.0 else { return };
             let thread = &side.active.thread;
@@ -700,14 +699,28 @@ fn copy_button(kit: &Kit, id: i64, position: Option<usize>) -> El {
         .key(position.map_or_else(|| "copy-chat".to_owned(), |i| format!("copy-message-{i}")))
 }
 
+fn message_time(time: &ZonedDateTime, now: &ZonedDateTime) -> String {
+    let age = now.timestamp().as_second() - time.timestamp().as_second();
+    match age {
+        0..60 => "Just now".into(),
+        60..3600 => format!("{} min ago", age / 60),
+        _ if time.date() == now.date() => time.strftime("Today %H:%M").to_string(),
+        _ if now.date().yesterday().is_ok_and(|day| time.date() == day) => {
+            time.strftime("Yesterday %H:%M").to_string()
+        }
+        _ if time.year() == now.year() => time.strftime("%b %-d %H:%M").to_string(),
+        _ => time.strftime("%Y-%m-%d %H:%M").to_string(),
+    }
+}
+
 impl Sidebar {
     fn message(&self, i: usize, kit: &Kit, markdown: &MarkdownView, width: f32, font: f32) -> El {
         let chat = &self.active;
         let messages = &chat.thread.messages;
         let m = &messages[i];
         let content = m.content.trim_matches(['\r', '\n']);
-        let copy = copy_button(kit, chat.thread.id, Some(i));
-        let mut item = col().w_full();
+        let detail = TextStyle::new(font * (10. / 14.), 400.).mono();
+        let mut item = col().w_full().hover_group_pointer();
         if m.role == Role::User {
             let bubble = col()
                 .max_w(width * 0.8)
@@ -747,19 +760,19 @@ impl Sidebar {
             } else {
                 bubble.child(plain(content))
             };
-            item = item.child(row().self_end().child(copy).child(bubble));
+            item = item.child(bubble.self_end());
         } else {
             let streaming = chat.running() && i + 1 == messages.len();
             let mut replies = self.replies.borrow_mut();
             let blocks = if streaming {
-                &sections(content)
+                &reply_sections(content)
             } else {
-                replies.entry(i).or_insert_with(|| sections(content))
+                replies.entry(i).or_insert_with(|| reply_sections(content))
             };
-            let reply = markdown.render(col().grow(1.).shrink(), blocks, |md, last| {
+            let reply = markdown.render(col().w_full(), blocks, |md, last| {
                 md.missing_image(MissingImage::AltText).streaming(streaming && last)
             });
-            item = item.child(row().w_full().child(reply).child(copy));
+            item = item.child(reply);
         }
         if let Some((_, summary)) = self.feedback.as_ref().filter(|(at, _)| *at == i) {
             item = item.child(
@@ -771,18 +784,43 @@ impl Sidebar {
         {
             item = item.child(
                 text(format!("Read: {}", chat.sources.join(", ")))
-                    .font(TextStyle::new(font * (10. / 14.), 400.).mono())
+                    .font(detail)
                     .color(kit.c.text_muted)
                     .w_full()
                     .wrap(),
             );
         }
-        item
+        let mut footer = row().items_center().gap(3.).group_opacity(0., 1.);
+        if m.role == Role::User {
+            footer = footer.self_end();
+        }
+        if let Some(time) = m.created_at.and_then(|t| Timestamp::from_second(t).ok()) {
+            let now = ZonedDateTime::now();
+            let local = time.to_zoned_datetime(now.time_zone().clone());
+            footer = footer.child(
+                text(message_time(&local, &now))
+                    .help(local.strftime("%Y-%m-%d %H:%M:%S").to_string())
+                    .font(detail)
+                    .color(kit.c.text_muted),
+            );
+        }
+        let copy = IconButton::from_el(icon(&COPY, detail.size).color(kit.c.text_muted))
+            .side(detail.size + 6.)
+            .variant(IconButtonVariant::Ghost);
+        item.child(footer.child(copy_button(kit, copy, chat.thread.id, Some(i))))
     }
 }
 
 impl Chat {
-    pub fn panel(&self, kit: &Kit, width: f32, height: f32, metrics: Metrics, marked: &str) -> El {
+    pub fn panel(
+        &self,
+        cx: &mut Cx<Workspace>,
+        kit: &Kit,
+        width: f32,
+        height: f32,
+        metrics: Metrics,
+        marked: &str,
+    ) -> El {
         let Metrics { theme, font, line, .. } = metrics;
         let chrome = theme["ui.statusline.inactive"];
         let ink = Color::srgb(chrome.fg.unwrap());
@@ -834,10 +872,8 @@ impl Chat {
         let mut notice =
             if chat.unsaved { "Chat not saved".to_owned() } else { chat.notice.clone() };
         let action = |icon, label: &'static str, key, mods| {
-            IconButton::new(icon)
+            metrics.panel_button(icon)
                 .label(label)
-                .control_size(ControlSize::Small)
-                .variant(IconButtonVariant::Ghost)
                 .on_press(move |s: &mut Workspace, tx: &mut Tx| {
                     if s.composing() || s.chat.prompt().is_some_and(Editor::has_japanese_preedit) {
                         return;
@@ -983,7 +1019,8 @@ impl Chat {
                         Mods::CONTROL | Mods::SHIFT,
                     ));
                 if !messages.is_empty() {
-                    actions = actions.child(copy_button(kit, chat.thread.id, None));
+                    let copy = metrics.panel_button(&COPY);
+                    actions = actions.child(copy_button(kit, copy, chat.thread.id, None));
                 }
                 panel = panel.header(
                     SidebarHeader::new(if selection { "Ed · Selection" } else { "Ed" })
@@ -996,13 +1033,12 @@ impl Chat {
                 );
                 body = body
                     .key(format!("history-{}", chat.thread.id))
-                    .gap(6.)
+                    .pt(line)
+                    // The last message already reserves its hover footer.
+                    .pb(6.)
                     .scroll(ScrollSpec { stick_bottom: true });
-                if messages.is_empty() {
-                    body = body.child(title("Ask Ed".into()))
-                        .child(label("Ask about this draft or select a passage to focus on. You approve edits in Review.".into()).w_full().wrap());
-                }
                 if !messages.is_empty() {
+                    cx.wake_at_wall_time(SystemTime::now() + Duration::from_secs(60));
                     let markdown = MarkdownView::new(kit, width - 24., Some(font));
                     let kit = kit.clone();
                     body = body.child(
@@ -1025,9 +1061,6 @@ impl Chat {
                             ),
                     );
                 }
-                if side.disclose {
-                    body = body.child(text("Ed can send unsaved text from all tabs, saved versions, closed drafts, GhostText and past chats to OpenAI.").font(kit.ty.ui).color(kit.c.text_muted).w_full().wrap());
-                }
                 body = body.scroll_bar(kit);
             }
         }
@@ -1045,7 +1078,7 @@ impl Chat {
             // Keep the core prompt's grapheme cursor, conversion menu and IME anchor.
             let mut prompt = col()
                 .key("prompt")
-                .label(if finding { "Search chats" } else { "Ask Ed" })
+                .label(if finding { "Search chats" } else { "Message Ed" })
                 .w_full()
                 .px(8.)
                 .py(5.)
@@ -1067,7 +1100,7 @@ impl Chat {
                     let hint = if finding {
                         "Search messages and drafts…"
                     } else if !chat.running() {
-                        "Ask Ed…  Ctrl+Enter to send"
+                        "Ctrl+Enter to send"
                     } else if chat.awaiting_reply() {
                         "Thinking…  Ctrl+C to stop"
                     } else {
@@ -1135,14 +1168,11 @@ mod tests {
             let chat = s.chat.0.as_mut().unwrap();
             chat.store
                 .save(&mut Thread {
-                    messages: vec![Message { role: Role::Assistant, content: "古い猫".into() }],
+                    messages: vec![Message::new(Role::Assistant, "古い猫")],
                     ..Default::default()
                 })
                 .unwrap();
-            chat.active
-                .thread
-                .messages
-                .push(Message { role: Role::User, content: "猫と猫".into() });
+            chat.active.thread.messages.push(Message::new(Role::User, "猫と猫"));
             chat.insert("pending");
             chat.save();
             tx.instant();
@@ -1177,6 +1207,19 @@ mod tests {
     }
 
     #[test]
+    fn message_times_use_local_calendar_days() {
+        let now = "2027-01-01T01:00:00+09:00[Asia/Tokyo]".parse::<ZonedDateTime>().unwrap();
+        let label = |utc: &str| {
+            let time = utc.parse::<Timestamp>().unwrap().to_zoned_datetime(now.time_zone().clone());
+            message_time(&time, &now)
+        };
+        assert_eq!(label("2026-12-31T15:59:01Z"), "Just now");
+        assert_eq!(label("2026-12-31T15:59:00Z"), "1 min ago");
+        assert_eq!(label("2026-12-31T15:00:00Z"), "Today 00:00");
+        assert_eq!(label("2026-12-31T14:59:59Z"), "Yesterday 23:59");
+    }
+
+    #[test]
     fn copy_buttons_preserve_markdown_and_exclude_the_draft() {
         let dir = tempdir().unwrap();
         let mut rt = tests::editor("abc");
@@ -1184,11 +1227,8 @@ mod tests {
             s.file = dir.path().join("session.sqlite");
             s.toggle(Panel::Ed, tx);
             let chat = s.chat.0.as_mut().unwrap();
-            chat.disclose = false;
-            chat.active.thread.messages = vec![
-                Message { role: Role::User, content: "**猫**".into() },
-                Message { role: Role::Assistant, content: "`犬`\n".into() },
-            ];
+            chat.active.thread.messages =
+                vec![Message::new(Role::User, "**猫**"), Message::new(Role::Assistant, "`犬`\n")];
             chat.insert("unsent");
             chat.save();
             tx.instant();
@@ -1215,10 +1255,9 @@ mod tests {
             s.file = dir.path().join("session.sqlite");
             s.toggle(Panel::Ed, tx);
             let chat = s.chat.0.as_mut().unwrap();
-            chat.disclose = false;
             let messages = &mut chat.active.thread.messages;
-            messages.resize(500, Message { role: Role::Assistant, content: "reply".into() });
-            messages.push(Message { role: Role::User, content: "long line\n".repeat(1000) });
+            messages.resize(500, Message::new(Role::Assistant, "reply"));
+            messages.push(Message::new(Role::User, "long line\n".repeat(1000)));
             tx.instant();
         });
         for _ in 0..5 {

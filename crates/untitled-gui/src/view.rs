@@ -214,6 +214,13 @@ impl Metrics {
             .build(kit)
     }
 
+    pub fn panel_button(self, icon: &'static rune::Icon) -> IconButton {
+        IconButton::new(icon)
+            .control_size(ControlSize::Mini)
+            .side(self.line.min(20.))
+            .variant(IconButtonVariant::Ghost)
+    }
+
     fn panel_buttons(self, state: &Workspace, kit: &Kit) -> El {
         let mut bar = row().w(PANEL_BUTTONS).gap(2.).items_center();
         for (key, label, icon, panel) in [
@@ -222,12 +229,9 @@ impl Metrics {
             ("ed", "Ed", &SPARKLE, Panel::Ed),
         ] {
             bar = bar.child(
-                IconButton::new(icon)
+                self.panel_button(icon)
                     .label(label)
                     .help(label)
-                    .control_size(ControlSize::Mini)
-                    .side(self.line.min(20.))
-                    .variant(IconButtonVariant::Ghost)
                     .pressed(state.panel == Some(panel))
                     .on_press(move |s: &mut Workspace, tx: &mut Tx| {
                         if s.composing() {
@@ -394,7 +398,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let body = if let Some(panel) = s.panel {
         let side = match panel {
             Panel::Preview => s.embedded_preview(session.active(), &kit, side_width),
-            Panel::Ed => s.chat.panel(&kit, side_width, h, m.compact(), &s.preedit),
+            Panel::Ed => s.chat.panel(cx, &kit, side_width, h, m.compact(), &s.preedit),
             Panel::Files => s.browser.panel(s, side_width, m, &kit),
         };
         SplitView::new(editor)

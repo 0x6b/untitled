@@ -33,7 +33,7 @@ fn searching_never_creates_a_database_and_treats_wildcards_literally() -> Result
     let store = Store::open(&path(&session))?;
     store.execute("INSERT INTO threads VALUES (1, 'doc', '', 1)")?;
     store.execute(
-        "INSERT INTO messages VALUES (1, 0, 'user', '雨%_A'), (1, 1, 'assistant', '雨の日A')",
+        "INSERT INTO messages VALUES (1, 0, 'user', '雨%_A', NULL), (1, 1, 'assistant', '雨の日A', NULL)",
     )?;
     let hits = find("雨%_A")?;
     assert_eq!(hits.len(), 1);
@@ -48,7 +48,7 @@ fn sidebar_finds_literal_text_in_replies_and_unsent_drafts() -> Result<()> {
     let store = Store::open(&dir.path().join("chat.sqlite"))?;
     store.execute("INSERT INTO threads VALUES (1, 'doc', '', 1), (2, NULL, '草稿%_雨', 2)")?;
     store.execute(
-        "INSERT INTO messages VALUES (1, 0, 'user', '雨'), (1, 1, 'assistant', '明日%_雨です')",
+        "INSERT INTO messages VALUES (1, 0, 'user', '雨', NULL), (1, 1, 'assistant', '明日%_雨です', NULL)",
     )?;
     let hits = store.find("%_雨")?;
     assert_eq!(hits.len(), 2);
@@ -67,10 +67,8 @@ fn resumes_stream_and_draft_in_save_order() -> Result<()> {
     let mut chat = Thread {
         document: Some("日本語.md".into()),
         messages: vec![
-            Message {
-                role: Role::User, content: "こんにちは🌍".into()
-            },
-            Message { role: Role::Assistant, content: "返".into() },
+            Message::new(Role::User, "こんにちは🌍"),
+            Message::new(Role::Assistant, "返"),
         ],
         ..Thread::default()
     };
@@ -94,8 +92,7 @@ fn resumes_stream_and_draft_in_save_order() -> Result<()> {
     assert_eq!(store.latest(Some("日本語.md"))?.as_ref(), Some(&chat));
     assert!(store.latest(Some("unknown"))?.is_none());
     chat.messages[1].content.push('事');
-    chat.messages
-        .push(Message { role: Role::User, content: "続けて".into() });
+    chat.messages.push(Message::new(Role::User, "続けて"));
     let before = store.changes()?;
     store.save(&mut chat)?;
     assert_eq!(store.changes()? - before, 3);
@@ -115,7 +112,7 @@ fn failed_message_write_rolls_back_new_thread() -> Result<()> {
             BEGIN SELECT RAISE(ABORT, 'write failed'); END;",
     )?;
     let mut chat = Thread {
-        messages: vec![Message { role: Role::User, content: "hello".into() }],
+        messages: vec![Message::new(Role::User, "hello")],
         ..Thread::default()
     };
     assert!(store.save(&mut chat).is_err());
@@ -129,11 +126,11 @@ fn latest_skips_unrelated_messages_but_history_validates_roles() -> Result<()> {
     let store = Store::open(Path::new(":memory:"))?;
     store.execute("PRAGMA ignore_check_constraints = ON")?;
     store.execute("INSERT INTO threads VALUES (1, NULL, '', 1), (2, NULL, 'new', 2)")?;
-    store.execute("INSERT INTO messages VALUES (1, 0, 'invalid', 'old')")?;
+    store.execute("INSERT INTO messages VALUES (1, 0, 'invalid', 'old', NULL)")?;
     assert_eq!(store.latest(None)?.unwrap().draft, "new");
     assert!(store.summaries().is_err());
     store.execute("UPDATE messages SET role = 'user'")?;
-    store.execute("INSERT INTO messages VALUES (1, 1, 'invalid', 'unread reply')")?;
+    store.execute("INSERT INTO messages VALUES (1, 1, 'invalid', 'unread reply', NULL)")?;
     assert_eq!(store.summaries()?[1].title, "old");
     assert!(store.load(1).is_err());
     Ok(())

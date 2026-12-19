@@ -197,7 +197,7 @@ Try selecting a paragraph and asking “Shorten this in Review.” If you’re s
 
 Once you accept or decline every change in Ed’s proposal, the sidebar shows the totals under the reply. Until another review replaces it in that tab, each message in that tab and conversation sends Ed the totals, the original and proposed text of each change, and your decision. This takes no separate API request. Editing a marked passage by hand invalidates that suggestion and suppresses the feedback.
 
-Click the copy button beside your message or Ed's reply to copy its original Markdown. The header button copies the conversation with `## You` and `## Ed` headings, excluding the unsent draft.
+Hover over your message or Ed's reply to see how long ago it was sent and copy its original Markdown. Hover over the time for the exact date and time in your local time zone. Older messages without a timestamp show only the copy button. The header button copies the conversation with `## You` and `## Ed` headings, excluding the unsent draft.
 
 Click the search icon or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> (<kbd>Cmd</kbd>+<kbd>F</kbd> on macOS) to search this chat. Press <kbd>Tab</kbd> to switch between this chat and all saved chats, including drafts. From the conversation list, press <kbd>/</kbd> to search all chats directly. Search matches literal, case-sensitive text. Use the arrow keys and <kbd>Enter</kbd> or click a result. In a message, <kbd>n</kbd> / <kbd>N</kbd> move between matches and <kbd>Esc</kbd> returns to the results.
 

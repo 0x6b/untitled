@@ -49,7 +49,11 @@ fn stores_adopt_unversioned_data_and_refuse_newer_versions() -> Result<()> {
             _ => unreachable!(),
         };
         open()?;
-        assert_eq!(sql(&path, &["PRAGMA user_version"])?, 1);
+        let version = if name == "chat" { 2 } else { 1 };
+        assert_eq!(sql(&path, &["PRAGMA user_version"])?, version);
+        if name == "chat" {
+            sql(&path, &["ALTER TABLE messages DROP COLUMN created_at", "PRAGMA user_version"])?;
+        }
         let (insert, check) = match name {
             "session" => (
                 "INSERT INTO workspaces VALUES (0, CAST('null' AS BLOB), 1, 1)",
@@ -73,7 +77,7 @@ fn stores_adopt_unversioned_data_and_refuse_newer_versions() -> Result<()> {
             fs::rename(&path, db.with_file_name("session-v3.sqlite"))?;
         }
         open()?;
-        assert_eq!(sql(&path, &["PRAGMA user_version"])?, 1);
+        assert_eq!(sql(&path, &["PRAGMA user_version"])?, version);
         assert_eq!(sql(&path, &[check])?, 1);
         sql(&path, &["PRAGMA user_version=99", "PRAGMA user_version"])?;
         let before = fs::read(&path)?;
