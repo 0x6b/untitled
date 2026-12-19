@@ -70,6 +70,24 @@ fn only_manuscript_changes_and_no_index_writes() {
 }
 
 #[test]
+fn diff_marks_the_side_without_a_final_newline() {
+    let dir = book();
+    let root = dir.path();
+    let file = root.join(FILE);
+    fs::write(&file, "旅").unwrap();
+    assert_eq!(
+        inspect(&file, false).unwrap().diff,
+        "@@ -1,1 +1,1 @@\n-旅\n+旅\n\\ No newline at end of file\n"
+    );
+    git(root, &["commit", "-m", "remove newline", "--", FILE]);
+    fs::write(&file, "旅\n").unwrap();
+    assert_eq!(
+        inspect(&file, false).unwrap().diff,
+        "@@ -1,1 +1,1 @@\n-旅\n\\ No newline at end of file\n+旅\n"
+    );
+}
+
+#[test]
 fn requires_a_local_repository_with_a_committed_branch() {
     let dir = tempdir().unwrap();
     let root = dir.path();
@@ -276,6 +294,47 @@ fn output(root: &Path, args: &[&str]) -> String {
 }
 
 #[test]
+fn record_ignores_a_replacement_installed_after_preview() {
+    let dir = book();
+    let root = dir.path();
+    let file = root.join(FILE);
+    git(root, &["config", "user.name", "Writer"]);
+    git(root, &["config", "user.email", "writer@example.org"]);
+    git(root, &["switch", "-c", "alternate"]);
+    fs::write(root.join("other"), "alternate").unwrap();
+    git(root, &["commit", "-m", "alternate", "--", "other"]);
+    git(root, &["switch", "main"]);
+    let proposal = inspect(&file, false).unwrap();
+    git(root, &["replace", "HEAD", "alternate"]);
+    proposal.record(&file, false, "改稿").unwrap();
+    assert_eq!(
+        output(root, &["--no-replace-objects", "diff", "--name-only", "-z", "HEAD^", "HEAD"]),
+        format!("{FILE}\0")
+    );
+}
+
+#[test]
+fn record_updates_head_and_branch_reflogs_after_switch() {
+    let dir = book();
+    let root = dir.path();
+    let file = root.join(FILE);
+    git(root, &["config", "user.name", "Writer"]);
+    git(root, &["config", "user.email", "writer@example.org"]);
+    git(root, &["switch", "-c", "side"]);
+    git(root, &["commit", "--allow-empty", "-m", "side"]);
+    git(root, &["switch", "main"]);
+    let proposal = inspect(&file, false).unwrap();
+    let id = proposal.record(&file, false, "改稿").unwrap();
+    assert_eq!(output(root, &["rev-parse", "HEAD@{1}"]), format!("{}\n", proposal.head));
+    for name in ["HEAD", "main"] {
+        assert_eq!(
+            output(root, &["reflog", "-1", "--format=%H %gs", name]),
+            format!("{id} commit: 改稿\n")
+        );
+    }
+}
+
+#[test]
 fn record_one_file_keeps_both_versions_of_other_files() {
     let dir = book();
     let root = dir.path();
@@ -311,9 +370,11 @@ fn approval_rejects_stale_snapshots_and_lock_failures_without_publishing() {
     assert!(proposal.preview_only.is_empty());
     let reject = |dirty| {
         let index = fs::read(root.join(".git/index")).unwrap();
+        let reflog = fs::read(root.join(".git/logs/HEAD")).unwrap();
         let head = output(root, &["rev-parse", "HEAD"]);
         assert!(proposal.record(&file, dirty, "改稿").is_err());
         assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
+        assert_eq!(fs::read(root.join(".git/logs/HEAD")).unwrap(), reflog);
         assert_eq!(output(root, &["rev-parse", "HEAD"]), head);
     };
     reject(true);

@@ -1,6 +1,7 @@
 use std::{
-    fs::{read, read_dir},
-    io,
+    fmt,
+    fs::{OpenOptions, create_dir_all, read, read_dir},
+    io::{self, Write},
     path::{Path, PathBuf},
     str,
 };
@@ -15,7 +16,7 @@ use gix::{
     open::Options,
     path::{into_bstr, to_unix_separators_on_windows},
 };
-use imara_diff::{Algorithm, BasicLineDiffPrinter, Diff, InternedInput};
+use imara_diff::{Algorithm, Diff, InternedInput, Interner, Token, UnifiedDiffPrinter};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -49,6 +50,8 @@ pub enum Error {
     InvalidInput,
     #[error("recorded {0}, but index update failed; check git status before continuing")]
     IndexFailed(ObjectId),
+    #[error("recorded {0}, but HEAD reflog update failed")]
+    ReflogFailed(ObjectId),
     #[error(transparent)]
     Git(#[from] gix::Error),
     #[error(transparent)]
@@ -102,7 +105,12 @@ impl Manuscript {
         let repo = discover_opts(
             file.parent().ok_or(Error::NotFile)?,
             Default::default(),
-            Options::default().strict_config(true).bail_if_untrusted(true),
+            Options::default()
+                .strict_config(true)
+                .bail_if_untrusted(true)
+                // Always build the new tree from the actual parent, even if a
+                // replacement changes only paths outside the preview.
+                .config_overrides(["core.useReplaceRefs=false"]),
         )?;
         let root = repo.workdir().ok_or(Error::NotFile)?.canonicalize()?;
         let path = file.strip_prefix(&root).map_err(|_| Error::NotFile)?.to_owned();
@@ -119,6 +127,45 @@ pub fn inspect(file: &Path, unsaved: bool) -> Result<Proposal, Error> {
         return Err(Error::Busy);
     }
     snapshot(manuscript)
+}
+
+struct DiffPrinter<'a>(&'a Interner<&'a str>);
+
+impl DiffPrinter<'_> {
+    fn line(&self, mut out: impl fmt::Write, prefix: char, token: Token) -> fmt::Result {
+        let line = self.0[token];
+        write!(out, "{prefix}{line}")?;
+        if !line.ends_with('\n') {
+            writeln!(out, "\n\\ No newline at end of file")?;
+        }
+        Ok(())
+    }
+}
+
+impl UnifiedDiffPrinter for DiffPrinter<'_> {
+    fn display_header(
+        &self,
+        mut out: impl fmt::Write,
+        before: u32,
+        after: u32,
+        removed: u32,
+        added: u32,
+    ) -> fmt::Result {
+        writeln!(out, "@@ -{},{removed} +{},{added} @@", before + 1, after + 1)
+    }
+
+    fn display_context_token(&self, out: impl fmt::Write, token: Token) -> fmt::Result {
+        self.line(out, ' ', token)
+    }
+
+    fn display_hunk(&self, mut out: impl fmt::Write, before: &[Token], after: &[Token]) -> fmt::Result {
+        for (prefix, lines) in [('-', before), ('+', after)] {
+            for &token in lines {
+                self.line(&mut out, prefix, token)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 fn snapshot(manuscript: Manuscript) -> Result<Proposal, Error> {
@@ -168,7 +215,7 @@ fn snapshot(manuscript: Manuscript) -> Result<Proposal, Error> {
     let mut diff = Diff::compute(Algorithm::Histogram, &input);
     diff.postprocess_lines(&input);
     let diff = diff
-        .unified_diff(&BasicLineDiffPrinter(&input.interner), Default::default(), &input)
+        .unified_diff(&DiffPrinter(&input.interner), Default::default(), &input)
         .to_string();
 
     let author = identity(&repo, "author", repo.author().transpose()?)?;
@@ -291,14 +338,33 @@ impl Proposal {
             .filter(|n| n.as_bstr() == format!("refs/heads/{}", self.branch).as_bytes())
             .ok_or(Error::Changed)?
             .to_owned();
+        // Editing the branch directly avoids dereferencing a retargeted HEAD,
+        // but gix then logs only the branch. Keep HEAD.lock through both logs.
+        let log = gix::refs::log::Line {
+            previous_oid: self.head,
+            new_oid: id,
+            signature: commit.committer,
+            message: format!("commit: {}", message.lines().next().unwrap()).into(),
+        };
+        let mut line = Vec::new();
+        let head_log = if repo.refs.write_reflog == gix::refs::store::WriteReflog::Disable {
+            None
+        } else {
+            log.write_to(&mut line)?;
+            let logs = self.git_dir.join("logs");
+            create_dir_all(&logs)?;
+            Some(OpenOptions::new().create(true).append(true).open(logs.join("HEAD"))?)
+        };
         let edit = RefEdit::update(
             branch,
             id,
             PreviousValue::MustExistAndMatch(self.head.into()),
-            format!("commit: {}", message.lines().next().unwrap()),
+            log.message,
         );
-        repo.edit_references_as([edit], Some(commit.committer.to_ref(&mut Default::default())))?;
+        repo.edit_references_as([edit], Some(log.signature.to_ref(&mut Default::default())))?;
+        let logged = head_log.map(|mut file| file.write_all(&line)).transpose();
         pending.commit().map_err(|_| Error::IndexFailed(id))?;
+        logged.map_err(|_| Error::ReflogFailed(id))?;
         Ok(id)
     }
 }
