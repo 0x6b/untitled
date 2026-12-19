@@ -432,7 +432,8 @@ fn check_git_approval(dirty: bool) {
     let id = chat.thread.id;
     let session = s.session.get_mut();
     let (target, doc) = Document::capture_tabs(session, s.file.clone(), id);
-    let mut doc = doc.with_git_request(ed::GitRequest::from_prompt(&chat.thread.messages[0].content));
+    let mut doc =
+        doc.with_git_request(ed::GitRequest::from_prompt(&chat.thread.messages[0].content));
     chat.request = Some(Request {
         target,
         document: session.active().buffer.document_id().clone(),

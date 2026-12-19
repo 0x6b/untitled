@@ -15,6 +15,7 @@ use gix::{
     objs,
     open::Options,
     path::{into_bstr, to_unix_separators_on_windows},
+    refs::{log::Line, store::WriteReflog},
 };
 use imara_diff::{Algorithm, Diff, InternedInput, Interner, Token, UnifiedDiffPrinter};
 
@@ -158,7 +159,12 @@ impl UnifiedDiffPrinter for DiffPrinter<'_> {
         self.line(out, ' ', token)
     }
 
-    fn display_hunk(&self, mut out: impl fmt::Write, before: &[Token], after: &[Token]) -> fmt::Result {
+    fn display_hunk(
+        &self,
+        mut out: impl fmt::Write,
+        before: &[Token],
+        after: &[Token],
+    ) -> fmt::Result {
         for (prefix, lines) in [('-', before), ('+', after)] {
             for &token in lines {
                 self.line(&mut out, prefix, token)?;
@@ -340,14 +346,14 @@ impl Proposal {
             .to_owned();
         // Editing the branch directly avoids dereferencing a retargeted HEAD,
         // but gix then logs only the branch. Keep HEAD.lock through both logs.
-        let log = gix::refs::log::Line {
+        let log = Line {
             previous_oid: self.head,
             new_oid: id,
             signature: commit.committer,
             message: format!("commit: {}", message.lines().next().unwrap()).into(),
         };
         let mut line = Vec::new();
-        let head_log = if repo.refs.write_reflog == gix::refs::store::WriteReflog::Disable {
+        let head_log = if repo.refs.write_reflog == WriteReflog::Disable {
             None
         } else {
             log.write_to(&mut line)?;

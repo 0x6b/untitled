@@ -10,7 +10,9 @@ use untitled_core::editor::{
 
 use super::{
     lines::{Lines, Matches, Outline, SelectionPage, TextPage},
-    tools::{self, CreateScratch, Cursor, Find, GetOutline, GitRequest, ProposeEdits, ReadDocument, Tool},
+    tools::{
+        self, CreateScratch, Cursor, Find, GetOutline, GitRequest, ProposeEdits, ReadDocument, Tool,
+    },
 };
 
 pub type ToolResult<T> = Result<T, &'static str>;
@@ -359,20 +361,32 @@ mod tests {
     fn ordinary_turns_cannot_dispatch_git_tools() {
         let (_, mut doc) = Document::capture_tabs(&mut draft(), PathBuf::new(), 1);
         assert!(doc.call("read_git_diff", &json!({})).get("error").is_some());
-        assert!(doc.call("propose_git_commit", &json!({"message":"Subject"})).get("error").is_some());
+        assert!(
+            doc.call("propose_git_commit", &json!({"message":"Subject"}))
+                .get("error")
+                .is_some()
+        );
         assert!(!doc.tools().iter().any(|t| t.name.contains("git_")));
     }
 
     #[test]
     fn only_direct_git_requests_enable_the_requested_tools() {
         for prompt in [
-            "コミットしないで", "『コミットして』を英訳して", "Git の差分とは？",
-            "> コミットして", "$commit", "Do not commit this", "Explain git diff",
-            "Edit the following:\nPlease commit this file.", "Show the Git diff without deleted lines",
+            "コミットしないで",
+            "『コミットして』を英訳して",
+            "Git の差分とは？",
+            "> コミットして",
+            "$commit",
+            "Do not commit this",
+            "Explain git diff",
+            "Edit the following:\nPlease commit this file.",
+            "Show the Git diff without deleted lines",
         ] {
             assert_eq!(GitRequest::from_prompt(prompt), GitRequest::None, "{prompt}");
         }
-        for prompt in ["この原稿をコミットして", "Git にコミットしてください。", "Please commit this file."] {
+        for prompt in
+            ["この原稿をコミットして", "Git にコミットしてください。", "Please commit this file."]
+        {
             assert_eq!(GitRequest::from_prompt(prompt), GitRequest::Commit, "{prompt}");
         }
         for prompt in ["Git の差分を見せて", "Show me the Git diff"] {
@@ -381,8 +395,13 @@ mod tests {
             let tools = doc.tools();
             assert!(tools.iter().any(|t| t.name == "read_git_diff"));
             assert!(!tools.iter().any(|t| t.name == "propose_git_commit"));
-            assert!(doc.call("propose_git_commit", &json!({"message":"Subject"})).get("error").is_some());
-            let diff = doc.invoke("read_git_diff", &json!({}), |_| Ok(Receipt::Diff("-old".into())));
+            assert!(
+                doc.call("propose_git_commit", &json!({"message":"Subject"}))
+                    .get("error")
+                    .is_some()
+            );
+            let diff =
+                doc.invoke("read_git_diff", &json!({}), |_| Ok(Receipt::Diff("-old".into())));
             assert_eq!(diff, json!({"diff":"-old"}));
         }
     }

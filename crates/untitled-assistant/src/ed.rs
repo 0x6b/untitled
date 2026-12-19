@@ -33,7 +33,9 @@ pub fn run(
     mut apply: impl FnMut(Action) -> ToolResult<Receipt>,
     delta: impl FnMut(&str) -> bool,
 ) -> Result<(), String> {
-    let git = messages.last().filter(|m| m.role == untitled_openai::Role::User)
+    let git = messages
+        .last()
+        .filter(|m| m.role == untitled_openai::Role::User)
         .map_or(GitRequest::None, |m| GitRequest::from_prompt(&m.content));
     let mut document = document.with_git_request(git);
     let mut tools = functions(&document);

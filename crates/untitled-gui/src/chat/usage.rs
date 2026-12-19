@@ -41,8 +41,10 @@ impl Meter {
                 let git = GitRequest::from_prompt(&input.draft);
                 let key = (input.selected, git, input.turn.clone());
                 if cached.as_ref() != Some(&key) {
-                    estimate =
-                        input.turn.as_ref().and_then(|turn| chat_usage(input.selected, git, turn));
+                    estimate = input
+                        .turn
+                        .as_ref()
+                        .and_then(|turn| chat_usage(input.selected, git, turn));
                     cached = Some(key);
                 }
                 let fraction = estimate.as_mut().map(|e| e.fraction(&input.messages, &input.draft));

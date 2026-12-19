@@ -25,7 +25,8 @@ impl GitRequest {
     // Match a complete, direct request. Mentions, quotations, skills and prior turns
     // must not grant the model access to deleted passages.
     pub fn from_prompt(prompt: &str) -> Self {
-        static COMMIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(concat!(
+        static COMMIT: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(concat!(
             r"(?i)\A(?:(?:(?:この|今の|現在の)?(?:原稿|ファイル|変更(?:内容|分)?|差分)を?)?",
             r"(?:git *(?:で|に)? *)?(?:いい感じに|よしなに|良しなに)?コミット",
             r"(?:して(?:ください|くれる|もらえる)?|を?お願い(?:します)?)?",
@@ -33,14 +34,20 @@ impl GitRequest {
             r"(?: it| this|(?: this| these| the| my)?(?: current)?(?: file| draft| manuscript)(?: changes?)?|(?: this| these| the| my)? changes?)?",
             r"(?: in git)?(?: with a(?: short)?(?: descriptive)?(?: english| japanese)?(?: commit)? message)?",
             r")\z"
-        )).unwrap());
-        static DIFF: LazyLock<Regex> = LazyLock::new(|| Regex::new(concat!(
+        )).unwrap()
+        });
+        static DIFF: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(concat!(
             r"(?i)\A(?:(?:この(?:原稿|ファイル)の)?(?:git *の? *差分|git diff|前回のコミットからの(?:変更点?|差分))",
             r"(?:を?(?:見せて|教えて|確認して|要約して|表示して|説明して)(?:ください)?)?",
             r"|(?:(?:can|could|would) you )?(?:please )?(?:show(?: me)?|read|review|summarize) ",
             r"(?:the |my )?(?:git diff|changes since (?:head|the last commit)))\z"
-        )).unwrap());
-        let prompt = prompt.trim().trim_end_matches(['。', '！', '!', '.', '?', '？']).trim_end();
+        )).unwrap()
+        });
+        let prompt = prompt
+            .trim()
+            .trim_end_matches(['。', '！', '!', '.', '?', '？'])
+            .trim_end();
         if COMMIT.is_match(prompt) {
             Self::Commit
         } else if DIFF.is_match(prompt) {
