@@ -10,6 +10,11 @@ jobs:
       - run: rustup toolchain install stable-aarch64-pc-windows-msvc --profile minimal --component llvm-tools
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo +stable-aarch64-pc-windows-msvc test --locked --workspace --exclude untitled-tui
+        env:
+          # Match the isolated Git fixtures, regardless of Git for Windows defaults.
+          GIT_CONFIG_NOSYSTEM: '1'
+          GIT_ATTR_NOSYSTEM: '1'
+          GIT_CONFIG_GLOBAL: ${{ runner.temp }}/empty-gitconfig
       - name: Build distribution executable
         shell: pwsh
         run: |

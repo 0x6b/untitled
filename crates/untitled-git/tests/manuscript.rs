@@ -235,11 +235,11 @@ fn identities_follow_git_dir_without_git_on_path() {
         assert_eq!(draft.head, main.head);
         assert_ne!(draft.git_dir, main.git_dir);
         assert_eq!(draft.branch, "draft");
-        assert_eq!(draft.author.name.as_deref(), Some("筆名"));
+        assert_eq!(draft.author.name.as_deref(), Some("筆名"), "{root:?} {:?}", draft.git_dir);
         assert_eq!(draft.author.email.as_deref(), Some("book@example.org"));
         assert_eq!(draft.committer.name.as_deref(), Some("編集"));
         assert_eq!(draft.committer.email, draft.author.email);
-        assert!(draft.preview_only.is_empty());
+        assert!(draft.preview_only.is_empty(), "{:?}", draft.preview_only);
         let local = draft.git_dir.join("config.worktree");
         fs::write(&local, "[user]\nemail = local@example.org\n").unwrap();
         let overridden = inspect(&linked, false).unwrap();
@@ -277,9 +277,10 @@ fn identities_follow_git_dir_without_git_on_path() {
         Command::new(env::current_exe().unwrap())
             .args(["--exact", "identities_follow_git_dir_without_git_on_path"])
             .env_clear()
-            .env("HOME", root)
+            .env("HOME", dunce::canonicalize(root).unwrap())
             .env("UNTITLED_TEST_HOME", root)
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_ATTR_NOSYSTEM", "1")
             .env("PATH", "")
             .status()
             .unwrap()
@@ -367,7 +368,7 @@ fn approval_rejects_stale_snapshots_and_lock_failures_without_publishing() {
     git(root, &["config", "user.name", "Writer"]);
     git(root, &["config", "user.email", "writer@example.org"]);
     let proposal = inspect(&file, false).unwrap();
-    assert!(proposal.preview_only.is_empty());
+    assert!(proposal.preview_only.is_empty(), "{:?}", proposal.preview_only);
     let reject = |dirty| {
         let index = fs::read(root.join(".git/index")).unwrap();
         let reflog = fs::read(root.join(".git/logs/HEAD")).unwrap();

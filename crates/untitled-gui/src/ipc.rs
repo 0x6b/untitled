@@ -71,9 +71,7 @@ impl Endpoint {
         let opts = ListenerOptions::new().name(address.as_path().to_fs_name::<GenericFilePath>()?);
         #[cfg(windows)]
         let opts = {
-            use interprocess::os::windows::{
-                local_socket::ListenerOptionsExt, security_descriptor::SecurityDescriptor,
-            };
+            use interprocess::os::windows::local_socket::ListenerOptionsExt;
             opts.security_descriptor(security_descriptor::SecurityDescriptor::deserialize(
                 u16cstr!("D:P(A;;GA;;;OW)"),
             )?)

@@ -8045,6 +8045,7 @@ dependencies = [
 name = "untitled-git"
 version = "0.12.0"
 dependencies = [
+ "dunce",
  "gix",
  "imara-diff",
  "tempfile",
