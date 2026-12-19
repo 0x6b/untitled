@@ -452,6 +452,9 @@ impl Workspace {
             && mods == (Mods::CONTROL | Mods::SHIFT)
         {
             K::Char(c.to_ascii_lowercase())
+        } else if cfg!(target_os = "macos") && mods == Mods::ALT && matches!(key, K::Char(_)) {
+            // Option produces text such as å for A. Only shortcut lookup needs the base key.
+            tx.key_base().map_or(key, K::Char)
         } else {
             key
         };

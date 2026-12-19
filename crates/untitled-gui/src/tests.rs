@@ -1114,16 +1114,22 @@ fn proposal_shortcuts_navigate_and_decide_in_both_central_modes() {
             s.changed(tx);
         });
         rt.frame(0.2);
-        for (key, name) in [
-            ('n', "goto-next-finding"),
-            ('p', "goto-previous-finding"),
-            ('a', "accept-finding"),
-            ('d', "decline-finding"),
+        for (key, name, physical, text) in [
+            ('n', "goto-next-finding", PhysicalKeyCode::KeyN, "n"),
+            ('p', "goto-previous-finding", PhysicalKeyCode::KeyP, "π"),
+            ('a', "accept-finding", PhysicalKeyCode::KeyA, "å"),
+            ('d', "decline-finding", PhysicalKeyCode::KeyD, "∂"),
         ] {
             if named {
                 for key in [Key::Text(format!(":{name}")), Key::Enter] {
                     rt.key(KeyEvent { key, mods: rune::Mods::NONE });
                 }
+            } else if cfg!(target_os = "macos") {
+                rt.key_with(
+                    KeyEvent { key: Key::Text(text.into()), mods: rune::Mods::ALT },
+                    physical,
+                    Some(key),
+                );
             } else {
                 rt.key(KeyEvent { key: Key::Command(key), mods: rune::Mods::ALT });
             }
