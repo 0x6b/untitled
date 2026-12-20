@@ -33,9 +33,11 @@ pub enum Source {
 }
 
 pub enum AgentEvent {
-    Started(String),
+    Started { task: String, web: bool, forked: bool },
     Read(String),
+    Citations(Vec<chat::Citation>),
     Finished(Result<String, String>),
+    Delivered,
     Stopped,
 }
 

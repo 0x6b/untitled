@@ -1,12 +1,15 @@
-use std::time::Instant;
+use std::collections::HashSet;
 
-use rune::{El, TextStyle, col, icon, text};
+use jiff::{Timestamp, ZonedDateTime};
+use rune::{El, Link, TextStyle, Tx, col, icon, row, text};
 use rune_kit::{
-    Collapsible, ControlSize, Kit, MissingImage, Spinner,
+    Button, Collapsible, ControlSize, Kit, MissingImage, Spinner,
     glyphs::{CHECK, CIRCLE_X, CLOSE},
 };
 use untitled_assistant::ed::AgentEvent;
-use untitled_markdown::{Section, reply_sections};
+use untitled_host::open_external;
+use untitled_markdown::reply_sections;
+use untitled_store::chat::{ResearchOutcome as Outcome, ResearchRecord as Record};
 
 use crate::{Workspace, markdown::MarkdownView};
 
@@ -14,135 +17,168 @@ pub(super) fn spinner(kit: &Kit) -> El {
     Spinner::new().size(kit.text_size(16.)).color(kit.c.border_focus).build(kit)
 }
 
-#[derive(Default)]
+pub(super) fn running(record: &Record) -> bool {
+    matches!(record.outcome, Outcome::Running)
+}
+
+#[derive(Clone, Default)]
 pub(crate) struct Research {
-    agents: Vec<Agent>,
-    // A manual choice takes precedence over folding on completion.
+    attempt: usize,
     expanded: Option<bool>,
-}
-
-struct Agent {
-    id: String,
-    task: String,
-    sources: Vec<String>,
-    start: Instant,
-    finish: Option<Instant>,
-    outcome: Outcome,
-    expanded: bool,
-}
-
-enum Outcome {
-    Running,
-    Report(Vec<Section>),
-    Failed(String),
-    Stopped,
+    open: HashSet<usize>,
+    deleting: Option<usize>,
 }
 
 impl Research {
-    pub(crate) fn update(&mut self, id: String, event: AgentEvent) {
-        if let AgentEvent::Started(task) = event {
-            self.agents.push(Agent {
+    pub(crate) fn next_attempt(records: &[Record]) -> Self {
+        Self { attempt: records.last().map_or(1, |r| r.attempt + 1), ..Self::default() }
+    }
+
+    pub(crate) fn update(&self, records: &mut Vec<Record>, id: String, event: AgentEvent) {
+        let now = Timestamp::now().as_millisecond();
+        if let AgentEvent::Started { task, web, forked } = event {
+            records.push(Record {
+                attempt: self.attempt,
                 id,
                 task,
-                sources: Vec::new(),
-                start: Instant::now(),
+                web,
+                forked,
+                start: now,
                 finish: None,
+                sources: Vec::new(),
+                citations: Vec::new(),
                 outcome: Outcome::Running,
-                expanded: false,
+                delivered: false,
             });
             return;
         }
-        let Some(agent) = self.agents.iter_mut().find(|a| a.id == id && a.finish.is_none()) else {
+        let Some(agent) = records.iter_mut().find(|a| a.attempt == self.attempt && a.id == id)
+        else {
             return;
         };
-        agent.outcome = match event {
-            AgentEvent::Started(_) => unreachable!(),
+        if matches!(event, AgentEvent::Delivered) && matches!(agent.outcome, Outcome::Report(_)) {
+            agent.delivered = true;
+        }
+        if !running(agent) {
+            return;
+        }
+        match event {
+            AgentEvent::Started { .. } | AgentEvent::Delivered => return,
             AgentEvent::Read(source) => {
                 if !agent.sources.contains(&source) {
                     agent.sources.push(source);
                 }
-                return;
             }
-            AgentEvent::Finished(Ok(report)) => Outcome::Report(reply_sections(&report)),
-            AgentEvent::Finished(Err(error)) => Outcome::Failed(error),
-            AgentEvent::Stopped => Outcome::Stopped,
-        };
-        agent.finish = Some(Instant::now());
-    }
-
-    pub(crate) fn stop(&mut self) {
-        for agent in self.agents.iter_mut().filter(|a| a.finish.is_none()) {
-            agent.finish = Some(Instant::now());
-            agent.outcome = Outcome::Stopped;
+            AgentEvent::Citations(citations) => agent.citations = citations,
+            AgentEvent::Finished(Ok(report)) => {
+                agent.outcome = Outcome::Report(report);
+                agent.delivered = agent.web;
+            }
+            AgentEvent::Finished(Err(error)) => agent.outcome = Outcome::Failed(error),
+            AgentEvent::Stopped => agent.outcome = Outcome::Stopped,
+        }
+        if !running(agent) {
+            agent.finish = Some(now);
         }
     }
 
-    pub(super) fn running(&self) -> bool {
-        self.agents.iter().any(|a| a.finish.is_none())
+    pub(crate) fn stop(records: &mut [Record]) -> bool {
+        let mut changed = false;
+        for agent in records.iter_mut().filter(|a| running(a)) {
+            agent.finish = Some(Timestamp::now().as_millisecond());
+            agent.outcome = Outcome::Stopped;
+            changed = true;
+        }
+        changed
     }
 
     pub(super) fn view(
         &self,
-        thread: i64,
-        index: usize,
+        (thread, index): (i64, usize),
+        records: &[Record],
         kit: &Kit,
         md: &MarkdownView,
-        detail_style: TextStyle,
+        detail: TextStyle,
+        active: bool,
     ) -> El {
-        let now = Instant::now();
-        let count = self.agents.len();
-        let running = self.running();
-        let failed = self.agents.iter().any(|a| matches!(a.outcome, Outcome::Failed(_)));
-        let stopped = self.agents.iter().any(|a| matches!(a.outcome, Outcome::Stopped));
-        let open = self.expanded.unwrap_or(running || failed || stopped);
-        let noun = if count == 1 { "agent" } else { "agents" };
-        let label = if running {
-            format!("Researching · {count} {noun}")
-        } else if failed || stopped {
-            format!("{count} {noun} · {}", if failed { "Failed" } else { "Stopped" })
-        } else {
-            format!("{count} {noun}")
+        let now = ZonedDateTime::now();
+        let duration = |a: &Record| {
+            a.finish
+                .or_else(|| running(a).then(|| now.timestamp().as_millisecond()))
+                .map(|end| (end - a.start).max(0))
         };
-        let elapsed = |start: Instant, end: Instant| {
-            text(format!("{}s", (end - start).as_secs()))
-                .font(detail_style)
+        let elapsed = |ms: Option<i64>| {
+            text(ms.map_or_else(|| "–".into(), |ms| format!("{}s", ms / 1000)))
+                .font(detail)
                 .color(kit.c.text_muted)
         };
-        let end = self.agents.iter().map(|a| a.finish.unwrap_or(now)).max().unwrap();
-        let mut group = Collapsible::new(label, open)
+        let busy = records.iter().any(running);
+        let open = self.expanded.unwrap_or(busy);
+        let count = records.len();
+        let noun = if count == 1 { "agent" } else { "agents" };
+        let status = if busy {
+            "Researching"
+        } else if records.iter().any(|a| matches!(a.outcome, Outcome::Interrupted)) {
+            "Interrupted"
+        } else if records.iter().any(|a| matches!(a.outcome, Outcome::Failed(_))) {
+            "Failed"
+        } else if records.iter().any(|a| matches!(a.outcome, Outcome::Stopped)) {
+            "Stopped"
+        } else {
+            "Research"
+        };
+        // Count overlapping workers once and omit idle time between retries.
+        let total = records
+            .chunk_by(|a, b| a.attempt == b.attempt)
+            .map(|attempt| {
+                attempt
+                    .iter()
+                    .map(|a| Some(a.start - attempt[0].start + duration(a)?))
+                    .max()
+                    .flatten()
+            })
+            .sum();
+        let mut group = Collapsible::new(format!("{status} · {count} {noun}"), open)
             .key("research")
             .ghost()
             .arrow_start()
             .arrow_always()
             .wrap()
             .control_size(ControlSize::Regular)
-            .trailing(elapsed(self.agents[0].start, end))
+            .trailing(elapsed(total))
             .on_toggle(move |s: &mut Workspace| {
-                if let Some((chat, _)) = s.chat.conversation(thread)
-                    && let Some(group) = chat.research.get_mut(&index)
-                {
-                    group.expanded = Some(!open);
+                if let Some((chat, _)) = s.chat.conversation(thread) {
+                    let state = chat.research.entry(index).or_default();
+                    state.expanded = Some(!open);
+                    state.deleting = None;
                 }
             });
-        if running && !open {
+        if busy && !open {
             group = group.leading(spinner(kit));
-        } else if !running && !failed && !stopped {
+        } else if status == "Research" {
             group = group.leading(icon(&CHECK, 14.).color(kit.c.text_muted));
         }
         if !open {
             return group.build(kit);
         }
-        let mut list = col().w_full().pl(12.).pt(4.).gap(8.);
-        for (n, agent) in self.agents.iter().enumerate() {
+        let note =
+            |s: String| text(s).font(detail).color(kit.c.text_muted).w_full().wrap_anywhere();
+        let mut list = col().w_full().pl(8.).pt(4.).gap(8.);
+        for (n, agent) in records.iter().enumerate() {
             let indicator = match agent.outcome {
                 Outcome::Running => spinner(kit).key("agent-spinner"),
                 Outcome::Report(_) => icon(&CHECK, 14.).color(kit.c.text_muted),
                 Outcome::Failed(_) => icon(&CIRCLE_X, 14.).color(kit.c.danger.icon),
-                Outcome::Stopped => icon(&CLOSE, 14.).color(kit.c.text_muted),
+                Outcome::Stopped | Outcome::Interrupted => {
+                    icon(&CLOSE, 14.).color(kit.c.text_muted)
+                }
             };
-            let expanded = agent.expanded;
-            let task = agent.task.split_whitespace().collect::<Vec<_>>().join(" ");
-            let mut row = Collapsible::new(&task, agent.expanded)
+            let expanded = self.open.contains(&n);
+            let mut task = agent.task.split_whitespace().collect::<Vec<_>>().join(" ");
+            if agent.web {
+                task.insert_str(0, "Web: ");
+            }
+            let mut item = Collapsible::new(&task, expanded)
                 .key(format!("agent-{n}"))
                 .ghost()
                 .arrow_start()
@@ -154,56 +190,195 @@ impl Research {
                     let title = text(task).font(font).color(ink).min_w(0.).shrink();
                     if expanded { title.wrap_anywhere() } else { title.truncate() }
                 })
-                .trailing(elapsed(agent.start, agent.finish.unwrap_or(now)))
+                .trailing(elapsed(duration(agent)))
                 .on_toggle(move |s: &mut Workspace| {
-                    if let Some((chat, _)) = s.chat.conversation(thread)
-                        && let Some(group) = chat.research.get_mut(&index)
-                        && let Some(agent) = group.agents.get_mut(n)
-                    {
-                        agent.expanded = !agent.expanded;
-                        group.expanded = Some(true);
+                    if let Some((chat, _)) = s.chat.conversation(thread) {
+                        let state = chat.research.entry(index).or_default();
+                        if !state.open.remove(&n) {
+                            state.open.insert(n);
+                        }
+                        state.expanded = Some(true);
+                        state.deleting = None;
                     }
                 });
-            if agent.expanded {
-                let mut body = col().w_full().pl(20.).pt(8.);
-                body = match &agent.outcome {
-                    Outcome::Report(blocks) => {
-                        body.child(md.render(col().w_full(), blocks, |md, _| {
-                            md.missing_image(MissingImage::AltText)
-                        }))
-                    }
-                    Outcome::Failed(error) => body.child(
-                        text(error).font(kit.ty.ui).color(kit.c.danger.fg).w_full().wrap_anywhere(),
-                    ),
-                    Outcome::Stopped | Outcome::Running => body,
+            if expanded {
+                let mut body = col().w_full().pl(12.).pt(4.).gap(5.);
+                let status = match agent.outcome {
+                    Outcome::Running => "Running",
+                    Outcome::Report(_) if agent.delivered => "Delivered to Ed",
+                    Outcome::Report(_) => "Not delivered to Ed",
+                    Outcome::Failed(_) => "Failed",
+                    Outcome::Stopped => "Stopped",
+                    Outcome::Interrupted => "Interrupted",
                 };
-                row = row.child(body);
-            }
-            let (header, report) = row.build_parts(kit);
-            let mut entry = col().key(format!("agent-{n}")).role("group").w_full().child(header);
-            let detail = match agent.outcome {
-                Outcome::Failed(_) => Some("Failed".to_string()),
-                Outcome::Stopped => Some("Stopped".to_string()),
-                _ if !agent.sources.is_empty() => {
-                    Some(format!("Read: {}", agent.sources.join(", ")))
+                if let Ok(start) = Timestamp::from_millisecond(agent.start) {
+                    let date = start.to_zoned_datetime(now.time_zone().clone());
+                    let kind = if agent.web {
+                        "Searched"
+                    } else if agent.forked {
+                        "With chat context"
+                    } else {
+                        "Without chat context"
+                    };
+                    body = body.child(note(format!(
+                        "{kind} · {}\nAttempt {} · {status}",
+                        date.strftime("%Y-%m-%d %H:%M:%S"),
+                        agent.attempt
+                    )));
                 }
-                _ => None,
-            };
-            if let Some(detail) = detail {
-                entry = entry.child(
-                    text(detail)
-                        .font(detail_style)
-                        .color(kit.c.text_muted)
-                        .pl(46.)
-                        .w_full()
-                        .wrap(),
-                );
+                if !agent.sources.is_empty() {
+                    body = body.child(note(format!("Read: {}", agent.sources.join(", "))));
+                }
+                match &agent.outcome {
+                    Outcome::Report(report) => {
+                        body = body.child(md.render(
+                            col().w_full(),
+                            &reply_sections(report),
+                            |md, _| {
+                                super::skills::reference_links(
+                                    md.missing_image(MissingImage::AltText),
+                                    None,
+                                    agent.web,
+                                )
+                            },
+                        ));
+                    }
+                    Outcome::Failed(error) => {
+                        body = body.child(
+                            text(error)
+                                .font(kit.ty.ui)
+                                .color(kit.c.danger.fg)
+                                .w_full()
+                                .wrap_anywhere(),
+                        )
+                    }
+                    _ => (),
+                }
+                for citation in &agent.citations {
+                    let label =
+                        if citation.title.is_empty() { &citation.url } else { &citation.title };
+                    body = body.child(
+                        text(label)
+                            .font(kit.ty.ui_compact)
+                            .color(kit.c.border_focus)
+                            .link(Link::new(0..label.len(), citation.url.clone()))
+                            .help(citation.url.clone())
+                            .w_full()
+                            .wrap_anywhere()
+                            .on_link(|s: &mut Workspace, url, _| {
+                                if (url.starts_with("https://") || url.starts_with("http://"))
+                                    && let Err(error) = open_external(url)
+                                    && let Some(side) = &mut s.chat.0
+                                {
+                                    side.active.notice = error.to_string();
+                                }
+                            }),
+                    );
+                }
+                if !running(agent) && active {
+                    let confirming = self.deleting == Some(n);
+                    if confirming {
+                        body = body.child(note(
+                            "Delete this record? Quotes in replies and drafts will remain.".into(),
+                        ));
+                    }
+                    let mut actions = row().gap(6.);
+                    for label in
+                        if confirming { ["Cancel", "Confirm delete"] } else { ["Quote", "Delete"] }
+                    {
+                        if label == "Quote" && !matches!(agent.outcome, Outcome::Report(_)) {
+                            continue;
+                        }
+                        actions = actions.child(
+                            Button::new(label)
+                                .control_size(ControlSize::Small)
+                                .on_press(move |s: &mut Workspace, tx: &mut Tx| {
+                                    if let Some(side) = &mut s.chat.0
+                                        && side.active.thread.id == thread
+                                    {
+                                        side.research_action(index, n, label);
+                                        s.changed(tx);
+                                    }
+                                })
+                                .build(kit)
+                                .key(label),
+                        );
+                    }
+                    body = body.child(actions);
+                }
+                item = item.child(body);
             }
-            if let Some(report) = report {
-                entry = entry.child(report);
-            }
-            list = list.child(entry);
+            list = list.child(item.build(kit));
         }
         group.child(list).build(kit)
     }
+}
+
+impl super::Sidebar {
+    fn research_action(&mut self, index: usize, n: usize, label: &str) {
+        let chat = &mut self.active;
+        let Some(records) = chat.thread.research.get_mut(&index) else { return };
+        let Some(record) = records.get(n) else { return };
+        let state = chat.research.entry(index).or_default();
+        match label {
+            "Quote" => {
+                if let Outcome::Report(report) = &record.outcome {
+                    let quote = report.clone();
+                    self.insert_quote(&quote);
+                    self.save();
+                }
+            }
+            "Delete" => state.deleting = Some(n),
+            "Confirm delete" if state.deleting == Some(n) => {
+                records.remove(n);
+                if records.is_empty() {
+                    chat.thread.research.remove(&index);
+                }
+                state.open.clear();
+                state.deleting = None;
+                chat.mark_research(index);
+                chat.persist(&mut self.store);
+            }
+            _ => state.deleting = None,
+        }
+    }
+}
+
+#[test]
+fn retry_reuses_agent_id_without_replacing_a_stopped_attempt() {
+    use crate::{Panel, tests::editor};
+    use untitled_store::chat::{Message, Role};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = editor("draft");
+    rt.update(|s, tx| {
+        s.file = dir.path().join("session.sqlite");
+        s.toggle(Panel::Ed, tx);
+        let side = s.chat.0.as_mut().unwrap();
+        let chat = &mut side.active;
+        chat.thread.messages.push(Message::new(Role::User, "check"));
+        let records = chat.thread.research.entry(0).or_default();
+        let start = || AgentEvent::Started { task: "date".into(), web: true, forked: false };
+        Research::next_attempt(records).update(records, "1".into(), start());
+        assert!(Research::stop(records));
+        let retry = Research::next_attempt(records);
+        retry.update(records, "1".into(), start());
+        retry.update(records, "1".into(), AgentEvent::Finished(Ok("a\nb".into())));
+        chat.mark_research(0);
+        chat.persist(&mut side.store);
+        let id = chat.thread.id;
+        let saved = side.store.load(id).unwrap();
+        assert_eq!(saved.research[&0][0].outcome, Outcome::Stopped);
+        assert_eq!(saved.research[&0][1].attempt, 2);
+        assert!(saved.research[&0][1].delivered);
+        side.resume(saved);
+        side.research_action(0, 1, "Quote");
+        side.research_action(0, 1, "Delete");
+        assert_eq!(side.store.load(id).unwrap().research[&0].len(), 2);
+        side.research_action(0, 1, "Confirm delete");
+        let saved = side.store.load(id).unwrap();
+        assert_eq!(saved.research[&0].len(), 1);
+        assert_eq!(saved.draft, "> a\n> b\n");
+        assert_eq!(saved.messages.len(), 1);
+    });
 }

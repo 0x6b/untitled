@@ -111,7 +111,7 @@ impl Agents {
             }
             web::search(&task)
         })?;
-        notify(AgentEvent::Started(format!("Web: {query}")));
+        notify(AgentEvent::Started { task: query.into(), web: true, forked: false });
         let report = loop {
             if !running() {
                 return Err("Stopped".into());
@@ -122,6 +122,18 @@ impl Agents {
                 Err(mpsc::RecvTimeoutError::Disconnected) => break Err("Web agent stopped".into()),
             }
         };
+        if let Ok(report) = &report {
+            notify(AgentEvent::Citations(
+                report
+                    .citations
+                    .iter()
+                    .map(|c| untitled_store::chat::Citation {
+                        title: c.title.clone(),
+                        url: c.url.clone(),
+                    })
+                    .collect(),
+            ));
+        }
         notify(AgentEvent::Finished(report.as_ref().map(|r| r.text.clone()).map_err(Clone::clone)));
         report
     }
@@ -138,7 +150,9 @@ impl Agents {
         const INVALID: &str = "Invalid agent arguments";
         match name {
             "spawn_agent" => {
-                let input = input(SpawnAgent::deserialize(args).map_err(|_| INVALID)?, history)?;
+                let request = SpawnAgent::deserialize(args).map_err(|_| INVALID)?;
+                let forked = request.fork_context;
+                let input = input(request, history)?;
                 let mut doc = document.clone();
                 let remaining = self.remaining.clone();
                 let id = self.next.to_string();
@@ -150,7 +164,7 @@ impl Agents {
                 let task = input.last().unwrap().content.clone();
                 let started = notify.clone();
                 self.spawn(
-                    || started(AgentEvent::Started(task)),
+                    || started(AgentEvent::Started { task, web: false, forked }),
                     move |token| {
                         if token.strong_count() == 0 || !running() {
                             return Err("Agent stopped".into());
@@ -194,7 +208,17 @@ impl Agents {
                 if ms == 0 || targets.is_empty() {
                     return Err(INVALID);
                 }
-                self.wait(&targets, Duration::from_millis(ms.clamp(10_000, 3_600_000)), running)
+                let result = self.wait(
+                    &targets,
+                    Duration::from_millis(ms.clamp(10_000, 3_600_000)),
+                    running,
+                )?;
+                for id in targets {
+                    if result["status"][&id]["completed"].is_string() {
+                        read(Source::Agent(id, AgentEvent::Delivered));
+                    }
+                }
+                Ok(result)
             }
             "close_agent" => {
                 let CloseAgent { target } = CloseAgent::deserialize(args).map_err(|_| INVALID)?;
@@ -326,10 +350,20 @@ mod tests {
         let mut session = Session::default();
         session.add(None).unwrap();
         let (_, doc) = Document::capture_tabs(&mut session, Default::default(), 1);
+        let (events, received) = mpsc::channel();
+        let read = move |source| events.send(source).unwrap();
+        let waited = agents
+            .invoke("wait_agent", &json!({"targets":ids}), &doc, &[], &read, &|| true)
+            .unwrap();
+        assert_eq!(waited, result);
+        assert!(
+            matches!(received.try_recv(), Ok(Source::Agent(id, AgentEvent::Delivered)) if id == ids[1])
+        );
         let mut close = |target: &str| {
-            agents.invoke("close_agent", &json!({"target":target}), &doc, &[], &|_| {}, &|| true)
+            agents.invoke("close_agent", &json!({"target":target}), &doc, &[], &read, &|| true)
         };
         assert_eq!(close(&ids[1]).unwrap(), json!({"previous_status":{"completed":null}}));
+        assert!(received.try_recv().is_err());
         assert_eq!(close(&ids[0]).unwrap(), json!({"previous_status":"running"}));
         assert!(token.upgrade().is_none());
         release.send(()).unwrap();

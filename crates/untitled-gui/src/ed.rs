@@ -81,6 +81,7 @@ pub struct Conversation {
     pub sent_selection: bool,
     pub sources: Vec<String>,
     pub research: HashMap<usize, Research>,
+    dirty_research: Vec<usize>,
     pub notice: String,
     pub unsaved: bool,
     pub commit: Option<Commit>,
@@ -136,13 +137,26 @@ impl Conversation {
         self.request.is_some()
     }
 
-    pub fn stop(&mut self) {
+    pub fn stop(&mut self, store: &mut Store) {
         self.commit = None;
         if let Some(request) = self.request.take() {
-            if let Some(group) = self.research.get_mut(&(request.message.1 - 1)) {
-                group.stop();
-            }
+            self.finish_research(request.message.1 - 1, store);
             self.notice = "Stopped".into();
+        }
+    }
+
+    fn finish_research(&mut self, position: usize, store: &mut Store) {
+        if let Some(records) = self.thread.research.get_mut(&position)
+            && Research::stop(records)
+        {
+            self.mark_research(position);
+            self.persist(store);
+        }
+    }
+
+    pub fn mark_research(&mut self, position: usize) {
+        if !self.dirty_research.contains(&position) {
+            self.dirty_research.push(position);
         }
     }
 
@@ -151,7 +165,10 @@ impl Conversation {
     }
 
     pub fn persist(&mut self, store: &mut Store) {
-        self.unsaved = store.save(&mut self.thread).is_err();
+        self.unsaved = store.save_with_research(&mut self.thread, &self.dirty_research).is_err();
+        if !self.unsaved {
+            self.dirty_research.clear();
+        }
     }
 
     pub fn start(
@@ -165,7 +182,9 @@ impl Conversation {
         let messages = ed::messages(&self.thread);
         self.sent_selection = turn.is_some() && session.active().external_selections().next().is_some();
         let count = self.thread.messages.len();
-        self.research.remove(&(count - 1));
+        let position = count - 1;
+        let records = self.thread.research.get(&position).map_or(&[][..], Vec::as_slice);
+        self.research.insert(position, Research::next_attempt(records));
         self.sources.clear();
         self.notice.clear();
         let (target, tools) = turn.map(|turn| {
@@ -205,9 +224,7 @@ impl Conversation {
                     && chat.matches(&token)
                 {
                     let request = chat.request.take().unwrap();
-                    if let Some(group) = chat.research.get_mut(&(request.message.1 - 1)) {
-                        group.stop();
-                    }
+                    chat.finish_research(request.message.1 - 1, store);
                     if chat.commit.as_ref().is_some_and(Commit::waiting) {
                         chat.commit = None;
                     }
@@ -244,7 +261,11 @@ impl Conversation {
             let request = self.request.as_mut().unwrap();
             match update {
                 Update::Read(Source::Agent(id, event)) => {
-                    self.research.entry(request.message.1 - 1).or_default().update(id, event);
+                    let position = request.message.1 - 1;
+                    let records = self.thread.research.entry(position).or_default();
+                    self.research.entry(position).or_default().update(records, id, event);
+                    self.mark_research(position);
+                    changed = true;
                 }
                 Update::Read(Source::Document(source)) => {
                     if !self.sources.contains(&source) {
@@ -372,6 +393,7 @@ fn agent_spinners_finish_independently_of_ed() {
         s.toggle(Panel::Ed, tx);
         let (chat, store) = s.chat.conversation(0).unwrap();
         chat.thread.messages.push(Message::new(Role::User, "照合して"));
+        chat.research.insert(0, Research::next_attempt(&[]));
         chat.persist(store);
         id = chat.thread.id;
         let session = s.session.get_mut();
@@ -385,14 +407,15 @@ fn agent_spinners_finish_independently_of_ed() {
             token: token.clone(),
         });
         s.ed_updates(id, &token, vec![
-            agent("1", Started("日付".into())), agent("2", Started("色".into())),
+            agent("1", Started { task: "日付".into(), web: false, forked: true }),
+            agent("2", Started { task: "色".into(), web: false, forked: false }),
         ], tx);
         tx.instant();
     });
     for (count, updates) in [
         (2, vec![]),
         (1, vec![agent("2", Finished(Ok("青".into())))]),
-        (0, vec![agent("1", Finished(Ok("五月".into()))), Update::Text("結果".into())]),
+        (0, vec![agent("1", Finished(Ok("五月".into()))), agent("1", ed::AgentEvent::Delivered), Update::Text("結果".into())]),
     ] {
         rt.update(|s, tx| {
             s.ed_updates(id, &token, updates, tx);
@@ -405,7 +428,15 @@ fn agent_spinners_finish_independently_of_ed() {
         assert!(px < x && x < rt.find("chat-usage").unwrap().0 && (py - y).abs() < 1.);
     }
     rt.update(|s, tx| {
-        s.chat.conversation(id).unwrap().0.stop();
+        let (chat, store) = s.chat.conversation(id).unwrap();
+        chat.stop(store);
+        let saved = store.load(id).unwrap();
+        let records = &saved.research[&0];
+        assert_eq!(records.len(), 2);
+        assert!(records[0].forked && records[0].delivered);
+        assert!(!records[1].delivered);
+        assert_eq!(ed::messages(&saved).iter().map(|m| m.content.as_str()).collect::<Vec<_>>(), ["照合して", "結果"]);
+        *chat = Conversation::resume(saved);
         tx.instant();
     });
     rt.frame(0.02);
@@ -607,7 +638,7 @@ fn automatic_skill_and_late_resource_link_to_the_original_request() {
             s.ed_updates(id, &token, vec![Update::Read(Source::Resource(resource.into()))], tx);
         }
         let (chat, store) = s.chat.conversation(id).unwrap();
-        chat.stop();
+        chat.stop(store);
         let saved = store.load(id).unwrap();
         let skill = saved.messages[0].skill.as_ref().unwrap();
         assert!(skill.automatic);
@@ -744,7 +775,7 @@ fn only_a_proposal_for_the_focused_prompt_returns_to_the_editor() {
         assert!(s.chat.conversation(id).unwrap().0.running());
         if matches!(case, "project tab" | "parked project") {
             let (chat, store) = s.chat.conversation(id).unwrap();
-            chat.stop();
+            chat.stop(store);
             let saved = store.load(id).unwrap();
             assert_eq!(saved.target(1), Some(saved.targets[&0].as_str()));
             assert!(s.session.get_mut().active().buffer.text().is_empty());
@@ -760,7 +791,7 @@ fn only_a_proposal_for_the_focused_prompt_returns_to_the_editor() {
         }
         if case == "prompt" {
             let (chat, store) = s.chat.conversation(id).unwrap();
-            chat.stop();
+            chat.stop(store);
             let saved = store.load(id).unwrap();
             assert_eq!(saved.messages[1].content, "Sent suggestions to Review.");
             assert_eq!(saved.messages[1].review[0].edits[0].original, "雨");

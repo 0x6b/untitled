@@ -192,7 +192,7 @@ impl Commit {
                 .control_size(ControlSize::Small)
                 .on_press(|s: &mut Workspace, tx: &mut Tx| {
                     if let Some(side) = &mut s.chat.0 {
-                        side.active.stop();
+                        side.active.stop(&mut side.store);
                     }
                     s.changed(tx);
                 })
@@ -249,7 +249,7 @@ impl Workspace {
             Ok(None) => (),
             Err(Error::InvalidInput) => chat.notice = Error::InvalidInput.to_string(),
             Err(error) => {
-                chat.stop();
+                chat.stop(&mut side.store);
                 chat.notice = error.to_string();
             }
         }
@@ -266,7 +266,7 @@ impl Workspace {
             }
         }
         match (key, mods) {
-            (K::Esc, _) | (K::Char('c'), Mods::CONTROL) => side.active.stop(),
+            (K::Esc, _) | (K::Char('c'), Mods::CONTROL) => side.active.stop(&mut side.store),
             (K::Char('v'), Mods::CONTROL | Mods::SUPER) => {
                 tx.read_clipboard(|s: &mut Workspace, value, _| {
                     if let Some(commit) =

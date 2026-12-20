@@ -822,7 +822,7 @@ impl Workspace {
             ReadChat => chat.read(latest),
             FindChat | FindChats => chat.find(command == FindChats),
             StopChat if chat.handoff.take().is_some() => chat.active.notice = "Stopped".into(),
-            StopChat => chat.active.stop(),
+            StopChat => chat.active.stop(&mut chat.store),
             SendChat => {
                 chat.screen = Screen::Compose;
                 self.send(tx);
@@ -1287,8 +1287,9 @@ impl Sidebar {
         } else {
             item = item.child(footer);
         }
-        if let Some(group) = chat.research.get(&i) {
-            let research = group.view(chat.thread.id, i, kit, markdown, detail);
+        if let Some(records) = chat.thread.research.get(&i) {
+            let group = chat.research.get(&i).cloned().unwrap_or_default();
+            let research = group.view((id, i), records, kit, markdown, detail, id == self.active.thread.id);
             item = item.child(research.mt(6.).mb(6.).px(6.).py(4.).radius(8.).fill(side_background(kit)));
         }
         item
@@ -1565,7 +1566,7 @@ impl Workspace {
                     .pb(6.)
                     .scroll(ScrollSpec { stick_bottom: true });
                 if count > 0 {
-                    let ticking = main.running() && main.research.values().any(agents::Research::running);
+                    let ticking = main.running() && main.thread.research.values().flatten().any(agents::running);
                     cx.wake_at_wall_time(SystemTime::now() + Duration::from_secs(if ticking { 1 } else { 60 }));
                     let markdown = MarkdownView::new(kit, width - 24., Some(font));
                     let kit = kit.clone();
