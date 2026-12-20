@@ -209,7 +209,7 @@ impl Editor {
 
     /// A searchable palette accepts Japanese before the first command argument.
     pub fn enable_palette_ime(&mut self) {
-        if let super::InputState::Command { palette } = &mut self.input {
+        if let super::InputState::Command { palette, .. } = &mut self.input {
             *palette = true;
         }
     }
@@ -219,7 +219,7 @@ impl Editor {
 
         match self.mode() {
             Mode::Pattern | Mode::Keep | Mode::Remove | Mode::Search | Mode::Files => true,
-            Mode::Command if matches!(self.input, super::InputState::Command { palette: true }) => {
+            Mode::Command if matches!(self.input, super::InputState::Command { palette: true, .. }) => {
                 true
             }
             Mode::Command => self.cmd.split_once(' ').is_some_and(|(name, _)| {

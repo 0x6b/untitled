@@ -11,7 +11,8 @@ use percent_encoding::percent_decode_str;
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use url::Url;
 
-use super::{Editor, named::Outcome, session::Session};
+use super::{Editor, InputState, InsertState, named::Outcome, session::Session};
+use crate::uri::{Uri, document_label, quoted};
 
 pub(super) fn paste_destination(
     text: &str,
@@ -159,6 +160,33 @@ fn parse_target(raw: &str, source: &Path) -> Result<Target> {
 }
 
 impl Editor {
+    pub fn document_uri(&self) -> Option<Uri> {
+        super::archive::check_editor(self).ok()?;
+        self.persistent_document_id()
+            .map(|id| Uri::Doc(id.to_owned(), None))
+            .or_else(|| self.path.is_absolute().then(|| Uri::File(self.path.clone())))
+    }
+
+    pub fn can_permalink(&self) -> bool {
+        self.buffer.journal.as_ref().is_some_and(|j| j.current > 0)
+            && super::archive::check_editor(self).is_ok()
+    }
+
+    fn markdown_link(&self, base: Uri, selection: bool) -> String {
+        let name = self.path.file_name().map(|name| name.to_string_lossy());
+        let text = self.buffer.text();
+        if !selection {
+            return base.markdown(&document_label(name.as_deref(), text, None));
+        }
+        let range = self.external_selection();
+        let doc = self.buffer.document();
+        let first = doc.byte_to_line(range.start) + 1;
+        let last = doc.byte_to_line(range.end.saturating_sub(1).max(range.start)) + 1;
+        let label = document_label(name.as_deref(), text, Some(first));
+        let link = Uri::Lines(Box::new(base), first, last).markdown(&label);
+        quoted(&link, &text[range])
+    }
+
     pub fn code_at_cursor(&self) -> Option<String> {
         let mut events = Parser::new(&self.buffer.text).into_offset_iter();
         events.find(|(event, range)| {
@@ -206,6 +234,43 @@ impl Editor {
 }
 
 impl Session {
+    pub(super) fn tab_uri(&mut self, index: usize, permanent: bool) -> Result<Uri> {
+        let ed = self.all_tabs().nth(index).ok_or_else(|| Error::other("Tab closed"))?;
+        let uri = ed.document_uri().ok_or_else(|| Error::other("No local link for this tab"))?;
+        if !permanent {
+            return Ok(uri);
+        }
+        let Uri::Doc(id, _) = uri else { return Err(Error::other("No revision history")) };
+        let revision = ed.buffer.journal.as_ref().unwrap().current;
+        if revision == 0 {
+            return Err(Error::other("No revision to link yet"));
+        }
+        // Persist before ending the group: a failed write must not split Undo.
+        self.persist(self.sqlite_history.as_deref().unwrap())?;
+        let ed = self.all_tabs_mut().nth(index).unwrap();
+        if let InputState::Insert(state @ InsertState::Grouped) = &mut ed.input {
+            *state = InsertState::Fresh;
+        }
+        Ok(Uri::Doc(id, Some(revision)))
+    }
+
+    pub fn copy_link(&mut self, index: usize, selection: bool, permanent: bool) -> Result<String> {
+        let uri = self.tab_uri(index, permanent)?;
+        Ok(self.all_tabs().nth(index).unwrap().markdown_link(uri, selection))
+    }
+
+    pub fn link_file(&mut self, path: &Path, permanent: bool) -> Result<String> {
+        let index = self.all_tabs().position(|ed| ed.path == path);
+        if let Some(index) = index {
+            return self.copy_link(index, false, permanent);
+        }
+        if permanent {
+            return Err(Error::other("Open the file first to create a permalink"));
+        }
+        let name = path.file_name().ok_or_else(|| Error::other("No file selected"))?;
+        Ok(Uri::File(std::path::absolute(path)?).markdown(&name.to_string_lossy()))
+    }
+
     pub(super) fn open_link(&mut self) -> Result<Outcome> {
         let byte = self.active().buffer.head;
         self.open_link_at(byte)
@@ -243,6 +308,64 @@ impl Session {
             }
         }
     }
+}
+
+#[test]
+fn permalink_seals_only_the_target_group_and_survives_later_edits() -> Result<()> {
+    use super::{Mode, archive};
+    let dir = crate::test_support::tempdir()?;
+    let db = dir.path().join("session.sqlite");
+    let mut s = Session::open_locked(&db, vec![], |_| {})?;
+    let index = s.panes.active();
+    assert!(s.copy_link(index, false, true).is_err());
+    let ed = s.active();
+    ed.set_mode(Mode::Insert);
+    ed.replace(0, 0, "# 旅\n## 雨\n朝");
+    let id = ed.persistent_document_id().unwrap().to_owned();
+    let late = s.prepare_sqlite_checkpoint(&db)?;
+    let latest = s.copy_link(index, false, false)?;
+    assert_eq!(latest, format!("[旅](untitled://doc/{id})"));
+    let end = s.active().buffer.text().len();
+    s.active().replace(end, end, "日");
+    let pinned = s.copy_link(index, false, true)?;
+    assert_eq!(pinned, format!("[旅](untitled://doc/{id}/rev/1)"));
+    late()?;
+    assert_eq!(archive::read(&db, &id, 1)?, "# 旅\n## 雨\n朝日");
+    let end = s.active().buffer.text().len();
+    s.active().replace(end, end, "。");
+    s.persist(&db)?;
+    assert_eq!(archive::read(&db, &id, 1)?, "# 旅\n## 雨\n朝日");
+    assert_eq!(archive::read(&db, &id, 2)?, "# 旅\n## 雨\n朝日。");
+    Ok(())
+}
+
+#[test]
+fn link_commands_distinguish_selected_grapheme_from_block_cursor() -> Result<()> {
+    use super::{Mode, named::ClipboardRequest};
+    let dir = crate::test_support::tempdir()?;
+    let file = dir.path().join("第一章.md");
+    std::fs::write(&file, "# 本文\n## 雨の朝\n鳥の声")?;
+    let mut s = Session::open_locked(&dir.path().join("session.sqlite"), vec![file], |_| {})?;
+    let id = s.active().persistent_document_id().unwrap().to_owned();
+    for (mode, name, suffix, quote) in [
+        (Mode::Normal, "copy-link", "", ""),
+        (Mode::Select, "copy-permalink", "/rev/1", "\n\n> 鳥"),
+    ] {
+        let ed = s.active();
+        let start = ed.buffer.text().find('鳥').unwrap();
+        ed.set_external_selection(start..start + 3);
+        ed.set_mode(mode);
+        ed.set_mode(Mode::Command);
+        ed.cmd = name.to_owned();
+        let mut copied = String::new();
+        s.submit_command(&mut vec![], |request| {
+            let ClipboardRequest::WriteText(text) = request else { panic!() };
+            copied = text;
+            Ok(String::new())
+        });
+        assert_eq!(copied, format!("[第一章.md › 雨の朝](untitled://doc/{id}{suffix}#L3){quote}"));
+    }
+    Ok(())
 }
 
 #[test]

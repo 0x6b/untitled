@@ -65,6 +65,10 @@ commands!(SpaceCommand {
     PasteMarkdown: "paste-as-markdown",
     ReplaceClipboard: "replace-selections-with-clipboard",
 });
+commands!(LinkCommand {
+    Link: "copy-link",
+    Permalink: "copy-permalink",
+});
 commands!(CopyCommand {
     CopyPath: "copy-file-path",
     CopyRelative: "copy-relative-path",
@@ -340,6 +344,7 @@ pub(super) fn names() -> impl Iterator<Item = &'static str> {
         WorkspaceCommand::NAMES
             .iter()
             .chain(TabCommand::NAMES)
+            .chain(LinkCommand::NAMES)
             .chain(CopyCommand::NAMES)
             .chain(SpaceCommand::NAMES)
             .chain(Builtin::NAMES)
@@ -444,6 +449,7 @@ impl Session {
         let input = take(&mut e.cmd);
         let name = input.trim();
         let (verb, arg) = name.split_once(' ').unwrap_or((name, ""));
+        let from_select = matches!(e.input, InputState::Command { from_select: true, .. });
         e.finish_command();
         if let Some(action) = Action::parse(name) {
             e.run_action(action, register);
@@ -451,9 +457,18 @@ impl Session {
             return self.run_workspace(command);
         } else if let Some(command) = SpaceCommand::lookup(name) {
             e.run_space(command, clipboard);
-        } else if let Some(command) = CopyCommand::lookup(name) {
-            e.msg = match command.text(e) {
-                Err(msg) => msg.into(),
+        } else if let Some(result) = LinkCommand::lookup(name).map(|cmd| {
+            // A one-character Select range and a Normal block cursor look alike after `:`.
+            if from_select {
+                self.active().set_mode(Mode::Select);
+            }
+            self.copy_link(self.panes.active(), true, cmd == LinkCommand::Permalink)
+        }).or_else(|| {
+            CopyCommand::lookup(name).map(|cmd| cmd.text(self.active()).map_err(io::Error::other))
+        })
+        {
+            self.active().msg = match result {
+                Err(msg) => msg.to_string(),
                 Ok(text) => match clipboard(ClipboardRequest::WriteText(text)) {
                     Ok(_) => "Copied to clipboard".into(),
                     Err(e) => format!("Clipboard error: {e}"),
@@ -473,10 +488,10 @@ impl Session {
             } else if arg.is_empty() {
                 return Outcome::Tab(command, self.panes.active());
             } else {
-                e.msg = format!("Use :{verb}");
+                self.active().msg = format!("Use :{verb}");
             }
         } else {
-            e.msg = "Unknown command".into();
+            self.active().msg = "Unknown command".into();
         }
         Outcome::Done
     }

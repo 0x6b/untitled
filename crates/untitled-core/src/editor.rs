@@ -286,7 +286,7 @@ enum InputState {
     Normal(Navigation),
     Select(Navigation),
     Insert(InsertState),
-    Command { palette: bool },
+    Command { palette: bool, from_select: bool },
     Picker(Box<Picker>),
     TextPrompt,
     Pattern,
@@ -306,7 +306,7 @@ impl From<Mode> for InputState {
             Mode::Normal => Self::default(),
             Mode::Select => Self::Select(Default::default()),
             Mode::Insert => Self::Insert(Default::default()),
-            Mode::Command => Self::Command { palette: false },
+            Mode::Command => Self::Command { palette: false, from_select: false },
             // Sidebar filters and chat use the same prompt without a results list.
             Mode::Files => Self::TextPrompt,
             Mode::Pattern => Self::Pattern,
@@ -463,7 +463,11 @@ impl Editor {
         self.input.mode()
     }
     pub fn set_mode(&mut self, mode: Mode) {
-        self.set_input(mode.into());
+        let mut input = InputState::from(mode);
+        if let InputState::Command { from_select, .. } = &mut input {
+            *from_select = self.mode() == Mode::Select;
+        }
+        self.set_input(input);
     }
     fn set_input(&mut self, input: InputState) {
         self.finish_image_label(false);
