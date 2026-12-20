@@ -25,7 +25,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 use untitled_core::{
     editor::{
-        Editor, KeyHelp, MenuRow, Mode, Pending, PickerPage, PickerRow, TextVersion, is_json,
+        Editor, KeyHelp, MenuRow, Mode, Pending, PickerPage, PickerRow,
         named::{PrefixCommand, command_bindings},
         panes::Panes,
         session::Session,
@@ -35,16 +35,14 @@ use untitled_core::{
 use untitled_host::startup;
 use untitled_layout::{candidate_panel, whitespace_mark};
 use untitled_presentation::{
-    TabOrder, cursor_details, menu_label, mode_badge, picker_message, search_filter, search_status,
-    startup_clock_row, tab_title,
+    HighlightRequest, TabOrder, cursor_details, menu_label, mode_badge, picker_message,
+    search_filter, search_status, startup_clock_row, tab_title,
 };
 
 #[derive(Default)]
 struct Colors {
     cache: HighlightCache,
-    version: Option<TextVersion>,
-    json: bool,
-    visible: Range<usize>,
+    requested: Option<HighlightRequest>,
     spans: Vec<(Range<usize>, usize)>,
 }
 #[derive(Default)]
@@ -379,15 +377,10 @@ fn draw(
     let source = |at| display.as_ref().map_or((at, None), |d| d.source(at));
     let visible = cells.visible_bytes(top, rows);
     let visible = source(visible.start).0..source(visible.end).0;
-    let json = is_json(&ed.path);
-    if colors.json != json
-        || colors.visible != visible
-        || colors.version.as_ref() != Some(ed.buffer.text_version())
-    {
-        colors.spans = colors.cache.highlight(ed.buffer.text(), visible.clone(), json);
-        colors.json = json;
-        colors.visible = visible;
-        colors.version = Some(ed.buffer.text_version().clone());
+    let request = HighlightRequest::new(ed, visible);
+    if colors.requested.as_ref() != Some(&request) {
+        colors.spans = colors.cache.highlight(ed.buffer.text(), request.visible.clone(), request.json);
+        colors.requested = Some(request);
     }
     let spans = &colors.spans;
     let background = theme["ui.background"].bg.unwrap();

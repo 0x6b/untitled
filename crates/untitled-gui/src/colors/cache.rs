@@ -1,10 +1,7 @@
-#[derive(Clone, PartialEq, Eq)]
-struct HighlightRequest {
-    document: DocumentId,
-    version: TextVersion,
-    json: bool,
-    visible: Range<usize>,
-}
+use std::{mem::take, ops::Range};
+
+use untitled_core::{editor::Editor, theme::HighlightCache};
+use untitled_presentation::HighlightRequest;
 
 #[derive(Default)]
 enum HighlightState {
@@ -18,19 +15,18 @@ enum HighlightState {
 pub(super) struct PaneColors {
     requested: Option<HighlightRequest>,
     state: HighlightState,
-    cache: HighlightCache,
+    pub(super) cache: HighlightCache,
     text: String,
-    spans: Vec<(Range<usize>, usize)>,
+    pub(super) spans: Vec<(Range<usize>, usize)>,
 }
 
 impl PaneColors {
-    fn request(&mut self, editor: &Editor, visible: Range<usize>) -> Option<HighlightRequest> {
-        let next = HighlightRequest {
-            document: editor.buffer.document_id().clone(),
-            version: editor.buffer.text_version().clone(),
-            json: is_json(&editor.path),
-            visible: visible.clone(),
-        };
+    pub(super) fn request(
+        &mut self,
+        editor: &Editor,
+        visible: Range<usize>,
+    ) -> Option<HighlightRequest> {
+        let next = HighlightRequest::new(editor, visible.clone());
         if self.requested.as_ref() != Some(&next) {
             let text = &editor.buffer.text()[visible.clone()];
             if let Some(old) = &self.requested
@@ -65,7 +61,7 @@ impl PaneColors {
         self.requested.clone()
     }
 
-    fn finish(&mut self, request: &HighlightRequest, spans: Vec<(Range<usize>, usize)>) {
+    pub(super) fn finish(&mut self, request: &HighlightRequest, spans: Vec<(Range<usize>, usize)>) {
         if self.requested.as_ref() == Some(request) {
             self.spans = spans;
             self.state = HighlightState::Ready;
@@ -104,7 +100,7 @@ impl PaneColors {
     }
 }
 
-#[core::prelude::v1::test]
+#[test]
 fn highlights_keep_overlapping_colors_and_discard_stale_results() {
     let mut editor = Editor::default();
     editor.replace(0, 0, "ab\ncd\n");

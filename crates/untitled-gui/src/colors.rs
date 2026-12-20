@@ -1,13 +1,12 @@
 use std::{mem::take, ops::Range, thread::spawn};
 
-use untitled_core::{
-    editor::{DocumentId, Editor, TextVersion, is_json},
-    theme::HighlightCache,
-};
+use untitled_core::editor::Editor;
+use untitled_presentation::HighlightRequest;
 
 use super::Workspace;
+use cache::PaneColors;
 
-include!("color_cache.rs");
+mod cache;
 
 #[derive(Default)]
 pub struct Colors {

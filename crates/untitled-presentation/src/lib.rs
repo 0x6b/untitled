@@ -1,10 +1,12 @@
 //! Shared presentation state and labels, independent of Rune and the terminal.
 
+mod highlight;
 mod labels;
 mod picker;
 mod startup;
 mod tabs;
 
+pub use highlight::HighlightRequest;
 pub use labels::{cursor_details, menu_label, mode_badge, tab_title};
 pub use picker::{picker_message, search_filter, search_status};
 pub use startup::startup_clock_row;
