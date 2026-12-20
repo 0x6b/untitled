@@ -8219,7 +8219,6 @@ dependencies = [
  "imara-diff",
  "jiff",
  "pulldown-cmark 0.13.6",
- "regex",
  "schemars",
  "serde",
  "serde_json",

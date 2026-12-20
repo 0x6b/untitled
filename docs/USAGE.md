@@ -243,9 +243,9 @@ Press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> with just `/`, `/ed` or `$` in the draft 
 
 To review a tracked manuscript and write your own commit message **without sending the diff to OpenAI**, run `/commit` in Ed.
 
-Send a standalone request like `Git の差分を見せて` or `Show the Git diff` to read changes, or `コミットして` or `Commit this file` to request a commit. Ed enables Git tools for that message only. A diff request cannot initiate a commit. The editor recognizes a limited set of direct Japanese and English requests. If it misses yours, try one of these examples without other instructions or quoted text.
+Ask in your own words. For example, `Git の差分を見せて` or `Show the Git diff` asks for a summary. `今日はこのへんで。コミットしておいて。` or `Commit this file` asks for a commit proposal.
 
-For these natural-language requests, Ed sends the entire tracked file’s changes since HEAD, **including deleted passages**, to OpenAI without a separate sharing prompt. A selection does not limit the diff. Ed ignores Git replacement objects and marks a missing final newline on the affected side of the diff.
+In the main chat, the model decides when to use Git tools and can misinterpret your request. Reading a Git diff sends the tracked file’s full changes since HEAD to OpenAI **without a first-use notice or a sharing prompt**. This includes deleted passages and changes outside your selection. Ed ignores Git replacement objects and marks a missing final newline on the affected side of the diff.
 
 **Saving and committing are separate steps.** [Focusing Ed](#tabs) normally saves the manuscript and formats Markdown. `:send-chat` also attempts that save before capturing the manuscript when it moves focus to Ed. Only if edits remain unsaved does Ed offer **Save and view diff**. You can edit the commit message before confirming. Only **Commit this file** records the commit. Esc cancels without undoing a save or recalling a sent diff.
 

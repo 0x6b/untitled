@@ -5,7 +5,7 @@ use rune::{AppHandle, El, row, text};
 use rune_kit::{Kit, ProgressCircle};
 use untitled_assistant::{
     definitions::Turn,
-    ed::{GitRequest, Message, btw_usage, chat_usage},
+    ed::{Message, btw_usage, chat_usage},
 };
 
 use crate::Workspace;
@@ -39,16 +39,12 @@ impl Meter {
             let mut cached = None;
             let mut estimate = None;
             while let Ok(input) = rx.recv_blocking() {
-                let git = GitRequest::from_prompt(&input.draft);
-                let key = (input.selected, git, input.turn.clone(), input.btw);
+                let key = (input.selected, input.turn.clone(), input.btw);
                 if cached.as_ref() != Some(&key) {
                     estimate = if input.btw {
                         btw_usage()
                     } else {
-                        input
-                            .turn
-                            .as_ref()
-                            .and_then(|turn| chat_usage(input.selected, git, turn))
+                        input.turn.as_ref().and_then(|turn| chat_usage(input.selected, turn))
                     };
                     cached = Some(key);
                 }

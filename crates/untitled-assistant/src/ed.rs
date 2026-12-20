@@ -15,7 +15,7 @@ pub use untitled_openai::Message;
 use untitled_openai::{ChatUsage, Role, chat as stream, chat_instructions, function};
 use untitled_store::{chat, chat::Thread};
 use untitled_tools::Tool;
-pub use untitled_tools::{Action, Document, GitRequest, Receipt, Target, ToolResult};
+pub use untitled_tools::{Action, Document, Receipt, Target, ToolResult};
 
 use crate::{definitions::Turn, review::Review};
 
@@ -77,13 +77,12 @@ pub fn run(
     mut apply: impl FnMut(Action) -> ToolResult<Receipt>,
     delta: impl Fn(&str) -> bool + Clone + Send + 'static,
 ) -> Result<(), String> {
-    let git = document.git_request();
     let prompt = messages
         .last()
         .filter(|m| m.role == Role::User)
         .map_or("", |m| m.content.as_str());
     let query = web_query(prompt)?;
-    let mut tools = definitions(document.tools(), git == GitRequest::None);
+    let mut tools = definitions(document.tools(), true);
     let instructions = chat_instructions(&turn.prepare(&mut tools));
     let remaining = Arc::new(AtomicUsize::new(32));
     let mut agents = Agents::new(remaining.clone());
@@ -107,7 +106,7 @@ pub fn run(
         &remaining,
         |namespace, name, args| {
             if let Some(namespace) = namespace {
-                if namespace != NAMESPACE || git != GitRequest::None {
+                if namespace != NAMESPACE {
                     return json!({"error":"Unknown namespace"});
                 }
                 return agents
@@ -158,8 +157,8 @@ fn missing_citations(reply: &str, sources: &[String]) -> String {
     sources.iter().map(|url| format!("\n\n<{url}>")).collect()
 }
 
-pub fn chat_usage(selected: bool, git: GitRequest, turn: &Turn) -> Option<ChatUsage> {
-    let mut tools = definitions(untitled_tools::tools(selected, git), git == GitRequest::None);
+pub fn chat_usage(selected: bool, turn: &Turn) -> Option<ChatUsage> {
+    let mut tools = definitions(untitled_tools::tools(selected), true);
     let local = turn.prepare(&mut tools);
     ChatUsage::new(&tools, &chat_instructions(&local))
 }
@@ -400,7 +399,6 @@ mod tests {
     #[test]
     fn openai_functions_use_strict_schemas() {
         let (_, doc) = Document::capture_tabs(&mut draft(), PathBuf::new(), 1);
-        let doc = doc.with_git_request(GitRequest::Commit);
         let functions = definitions(doc.tools(), false);
         let functions = functions.as_array().unwrap();
         assert_eq!(functions.len(), doc.tools().len());

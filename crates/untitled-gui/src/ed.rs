@@ -197,10 +197,7 @@ impl Conversation {
         let (target, tools) = turn
             .map(|turn| {
                 let (target, doc) = Document::capture_tabs(session, db.to_owned(), id);
-                // Git access depends only on the writer's exact words, not the project target
-                // label.
-                let prompt = &self.thread.messages.last().unwrap().content;
-                (target, (doc.with_git_request(ed::GitRequest::from_prompt(prompt)), turn))
+                (target, (doc, turn))
             })
             .unzip();
         let (tx, rx) = unbounded();
@@ -577,9 +574,7 @@ fn check_git_approval(dirty: bool) {
     chat.persist(store);
     let id = chat.thread.id;
     let session = s.session.get_mut();
-    let (target, doc) = Document::capture_tabs(session, s.file.clone(), id);
-    let mut doc =
-        doc.with_git_request(ed::GitRequest::from_prompt(&chat.thread.messages[0].content));
+    let (target, mut doc) = Document::capture_tabs(session, s.file.clone(), id);
     chat.request = Some(Request {
         target: Some(target),
         document: session.active().buffer.document_id().clone(),

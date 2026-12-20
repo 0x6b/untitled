@@ -7,7 +7,5 @@ mod project;
 mod tools;
 mod turn;
 
-pub use tools::{
-    AgentItem, CloseAgent, GitRequest, SpawnAgent, Tool, WaitAgent, agent_tools, tools,
-};
+pub use tools::{AgentItem, CloseAgent, SpawnAgent, Tool, WaitAgent, agent_tools, tools};
 pub use turn::{Action, ChangeSet, Document, ProposedEdit, Receipt, Target, ToolResult};
