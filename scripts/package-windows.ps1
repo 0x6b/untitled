@@ -10,10 +10,10 @@ $executables = @($messages | Where-Object {
     $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'untitled' -and $_.executable
 } | Select-Object -ExpandProperty executable -Unique)
 $outputs = @($messages | Where-Object {
-    $_.reason -eq 'build-script-executed' -and $_.package_id -match '#textlint-v8@0\.5\.2$'
+    $_.reason -eq 'build-script-executed' -and $_.package_id -match '#textlint-v8@0\.6\.0$'
 } | Select-Object -ExpandProperty out_dir -Unique)
 if ($executables.Count -ne 1 -or $outputs.Count -ne 1) {
-    throw 'Expected one untitled executable and one textlint-v8 0.5.2 build output'
+    throw 'Expected one untitled executable and one textlint-v8 0.6.0 build output'
 }
 $notice = Join-Path $outputs[0] 'THIRD_PARTY_NOTICES.txt'
 foreach ($marker in @('V8 prebuilt target: aarch64-pc-windows-msvc', 'EMBEDDED NPM PACKAGES', 'KUROMOJIN ANALYZER AND DICTIONARY', 'Nara Institute of Science', 'NO WARRANTY')) {

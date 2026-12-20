@@ -11,7 +11,7 @@ textlint-v8 `LICENSE` separately. The application does not need a CLI flag.
 For a downstream source bundle, preserve the exact app tree and patches,
 its `Cargo.lock` and build/packaging scripts, the exact registry `.crate`
 files (or equivalent verifiable contents), and the Git dependencies at the
-commits in `Cargo.lock`. The [textlint-v8 0.5.2 crate](https://static.crates.io/crates/textlint-v8/textlint-v8-0.5.2.crate)
+commits in `Cargo.lock`. The [textlint-v8 0.6.0 crate](https://static.crates.io/crates/textlint-v8/textlint-v8-0.6.0.crate)
 contains the npm lock, configuration and build scripts. Fetch the npm tarballs
 from `resolved` in `textlint-v8.lock` and check their `integrity` values.
 
@@ -25,8 +25,8 @@ script listed in `licenses/NOTICE-Shizuku`.
 
 The Windows workflow passes the final build's Cargo JSON messages to
 `scripts/package-windows.ps1`. The script selects the `out_dir` of crates.io
-`textlint-v8` 0.5.2 and packages the generated notice with Untitled's other
-dependency notices. See the [upstream distribution guide](https://github.com/0x6b/textlint-v8/blob/v0.5.2/docs/distribution.md) for how the generated notice is assembled.
+`textlint-v8` 0.6.0 and packages the generated notice with Untitled's other
+dependency notices. See the [upstream distribution guide](https://github.com/0x6b/textlint-v8/blob/v0.6.0/docs/distribution.md) for how the generated notice is assembled.
 
 ### Native archive and source
 

@@ -7262,9 +7262,9 @@ checksum = "7fd5828de7deaa782e1dd713006ae96b3bee32d3279b79eb67ecf8072c059bcf"
 
 [[package]]
 name = "textlint-v8"
-version = "0.5.2"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "531cd712da1971f0c352dc32fd52649312b0f67f3c51a41404485a5568f454f6"
+checksum = "1236393394fc023734438be671687e47ef8cf4ecd79dc212e9347ec042a7f701"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
