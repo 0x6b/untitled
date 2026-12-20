@@ -204,9 +204,9 @@ fn picker_rows(page: PickerPage<'_>, height: usize) -> Vec<TerminalRow> {
                 };
                 format!("{marker}{}", parents.join(" › "))
             }
-            PickerRow::Search { path, line, column, snippet, .. } => {
+            PickerRow::Search { path, chat, line, column, snippet, .. } => {
                 let path = path.to_string_lossy().replace(char::is_control, "�");
-                format!("{path}:{line}:{column}  ·  {snippet}")
+                if chat { format!("{path}  ·  {snippet}") } else { format!("{path}:{line}:{column}  ·  {snippet}") }
             }
         };
         lines.push(TerminalRow {
@@ -316,7 +316,37 @@ fn draw(
     {
         hint_rows(help, rows)
     } else if let Some(page) = ed.picker_page() {
-        picker_rows(page, rows)
+        let mut list = picker_rows(page, rows);
+        if ed.global_search() {
+            let expanded = ed.search_chat_expanded();
+            if expanded {
+                list.clear();
+            }
+            let mut context = vec![];
+            if list.len() < rows {
+                context.push(TerminalRow {
+                    label: format!("{} (Tab) · {}{}", ed.search_filter(), ed.search_status(),
+                        if ed.search_results_focused() { " · p preview · y link · Y permalink" } else { "" }),
+                    selected: false,
+                    binding: None,
+                });
+            }
+            let room = rows.saturating_sub(list.len() + context.len());
+            if let Some((_, text, line)) = ed.search_preview() {
+                let start = line.saturating_sub(1 + room / 2);
+                for (i, l) in text.lines().enumerate().skip(start).take(room) {
+                    context.push(TerminalRow {
+                        label: l.replace(char::is_control, " "),
+                        selected: i + 1 == line,
+                        binding: None,
+                    });
+                }
+            }
+            context.extend(list);
+            context
+        } else {
+            list
+        }
     } else {
         let mut lines: Vec<_> = ed.menu_rows(rows).into_iter().map(TerminalRow::from).collect();
         if ed.completing_command() {

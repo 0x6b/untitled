@@ -245,6 +245,16 @@ impl Input {
             } else {
                 key.modifiers
             };
+            if let KeyCode::Char(c @ ('y' | 'Y')) = key.code
+                && mods.is_empty() && session.active().search_results_focused()
+                && !session.active().has_japanese_preedit()
+            {
+                let result = session.search_link(c == 'Y').and_then(|text| {
+                    clipboard(out, rich_clipboard, ClipboardRequest::WriteText(text))
+                });
+                session.active().msg = result.map_or_else(|e| e.to_string(), |_| "Copied to clipboard".into());
+                return Action::None;
+            }
             if let Some(outcome) = session.workspace_key(key.code, mods).or_else(|| {
                 session.editor_key(key.code, mods, register, |request| {
                     clipboard(out, rich_clipboard, request)
