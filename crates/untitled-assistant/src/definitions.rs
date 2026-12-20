@@ -58,7 +58,6 @@ pub struct Definitions {
     catalog: Result<Arc<Catalog>, String>,
 }
 
-const DEFAULT_ED: &str = include_str!("defaults/ED.md");
 const HELP_REFERENCES: &[(&str, &str)] = &[
     ("references/README.md", include_str!("../../../README.md")),
     ("references/ED-HELP.md", include_str!("../../../docs/ED-HELP.md")),
@@ -68,13 +67,43 @@ const HELP_REFERENCES: &[(&str, &str)] = &[
 
 #[derive(PartialEq)]
 pub struct Restore {
+    pub files: Vec<RestoreFile>,
+}
+
+#[derive(PartialEq)]
+pub struct RestoreFile {
     pub path: PathBuf,
+    pub relative: &'static str,
+    content: &'static str,
     previous: Option<Vec<u8>>,
 }
 
-impl Restore {
+impl RestoreFile {
     pub fn replaces_file(&self) -> bool {
         self.previous.is_some()
+    }
+
+    fn read(dir: &Path, relative: &'static str, content: &'static str) -> Result<Self, String> {
+        let mut path = dir.to_owned();
+        for part in Path::new(relative).parent().unwrap() {
+            path.push(part);
+            exists(&path)?; // Reject links in parent directories as well as the file itself.
+        }
+        let path = dir.join(relative);
+        let previous = if exists(&path)? {
+            let mut bytes = Vec::new();
+            regular_file(&path)?
+                .take(1024 * 1024 + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|e| format!("{relative}: {e}"))?;
+            if bytes.len() > 1024 * 1024 {
+                return Err(format!("{relative} exceeds 1 MiB; move it aside before restoring"));
+            }
+            Some(bytes)
+        } else {
+            None
+        };
+        Ok(Self { path, relative, content, previous })
     }
 }
 
@@ -102,41 +131,75 @@ impl Definitions {
 
     /// Never enumerate user files as restore targets.
     pub fn plan_restore(&self) -> Result<Restore, String> {
-        let path = self.directory()?.join("ED.md");
-        let previous = if exists(&path)? {
-            let mut bytes = Vec::new();
-            regular_file(&path)?
-                .take(1024 * 1024 + 1)
-                .read_to_end(&mut bytes)
-                .map_err(|e| format!("{}: {e}", path.display()))?;
-            if bytes.len() > 1024 * 1024 {
-                return Err("ED.md exceeds 1 MiB; move it aside before restoring".into());
+        let dir = absolute(self.directory()?).map_err(|e| e.to_string())?;
+        let mut files = Vec::new();
+        for &(relative, content) in FILES {
+            let file = RestoreFile::read(&dir, relative, content)?;
+            if file.previous.as_deref() != Some(content.as_bytes()) {
+                files.push(file);
             }
-            Some(bytes)
-        } else {
-            None
-        };
-        Ok(Restore {
-            path: absolute(&path).map_err(|e| e.to_string())?,
-            previous,
-        })
+        }
+        files.sort_by_key(|f| !f.replaces_file());
+        Ok(Restore { files })
     }
 
     pub fn restore(&mut self, confirmed: &Restore) -> Result<(), String> {
-        let catalog = load_with_guidance(self.directory()?, DEFAULT_ED.into())?;
-        let error = |e| format!("ED.md: {e}");
-        let mut staged = NamedTempFile::new_in(&self.directory).map_err(error)?;
-        staged.write_all(DEFAULT_ED.as_bytes()).map_err(error)?;
         if self.plan_restore()? != *confirmed {
-            return Err("ED.md changed. Run /ed restore-defaults again.".into());
+            return Err("Ed files changed. Run /ed restore-defaults again.".into());
         }
-        if confirmed.replaces_file() {
-            staged.persist(&confirmed.path)
-        } else {
-            staged.persist_noclobber(&confirmed.path)
+        // Keep backups outside skills/ so the normal loader can validate the full result.
+        let dir = absolute(self.directory()?).map_err(|e| e.to_string())?;
+        let mut applied = Vec::new();
+        let mut created = Vec::new();
+        let result = (|| {
+            for file in &confirmed.files {
+                let error = |e| format!("{}: {e}", file.relative);
+                let stage = |bytes: &[u8]| {
+                    let mut temp = NamedTempFile::new_in(&dir).map_err(error)?;
+                    temp.write_all(bytes).map_err(error)?;
+                    Ok::<_, String>(temp)
+                };
+                let backup = file.previous.as_deref().map(stage).transpose()?;
+                let staged = stage(file.content.as_bytes())?;
+                let mut parent = dir.clone();
+                for part in Path::new(file.relative).parent().unwrap() {
+                    parent.push(part);
+                    if !exists(&parent)? {
+                        fs::create_dir(&parent).map_err(error)?;
+                        created.push(parent.clone());
+                    }
+                }
+                if RestoreFile::read(&dir, file.relative, file.content)? != *file {
+                    return Err(format!("{} changed. Run /ed restore-defaults again.", file.relative));
+                }
+                if file.replaces_file() {
+                    staged.persist(&file.path)
+                } else {
+                    staged.persist_noclobber(&file.path)
+                }.map_err(|e| error(e.error))?;
+                applied.push((&file.path, backup));
+            }
+            self.reload()
+        })();
+        if let Err(error) = result {
+            let mut failures = Vec::new();
+            for (path, backup) in applied.into_iter().rev() {
+                let reverted = match backup {
+                    Some(temp) => temp.persist(path).map(drop).map_err(|e| e.error),
+                    None => fs::remove_file(path),
+                };
+                if let Err(e) = reverted {
+                    failures.push(format!("{}: {e}", path.display()));
+                }
+            }
+            for path in created.into_iter().rev() {
+                let _ = fs::remove_dir(path);
+            }
+            if failures.is_empty() {
+                return Err(error);
+            }
+            return Err(format!("{error}. Could not roll back: {}", failures.join(", ")));
         }
-        .map_err(|e| error(e.error))?;
-        self.catalog = Ok(catalog);
         Ok(())
     }
 
@@ -400,12 +463,8 @@ fn parse(markdown: &str) -> Result<(String, Skill), String> {
 
 fn load(dir: &Path) -> Result<Arc<Catalog>, String> {
     exists(dir)?;
-    let guidance = text(&dir.join("ED.md"), &mut (1024 * 1024))?;
-    load_with_guidance(dir, guidance)
-}
-
-fn load_with_guidance(dir: &Path, mut guidance: String) -> Result<Arc<Catalog>, String> {
-    let mut remaining = 1024 * 1024 - guidance.len() as u64;
+    let mut remaining = 1024 * 1024;
+    let mut guidance = text(&dir.join("ED.md"), &mut remaining)?;
     if guidance.trim().is_empty() {
         return Err(format!("{}: empty ED.md", dir.display()));
     }
@@ -476,9 +535,11 @@ mod tests {
         let dir = temp.path().join("ed");
         let mut defs = Definitions::open(dir.clone());
         assert!(defs.turn(None).is_ok());
+        assert!(defs.plan_restore().unwrap().files.is_empty());
         for name in ["help", "logic", "tighten", "translate", "consistency", "yomiyasu"] {
             assert!(defs.turn(Some(name)).is_ok());
-            assert_eq!(defs.skill_file(name, None).unwrap().path, Some(dir.join("skills").join(name).join("SKILL.md")));
+            let path = dir.join("skills").join(name).join("SKILL.md");
+            assert_eq!(defs.skill_file(name, None).unwrap().path, Some(path));
         }
         let mut turn = defs.turn(None).unwrap();
         let skill = turn.invoke("use_skill", &json!({"name":"yomiyasu"})).unwrap();
@@ -487,13 +548,10 @@ mod tests {
         fs::remove_dir_all(dir.join("skills")).unwrap();
         let path = dir.join("ED.md");
         write(&path, "custom").unwrap();
-        assert_eq!(
-            Definitions::open(dir.clone())
-                .turn(None)
-                .unwrap()
-                .prepare(&mut json!([])),
-            "custom"
-        );
+        let reopened = Definitions::open(dir.clone());
+        let mut tools = json!([]);
+        assert_eq!(reopened.turn(None).unwrap().prepare(&mut tools), "custom");
+        assert_eq!(tools, json!([]));
         remove_file(&path).unwrap();
         assert!(defs.reload().unwrap_err().contains("ED.md"));
         assert!(Definitions::open(dir).turn(None).is_err());
@@ -534,6 +592,13 @@ mod tests {
         assert_eq!(defs.skill_file("help", None).unwrap().path, Some(path));
         let mut edited = Definitions::open(dir.clone()).turn(Some("help")).unwrap();
         assert!(edited.prepare(&mut json!([])).contains("local instructions"));
+        let plan = defs.plan_restore().unwrap();
+        assert_eq!(plan.files.len(), 1);
+        assert_eq!(plan.files[0].relative, "skills/help/SKILL.md");
+        assert!(plan.files[0].replaces_file());
+        defs.restore(&plan).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("SKILL.md")).unwrap(), DEFAULT_HELP);
+        assert!(!root.join("references").exists());
         let response = read(&mut auto);
         assert_eq!(read(&mut edited), response);
         let numbered = response["text"].as_str().unwrap();
@@ -549,12 +614,39 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
         defs.reload().unwrap();
         assert!(defs.turn(Some("help")).is_err());
-        let reopened = Definitions::open(dir);
+        let mut reopened = Definitions::open(dir);
         assert!(!root.exists());
-        assert!(reopened.skill_descriptions().next().is_none());
-        let mut tools = json!([]);
-        reopened.turn(None).unwrap().prepare(&mut tools);
-        assert_eq!(tools, json!([]));
+        assert!(reopened.turn(Some("help")).is_err());
+        assert!(reopened.turn(Some("logic")).is_ok());
+        let plan = reopened.plan_restore().unwrap();
+        assert_eq!(plan.files.len(), 1);
+        assert!(!plan.files[0].replaces_file());
+        reopened.restore(&plan).unwrap();
+        assert_eq!(read(&mut reopened.turn(Some("help")).unwrap()), response);
+        assert!(!root.join("references").exists());
+    }
+
+    #[test]
+    fn restoring_yomiyasu_preserves_local_references() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("ed");
+        let mut defs = Definitions::open(root.clone());
+        let skill = root.join("skills/yomiyasu");
+        create_dir_all(skill.join("references")).unwrap();
+        write(skill.join("references/audience.md"), "custom guide").unwrap();
+        write(skill.join("SKILL.md"), "---\nname: yomiyasu\ndescription: local\n---\nold").unwrap();
+        defs.reload().unwrap();
+        let mut old = defs.turn(None).unwrap();
+        let plan = defs.plan_restore().unwrap();
+        assert_eq!(plan.files.len(), 1);
+        assert_eq!(plan.files[0].relative, "skills/yomiyasu/SKILL.md");
+        defs.restore(&plan).unwrap();
+        let args = json!({"name":"yomiyasu"});
+        assert_eq!(old.invoke("use_skill", &args).unwrap()["instructions"], "old");
+        let mut next = defs.turn(None).unwrap();
+        assert_ne!(next.invoke("use_skill", &args).unwrap()["instructions"], "old");
+        let path = json!({"path":"references/audience.md"});
+        assert_eq!(next.invoke("read_skill_resource", &path).unwrap()["text"], "custom guide");
     }
 
     #[test]
@@ -615,6 +707,7 @@ mod tests {
     #[test]
     fn restore_checks_the_preview_and_only_writes_bundled_paths() {
         use std::fs::read_to_string;
+        const DEFAULT_ED: &str = include_str!("defaults/ED.md");
         let temp = tempdir().unwrap();
         let root = fixture(temp.path());
         let path = temp.path().join("ED.md");
@@ -623,7 +716,8 @@ mod tests {
         let mut defs = Definitions::open(temp.path().to_owned());
         let old = defs.turn(None).unwrap();
         let plan = defs.plan_restore().unwrap();
-        assert!(plan.replaces_file());
+        assert!(plan.files.iter().any(|f| f.relative == "skills/tighten/SKILL.md" && f.replaces_file()));
+        assert!(defs.turn(Some("logic")).is_err());
         write(&path, "external").unwrap();
         assert!(defs.restore(&plan).is_err());
         assert_eq!(read_to_string(&path).unwrap(), "external");
@@ -631,6 +725,8 @@ mod tests {
         let resource = root.join("assets/template.txt");
         write(&resource, [0xff]).unwrap();
         assert!(defs.restore(&plan).is_err());
+        assert!(!temp.path().join("skills/logic").exists());
+        assert!(read_to_string(root.join("SKILL.md")).unwrap().contains("手順本文"));
         assert_eq!(read_to_string(&path).unwrap(), "external");
         assert!(
             defs.turn(None)
@@ -644,11 +740,14 @@ mod tests {
         assert!(old.prepare(&mut json!([])).starts_with("editorial policy"));
         let restored = defs.turn(Some("tighten")).unwrap().prepare(&mut json!([]));
         assert!(restored.starts_with(DEFAULT_ED) && restored.contains("個人設定"));
+        assert!(defs.turn(Some("logic")).is_ok());
+        assert!(!restored.contains("手順本文"));
         assert_eq!(read_to_string(extra).unwrap(), "private");
         assert_eq!(read_to_string(resource).unwrap(), "template");
         remove_file(&path).unwrap();
         let create = defs.plan_restore().unwrap();
-        assert!(!create.replaces_file());
+        assert_eq!(create.files.len(), 1);
+        assert!(!create.files[0].replaces_file());
         write(&path, "new file").unwrap();
         assert!(defs.restore(&create).is_err());
         remove_file(&path).unwrap();
@@ -692,6 +791,12 @@ mod tests {
         remove_file(root.join("assets")).unwrap();
         rename(&moved, root.join("assets")).unwrap();
         let plan = defs.plan_restore().unwrap();
+        let outside = tempdir().unwrap();
+        let redirected = temp.path().join("skills/yomiyasu");
+        symlink(outside.path(), &redirected).unwrap();
+        assert!(defs.restore(&plan).is_err());
+        assert!(read_dir(outside.path()).unwrap().next().is_none());
+        remove_file(redirected).unwrap();
         let ed = temp.path().join("ED.md");
         remove_file(&ed).unwrap();
         symlink(root.join("SKILL.md"), &ed).unwrap();
@@ -704,7 +809,6 @@ mod tests {
             assert!(defs.reload().unwrap_err().contains("assets/link"));
             remove_file(&link).unwrap();
         }
-        let outside = tempdir().unwrap();
         write(outside.path().join("other"), "outside").unwrap();
         hard_link(outside.path().join("other"), &link).unwrap();
         assert!(defs.reload().unwrap_err().contains("hard links"));

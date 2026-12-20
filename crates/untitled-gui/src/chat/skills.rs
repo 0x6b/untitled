@@ -57,12 +57,12 @@ pub(super) fn links(skill: &SkillUse, reply: &str, kit: &Kit) -> El {
 }
 
 fn check_saved(session: &Session, plan: &Restore) -> Result<(), String> {
-    if session
-        .tabs
+    if let Some(file) = plan
+        .files
         .iter()
-        .any(|ed| ed.path == plan.path && ed.buffer.is_dirty())
+        .find(|file| session.tabs.iter().any(|ed| ed.path == file.path && ed.buffer.is_dirty()))
     {
-        return Err("Save or discard unsaved changes to ED.md before restoring.".into());
+        return Err(format!("Save or discard unsaved changes to {} before restoring.", file.relative));
     }
     Ok(())
 }
@@ -148,6 +148,10 @@ impl Workspace {
                 Ok(plan)
             });
         match plan {
+            Ok(plan) if plan.files.is_empty() => {
+                chat.clear_command();
+                chat.active.notice = "Ed defaults are already up to date".into();
+            }
             Ok(plan) => self.editor_menu = Some(Menu::RestoreEd(plan)),
             Err(error) => chat.active.notice = error,
         }
@@ -164,11 +168,13 @@ impl Workspace {
         });
         match result {
             Ok(()) => {
-                for ed in session.tabs.iter_mut().filter(|ed| ed.path == plan.path) {
-                    ed.reload_from_disk();
+                for ed in &mut session.tabs {
+                    if plan.files.iter().any(|file| ed.path == file.path) {
+                        ed.reload_from_disk();
+                    }
                 }
                 chat.clear_command();
-                chat.active.notice = "Restored ED.md and reloaded definitions".into();
+                chat.active.notice = "Restored Ed defaults and reloaded definitions".into();
             }
             Err(error) => chat.active.notice = error,
         }

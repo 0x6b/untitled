@@ -1,7 +1,7 @@
 #[cfg(any(target_os = "macos", windows))]
 use std::process::Command;
 
-use rune::{El, el, row};
+use rune::{El, col, el, row, text};
 use rune_kit::{Button, ControlSize, Dialog, Kit, MenuItem, PopupRowMetrics, context_menu};
 use untitled_assistant::definitions::Restore;
 use untitled_core::editor::{
@@ -41,7 +41,17 @@ impl Menu {
         let menu = match *self {
             Self::RestoreEd(ref plan) => {
                 let cancel = |s: &mut Workspace, _: &mut Tx| s.editor_menu = None;
-                let action = if plan.replaces_file() { "Replace" } else { "Create" };
+                let replace = plan.files.iter().filter(|file| file.replaces_file()).count();
+                let create = plan.files.len() - replace;
+                let mut files = col().w_full().gap(5.);
+                for file in &plan.files {
+                    let action = if file.replaces_file() { "Replace" } else { "Create" };
+                    files = files.child(
+                        row().w_full().gap(8.)
+                            .child(text(action).font(kit.ty.ui_medium).w(64.).color(kit.c.text_muted))
+                            .child(text(file.relative).font(kit.ty.ui).color(kit.c.text_base).wrap_anywhere()),
+                    );
+                }
                 let buttons = row()
                     .gap(6.)
                     .child(
@@ -64,10 +74,13 @@ impl Menu {
                     );
                 Dialog::new("restore-ed", "Restore Ed defaults?")
                     .open(true)
-                    .width(410.)
+                    .width(540.)
                     .fit()
                     .close_button(false)
-                    .description(format!("{action} ED.md in the Ed folder with the bundled version and reload definitions. PREFERENCES.md, skills and chats will stay unchanged."))
+                    .description(format!("Replace {replace} and create {create} in the Ed folder. Only the files listed below will change."))
+                    .body_padded(true)
+                    .body_scrollable(true)
+                    .child(files)
                     .footer(buttons)
                     .on_close_tx(cancel)
                     .build(kit, layer);

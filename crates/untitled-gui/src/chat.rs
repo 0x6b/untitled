@@ -1738,12 +1738,16 @@ mod tests {
         let dir = tempdir().unwrap();
         let path = dir.path().join("ED.md");
         write(&path, "custom").unwrap();
+        let skill = dir.path().join("skills/yomiyasu/SKILL.md");
+        create_dir_all(skill.parent().unwrap()).unwrap();
+        write(&skill, "custom").unwrap();
         let mut rt = tests::editor("draft");
         let command = "/ed restore-defaults";
         rt.update(|s, tx| {
             s.file = dir.path().join("session.sqlite");
             s.definitions = Some(Definitions::open(dir.path().to_owned()));
             s.session.get_mut().add(Some(path.clone())).unwrap();
+            s.session.get_mut().add(Some(skill.clone())).unwrap();
             s.toggle(Panel::Ed, tx);
             s.chat_paste(command);
             s.chat_key(K::Enter, Mods::CONTROL, tx);
@@ -1765,7 +1769,7 @@ mod tests {
             let ed = s.session.get_mut().active();
             ed.set_mode(Mode::Insert);
             ed.set_external_selection(0..6);
-            ed.replace(0, 6, "unsaved guidance");
+            ed.replace(0, 6, "unsaved skill");
             tx.instant();
         });
         click(&mut rt, "confirm-ed-restore");
@@ -1773,8 +1777,8 @@ mod tests {
         rt.update(|s, tx| {
             s.chat_key(K::Enter, Mods::CONTROL, tx);
             assert!(s.editor_menu.is_none());
-            assert!(s.chat.0.as_ref().unwrap().active.notice.contains("unsaved"));
-            assert_eq!(s.session.get_mut().active().buffer.text(), "unsaved guidance");
+            assert!(s.chat.0.as_ref().unwrap().active.notice.contains("skills/yomiyasu/SKILL.md"));
+            assert_eq!(s.session.get_mut().active().buffer.text(), "unsaved skill");
             s.session.get_mut().active().reload_from_disk();
             s.chat_key(K::Enter, Mods::CONTROL, tx);
             tx.instant();
@@ -1782,8 +1786,16 @@ mod tests {
         click(&mut rt, "confirm-ed-restore");
         let restored = std::fs::read_to_string(&path).unwrap();
         assert_ne!(restored, "custom");
-        assert_eq!(rt.state.session.get_mut().active().buffer.text(), restored);
+        let session = rt.state.session.get_mut();
+        assert_eq!(session.active().buffer.text(), std::fs::read_to_string(skill).unwrap());
+        assert_eq!(session.tabs.iter().find(|ed| ed.path == path).unwrap().buffer.text(), restored);
         assert!(rt.state.chat.prompt().unwrap().cmd.is_empty());
+        rt.update(|s, tx| {
+            s.chat_paste(command);
+            s.chat_key(K::Enter, Mods::CONTROL, tx);
+            assert!(s.editor_menu.is_none());
+            assert!(s.chat.0.as_ref().unwrap().active.notice.contains("up to date"));
+        });
     }
 
     #[test]
