@@ -1670,8 +1670,10 @@ mod tests {
         rt.update(|s, tx| {
             s.file = dir.path().join("session.sqlite");
             let root = dir.path().join("ed");
+            create_dir_all(&root).unwrap();
+            write(root.join("ED.md"), "custom").unwrap();
             let mut definitions = Definitions::open(root.clone());
-            for name in ["tighten", "title", "search"] {
+            for name in ["help", "tighten", "title", "search"] {
                 let folder = root.join("skills").join(name);
                 create_dir_all(&folder).unwrap();
                 let hint = if name == "tighten" { "argument-hint: '[文字数]'\n" } else { "" };
@@ -1803,7 +1805,8 @@ mod tests {
                 assert!(side.store.summaries().unwrap().is_empty());
                 if matches!(input, "$" | "/ed skills") {
                     let Screen::Skills { entries, selected } = &side.screen else { panic!() };
-                    assert_eq!(entries[*selected].0, "help");
+                    assert_eq!(entries[*selected].0, "consistency");
+                    assert!(entries.iter().any(|entry| entry.0 == "help"));
                     s.chat_key(K::Esc, Mods::NONE, tx);
                 } else {
                     assert!(!side.active.notice.is_empty());

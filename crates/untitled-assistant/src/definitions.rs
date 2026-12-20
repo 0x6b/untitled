@@ -7,7 +7,7 @@ use std::{
     borrow::Cow,
     collections::BTreeMap,
     fmt::Write as _,
-    fs::{File, create_dir_all, read_dir},
+    fs::{self, File, create_dir_all, read_dir},
     io::{ErrorKind, Read, Write},
     path::{MAIN_SEPARATOR, Path, PathBuf},
     sync::Arc,
@@ -19,6 +19,8 @@ use serde_yaml_ng::from_str;
 use tempfile::NamedTempFile;
 use untitled_core::editor::session::absolute;
 use untitled_openai::function;
+
+use crate::defaults::FILES;
 
 #[derive(Deserialize)]
 struct Header {
@@ -57,7 +59,6 @@ pub struct Definitions {
 }
 
 const DEFAULT_ED: &str = include_str!("defaults/ED.md");
-const DEFAULT_HELP: &str = include_str!("defaults/help/SKILL.md");
 const HELP_REFERENCES: &[(&str, &str)] = &[
     ("references/README.md", include_str!("../../../README.md")),
     ("references/ED-HELP.md", include_str!("../../../docs/ED-HELP.md")),
@@ -268,12 +269,17 @@ fn initialize(dir: &Path) -> Result<(), String> {
     if exists(dir)? {
         return Ok(());
     }
-    let help = dir.join("skills/help");
-    create_dir_all(&help).map_err(|e| format!("{}: {e}", help.display()))?;
-    for (path, source) in [(dir.join("ED.md"), DEFAULT_ED), (help.join("SKILL.md"), DEFAULT_HELP)] {
-        File::create_new(&path)
-            .and_then(|mut f| f.write_all(source.as_bytes()))
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+    let error = |e| format!("{}: {e}", dir.display());
+    let parent = dir.parent().unwrap();
+    create_dir_all(parent).map_err(error)?;
+    let staged = tempfile::tempdir_in(parent).map_err(error)?;
+    for &(relative, content) in FILES {
+        let path = staged.path().join(relative);
+        create_dir_all(path.parent().unwrap()).map_err(error)?;
+        fs::write(path, content).map_err(error)?;
+    }
+    if !exists(dir)? {
+        fs::rename(staged.path(), dir).map_err(error)?;
     }
     Ok(())
 }
@@ -470,14 +476,23 @@ mod tests {
         let dir = temp.path().join("ed");
         let mut defs = Definitions::open(dir.clone());
         assert!(defs.turn(None).is_ok());
+        for name in ["help", "logic", "tighten", "translate", "consistency", "yomiyasu"] {
+            assert!(defs.turn(Some(name)).is_ok());
+            assert_eq!(defs.skill_file(name, None).unwrap().path, Some(dir.join("skills").join(name).join("SKILL.md")));
+        }
+        let mut turn = defs.turn(None).unwrap();
+        let skill = turn.invoke("use_skill", &json!({"name":"yomiyasu"})).unwrap();
+        assert_eq!(skill["resources"], json!([]));
+        assert!(!dir.join("skills/yomiyasu/references").exists());
+        fs::remove_dir_all(dir.join("skills")).unwrap();
         let path = dir.join("ED.md");
         write(&path, "custom").unwrap();
-        assert!(
+        assert_eq!(
             Definitions::open(dir.clone())
                 .turn(None)
                 .unwrap()
-                .prepare(&mut json!([]))
-                .starts_with("custom\n\nAvailable skills:")
+                .prepare(&mut json!([])),
+            "custom"
         );
         remove_file(&path).unwrap();
         assert!(defs.reload().unwrap_err().contains("ED.md"));
@@ -487,6 +502,7 @@ mod tests {
 
     #[test]
     fn help_uses_the_saved_definition_and_bundled_references() {
+        const DEFAULT_HELP: &str = include_str!("defaults/help/SKILL.md");
         let temp = tempdir().unwrap();
         let dir = temp.path().join("ed");
         let mut defs = Definitions::open(dir.clone());
