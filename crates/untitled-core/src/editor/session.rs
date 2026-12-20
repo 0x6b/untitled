@@ -2,6 +2,8 @@
 use std::ffi::c_void;
 #[cfg(test)]
 use std::fs::{remove_file, write};
+#[cfg(test)]
+use std::path::MAIN_SEPARATOR;
 #[cfg(windows)]
 use std::ptr::null;
 #[cfg(windows)]
@@ -1474,17 +1476,18 @@ fn fuzzy_path_completion_keeps_matches_alongside_a_prefix() -> Result<()> {
         write(dir.path().join(name), "")?;
     }
     for command in ["open", "w"] {
+        let input = |name: &str| format!("{command} {}", dir.path().join(name).display());
         let mut e = Editor {
             input: Mode::Command.into(),
-            cmd: format!("{command} {}/tsm", dir.path().display()),
+            cmd: input("tsm"),
             ..Default::default()
         };
         e.key(K::Tab);
         assert_eq!(e.candidates(8).collect::<Vec<_>>(), [("tsm.md", true), ("test.md", false)]);
         e.key(K::Down);
-        assert!(e.cmd.ends_with("/test.md"));
+        assert_eq!(e.cmd, input("test.md"));
         e.key(K::Up);
-        assert!(e.cmd.ends_with("/tsm.md"));
+        assert_eq!(e.cmd, input("tsm.md"));
     }
     Ok(())
 }
@@ -1496,7 +1499,7 @@ fn path_completion_keeps_directory_and_cycles_unicode_names() -> Result<()> {
         write(dir.path().join(name), "")?;
     }
     for command in ["open", "w"] {
-        let prefix = format!("{command} {}/", dir.path().display());
+        let prefix = format!("{command} {}{MAIN_SEPARATOR}", dir.path().display());
         let mut e = Editor {
             input: Mode::Command.into(),
             cmd: prefix.clone(),
