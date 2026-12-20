@@ -17,10 +17,10 @@ use nucleo_matcher::{
     Config, Matcher, Utf32Str,
     pattern::{CaseMatching, Normalization, Pattern},
 };
-#[cfg(test)]
-use tempfile::tempdir;
 
 use super::{named::Outcome, project_search::Search, session::Session, *};
+#[cfg(test)]
+use crate::test_support::temp_project;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Step {
@@ -498,9 +498,8 @@ fn toc_filters_the_draft_and_jumps_to_the_selected_duplicate() {
 
 #[test]
 fn picker_respects_ignore_rules_and_preserves_dirty_buffer() -> Result<()> {
-    let dir = tempdir()?;
+    let dir = temp_project()?;
     let root = dir.path();
-    create_dir(root.join(".git"))?;
     create_dir(root.join("docs"))?;
     write(root.join(".gitignore"), "old*\n")?;
     for name in ["docs/note.md", "設計メモ.md", "old設計.md"] {
@@ -542,7 +541,7 @@ fn picker_respects_ignore_rules_and_preserves_dirty_buffer() -> Result<()> {
     session.active().start_picker(false)?;
     session.active().clipboard_paste("設計".into());
     assert_eq!(session.workspace_key(K::Enter, KeyModifiers::NONE), Some(Outcome::Done));
-    assert_eq!(session.active().path, root.join("設計メモ.md").canonicalize()?);
+    assert_eq!(session.active().path, root.join("設計メモ.md"));
     assert_eq!(session.tabs[0].buffer.text(), "draft");
     assert!(session.tabs[0].mode() != Mode::Files);
     Ok(())
@@ -550,7 +549,7 @@ fn picker_respects_ignore_rules_and_preserves_dirty_buffer() -> Result<()> {
 
 #[test]
 fn file_picker_checks_offscreen_paths_when_they_first_match() -> Result<()> {
-    let dir = tempdir()?;
+    let dir = temp_project()?;
     let root = dir.path();
     for (name, data) in [("a", "\0"), ("b", "first"), ("c", "\0"), ("d", "last")] {
         write(root.join(name), data)?;
@@ -573,24 +572,28 @@ fn file_picker_checks_offscreen_paths_when_they_first_match() -> Result<()> {
 
 #[test]
 fn buffer_labels_stay_distinct_when_filtering_by_a_hidden_parent() {
+    let work = Path::new("work").join("docs").join("README.md");
+    let home = Path::new("home").join("docs").join("README.md");
     let mut session = Session {
-        tabs: ["archive/work/docs/README.md", "local/home/docs/README.md", "local/notes.md", ""]
-            .map(|p| Editor { path: p.into(), ..Default::default() })
-            .into(),
+        tabs: [
+            Path::new("archive").join(&work),
+            Path::new("local").join(&home),
+            Path::new("local").join("notes.md"),
+            PathBuf::new(),
+        ]
+        .map(|path| Editor { path, ..Default::default() })
+        .into(),
         ..Default::default()
     };
     session.start_buffer_picker();
+    let work = work.to_str().unwrap();
+    let home = home.to_str().unwrap();
     assert_eq!(
         paths(session.active(), 8),
-        [
-            ("work/docs/README.md", true),
-            ("home/docs/README.md", false),
-            ("notes.md", false),
-            ("[scratch]", false)
-        ]
+        [(work, true), (home, false), ("notes.md", false), ("[scratch]", false)]
     );
     session.active().clipboard_paste("archive".into());
-    assert_eq!(paths(session.active(), 8), [("work/docs/README.md", true)]);
+    assert_eq!(paths(session.active(), 8), [(work, true)]);
 }
 
 impl Session {

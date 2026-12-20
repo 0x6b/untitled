@@ -12,13 +12,13 @@ use rune::PointerButton;
 use rune::WheelEvent;
 use rune::{Env, Ime, Key, KeyEvent, PhysicalInput, PhysicalKeyCode, Runtime};
 #[cfg(test)]
-use tempfile::tempdir;
-#[cfg(test)]
 use untitled_assistant::review::ChangeSet;
 #[cfg(test)]
 use untitled_core::editor::named::WorkspaceCommand;
 #[cfg(all(feature = "ime", test))]
 use untitled_core::editor::panes::Panes::Split;
+#[cfg(test)]
+use untitled_core::test_support::{temp_project, tempdir};
 
 use super::*;
 
@@ -740,7 +740,7 @@ fn window_prefix_takes_priority_over_paste_and_zoom() {
 fn file_picker_shortcuts_take_priority_over_save_and_paste() {
     use untitled_core::editor::panes::{Axis, Panes};
 
-    let dir = tempdir().unwrap();
+    let dir = temp_project().unwrap();
     write(dir.path().join("paper.md"), "preview text").unwrap();
     let ctrl = |key| KeyEvent {
         key: Key::Command(key),

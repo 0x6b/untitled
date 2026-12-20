@@ -49,6 +49,9 @@ untitled-presentation.workspace = true
 untitled-store.workspace = true
 uuid.workspace = true
 
+[dev-dependencies]
+untitled-core = { workspace = true, features = ["test-support"] }
+
 [build-dependencies]
 ttf-parser.workspace = true
 unicode-width.workspace = true

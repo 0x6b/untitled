@@ -22,8 +22,6 @@ use serde_json::{from_str, to_writer};
 #[cfg(unix)]
 use tempfile::Builder;
 use tempfile::NamedTempFile;
-#[cfg(test)]
-use tempfile::tempdir;
 use unicode_segmentation::GraphemeCursor;
 #[cfg(feature = "ime")]
 use untitled_ime::USER_DICTIONARY_TEMPLATE;
@@ -35,6 +33,8 @@ use untitled_ime::set_user_dictionary;
 use untitled_ime::with_registered_word;
 
 use super::{named::Outcome, *};
+#[cfg(test)]
+use crate::test_support::{temp_project, tempdir};
 use crate::theme::Appearance;
 
 mod checkpoint;
@@ -1317,7 +1317,7 @@ fn command_line_location_reuses_tab_and_counts_graphemes() -> Result<()> {
 fn project_search_updates_for_literal_queries_and_visits_live_text() -> Result<()> {
     use std::thread::sleep;
 
-    let dir = tempdir()?;
+    let dir = temp_project()?;
     let path = |name| dir.path().join(name);
     write(path(".gitignore"), "ignored.md\n")?;
     write(path("first.md"), "[猫]")?;
@@ -1386,7 +1386,7 @@ fn open_link_reuses_tabs_and_jumps_to_decoded_headings() -> Result<()> {
     assert!(s.active().space_key(K::Char(' '), |_| unreachable!()));
     assert_eq!(s.workspace_picker_key(K::Char('o')), Some(Outcome::Done));
     assert_eq!(s.tabs.len(), 2);
-    assert_eq!(s.active().path, notes.canonicalize()?);
+    assert_eq!(s.active().path, notes);
     assert_eq!(s.active().buffer.head, title.find("##").unwrap());
     let mut external = Session::default();
     external
@@ -1655,7 +1655,7 @@ fn failed_save_as_keeps_the_unformatted_draft_and_original_path() -> Result<()> 
     e.key(K::Esc);
     let missing = dir.path().join("missing/new.md");
     assert!(e.save_file(missing.to_str().unwrap()).is_err());
-    assert_eq!(e.path, absolute(&source)?);
+    assert_eq!(e.path, source);
     assert_eq!(e.buffer.text.as_str(), "日本語Rust\n");
     assert!(e.buffer.dirty);
     e.save_file("")?;

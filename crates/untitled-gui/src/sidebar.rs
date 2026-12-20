@@ -38,11 +38,11 @@ use rune_kit::{
     markdown::Highlight,
     shell::{Sidebar, SplitPane},
 };
-#[cfg(test)]
-use tempfile::tempdir;
 use untitled_core::editor::{
     Editor, Heading, Mode, TextVersion, is_markdown, session::FileOrder, text_file_prefix,
 };
+#[cfg(test)]
+use untitled_core::test_support::tempdir;
 use untitled_host::open_external;
 
 #[cfg(test)]
@@ -489,7 +489,7 @@ fn workspace_menu_switches_projects_and_hides_explorer_outside_a_project() {
         let folder = dir.path().join(parent).join("notes");
         create_dir_all(&folder).unwrap();
         rt.state.session.get_mut().open_folder(&folder).unwrap();
-        roots.push(folder.canonicalize().unwrap());
+        roots.push(folder);
     }
     rt.update(|s, tx| s.changed(tx));
     rt.frame(0.2);

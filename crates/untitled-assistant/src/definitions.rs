@@ -519,7 +519,7 @@ mod tests {
     use std::fs::rename;
     use std::fs::{create_dir_all, write};
 
-    use tempfile::tempdir;
+    use untitled_core::test_support::tempdir;
 
     use super::*;
 

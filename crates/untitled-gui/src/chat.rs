@@ -1795,9 +1795,9 @@ mod tests {
     use rune::Runtime;
     #[cfg(test)]
     use rune::WheelEvent;
-    #[cfg(test)]
-    use tempfile::tempdir;
     use untitled_core::editor::session::Session;
+    #[cfg(test)]
+    use untitled_core::test_support::tempdir;
 
     use super::*;
     #[cfg(test)]
@@ -2023,7 +2023,6 @@ mod tests {
         assert_ne!(restored, "custom");
         let session = rt.state.session.get_mut();
         assert_eq!(session.active().buffer.text(), std::fs::read_to_string(skill).unwrap());
-        let path = path.canonicalize().unwrap();
         assert_eq!(session.tabs.iter().find(|ed| ed.path == path).unwrap().buffer.text(), restored);
         assert!(rt.state.chat.prompt().unwrap().cmd.is_empty());
         rt.update(|s, tx| {
@@ -2366,7 +2365,8 @@ mod tests {
         let other = dir.path().join("other");
         create_dir_all(root.join("part")).unwrap();
         create_dir_all(&other).unwrap();
-        let path = root.join("part/draft.md");
+        let relative = Path::new("part").join("draft.md");
+        let path = root.join(&relative);
         write(&path, "first").unwrap();
         let session = Session::open_locked(&file, vec![path], |_| {}).unwrap();
         let mut rt = app(session, file, None).headless_runtime((1100., 720.), Env::new(false, 1.));
@@ -2378,7 +2378,7 @@ mod tests {
         s.session.get_mut().open_folder(&root).unwrap();
         s.chat_follow();
         let target = s.chat.0.as_ref().unwrap().target.as_deref().unwrap();
-        assert_eq!(Path::new(target), Path::new("part/draft.md"));
+        assert_eq!(target, relative.to_str().unwrap());
         assert!(s.chat.prompt().unwrap().cmd.is_empty());
         s.chat_paste("project draft");
         let first = s.chat.0.as_ref().unwrap().active.thread.id;

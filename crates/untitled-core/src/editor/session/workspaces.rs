@@ -596,7 +596,7 @@ mod tests {
         s.persist(&db)?;
         let mut s = Session::open_locked(&db, vec![], |_| {})?;
         assert!(s.reopen_closed_tab()?);
-        assert_eq!(s.project_root(), Some(dir.path().canonicalize()?.as_path()));
+        assert_eq!(s.project_root(), Some(dir.path()));
         assert_eq!(s.active().buffer.text(), "別案");
         Ok(())
     }

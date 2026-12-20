@@ -16,8 +16,6 @@ use jiff::Timestamp;
 #[cfg(test)]
 use store::inspection::timestamps;
 #[cfg(test)]
-use tempfile::tempdir;
-#[cfg(test)]
 use untitled_store::chat::Store;
 #[cfg(test)]
 use uuid::Uuid;
@@ -31,6 +29,8 @@ use crate::editor::{
     buffer::{Placement, SelectionForm, UndoStep},
     named::Outcome,
 };
+#[cfg(test)]
+use crate::test_support::tempdir;
 
 fn keys(e: &mut Editor, keys: &str) {
     for c in keys.chars() {
@@ -243,7 +243,6 @@ fn timestamps_distinguish_group_edits_from_checkpoints() -> Result<()> {
     let db = dir.path().join("timestamps.sqlite");
     let file = dir.path().join("note.txt");
     fs::write(&file, "before")?;
-    let canonical_file = file.canonicalize()?;
     let mut session = Session::restore(&db)?;
     session.add(Some(file.clone()))?;
     let id = document_id(session.active()).unwrap().to_owned();
@@ -254,7 +253,7 @@ fn timestamps_distinguish_group_edits_from_checkpoints() -> Result<()> {
     sleep(time::Duration::from_millis(10));
     session.persist(&db)?;
 
-    let read = || timestamps(&db, &id, &canonical_file, 2);
+    let read = || timestamps(&db, &id, &file, 2);
     let first = read()?;
     assert!((first_edit..=end_first_edit).contains(&first[0].0));
     assert_eq!(first[0].0, first[0].1);
@@ -407,7 +406,7 @@ fn keys_and_recovery_across_processes() -> Result<()> {
         let scratch = document_id(&archived[0]).unwrap();
         assert_eq!(revision_parents(&db, scratch)?, [(1, 0), (2, 0)]);
         assert_eq!(recover_revision(&db, scratch, 1)?, "未保存の旧案");
-        assert_eq!(archived[1].path, source.canonicalize()?);
+        assert_eq!(archived[1].path, source);
         assert_eq!(archived[1].buffer.text.as_str(), "公開前原本👩‍💻\n");
         keys(&mut archived[1], "u");
         assert_eq!(archived[1].buffer.text.as_str(), "原本👩‍💻\n");
@@ -646,7 +645,7 @@ fn save_as_keeps_both_path_identities_and_copies_branch_history() -> Result<()> 
     assert_eq!(document_id(s.active()), Some(original.as_str()));
     assert_eq!(s.active().buffer.text.as_str(), "original\n");
     assert_eq!(s.builtin(Builtin::WriteQuit, target.to_str().unwrap()), Outcome::Done);
-    assert_eq!(s.active().path, source.canonicalize()?);
+    assert_eq!(s.active().path, source);
     assert_eq!(fs::read_to_string(&target)?, "Copy of original\n");
     s.persist(&db)?;
     drop(s);
@@ -922,7 +921,7 @@ fn closed_ghosttext_replays_the_saved_head_as_a_detached_scratch() -> Result<()>
 
     let mut s = Session::restore(&db)?;
     assert!(s.reopen_closed_tab()?);
-    assert_eq!(s.active().path, file.canonicalize()?);
+    assert_eq!(s.active().path, file);
     assert_eq!(s.active().buffer.text.as_str(), "on disk");
     assert_eq!(fs::read_to_string(&file)?, "on disk");
     assert!(s.reopen_closed_tab()?);
