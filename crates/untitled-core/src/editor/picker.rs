@@ -757,6 +757,14 @@ impl Session {
         Ok(())
     }
 
+    pub fn search_quote(&mut self) -> Result<String> {
+        self.active().search_hit()?.link(self, true, true)
+    }
+
+    pub fn search_link(&mut self, permanent: bool) -> Result<String> {
+        self.active().search_hit()?.link(self, permanent, false)
+    }
+
     pub fn show_search(&mut self, query: &str, thread: i64, position: usize) -> Result<()> {
         self.previous_search = None;
         self.start_global_search()?;
@@ -819,6 +827,10 @@ impl Editor {
     }
     pub fn global_search(&self) -> bool {
         self.search_picker().is_some()
+    }
+    fn search_hit(&self) -> Result<project_search::Entry> {
+        self.search_picker().and_then(|(s, i)| s.results.get(i).cloned())
+            .ok_or_else(|| std::io::Error::other("No search result selected"))
     }
     pub fn search_filter(&self) -> &'static str {
         self.search_picker().map_or("All", |(s, _)| project_search::FILTERS[s.filter])

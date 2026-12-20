@@ -879,6 +879,19 @@ fn read_rows(session: &Path, query: Query) -> Result<Vec<Value>> {
     })
 }
 
+pub fn link_title(session: &Path, id: i64) -> Result<String> {
+    let query = sql::query(
+        "SELECT title, (SELECT body FROM messages WHERE thread_id = t.id AND role = 'user'
+                        ORDER BY position LIMIT 1) FROM threads t WHERE id = ?1",
+    )
+    .bind(id);
+    let row = read_rows(session, query)?.pop().ok_or_else(|| Error::other("Chat not found"))?;
+    let (title, first) = <(Option<String>, Option<String>)>::load(row).map_err(Error::other)?;
+    Ok(title
+        .or_else(|| first?.trim().lines().next().map(str::to_owned))
+        .unwrap_or_else(|| format!("Chat {id}")))
+}
+
 pub fn has_conversation(session: &Path, document: &str) -> Result<bool> {
     if !path(session).try_exists()? {
         return Ok(false);

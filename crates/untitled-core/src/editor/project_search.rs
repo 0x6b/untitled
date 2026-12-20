@@ -18,6 +18,7 @@ use std::{
 use helix_core::Position;
 use untitled_search::{Hit, Literal};
 use untitled_store::chat;
+use crate::uri::{Uri, document_label, quoted};
 
 use super::{
     archive, revision_sqlite,
@@ -62,6 +63,67 @@ struct Preview {
 }
 
 impl Entry {
+    pub fn link(&self, session: &mut Session, permanent: bool, quote: bool) -> Result<String> {
+        let stale = || Error::other("Match changed; search again");
+        let query = session.active().cmd.clone();
+        let db = session.sqlite_history.as_deref().ok_or_else(|| Error::other("No history"));
+        let (base, path, text) = match &self.target {
+            Target::Chat(id, pos) => {
+                let title = chat::link_title(db?, *id)?;
+                let link = Uri::Chat(*id, Some(*pos)).markdown(&format!("Ed › {title}"));
+                return Ok(if quote { quoted(&link, &self.snippet) } else { link });
+            }
+            Target::Live(id, index, snapshot) => {
+                let index = match id {
+                    Some(id) => session.all_tabs().position(|ed| ed.persistent_document_id() == Some(id)).ok_or_else(stale)?,
+                    None => *index,
+                };
+                let ed = session.all_tabs().nth(index).ok_or_else(stale)?;
+                if ed.buffer.text() != snapshot.as_str() { return Err(stale()); }
+                let path = ed.path.clone();
+                let uri = session.tab_uri(index, permanent && (!quote || ed.can_permalink()))?;
+                (uri, path, snapshot.clone())
+            }
+            Target::File(path) => {
+                if permanent && !quote {
+                    return Err(Error::other("Open the file and search again to create a permalink"));
+                }
+                let uri = if quote && let Some(root) = session.project_root()
+                    && let Ok(relative) = path.strip_prefix(root) {
+                    Uri::project(root, relative)
+                } else { Uri::File(path.clone()) };
+                (uri, path.clone(), Arc::new(fs::read_to_string(path)?))
+            }
+            Target::Closed(id) | Target::Revision(id, _) => {
+                let db = db?.to_owned();
+                let doc = untitled_store::checkpoint(&db, id)?;
+                let editor = revision_sqlite::decode_editor(&doc.state)?;
+                archive::check_editor(&editor)?;
+                let rev = match self.target {
+                    Target::Revision(_, rev) => rev,
+                    _ => doc.current,
+                };
+                let live = session.all_tabs().position(|ed| ed.persistent_document_id() == Some(id)
+                    && ed.buffer.journal.as_ref().is_some_and(|j| j.current == rev));
+                if permanent && let Some(index) = live {
+                    session.tab_uri(index, true)?;
+                }
+                let text = archive::read(&db, id, rev)?;
+                (Uri::Doc(id.clone(), permanent.then_some(rev)), editor.path, Arc::new(text))
+            }
+        };
+        let content = text.lines().nth(self.line).ok_or_else(stale)?;
+        let at = Literal::new(&query)?.find(content).ok_or_else(stale)?;
+        if Hit::matched(Arc::from(self.label.as_path()), self.line, content, at).snippet != self.snippet {
+            return Err(stale());
+        }
+        let line = self.line + 1;
+        let name = path.file_name().map(|s| s.to_string_lossy());
+        let label = document_label(name.as_deref(), &text, Some(line));
+        let link = Uri::Lines(Box::new(base), line, line).markdown(&label);
+        Ok(if quote { quoted(&link, content) } else { link })
+    }
+
     fn matched(
         label: PathBuf,
         target: Target,
@@ -619,6 +681,24 @@ mod tests {
     }
 
     #[test]
+    fn search_quotes_the_full_matched_line_and_pins_live_drafts() -> Result<()> {
+        let dir = tempdir()?;
+        let db = dir.path().join("session.sqlite");
+        let mut s = Session::open_locked(&db, vec![dir.path().to_owned()], |_| {})?;
+        let line = format!("{}rain fell", "猫".repeat(140));
+        s.active().replace(0, 0, &format!("# 草稿\n## 天気\n{line}"));
+        let id = s.active().persistent_document_id().unwrap().to_owned();
+        s.start_global_search()?;
+        s.active().prompt_replace(0..0, "rain");
+        finish(&mut s);
+        let link = format!("[草稿 › 天気](untitled://doc/{id}/rev/1#L3)");
+        assert_eq!(s.search_link(false)?, link.replace("/rev/1", ""));
+        assert_eq!(s.search_quote()?, format!("{link}\n\n> {line}"));
+        assert_eq!(s.search_link(true)?, link);
+        Ok(())
+    }
+
+    #[test]
     fn ed_search_skips_only_the_request_for_the_original_query() -> Result<()> {
         let dir = tempdir()?;
         let db = dir.path().join("session.sqlite");
@@ -663,6 +743,10 @@ mod tests {
         finish(&mut s);
         let ed = s.active();
         assert_eq!(ed.search_preview().map(|p| p.1), Some("old rain"), "{}", ed.search_status());
+        let link = s.search_link(true)?;
+        assert!(link.ends_with("/rev/1#L1)"));
+        assert!(!s.search_link(false)?.contains("/rev/"));
+        assert_eq!(s.search_quote()?, format!("{link}\n\n> old rain"));
         s.workspace_picker_key(K::Enter);
         assert_eq!(s.active().buffer.text(), "old rain");
         assert!(s.active().path.as_os_str().is_empty());
