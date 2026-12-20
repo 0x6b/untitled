@@ -747,7 +747,12 @@ mod tests {
         assert!(link.ends_with("/rev/1#L1)"));
         assert!(!s.search_link(false)?.contains("/rev/"));
         assert_eq!(s.search_quote()?, format!("{link}\n\n> old rain"));
+        let uri = link.split_once("](").unwrap().1.trim_end_matches(')');
         s.workspace_picker_key(K::Enter);
+        assert_eq!(s.active().buffer.text(), "old rain");
+        let original = s.active().document_uri();
+        s.open_destination(uri)?;
+        assert_ne!(s.active().document_uri(), original);
         assert_eq!(s.active().buffer.text(), "old rain");
         assert!(s.active().path.as_os_str().is_empty());
         assert_eq!(s.project_root(), Some(project.as_path()));

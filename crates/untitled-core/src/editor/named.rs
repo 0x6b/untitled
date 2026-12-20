@@ -21,6 +21,7 @@ macro_rules! commands {
 }
 commands!(Builtin {
     Open: "open",
+    OpenUri: "open-uri",
     OpenProject: "open-folder",
     Line: "goto",
     Theme: "theme",
@@ -267,6 +268,7 @@ impl Builtin {
             || matches!(
                 command,
                 Self::Open
+                    | Self::OpenUri
                     | Self::OpenProject
                     | Self::Write
                     | Self::WriteQuit
@@ -419,6 +421,10 @@ impl Session {
                     }
                 };
             }
+            Builtin::OpenUri => match arg.parse().and_then(|uri| self.open_uri(uri)) {
+                Ok(outcome) => return outcome,
+                Err(err) => self.active().msg = err.to_string(),
+            },
             Builtin::Open if !arg.is_empty() => {
                 if let Err(err) = self.add(Some(arg.into())) {
                     self.active().msg = err.to_string();
@@ -532,6 +538,7 @@ pub enum Outcome {
     Tab(TabCommand, usize),
     CycleTab { forward: bool, count: usize },
     OpenExternal(OsString),
+    OpenChat(i64, Option<usize>),
     Done,
     Close(LastTab),
     CloseFolder,
@@ -576,7 +583,7 @@ impl Editor {
             }
             #[cfg(feature = "ime")]
             UserDictionary => self.msg = "Command requires a workspace".into(),
-            New | QuitAll | Only | Theme | OpenProject => {
+            New | QuitAll | Only | Theme | OpenProject | OpenUri => {
                 self.msg = "Command requires a workspace".into();
             }
         }

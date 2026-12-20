@@ -2,6 +2,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     fmt::Write as _,
+    io,
     mem::take,
     ops::Range,
     time::{Duration, SystemTime},
@@ -124,9 +125,15 @@ struct Find {
     selected: usize,
 }
 
+struct Reference {
+    preview: FilePreview,
+    uri: Option<Uri>,
+    label: String,
+}
+
 struct Sidebar {
     store: Store,
-    reference: Option<FilePreview>,
+    reference: Option<Reference>,
     history: History,
     handoff: Option<Arc<Pending>>,
     links: Vec<Link>,
@@ -427,7 +434,7 @@ impl Chat {
     }
 
     pub(super) fn reference(&self) -> Option<&FilePreview> {
-        self.0.as_ref()?.reference.as_ref()
+        Some(&self.0.as_ref()?.reference.as_ref()?.preview)
     }
 
     pub(super) fn close_reference(&mut self) {
@@ -648,6 +655,28 @@ impl Workspace {
                 chat.reveal_input(tx);
             }
         }
+    }
+
+    pub(super) fn chat_link(&self) -> io::Result<String> {
+        let chat = self.chat.0.as_ref().ok_or_else(|| io::Error::other("No chat open"))?;
+        if let Some(reference) = &chat.reference {
+            let uri = reference
+                .uri
+                .as_ref()
+                .ok_or_else(|| io::Error::other("No local file for this reference"))?;
+            return Ok(uri.markdown(&reference.label));
+        }
+        let id = chat.active.thread.id;
+        if id == 0 || chat.active.unsaved {
+            return Err(io::Error::other("Chat not saved"));
+        }
+        let position = match chat.screen {
+            Screen::Compose => None,
+            Screen::Read { position, .. } => Some(position),
+            _ => return Err(io::Error::other("Open a conversation or message first")),
+        };
+        let title = untitled_store::chat::link_title(&self.file, id)?;
+        Ok(Uri::Chat(id, position).markdown(&format!("Ed › {title}")))
     }
 
     pub(super) fn quote_search(&mut self, tx: &mut Tx) {
@@ -2079,6 +2108,10 @@ mod tests {
             s.chat_key(K::Esc, Mods::NONE, tx);
             assert!(s.chat.reference().is_none());
             assert!(s.chat_focused);
+            s.open_skill("tighten", None, Some(2), tx);
+            let path = s.session.get_mut().active().path.clone();
+            let source = Uri::Lines(Box::new(Uri::File(path)), 2, 2);
+            assert_eq!(s.chat_link().unwrap(), source.markdown("SKILL.md"));
         });
     }
 
@@ -2284,6 +2317,44 @@ mod tests {
         let Screen::Read { position, editor, .. } = &rt.state.chat.0.as_ref().unwrap().screen else { panic!() };
         assert_eq!(*position, 1);
         assert_eq!(editor.buffer.primary_range(), 2..8);
+    }
+
+    #[test]
+    fn chat_links_target_the_reader_or_the_whole_conversation() {
+        let dir = tempdir().unwrap();
+        let mut rt = tests::editor("abc");
+        rt.update(|s, tx| {
+            s.file = dir.path().join("session.sqlite");
+            s.show_ed(tx);
+            assert!(s.chat_link().is_err());
+            let chat = s.chat.0.as_mut().unwrap();
+            chat.insert("pending");
+            chat.save();
+            let id = chat.active.thread.id;
+            let conversation = Uri::Chat(id, None);
+            assert_eq!(s.chat_link().unwrap(), conversation.markdown(&format!("Ed › Chat {id}")));
+            let chat = s.chat.0.as_mut().unwrap();
+            chat.active.thread.messages.push(Message::new(Role::User, "question\nmore"));
+            chat.active.persist(&mut chat.store);
+            let message = Uri::Chat(id, Some(0));
+            s.open_uri_chat(id, Some(0), tx);
+            assert_eq!(s.chat_link().unwrap(), message.markdown("Ed › question"));
+            s.chat.0.as_mut().unwrap().store.set_title(id, "New title", true).unwrap();
+            s.open_uri_chat(id, Some(1), tx);
+            assert_eq!(s.chat.0.as_ref().unwrap().active.notice, "Message not found");
+            assert_eq!(s.chat_link().unwrap(), message.markdown("Ed › New title"));
+            s.open_uri_chat(id, None, tx);
+            assert_eq!(s.chat_link().unwrap(), conversation.markdown("Ed › New title"));
+            assert_eq!(s.chat.prompt().unwrap().cmd, "pending");
+            let chat = s.chat.0.as_mut().unwrap();
+            chat.active.thread.messages.push(Message::new(Role::Assistant, message.markdown("Source")));
+            s.changed(tx);
+        });
+        rt.frame(0.05);
+        rt.frame(0.3);
+        rt.click_by_role("link", "Source");
+        rt.frame(0.05);
+        assert!(matches!(rt.state.chat.0.as_ref().unwrap().screen, Screen::Read { position: 0, .. }));
     }
 
     #[test]

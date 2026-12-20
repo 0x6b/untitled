@@ -15,15 +15,14 @@ fn citation(url: &str) -> Option<(&str, usize)> {
 
 pub(super) fn reference_links(md: Markdown, skill: Option<&SkillUse>, web: bool) -> Markdown {
     let skill = skill.filter(|s| !s.resources.is_empty());
-    if !web && skill.is_none() {
-        return md;
-    }
     let external =
         move |url: &str| web && (url.starts_with("https://") || url.starts_with("http://"));
     let resources = skill.map_or_default(|s| s.resources.clone());
     let name = skill.map_or_default(|s| s.name.clone());
     md.link_targets(move |url| {
-        external(url) || citation(url).is_some_and(|(path, _)| resources.iter().any(|p| p == path))
+        external(url)
+            || url.parse::<Uri>().is_ok()
+            || citation(url).is_some_and(|(path, _)| resources.iter().any(|p| p == path))
     })
     .on_link_tx(move |s: &mut Workspace, url, tx| {
         if external(url) {
@@ -32,6 +31,13 @@ pub(super) fn reference_links(md: Markdown, skill: Option<&SkillUse>, web: bool)
             {
                 side.active.notice = error.to_string();
             }
+        } else if url.parse::<Uri>().is_ok() {
+            if s.composing() || s.chat.prompt().is_some_and(Editor::has_japanese_preedit) {
+                return;
+            }
+            s.focus_editor(tx);
+            s.open_preview_link(url, tx);
+            s.changed(tx);
         } else if let Some((path, line)) = citation(url) {
             s.open_skill(&name, Some(path), Some(line), tx);
         }
@@ -145,12 +151,16 @@ impl Workspace {
             }
             Ok(file) => {
                 chat.screen = Screen::Compose;
-                chat.reference = Some(FilePreview::reference(
-                    resource.unwrap_or("SKILL.md"),
-                    &file.text,
-                    line,
-                    tx,
-                ));
+                let label = resource.unwrap_or("SKILL.md");
+                let uri = file.path.and_then(|p| std::path::absolute(p).ok()).map(|path| match line {
+                    Some(n) => Uri::Lines(Box::new(Uri::File(path)), n, n),
+                    None => Uri::File(path),
+                });
+                chat.reference = Some(Reference {
+                    preview: FilePreview::reference(label, &file.text, line, tx),
+                    uri,
+                    label: label.into(),
+                });
                 self.focus_editor(tx);
                 self.chat_focused = true;
             }

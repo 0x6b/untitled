@@ -21,8 +21,9 @@ pub(super) fn paste_destination(
     url: &str,
 ) -> Option<String> {
     let (scheme, rest) = url.split_once("://")?;
-    if !(scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
-        || rest.starts_with('/')
+    if !((scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
+        && !rest.starts_with('/')
+        || url.parse::<Uri>().is_ok())
         || url.contains(['<', '>', '\\'])
         || url.contains(char::is_whitespace)
         || url.contains(char::is_control)
@@ -30,10 +31,8 @@ pub(super) fn paste_destination(
     {
         return None;
     }
-    let ranges: Vec<_> = sel
-        .iter()
-        .map(|r| doc.char_to_byte(r.from())..doc.char_to_byte(r.to()))
-        .collect();
+    let ranges: Vec<_> =
+        sel.iter().map(|r| doc.char_to_byte(r.from())..doc.char_to_byte(r.to())).collect();
     for range in &ranges {
         let label = &text[range.clone()];
         if label.trim().is_empty()
@@ -114,26 +113,17 @@ fn parse_target(raw: &str, source: &Path) -> Result<Target> {
     if !Path::new(raw).is_absolute()
         && let Some((scheme, _)) = raw.split_once(':')
         && scheme.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
-        && scheme
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        && scheme.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
     {
-        return if ["http", "https", "mailto"]
-            .iter()
-            .any(|s| scheme.eq_ignore_ascii_case(s))
-        {
+        return if ["http", "https", "mailto"].iter().any(|s| scheme.eq_ignore_ascii_case(s)) {
             Ok(Target::External(raw.to_owned()))
         } else {
             Err(Error::new(ErrorKind::Unsupported, format!("Unsupported link scheme: {scheme}")))
         };
     }
     let (path, fragment) = raw.split_once('#').map_or((raw, None), |(p, f)| (p, Some(f)));
-    let decode = |s: &str| {
-        percent_decode_str(s)
-            .decode_utf8()
-            .map(Cow::into_owned)
-            .map_err(Error::other)
-    };
+    let decode =
+        |s: &str| percent_decode_str(s).decode_utf8().map(Cow::into_owned).map_err(Error::other);
     let fragment = fragment.filter(|f| !f.is_empty()).map(decode).transpose()?;
     if path.is_empty() {
         return Ok(Target::Here(fragment.unwrap_or_default()));
@@ -215,6 +205,16 @@ impl Editor {
             })
             .min_by_key(|(len, ..)| *len)
             .map(|(_, url, image)| (url.into_string(), image))
+            .or_else(|| {
+                let text = self.buffer.text.as_str();
+                let start = text
+                    .get(..byte)?
+                    .rfind(char::is_whitespace)
+                    .map_or(0, |i| i + text[i..].chars().next().unwrap().len_utf8());
+                let raw = text[start..].split_whitespace().next()?;
+                (byte <= start + raw.len() && raw.parse::<Uri>().is_ok())
+                    .then(|| (raw.to_owned(), false))
+            })
     }
 
     fn jump_to_fragment(&mut self, fragment: &str) -> Result<()> {
@@ -285,6 +285,9 @@ impl Session {
     }
 
     pub fn open_destination(&mut self, raw: &str) -> Result<Outcome> {
+        if raw.starts_with("untitled:") || raw.starts_with("file:") {
+            return self.open_uri(raw.parse()?);
+        }
         let active = self.active();
         match parse_target(raw, &active.path)? {
             Target::Here(fragment) => active.jump_to_fragment(&fragment).map(|()| Outcome::Done),
@@ -307,6 +310,59 @@ impl Session {
                 Ok(Outcome::OpenExternal(path.canonicalize()?.into_os_string()))
             }
         }
+    }
+
+    pub(super) fn open_uri(&mut self, uri: Uri) -> Result<Outcome> {
+        let (base, lines) = match uri {
+            Uri::Lines(base, a, b) => (*base, Some((a, b))),
+            base => (base, None),
+        };
+        match base {
+            Uri::Doc(id, None) => {
+                self.follow_document(&id)?;
+                self.open_archived(&id)?;
+            }
+            Uri::Doc(id, Some(rev)) => {
+                let db =
+                    self.sqlite_history.as_deref().ok_or_else(|| Error::other("No history"))?;
+                let state = untitled_store::checkpoint(db, &id)?.state;
+                super::archive::check_editor(&super::revision_sqlite::decode_editor(&state)?)?;
+                let text = super::archive::read(db, &id, rev)?;
+                self.prepare_scratch();
+                self.add(None)?;
+                self.active().replace_with_origin(0, 0, &text, None);
+            }
+            Uri::Project(key, relative) => {
+                let root = self
+                    .project_root()
+                    .filter(|root| Uri::project_key(root) == key)
+                    .ok_or_else(|| Error::other("Open the original project first"))?;
+                let path = root.join(relative).canonicalize()?;
+                if !path.starts_with(root) || !path.is_file() {
+                    return Err(Error::other("Linked project file unavailable"));
+                }
+                self.add(Some(path))?;
+            }
+            Uri::File(path) => {
+                if !path.is_file() {
+                    return Err(Error::other("Linked file not found"));
+                }
+                self.add(Some(path))?;
+            }
+            Uri::Chat(id, pos) => return Ok(Outcome::OpenChat(id, pos)),
+            Uri::Lines(..) => unreachable!(),
+        }
+        if let Some((first, last)) = lines {
+            let ed = self.active();
+            let doc = ed.buffer.document();
+            if last > doc.len_lines() {
+                return Err(Error::other("Linked line no longer exists"));
+            }
+            let start = doc.line_to_char(first - 1);
+            let end = if first == last { start } else { doc.line_to_char(last) };
+            ed.buffer.set_selection(&doc, Selection::single(start, end));
+        }
+        Ok(Outcome::Done)
     }
 }
 
@@ -365,6 +421,39 @@ fn link_commands_distinguish_selected_grapheme_from_block_cursor() -> Result<()>
         });
         assert_eq!(copied, format!("[第一章.md › 雨の朝](untitled://doc/{id}{suffix}#L3){quote}"));
     }
+    Ok(())
+}
+
+#[test]
+fn copied_links_follow_the_document_and_preserve_line_ranges() -> Result<()> {
+    use super::named::Builtin;
+    let dir = crate::test_support::tempdir()?;
+    let db = dir.path().join("session.sqlite");
+    let mut s = Session::open_locked(&db, vec![dir.path().to_owned()], |_| {})?;
+    let ed = s.active();
+    ed.replace(0, 0, "一\n二\n三\n四");
+    ed.set_external_selection(4..12);
+    let raw = ed.document_uri().unwrap();
+    let link = s.copy_link(s.panes.active(), true, false)?;
+    assert_eq!(link, format!("[一]({raw}#L2-L3)\n\n> 二\n> 三"));
+    s.new_scratch();
+    s.active().replace(0, 0, &link);
+    assert_eq!(s.open_link_at(1)?, Outcome::Done);
+    assert_eq!(s.active().external_selection(), 4..12);
+    assert_eq!(
+        s.builtin(Builtin::OpenUri, "untitled://chat/12/msg/3"),
+        Outcome::OpenChat(12, Some(2))
+    );
+    let relative = Path::new("原稿 #1.md");
+    let file = dir.path().join(relative);
+    std::fs::write(&file, "one\ntwo")?;
+    let uri = Uri::project(dir.path(), relative);
+    s.open_destination(&format!("{uri}#L2"))?;
+    assert_eq!(s.active().buffer.head(), 4);
+    assert_eq!(s.active().path, file);
+    assert!(
+        s.open_destination(&Uri::project(Path::new("elsewhere"), relative).to_string()).is_err()
+    );
     Ok(())
 }
 

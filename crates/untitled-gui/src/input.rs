@@ -507,6 +507,13 @@ impl Workspace {
             }
         }
         if self.chat_focused {
+            if let K::Char('m' | 'M') = key
+                && mods == (Mods::CONTROL | Mods::SHIFT)
+            {
+                let result = self.chat_link();
+                self.copy_link_result(result, tx);
+                return;
+            }
             self.chat_key(key, mods, tx);
             return;
         }
@@ -717,6 +724,7 @@ impl Workspace {
 
     pub(super) fn finish(&mut self, outcome: Outcome, tx: &mut Tx) {
         match outcome {
+            Outcome::OpenChat(id, position) => self.open_uri_chat(id, position, tx),
             Outcome::Gui(cmd) => self.gui(cmd, tx),
             Outcome::Tab(cmd, index) => self.tab_command(cmd, index, tx),
             Outcome::CycleTab { forward, count } => {

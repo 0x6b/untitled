@@ -124,6 +124,11 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
             Action::Command(Outcome::Tab(..) | Outcome::CycleTab { .. }) => {
                 unreachable!("tab commands handled by input")
             }
+            Action::Command(Outcome::OpenChat(id, position)) => {
+                if let Err(err) = session.show_chat_context(id, position) {
+                    session.active().msg = err.to_string();
+                }
+            }
             Action::Command(Outcome::OpenExternal(target)) => {
                 if let Err(err) = open_external(target) {
                     session.active().msg = err.to_string();
