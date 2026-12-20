@@ -536,7 +536,7 @@ mod tests {
         let mut defs = Definitions::open(dir.clone());
         assert!(defs.turn(None).is_ok());
         assert!(defs.plan_restore().unwrap().files.is_empty());
-        for name in ["help", "logic", "tighten", "translate", "consistency", "yomiyasu"] {
+        for name in ["help", "logic", "tighten", "translate", "verify", "consistency", "yomiyasu"] {
             assert!(defs.turn(Some(name)).is_ok());
             let path = dir.join("skills").join(name).join("SKILL.md");
             assert_eq!(defs.skill_file(name, None).unwrap().path, Some(path));

@@ -6,6 +6,7 @@ pub(super) const COMMANDS: &[(&str, &str)] = &[
     ("/handoff", "Continue in a new chat"),
     ("/history", "Browse conversations"),
     ("/search", "Search all chats"),
+    ("/web", "Search the web with the first line only"),
     ("/copy", "Copy chat as Markdown"),
     ("/quote", "Quote selection"),
     ("/commit", "Review this file locally before committing"),
@@ -48,8 +49,13 @@ impl Completion {
         }
         self.query.clone_from(cmd);
         self.dismiss();
+        let web_skill = cmd.strip_prefix("/web $");
         let management = cmd == "/ed" || cmd.starts_with("/ed ");
-        let query = if management { cmd.strip_prefix("/ed ").unwrap_or("") } else { &cmd[1..] };
+        let query = if management {
+            cmd.strip_prefix("/ed ").unwrap_or("")
+        } else {
+            web_skill.unwrap_or(&cmd[1..])
+        };
         if query.contains(char::is_whitespace) {
             return;
         }
@@ -74,10 +80,10 @@ impl Completion {
             }
         } else if btw {
             return;
-        } else if cmd.starts_with('$') {
+        } else if cmd.starts_with('$') || web_skill.is_some() {
             if let Some(definitions) = definitions {
                 for (name, description, hint) in definitions.skill_descriptions() {
-                    add("$", name, description, hint);
+                    add(if web_skill.is_some() { "/web $" } else { "$" }, name, description, hint);
                 }
             }
         } else {
@@ -92,7 +98,7 @@ impl Completion {
     fn accept(&mut self, input: &mut Editor, index: usize) {
         let name = &self.items[index].name;
         let mut value = name.clone();
-        if name == "/search" || name == "/btw" || name == "/ed" || name.starts_with('$') {
+        if matches!(name.as_str(), "/search" | "/btw" | "/ed" | "/web") || name.contains('$') {
             value.push(' ');
         }
         input.prompt_replace(0..input.cmd.len(), &value);
@@ -166,6 +172,7 @@ impl Completion {
                 .child(
                     text(item.name.clone())
                         .w(column)
+                        .min_w(column)
                         .font(kit.ty.ui.mono())
                         .color(kit.c.text_base)
                         .truncate(),

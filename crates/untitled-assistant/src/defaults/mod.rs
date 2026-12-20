@@ -6,6 +6,7 @@ pub const FILES: &[(&str, &str)] = &[
     ("skills/logic/SKILL.md", include_str!("logic/SKILL.md")),
     ("skills/tighten/SKILL.md", include_str!("tighten/SKILL.md")),
     ("skills/translate/SKILL.md", include_str!("translate/SKILL.md")),
+    ("skills/verify/SKILL.md", include_str!("verify/SKILL.md")),
     ("skills/yomiyasu/SKILL.md", include_str!("yomiyasu/SKILL.md")),
     ("skills/yomiyasu/LICENSE", include_str!("yomiyasu/LICENSE")),
 ];

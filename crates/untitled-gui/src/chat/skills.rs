@@ -10,18 +10,34 @@ fn citation(url: &str) -> Option<(&str, usize)> {
     (line > 0 && number.bytes().all(|b| b.is_ascii_digit())).then_some((path, line))
 }
 
-pub(super) fn reference_links(md: rune_kit::Markdown, skill: &SkillUse) -> rune_kit::Markdown {
-    let resources = skill.resources.clone();
-    let name = skill.name.clone();
+pub(super) fn reference_links(
+    md: rune_kit::Markdown,
+    skill: Option<&SkillUse>,
+    web: bool,
+) -> rune_kit::Markdown {
+    let skill = skill.filter(|s| !s.resources.is_empty());
+    if !web && skill.is_none() {
+        return md;
+    }
+    let external =
+        move |url: &str| web && (url.starts_with("https://") || url.starts_with("http://"));
+    let resources = skill.map_or_default(|s| s.resources.clone());
+    let name = skill.map_or_default(|s| s.name.clone());
     md.link_targets(move |url| {
-        citation(url).is_some_and(|(path, _)| resources.iter().any(|p| p == path))
+        external(url) || citation(url).is_some_and(|(path, _)| resources.iter().any(|p| p == path))
     })
     .on_link_tx(move |s: &mut Workspace, url, tx| {
-        if let Some((path, line)) = citation(url) {
+        if external(url) {
+            if let Err(error) = open_external(url)
+                && let Some(side) = &mut s.chat.0
+            {
+                side.active.notice = error.to_string();
+            }
+        } else if let Some((path, line)) = citation(url) {
             s.open_skill(&name, Some(path), Some(line), tx);
         }
     })
-    .on_link_key((&skill.name, &skill.resources))
+    .on_link_key((web, skill.map(|s| (&s.name, &s.resources))))
 }
 
 pub(super) fn links(skill: &SkillUse, reply: &str, kit: &Kit) -> El {

@@ -273,7 +273,11 @@ On any History row, including an ancestor, press `r` to rename locally or Shift+
 
 The default [`$help` skill](ED-HELP.md) answers questions about untitled using the manuals bundled with your version. Try `$help Markdown プレビューを開くには？` or ask without the prefix for automatic selection. Click a citation to preview the highlighted line beside the answer without changing tabs.
 
-Type `$` in Ed to browse installed skills. Use a name at the very start of the draft or ask in ordinary language. Ed can choose at most one skill per request. Alongside `$help`, untitled includes five writing skills:
+**Only `/web` at the start of a main-chat request authorizes web search for that reply.** Try `/web $verify When did Rust 1.85 stabilize the 2024 edition?` or omit `$verify` to let Ed choose a skill. `$verify` alone never enables search. `/search` searches saved chats.
+
+Put a short public question on the **first line** (up to 256 characters). A separate agent receives just that question, without `/web` or the skill name, and uses [OpenAI web search](https://developers.openai.com/api/docs/guides/tools-web-search/). It cannot read your tabs, selections or conversation. Put private context or quotes on later lines. Ed still receives the full message and chat as usual. Search requires a compatible chat model and may incur additional charges. Click source links in Ed’s answer to open them in your browser.
+
+Type `$` in Ed to browse installed skills. Use a name at the start of the draft or after `/web`, or ask in ordinary language. Ed can choose at most one skill per request. Alongside `$help`, untitled includes these skills:
 
 | Try | What Ed checks |
 | --- | --- |
@@ -281,13 +285,14 @@ Type `$` in Ed to browse installed skills. Use a name at the very start of the d
 | `$translate 英語に。コードはそのまま` | Translate prose consistently while preserving Markdown, code and link targets. |
 | `$logic この稟議書で決裁できる？` | Check the opening recommendation, reasoning, double counting and missing evidence that could change the decision. |
 | `$consistency 人物の年齢と時系列を確認して` | Compare passages for conflicting facts, names, terminology or dates. |
+| `/web $verify Rust 1.85 のリリース日は？` | Check official sources, versions and dates, and flag unverified claims. |
 | `$yomiyasu 社外向けの案内文として整えて` | Refine unnatural Japanese without changing meaning or certainty. Request yomiyasu by name or explicitly ask for a Japanese revision skill. |
 
 The [built-in definitions](../crates/untitled-assistant/src/defaults/) ship inside the binary. `$yomiyasu` adapts [nanaism/yomiyasu-pocket 2.0.0](https://github.com/nanaism/yomiyasu-pocket/blob/1f74853520bb4b79b8be688407c058c0c21f9790/yomiyasu-pocket.txt) for technical prose and Markdown. It asks Ed to preserve terminology, UI labels, code and link targets and to compare the revision with the original. It needs no reference files or scripts.
 
 The logic and translation instructions are original to Ed, informed by the vertical and horizontal checks in [Pyramid Principle](https://github.com/radarist/structured-analytic-skills/blob/d503ff5b164a6bed567a9c48214fd0517cad64dd/skills/pyramid-principle/SKILL.md) and the terminology and review passes in [baoyu-translate](https://github.com/JimLiu/baoyu-skills/blob/bf1ff076e25f8da4a339eb1c8cf03361fea5ea4c/skills/baoyu-translate/SKILL.md).
 
-Use `/ed open-directory` to find Ed’s configuration folder. Only when that folder is absent does untitled create it with `ED.md` and all six skills. Ed reads definitions from disk. App updates never add missing skills or overwrite your edits automatically. Edit `ED.md` for writing guidance and optionally add `PREFERENCES.md`. Save your files and run `/ed reload`. If any file fails to load, Ed shows the error and keeps the last working set. Requests already underway keep their original definitions.
+Use `/ed open-directory` to find Ed’s configuration folder. Only when that folder is absent does untitled create it with `ED.md` and all bundled skills. Ed reads definitions from disk. App updates never add missing skills or overwrite your edits automatically. Edit `ED.md` for writing guidance and optionally add `PREFERENCES.md`. Save your files and run `/ed reload`. If any file fails to load, Ed shows the error and keeps the last working set. Requests already underway keep their original definitions.
 
 `/ed restore-defaults` lists missing files under **Create** and changed files under **Replace**. Review the list carefully: **Restore** writes every listed file, including customized copies of `ED.md` and `SKILL.md`, then reloads definitions. Save or discard unsaved edits to those files first and back up customizations you want to keep. **Cancel** leaves everything unchanged. Ed keeps `PREFERENCES.md`, local references, other unlisted files and conversations. If a target changes during confirmation, run the command again.
 

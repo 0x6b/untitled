@@ -58,6 +58,9 @@ use usage::Meter;
 pub struct Chat(Option<Sidebar>);
 
 fn local_command(input: &str) -> Option<(&str, &str)> {
+    if ed::web_prompt(input).is_some() {
+        return None;
+    }
     if input == "$" {
         return Some(("ed", "skills"));
     }
@@ -70,6 +73,7 @@ fn local_command(input: &str) -> Option<(&str, &str)> {
 }
 
 fn manual_skill(input: &str) -> Option<&str> {
+    let input = ed::web_prompt(input).unwrap_or(input);
     let name = input.strip_prefix('$')?.split(char::is_whitespace).next()?;
     (!name.is_empty()).then_some(name)
 }
@@ -709,6 +713,19 @@ impl Workspace {
             return;
         }
         let sending = !chat.prompt.cmd.trim().is_empty();
+        if sending {
+            match ed::web_query(&chat.prompt.cmd) {
+                Ok(Some(_)) if chat.active.thread.btw.is_some() => {
+                    chat.active.notice = "Use /web in the main chat".into();
+                    return;
+                }
+                Err(error) => {
+                    chat.active.notice = error.into();
+                    return;
+                }
+                _ => (),
+            }
+        }
         let manual = if sending {
             manual_skill(&chat.prompt.cmd)
         } else if chat.active.awaiting_reply() {
@@ -1211,12 +1228,11 @@ impl Sidebar {
             } else {
                 replies.entry((id, i)).or_insert_with(|| reply_sections(content))
             };
-            let skill = messages[..i].last().and_then(|request| request.skill.as_ref());
+            let request = messages[..i].last();
+            let skill = request.and_then(|request| request.skill.as_ref());
+            let web = request.is_some_and(|m| ed::web_prompt(&m.content).is_some());
             let reply = markdown.render(col().w_full(), blocks, |md, last| {
-                let md = match skill {
-                    Some(skill) if !skill.resources.is_empty() => skills::reference_links(md, skill),
-                    _ => md,
-                };
+                let md = skills::reference_links(md, skill, web);
                 md.missing_image(MissingImage::AltText).streaming(streaming && last)
             });
             item = item.child(reply);
@@ -1769,6 +1785,7 @@ mod tests {
         let mut rt = tests::editor("abc");
         rt.update(|s, tx| {
             s.file = dir.path().join("session.sqlite");
+            s.definitions = Some(Definitions::open(dir.path().join("ed")));
             s.toggle(Panel::Ed, tx);
         });
         let press = |rt: &mut Runtime<Workspace>, key| {
@@ -1788,6 +1805,18 @@ mod tests {
         assert_eq!(rt.state.chat.prompt().unwrap().cmd, "/search ");
         assert!(rt.find("ed-completion").is_none());
         assert!(!rt.state.chat.searching());
+        rt.state.chat.0.as_mut().unwrap().clear_command();
+        press(&mut rt, Key::Text("/we".into()));
+        press(&mut rt, Key::Tab);
+        assert_eq!(rt.state.chat.prompt().unwrap().cmd, "/web ");
+        press(&mut rt, Key::Text("$ver".into()));
+        press(&mut rt, Key::Tab);
+        let prompt = &rt.state.chat.prompt().unwrap().cmd;
+        assert_eq!(prompt, "/web $verify ");
+        assert_eq!(manual_skill(prompt), Some("verify"));
+        assert!(local_command(prompt).is_none());
+        rt.update(|s, tx| s.send(tx));
+        assert!(rt.state.chat.0.as_ref().unwrap().active.notice.contains("public question"));
         rt.state.chat.0.as_mut().unwrap().clear_command();
         press(&mut rt, Key::Text("/ed".into()));
         assert!(rt.find("complete-/search").is_none());
