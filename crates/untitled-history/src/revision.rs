@@ -2,8 +2,6 @@ use std::{iter::from_fn, mem::swap, sync::Arc};
 
 use helix_core::{Assoc, ChangeSet, Range, Rope, Selection};
 use serde::{Deserialize, Serialize};
-use unicode_segmentation::UnicodeSegmentation;
-use untitled_layout::{Cell, Layout};
 
 use super::Origins;
 
@@ -18,21 +16,6 @@ pub struct Spans {
 impl Spans {
     pub fn bytes(&self) -> usize {
         size_of_val(self.ranges.as_slice()) + size_of_val(self.visual.as_slice())
-    }
-    pub fn cursors<'a>(&self, layout: &Layout<'a>) -> impl Iterator<Item = (Cell<'a>, bool)> {
-        let fallback = self.ranges.is_empty().then_some(&(0, 0));
-        self.ranges
-            .iter()
-            .chain(fallback)
-            .enumerate()
-            .map(move |(index, &(anchor, head))| {
-                let at = if anchor < head {
-                    layout.text[..head].grapheme_indices(true).next_back().unwrap().0
-                } else {
-                    head
-                };
-                (layout.at(at), index == self.primary)
-            })
     }
     pub fn capture(doc: &Rope, sel: &Selection) -> Self {
         Self {

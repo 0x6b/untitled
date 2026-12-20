@@ -7,6 +7,7 @@ use std::{
 
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
+use untitled_text::ByteEdit;
 
 /// Fit a page around the entire clause without renumbering the visible candidates.
 pub fn candidate_panel<T>(
@@ -42,12 +43,6 @@ fn candidate_panel_fits_around_the_whole_clause_and_keeps_selection_visible() {
     assert_eq!(panel(11..12, 12, 2), Some((5, page())));
     assert_eq!(panel(4..5, 8, 2), Some((0, vec![3, 4])));
     assert_eq!(panel(2..3, 5, 2), None);
-}
-
-/// Ranges refer to the original text; ends include all earlier edits in the batch.
-pub struct ByteEdit {
-    pub old: Range<usize>,
-    pub new_end: usize,
 }
 
 // A frame is a layout of the buffer. The last cell is the virtual EOF cursor.

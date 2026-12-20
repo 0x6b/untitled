@@ -34,7 +34,7 @@ impl MarkdownMap {
     pub fn prepare(&mut self, editor: &Editor, original: &Layout<'_>, focused: bool) {
         let mut lines = Vec::new();
         if focused && editor.mode() == Mode::Insert {
-            for (cursor, _) in editor.buffer.spans().cursors(original) {
+            for (cursor, _) in editor.buffer.cursors(original) {
                 let start = original.text[..cursor.at].rfind('\n').map_or(0, |at| at + 1);
                 if lines.last() != Some(&start) {
                     lines.push(start);

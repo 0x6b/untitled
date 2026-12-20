@@ -580,7 +580,7 @@ impl Editor {
     pub fn cursor_status(&self, head: &Cell<'_>, cells: &Layout<'_>) -> CursorStatus {
         let row = head.line + 1;
         CursorStatus {
-            selections: self.buffer.spans.cursors(cells).count(),
+            selections: self.buffer.spans.ranges.len().max(1),
             row,
             column: head.grapheme + 1,
             percent: row * 100 / (cells.last_line() + 1),

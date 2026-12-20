@@ -10,6 +10,7 @@ members = [
     "crates/untitled-assistant",
     "crates/untitled-openai",
     "crates/untitled-tools",
+    "crates/untitled-text",
     "crates/untitled-layout",
     "crates/untitled-markdown",
     "crates/untitled-search",
@@ -46,6 +47,7 @@ untitled-presentation = { path = "crates/untitled-presentation" }
 untitled-search = { path = "crates/untitled-search" }
 untitled-store = { path = "crates/untitled-store" }
 untitled-syntax = { path = "crates/untitled-syntax" }
+untitled-text = { path = "crates/untitled-text" }
 untitled-tools = { path = "crates/untitled-tools" }
 
 ammonia = "4.2.6"

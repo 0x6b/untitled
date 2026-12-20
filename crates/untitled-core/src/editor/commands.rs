@@ -473,7 +473,7 @@ impl Editor {
     }
     /// Selecting matches returns to Normal mode, even for multiple one-character matches.
     pub fn external_selections(&self) -> impl Iterator<Item = ops::Range<usize>> + '_ {
-        let ranges = &self.buffer.spans().ranges;
+        let ranges = &self.buffer.spans.ranges;
         let multiple = ranges.len() > 1;
         ranges.iter().filter_map(move |&(a, h)| {
             let range = if multiple { a.min(h)..a.max(h) } else { self.external_selection() };
@@ -618,7 +618,7 @@ impl Editor {
         self.mode() == Mode::Insert
             && self.pasted_image.is_none()
             && !self.has_japanese_preedit()
-            && self.buffer.spans().ranges.len() <= 1
+            && self.buffer.spans.ranges.len() <= 1
             && !self.buffer.has_selected_text()
             && self.buffer.head > 0
     }

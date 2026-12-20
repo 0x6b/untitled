@@ -10,7 +10,9 @@ use helix_core::{
     graphemes::{ensure_grapheme_boundary_next, next_grapheme_boundary},
 };
 use jiff::Timestamp;
-use untitled_layout::{ByteEdit, Layout, ResolvedRange, Utf16Range};
+use unicode_segmentation::UnicodeSegmentation;
+use untitled_layout::{Cell, Layout};
+use untitled_text::{ByteEdit, ResolvedRange, Utf16Range};
 
 use super::{
     Buffer, DocumentId, HistoryDirection, InputOrigin, Revision, Spans, TextVersion,
@@ -108,8 +110,17 @@ impl Buffer {
         self.dirty
     }
 
-    pub fn spans(&self) -> &Spans {
-        &self.spans
+    pub fn cursors<'a>(&self, layout: &Layout<'a>) -> impl Iterator<Item = (Cell<'a>, bool)> {
+        let spans = &self.spans;
+        let fallback = spans.ranges.is_empty().then_some(&(0, 0));
+        spans.ranges.iter().chain(fallback).enumerate().map(move |(index, &(anchor, head))| {
+            let at = if anchor < head {
+                layout.text[..head].grapheme_indices(true).next_back().unwrap().0
+            } else {
+                head
+            };
+            (layout.at(at), index == spans.primary)
+        })
     }
 
     pub fn configure_layout(&mut self, wide: &'static [(char, char)], indent: usize) {

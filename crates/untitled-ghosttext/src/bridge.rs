@@ -27,7 +27,7 @@ use tokio::{
     select,
     time::timeout,
 };
-use untitled_layout::{Surrogate, Utf16Range};
+use untitled_text::{Surrogate, Utf16Range};
 use url::Url;
 
 const PORT: u16 = 4001;

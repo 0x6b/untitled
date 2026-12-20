@@ -431,7 +431,6 @@ impl Workspace {
         let mut secondary_lines = HashSet::new();
         let cursors: HashMap<_, _> = ed
             .buffer
-            .spans()
             .cursors(&original)
             .map(|(c, primary)| {
                 if !primary {

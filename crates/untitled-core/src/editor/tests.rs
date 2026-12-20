@@ -6,7 +6,7 @@ use named::command_bindings;
 use serde_json::from_str;
 use session::Session;
 #[cfg(test)]
-use untitled_layout::ByteEdit;
+use untitled_text::ByteEdit;
 
 use super::*;
 
@@ -26,7 +26,7 @@ fn status_tracks_mixed_line_endings_through_edits_and_history() {
 
 #[test]
 fn indexed_input_offsets_match_utf16_after_replacement_and_undo() {
-    use untitled_layout::{Surrogate, Utf16Range};
+    use untitled_text::{Surrogate, Utf16Range};
 
     let prefix = "猫🙂".repeat(600);
     let mut e = Editor::from_text(format!("{prefix}🌍a"));
@@ -706,7 +706,7 @@ fn japanese_regex_prompt_commits_at_the_prompt_cursor_before_selecting_matches()
     assert!(e.mode() == Mode::Normal);
     assert!(!e.japanese_enabled());
     assert_eq!(e.buffer.text.as_str(), text);
-    assert_eq!(e.buffer.spans.cursors(&e.buffer.layout(80)).count(), 2);
+    assert_eq!(e.buffer.cursors(&e.buffer.layout(80)).count(), 2);
 }
 
 #[cfg(feature = "ime")]

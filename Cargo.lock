@@ -8015,6 +8015,7 @@ dependencies = [
  "untitled-search",
  "untitled-store",
  "untitled-syntax",
+ "untitled-text",
  "url",
  "uuid",
 ]
@@ -8037,7 +8038,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
- "untitled-layout",
+ "untitled-text",
  "url",
 ]
 
@@ -8103,8 +8104,7 @@ version = "0.13.0"
 dependencies = [
  "helix-core",
  "serde",
- "unicode-segmentation",
- "untitled-layout",
+ "untitled-text",
 ]
 
 [[package]]
@@ -8143,6 +8143,7 @@ version = "0.13.0"
 dependencies = [
  "unicode-segmentation",
  "unicode-width 0.2.3",
+ "untitled-text",
 ]
 
 [[package]]
@@ -8210,6 +8211,10 @@ dependencies = [
  "tree-sitter-md",
  "tree-sitter-toml-ng",
 ]
+
+[[package]]
+name = "untitled-text"
+version = "0.13.0"
 
 [[package]]
 name = "untitled-tools"

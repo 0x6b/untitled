@@ -10,5 +10,5 @@ axum = { workspace = true, features = ["ws"] }
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "time"] }
-untitled-layout.workspace = true
+untitled-text.workspace = true
 url.workspace = true

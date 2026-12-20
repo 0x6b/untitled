@@ -5,7 +5,8 @@ use crossterm::event::{KeyCode, KeyModifiers};
 use untitled_ime::predictions;
 #[cfg(feature = "ime")]
 use untitled_ime::{Commit, JapaneseInput, remember_phrases};
-use untitled_layout::{ByteEdit, Layout, RowIndex};
+use untitled_layout::{Layout, RowIndex};
+use untitled_text::ByteEdit;
 
 #[cfg(feature = "ime")]
 use super::TextVersion;
@@ -175,7 +176,7 @@ impl Editor {
         self.mode() == Mode::Insert
             && !self.ghosttext_connected
             && self.ghosttext_source.is_none()
-            && self.buffer.spans().ranges.len() <= 1
+            && self.buffer.spans.ranges.len() <= 1
             && !self.buffer.has_selected_text()
     }
 
@@ -265,7 +266,7 @@ impl Editor {
         let mut edits = Vec::with_capacity(count);
         let mut previous = 0;
         let mut primary = 0..0;
-        for (cursor, active) in self.buffer.spans.cursors(original) {
+        for (cursor, active) in self.buffer.cursors(original) {
             let at = display_at(cursor.at);
             text.push_str(&base[previous..at]);
             let start = text.len();

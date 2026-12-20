@@ -361,7 +361,7 @@ fn draw(
     let original = ed.buffer.layout(ed.wrap_cols);
     let head = &original.at(ed.buffer.head());
     let cursorlines: HashSet<_> =
-        ed.buffer.spans().cursors(&original).map(|(c, _)| c.line).collect();
+        ed.buffer.cursors(&original).map(|(c, _)| c.line).collect();
     let display = ime.then(|| ed.japanese_display(&original)).flatten();
     let primary = display
         .as_ref()

@@ -1,5 +1,5 @@
 use tree_sitter::{InputEdit, Node, Point, Tree};
-use untitled_layout::ByteEdit;
+use untitled_text::ByteEdit;
 use untitled_syntax::MarkdownTree;
 
 use super::*;

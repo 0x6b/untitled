@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use untitled_layout::ByteEdit;
+use untitled_text::ByteEdit;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputOrigin {

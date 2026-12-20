@@ -33,6 +33,7 @@ untitled-layout.workspace = true
 untitled-search.workspace = true
 untitled-store.workspace = true
 untitled-syntax.workspace = true
+untitled-text.workspace = true
 url.workspace = true
 uuid = { workspace = true, features = ["serde"] }
 
