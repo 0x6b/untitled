@@ -12,8 +12,11 @@ use untitled_core::editor::{
 
 use super::*;
 
+const LINKS: [(&str, &str, bool); 2] = [("Copy Link", "y", false), ("Copy Permalink", "Y", true)];
+
 pub enum Menu {
     Editor(PointerPress, EditContext),
+    ExplorerFile(PointerPress, PathBuf),
     PreviewLink(PointerPress, String),
     Tab(PointerPress, usize),
     ConfirmClose(HashSet<DocumentId>),
@@ -168,6 +171,28 @@ impl Menu {
                 return;
             }
             Self::Tab(point, i) => Self::tab_menu(session, point, i),
+            Self::ExplorerFile(point, ref path) => {
+                let mut menu = context_menu("explorer-file", el(), Some(point)).label("File");
+                let can_permalink = untitled_core::editor::session::absolute(path)
+                    .is_ok_and(|path| session.all_tabs().any(|ed| ed.path == path && ed.can_permalink()));
+                for (label, shortcut, permanent) in LINKS {
+                    if permanent && !can_permalink {
+                        continue;
+                    }
+                    let path = path.clone();
+                    menu = menu.item(
+                        MenuItem::new(label)
+                            .key(label)
+                            .shortcut(shortcut)
+                            .on_select_tx(move |s: &mut Workspace, tx| {
+                                s.editor_menu = None;
+                                s.copy_browser_file(&path, permanent);
+                                s.changed(tx);
+                            }),
+                    );
+                }
+                menu
+            }
             Self::PreviewLink(point, ref address) => {
                 let url = address.clone();
                 let copy = address.clone();
@@ -178,7 +203,7 @@ impl Menu {
             }
             Self::Editor(point, ref target) => {
                 let menu = context_menu("editor-context", el(), Some(point)).label("Editor");
-                Self::editing_items(Self::markdown_items(menu, target), target.selected)
+                Self::editing_items(Self::markdown_items(menu, target), target.selected, session)
             }
         };
         let mut kit = kit.clone();
@@ -189,10 +214,35 @@ impl Menu {
             .build_overlay(&kit, layer);
     }
 
+    fn link_items(
+        mut menu: rune_kit::Menu,
+        session: &Session,
+        i: usize,
+        selection: bool,
+    ) -> rune_kit::Menu {
+        let ed = &session.tabs[i];
+        for (label, _, permanent) in LINKS {
+            if permanent && !ed.can_permalink() {
+                continue;
+            }
+            menu = menu.item(item(label, "", move |s, tx| {
+                let result = s.session.get_mut().copy_link(i, selection, permanent);
+                s.copy_link_result(result, tx);
+            }));
+        }
+        menu
+    }
+
     fn tab_menu(session: &Session, point: PointerPress, i: usize) -> rune_kit::Menu {
         let mut menu = context_menu("tab-context", el(), Some(point)).label("Tab");
-        let path = &session.tabs[i].path;
-        if path.parent().is_some() {
+        let ed = &session.tabs[i];
+        if ed.document_uri().is_some() {
+            menu = Self::link_items(menu, session, i, false);
+            if ed.path.parent().is_none() {
+                menu = menu.separator();
+            }
+        }
+        if ed.path.parent().is_some() {
             for (label, cmd) in [
                 ("Copy File Path", CopyCommand::CopyPath),
                 ("Copy Relative Path", CopyCommand::CopyRelative),
@@ -276,7 +326,7 @@ impl Menu {
         menu
     }
 
-    fn editing_items(mut menu: rune_kit::Menu, selected: bool) -> rune_kit::Menu {
+    fn editing_items(mut menu: rune_kit::Menu, selected: bool, session: &Session) -> rune_kit::Menu {
         let copy = |s: &mut Workspace, tx: &mut Tx| {
             s.session.get_mut().active().copy_selections(|text| {
                 input::copy(&mut s.clipboard, text, tx);
@@ -291,8 +341,12 @@ impl Menu {
                 ed.run_action(Action::DeleteSelection, &mut s.register);
             }));
         }
+        menu = menu.item(item("Copy", "Space y", copy));
+        let i = session.panes.active();
+        if session.tabs[i].document_uri().is_some() {
+            menu = Self::link_items(menu, session, i, true);
+        }
         menu = menu
-            .item(item("Copy", "Space y", copy))
             .item(item("Paste", "", |s, tx| s.gui(GuiCommand::ClipboardPaste, tx)))
             .item(item("Paste as Markdown", "Space p", |s, _| {
                 s.before_suggestion_input();

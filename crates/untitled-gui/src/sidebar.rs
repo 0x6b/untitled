@@ -39,7 +39,9 @@ use rune_kit::{
     shell::{Sidebar, SplitPane},
 };
 use untitled_core::editor::{
-    Editor, Heading, Mode, TextVersion, is_markdown, session::FileOrder, text_file_prefix,
+    Editor, Heading, Mode, TextVersion, is_markdown,
+    session::{FileOrder, absolute},
+    text_file_prefix,
 };
 #[cfg(test)]
 use untitled_core::test_support::tempdir;
@@ -54,7 +56,7 @@ use crate::tests::panel_key;
 #[cfg(test)]
 use crate::tests::repeat_key;
 use crate::{
-    GuiCommand, K, Mods, Session, Workspace, markdown::MarkdownView, palette::prompt_edit,
+    GuiCommand, K, Menu, Mods, Session, Workspace, markdown::MarkdownView, palette::prompt_edit,
     view::Metrics,
 };
 
@@ -707,6 +709,17 @@ impl Workspace {
         }
     }
 
+    pub(super) fn copy_browser_file(&mut self, path: &Path, permanent: bool) {
+        let session = self.session.get_mut();
+        let result = absolute(path).and_then(|absolute| {
+            let text = session.link_file(&absolute, permanent)?;
+            self.clipboard.copy_text(&text)
+        });
+        if let Err(err) = result {
+            session.active().msg = format!("Explorer: {err}");
+        }
+    }
+
     pub fn browser_key(&mut self, key: K, mods: Mods, repeat: bool) -> bool {
         let b = &mut self.browser;
         if !self.panels.files || !self.browser_focused {
@@ -751,6 +764,12 @@ impl Workspace {
                         self.open_browser_entry(&path, directory);
                     }
                     return true;
+                }
+                K::Char(c @ ('y' | 'Y')) if !repeat => {
+                    if let Some((false, path)) = b.selected() {
+                        let path = path.to_owned();
+                        self.copy_browser_file(&path, c == 'Y' || mods.contains(Mods::SHIFT));
+                    }
                 }
                 K::Char('o') if !repeat => self.file_command(GuiCommand::OpenFolder),
                 K::Char('p') if !repeat => self.file_command(GuiCommand::FilePreview),
@@ -1084,8 +1103,22 @@ impl Browser {
                 item
             }
         })
-        .row_el(|s, node, _, row| {
+        .row_el(move |s, node, _, row| {
             if s.browser.readable(node) {
+                if !node.dir {
+                    let id = node.path.clone();
+                    return row.on_secondary_press(move |s: &mut Workspace, point, tx| {
+                        if s.composing() {
+                            return;
+                        }
+                        focus(s, tx);
+                        s.browser.tree.select(&id);
+                        if let Some((false, path)) = s.browser.selected() {
+                            s.editor_menu = Some(Menu::ExplorerFile(point, path.to_owned()));
+                            s.changed(tx);
+                        }
+                    });
+                }
                 return row;
             }
             // Filter once per batch of binaries discovered by Rune's virtual rows.

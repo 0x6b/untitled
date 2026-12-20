@@ -687,6 +687,16 @@ impl Workspace {
         }
     }
 
+    pub(super) fn copy_link_result(&mut self, result: io::Result<String>, tx: &mut Tx) {
+        self.session.get_mut().active().msg = match result {
+            Ok(text) => {
+                tx.copy(text);
+                "Copied to clipboard".into()
+            }
+            Err(err) => err.to_string(),
+        };
+    }
+
     pub(super) fn finish(&mut self, outcome: Outcome, tx: &mut Tx) {
         match outcome {
             Outcome::Gui(cmd) => self.gui(cmd, tx),
