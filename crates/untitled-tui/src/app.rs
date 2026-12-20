@@ -144,10 +144,7 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
             }
             Action::Command(Outcome::QuitAll) => match session.persist(&file) {
                 Ok(()) => break,
-                Err(err) => {
-                    failure("session.checkpoint_failed", &err);
-                    session.active().msg = format!("Session not saved: {err}");
-                }
+                Err(err) => session.checkpoint_failed(&err, failure),
             },
             Action::Command(Outcome::Close(last)) => {
                 let id = session.active().buffer.document_id().clone();

@@ -46,17 +46,15 @@ impl Checkpoint {
                 .join()
                 .unwrap_or_else(|_| Err(Error::other("Checkpoint worker stopped")));
             if let Err(err) = result {
-                failure("session.checkpoint_failed", &err);
-                session.active().msg = format!("Session not saved: {err}");
+                session.checkpoint_failed(&err, failure);
             }
         }
-        if self.worker.is_none() && self.schedule.take_due(Instant::now()) {
-            match session.prepare_sqlite_checkpoint(file) {
+        if self.worker.is_none()
+            && let Some(save) = self.schedule.prepare_due(session, file)
+        {
+            match save {
                 Ok(save) => self.worker = Some(spawn(save)),
-                Err(err) => {
-                    failure("session.checkpoint_failed", &err);
-                    session.active().msg = format!("Session not saved: {err}");
-                }
+                Err(err) => session.checkpoint_failed(&err, failure),
             }
         }
     }

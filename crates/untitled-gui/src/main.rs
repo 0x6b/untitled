@@ -327,8 +327,11 @@ impl Workspace {
         spawn(move || {
             sleep(CheckpointSchedule::INTERVAL);
             handle.update_if(|s, _| {
-                s.schedule.clear();
-                let save = s.session.get_mut().prepare_sqlite_checkpoint(&s.file);
+                let Some(save) = s.schedule.prepare_due(s.session.get_mut(), &s.file) else {
+                    s.saving = false;
+                    s.save_later();
+                    return false;
+                };
                 let handle = s.handle.clone();
                 spawn(move || {
                     let result = save.and_then(|write| write());
@@ -336,7 +339,7 @@ impl Workspace {
                         s.saving = false;
                         s.save_later();
                         if let Err(e) = result {
-                            s.session.get_mut().active().msg = format!("Session not saved: {e}");
+                            s.session.get_mut().checkpoint_failed(&e, failure);
                             return true;
                         }
                         false

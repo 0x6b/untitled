@@ -1,4 +1,10 @@
-use std::time::{Duration, Instant};
+use std::{
+    io::{Error, Result},
+    path::Path,
+    time::{Duration, Instant},
+};
+
+use super::Session;
 
 /// The first edit sets the deadline. Taking it before preparing the snapshot
 /// lets edits during the write request another checkpoint.
@@ -20,12 +26,27 @@ impl CheckpointSchedule {
         self.0.is_some()
     }
 
-    pub fn take_due(&mut self, now: Instant) -> bool {
+    fn take_due(&mut self, now: Instant) -> bool {
         self.0.take_if(|due| *due <= now).is_some()
+    }
+
+    pub fn prepare_due(
+        &mut self,
+        session: &Session,
+        file: &Path,
+    ) -> Option<Result<impl FnOnce() -> Result<()> + Send + use<>>> {
+        self.take_due(Instant::now()).then(|| session.prepare_sqlite_checkpoint(file))
     }
 
     pub fn clear(&mut self) {
         self.0 = None;
+    }
+}
+
+impl Session {
+    pub fn checkpoint_failed(&mut self, error: &Error, log: impl FnOnce(&'static str, &Error)) {
+        log("session.checkpoint_failed", error);
+        self.active().msg = format!("Session not saved: {error}");
     }
 }
 
