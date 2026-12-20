@@ -15,7 +15,7 @@ pub enum WorkspaceId {
 }
 
 impl WorkspaceId {
-    fn label(&self) -> String {
+    pub(in crate::editor) fn label(&self) -> String {
         match self {
             Scratch => "Scratch".into(),
             Files => "Files".into(),
@@ -31,8 +31,8 @@ impl WorkspaceId {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(in crate::editor) struct SavedTab {
-    id: String,
-    pub(super) path: PathBuf,
+    pub(in crate::editor) id: String,
+    pub(in crate::editor) path: PathBuf,
     position: TabPosition,
 }
 
@@ -54,7 +54,7 @@ impl SavedTab {
 // Switching retains live editors. Recent projects keep only SQLite references.
 #[derive(Serialize, Deserialize)]
 pub(in crate::editor) struct Parked<T> {
-    pub(super) id: WorkspaceId,
+    pub(in crate::editor) id: WorkspaceId,
     pub(in crate::editor) tabs: Vec<T>,
     pub(super) panes: Panes,
     pub(super) closed: bool,
@@ -474,7 +474,7 @@ impl Session {
         self.tabs.push(tab);
     }
 
-    pub(super) fn follow_document(&mut self, id: &str) -> Result<()> {
+    pub(in crate::editor) fn follow_document(&mut self, id: &str) -> Result<()> {
         if let Some(w) = self.parked.iter().find(|w| {
             w.tabs.iter().any(|e| e.persistent_document_id() == Some(id))
                 || w.saved.iter().any(|tab| tab.id == id)

@@ -1,81 +1,712 @@
+mod archive_search;
+
 use std::{
-    mem::take,
-    path::{Path, PathBuf},
-    sync::{Arc, mpsc::TryRecvError},
+    collections::HashMap,
+    fs,
+    io::{Error, Result},
+    ops::Range,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+        mpsc::{Receiver, TryRecvError, sync_channel},
+    },
+    thread::Builder,
     time::{Duration, Instant},
 };
 
-use untitled_search::{Hit, Job};
+use helix_core::Position;
+use untitled_search::{Hit, Literal};
+use untitled_store::chat;
 
-enum State {
-    Idle(&'static str),
-    Pending { due: Instant, query: String },
-    Running(Job),
+use super::{
+    archive, revision_sqlite,
+    session::{Session, WorkspaceId},
+};
+
+const PAGE: usize = 32;
+pub(super) const FILTERS: [&str; 6] = ["All", "Files", "Scratch", "All scratch", "History", "Chat"];
+
+struct Scope {
+    db: PathBuf,
+    project: Option<PathBuf>,
+    workspace: String,
+    open: HashMap<String, Arc<String>>,
+    closed: HashMap<String, String>,
+    all_scratch: bool,
+}
+
+#[derive(Clone)]
+pub(super) enum Target {
+    File(PathBuf),
+    Live(Option<String>, usize, Arc<String>),
+    Closed(String),
+    Revision(String, i64),
+    Chat(i64, usize),
+}
+
+#[derive(Clone)]
+pub(super) struct Entry {
+    pub label: PathBuf,
+    pub target: Target,
+    pub line: usize,
+    pub column: usize,
+    pub snippet: String,
+    pub highlight: Range<usize>,
+}
+
+struct Preview {
+    text: String,
+    line: usize,
+    messages: Vec<chat::Excerpt>,
+}
+
+impl Entry {
+    fn matched(
+        label: PathBuf,
+        target: Target,
+        line: usize,
+        content: &str,
+        at: Range<usize>,
+    ) -> Self {
+        let hit = Hit::matched(Arc::from(label.as_path()), line, content, at);
+        Self {
+            label,
+            target,
+            line,
+            column: hit.column,
+            snippet: hit.snippet,
+            highlight: hit.highlight,
+        }
+    }
+
+    fn preview(&self, db: PathBuf) -> Result<Preview> {
+        let text = match &self.target {
+            Target::Live(_, _, text) => text.clone(),
+            Target::File(path) => Arc::new(fs::read_to_string(path)?),
+            Target::Closed(id) => {
+                revision_sqlite::decode_editor(&untitled_store::checkpoint(&db, id)?.state)?
+                    .buffer
+                    .snapshot()
+            }
+            Target::Revision(id, rev) => Arc::new(archive::read(&db, id, *rev)?),
+            Target::Chat(thread, position) => {
+                let mut text = String::new();
+                let mut line = 1;
+                let mut messages = chat::context(&db, None, *thread, *position as i64, 2, 0, 8192)?;
+                for item in &mut messages {
+                    if item.position == *position as i64 {
+                        line = text.lines().count() + 1;
+                        let matched = &self.snippet[self.highlight.clone()];
+                        if let Some(at) = item.text.find(matched) {
+                            line += item.text[..at].matches('\n').count();
+                        } else if item.truncated {
+                            item.text = format!("…{}…", self.snippet);
+                        }
+                    }
+                    let role = if item.role == chat::Role::User { "You" } else { "Ed" };
+                    text.push_str(&format!("{role}: {}\n", item.text));
+                }
+                return Ok(Preview { text, line, messages });
+            }
+        };
+        let start = self.line.saturating_sub(8);
+        let lines = text.lines().skip(start).take(17).collect::<Vec<_>>();
+        Ok(Preview { text: lines.join("\n"), line: self.line - start + 1, messages: Vec::new() })
+    }
+
+    pub fn open(self, session: &mut Session, query: &str) -> Result<()> {
+        let stale = || Error::other("Match changed; search again");
+        let literal = Literal::new(query)?;
+        let locate = |text: &str| {
+            let line = text.lines().nth(self.line).ok_or_else(stale)?;
+            let range = literal.find(line).ok_or_else(stale)?;
+            let hit = Hit::matched(Arc::from(self.label.as_path()), self.line, line, range);
+            if hit.snippet != self.snippet {
+                return Err(stale());
+            }
+            Ok(Position::new(self.line, hit.column))
+        };
+        match self.target {
+            Target::File(path) => {
+                if let Some(tab) = session.all_tabs().find(|e| e.path == path) {
+                    locate(tab.buffer.text())?;
+                } else {
+                    locate(&fs::read_to_string(&path)?)?;
+                }
+                session.add(Some(path))?;
+            }
+            Target::Live(Some(id), _, _) | Target::Closed(id) => {
+                if let Some(tab) =
+                    session.all_tabs().find(|e| e.persistent_document_id() == Some(&id))
+                {
+                    locate(tab.buffer.text())?;
+                }
+                session.follow_document(&id)?;
+                session.open_archived(&id)?;
+            }
+            Target::Live(None, index, text) => {
+                if !session.tabs.get(index).is_some_and(|e| Arc::ptr_eq(&text, &e.buffer.text)) {
+                    return Err(stale());
+                }
+                session.panes.select(index);
+            }
+            Target::Revision(id, revision) => {
+                let text = archive::read(
+                    session.sqlite_history.as_deref().ok_or_else(stale)?,
+                    &id,
+                    revision,
+                )?;
+                locate(&text)?;
+                session.prepare_scratch();
+                session.add(None)?;
+                session.active().replace_with_origin(0, 0, &text, None);
+            }
+            Target::Chat(..) => unreachable!("conversation navigation is handled by the frontend"),
+        }
+        let editor = session.active();
+        editor.jump_to_position(locate(editor.buffer.text())?);
+        Ok(())
+    }
+}
+
+struct Stream {
+    source: &'static str,
+    rx: Receiver<Result<Entry>>,
+    remaining: usize,
+}
+
+#[derive(Default)]
+pub(super) struct Workers {
+    stop: Arc<AtomicBool>,
+    streams: Vec<Stream>,
+    failed: Vec<&'static str>,
+}
+
+impl Drop for Workers {
+    fn drop(&mut self) {
+        self.stop.store(true, Relaxed);
+    }
+}
+
+impl Workers {
+    fn spawn(
+        &mut self,
+        source: &'static str,
+        run: impl FnOnce(&AtomicBool, &mut dyn FnMut(Entry) -> bool) -> Result<()> + Send + 'static,
+    ) {
+        let (tx, rx) = sync_channel(PAGE);
+        let stop = self.stop.clone();
+        if Builder::new()
+            .spawn(move || {
+                if let Err(err) = run(&stop, &mut |entry| tx.send(Ok(entry)).is_ok()) {
+                    let _ = tx.send(Err(err));
+                }
+            })
+            .is_ok()
+        {
+            self.streams.push(Stream { source, rx, remaining: PAGE });
+        } else {
+            self.failed.push(source);
+        }
+    }
+}
+
+pub(super) struct Previous {
+    pub workspace: WorkspaceId,
+    pub query: String,
+    pub selected: usize,
+    pub search: Box<Search>,
 }
 
 pub(super) struct Search {
     pub root: PathBuf,
-    state: State,
-    pub results: Vec<Hit>,
+    pub request: Option<(String, i64, usize)>,
+    pub filter: usize,
+    pub results: Vec<Entry>,
+    pub preview: bool,
+    pub results_focused: bool,
+    pub expanded: bool,
+    due: Option<Instant>,
+    empty: bool,
+    workers: Workers,
+    db: PathBuf,
+    requested: Option<usize>,
+    loading: Option<Receiver<Result<Preview>>>,
+    context: Option<Preview>,
 }
 
 impl Search {
+    pub fn show_message(&mut self, db: PathBuf, id: i64, pos: usize, text: &str) {
+        self.db = db;
+        self.filter = FILTERS.len() - 1;
+        self.empty = false;
+        self.results_focused = true;
+        self.expanded = true;
+        self.results.push(Entry::matched(
+            format!("Chat · #{id} · message {}", pos + 1).into(),
+            Target::Chat(id, pos), 0, text, 0..0,
+        ));
+    }
+
     pub fn new(root: PathBuf) -> Self {
         Self {
             root,
-            state: State::Idle("Type text to search"),
-            results: Vec::new(),
+            request: None,
+            filter: 0,
+            results: vec![],
+            preview: true,
+            results_focused: false,
+            expanded: false,
+            due: None,
+            empty: true,
+            workers: Workers::default(),
+            db: PathBuf::new(),
+            requested: None,
+            loading: None,
+            context: None,
         }
     }
 
     pub fn query(&mut self, text: &str) {
+        // Each query owns its receivers. Dropping them also releases blocked senders.
+        self.workers = Workers::default();
         self.results.clear();
-        self.state = if text.is_empty() {
-            State::Idle("Type text to search")
-        } else {
-            State::Pending {
-                due: Instant::now() + Duration::from_millis(85),
-                query: text.to_owned(),
+        self.requested = None;
+        self.loading = None;
+        self.context = None;
+        self.results_focused = false;
+        self.expanded = false;
+        self.empty = text.is_empty();
+        self.due = (!self.empty).then(|| Instant::now() + Duration::from_millis(85));
+    }
+
+    pub fn ready(&self) -> bool {
+        self.due.is_some_and(|due| Instant::now() >= due)
+    }
+
+    pub fn start(&self, session: &Session, query: &str) -> Workers {
+        let mut workers = Workers::default();
+        let mode = FILTERS[self.filter];
+        let all = mode == "All";
+        let all_scratch = mode == "All scratch";
+        let files = all || mode == "Files";
+        let scratch = all || mode == "Scratch" || all_scratch;
+        let mut live = vec![];
+        let mut paths = HashMap::new();
+        let mut indices = HashMap::new();
+        let mut open = HashMap::new();
+        for (i, e) in session.tabs.iter().enumerate() {
+            if archive::check_editor(e).is_err() {
+                continue;
             }
-        };
-    }
-
-    pub fn running(&self) -> bool {
-        !matches!(self.state, State::Idle(_))
-    }
-
-    pub fn status(&self) -> &'static str {
-        match self.state {
-            State::Idle(message) => message,
-            _ => "Searching…",
-        }
-    }
-
-    pub fn poll<'a>(&mut self, buffers: impl Iterator<Item = (&'a Path, &'a Arc<String>)>) -> bool {
-        if let State::Pending { due, query } = &mut self.state {
-            if Instant::now() < *due {
-                return false;
+            if let Some(id) = e.persistent_document_id() {
+                open.insert(id.to_owned(), e.buffer.snapshot());
             }
-            let Ok(job) = Job::start(self.root.clone(), take(query), buffers) else {
-                self.state = State::Idle("Could not start search");
-                return true;
-            };
-            self.state = State::Running(job);
+            if !e.path.as_os_str().is_empty() && files {
+                paths.insert(e.path.clone(), e.buffer.snapshot());
+                indices.insert(e.path.clone(), (i, e.persistent_document_id().map(str::to_owned)));
+            }
+            if (e.path.as_os_str().is_empty() && scratch)
+                || (!e.path.as_os_str().is_empty() && files && !e.path.starts_with(&self.root))
+            {
+                live.push((session.workspace_name(), i, e));
+            }
         }
-        let State::Running(job) = &mut self.state else {
-            return false;
-        };
-        let before = self.results.len();
-        for _ in 0..128 {
-            match job.try_recv() {
-                Ok(hit) => self.results.push(hit),
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => {
-                    self.state = State::Idle("No matching lines");
-                    return true;
+        if all_scratch {
+            for w in &session.parked {
+                for (i, e) in w.tabs.iter().enumerate() {
+                    if e.path.as_os_str().is_empty()
+                        && archive::check_editor(e).is_ok()
+                        && e.persistent_document_id().is_some()
+                    {
+                        live.push((w.id.label(), i, e));
+                    }
                 }
             }
         }
-        self.results.len() != before
+        if !live.is_empty() {
+            let tabs: Vec<_> = live
+                .into_iter()
+                .map(|(workspace, i, e)| {
+                    let first = e
+                        .buffer
+                        .text()
+                        .lines()
+                        .find(|l| !l.trim().is_empty())
+                        .unwrap_or("")
+                        .trim()
+                        .chars()
+                        .take(36)
+                        .collect::<String>();
+                    let label = if e.path.as_os_str().is_empty() {
+                        PathBuf::from(format!("{workspace} · {} {first}", e.title()))
+                    } else {
+                        e.path.clone()
+                    };
+                    (label, e.persistent_document_id().map(str::to_owned), i, e.buffer.snapshot())
+                })
+                .collect();
+            let q = query.to_owned();
+            workers.spawn("Tabs", move |stop, send| {
+                let literal = Literal::new(&q)?;
+                for (label, id, i, text) in tabs {
+                    for (line, l) in text.lines().enumerate() {
+                        if stop.load(Relaxed) {
+                            return Ok(());
+                        }
+                        if let Some(at) = literal.find(l)
+                            && !send(Entry::matched(
+                                label.clone(),
+                                Target::Live(id.clone(), i, text.clone()),
+                                line,
+                                l,
+                                at,
+                            ))
+                        {
+                            return Ok(());
+                        }
+                    }
+                }
+                Ok(())
+            });
+        }
+        if files {
+            let root = self.root.clone();
+            let q = query.to_owned();
+            workers.spawn("Files", move |stop, send| {
+                untitled_search::scan(&root, &q, &paths, stop, |hit| {
+                    let path = hit.path.to_path_buf();
+                    let target = if let Some(text) = paths.get(&path) {
+                        let (index, id) = &indices[&path];
+                        Target::Live(id.clone(), *index, text.clone())
+                    } else {
+                        Target::File(path.clone())
+                    };
+                    send(Entry {
+                        label: path,
+                        target,
+                        line: hit.line,
+                        column: hit.column,
+                        snippet: hit.snippet,
+                        highlight: hit.highlight,
+                    })
+                })
+            });
+        }
+        let Some(db) = session.sqlite_history.clone() else { return workers };
+        let mut closed: HashMap<_, _> = session
+            .closed_ids
+            .iter()
+            .filter_map(|id| {
+                let root = session.closed_projects.get(id);
+                let owner = root.cloned().map_or(WorkspaceId::Scratch, WorkspaceId::Project);
+                (all_scratch || !session.workspace_enabled() || &owner == session.workspace_id())
+                    .then(|| (id.clone(), owner.label()))
+            })
+            .collect();
+        if all_scratch {
+            for w in &session.parked {
+                for tab in &w.saved {
+                    if tab.path.as_os_str().is_empty() {
+                        closed.insert(tab.id.clone(), w.id.label());
+                    }
+                }
+            }
+        }
+        let scope = Arc::new(Scope {
+            db,
+            project: session.project_root().map(PathBuf::from),
+            workspace: session.workspace_name(),
+            open,
+            closed,
+            all_scratch,
+        });
+        let excluded = self.request.as_ref().and_then(|(original, thread, position)| {
+            (original == query).then_some((*thread, *position))
+        });
+        for (enabled, source) in [
+            (scratch, "Scratch"),
+            (all || mode == "History", "History"),
+            (all || mode == "Chat", "Chat"),
+        ] {
+            if enabled {
+                let scope = scope.clone();
+                let q = query.to_owned();
+                workers.spawn(source, move |stop, send| match source {
+                    "Chat" => archive_search::conversations(&scope, &q, excluded, stop, send),
+                    _ => archive_search::archived(&scope, &q, source == "History", stop, send),
+                });
+            }
+        }
+        workers
+    }
+
+    fn near_end(&self, selected: usize) -> bool {
+        selected + 8 >= self.results.len()
+    }
+
+    pub fn running(&self, selected: usize) -> bool {
+        self.due.is_some()
+            || self.workers.streams.iter().any(|s| s.remaining > 0 || self.near_end(selected))
+            || (self.preview
+                && selected < self.results.len()
+                && (self.requested != Some(selected) || self.loading.is_some()))
+    }
+
+    pub fn status(&self) -> &'static str {
+        if !self.workers.failed.is_empty() {
+            "Search incomplete"
+        } else if self.due.is_some() || !self.workers.streams.is_empty() {
+            "Searching…"
+        } else if self.empty {
+            "Type text to search"
+        } else {
+            "No matching lines"
+        }
+    }
+
+    pub fn summary(&self) -> String {
+        if self.empty || self.due.is_some() {
+            return self.status().into();
+        }
+        let mut text = match self.results.len() {
+            0 if self.workers.failed.is_empty() && self.workers.streams.is_empty() => {
+                self.status().into()
+            }
+            0 => String::new(),
+            1 => "1 match".to_owned(),
+            n => format!("{n} matches"),
+        };
+        for stream in &self.workers.streams {
+            text.push_str(&format!(
+                " · {}{}",
+                stream.source,
+                if stream.remaining == 0 { "+" } else { "…" }
+            ));
+        }
+        if !self.workers.failed.is_empty() {
+            text.push_str(&format!(" · Failed: {}", self.workers.failed.join(", ")));
+        }
+        text.trim_start_matches(" · ").to_owned()
+    }
+
+    pub fn context(&self, selected: usize) -> Option<(&str, &str, usize)> {
+        if !self.preview || self.requested != Some(selected) {
+            return None;
+        }
+        let Preview { text, line, .. } = self.context.as_ref()?;
+        let label = &self.results[selected].label;
+        let title = label.strip_prefix(&self.root).unwrap_or(label);
+        Some((title.to_str().unwrap_or("Preview"), text, *line))
+    }
+
+    pub fn messages(&self, selected: usize) -> Option<&[chat::Excerpt]> {
+        self.context(selected)?;
+        let messages = &self.context.as_ref()?.messages;
+        (!messages.is_empty()).then_some(messages)
+    }
+
+    pub fn poll(&mut self, selected: usize, start: Option<(Workers, PathBuf)>) -> bool {
+        let mut changed = start.is_some();
+        if let Some((workers, db)) = start {
+            self.due = None;
+            self.workers = workers;
+            self.db = db;
+        }
+        let more = self.near_end(selected);
+        self.workers.streams.retain_mut(|s| {
+            if more && s.remaining == 0 {
+                s.remaining = PAGE;
+            }
+            while s.remaining > 0 {
+                match s.rx.try_recv() {
+                    Ok(Ok(hit)) => {
+                        self.results.push(hit);
+                        s.remaining -= 1;
+                        changed = true;
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    other => {
+                        if let Ok(Err(_)) = other {
+                            self.workers.failed.push(s.source);
+                        }
+                        changed = true;
+                        return false;
+                    }
+                }
+            }
+            true
+        });
+        if self.preview
+            && self.loading.is_none()
+            && self.requested != Some(selected)
+            && let Some(entry) = self.results.get(selected).cloned()
+        {
+            self.requested = Some(selected);
+            self.context = None;
+            let db = self.db.clone();
+            let (tx, rx) = sync_channel(1);
+            self.loading = Some(rx);
+            let _ = Builder::new().spawn(move || {
+                let _ = tx.send(entry.preview(db));
+            });
+        }
+        if let Some(rx) = &self.loading {
+            match rx.try_recv() {
+                Err(TryRecvError::Empty) => return changed,
+                Ok(Ok(value)) => self.context = Some(value),
+                _ => {
+                    self.context = Some(Preview {
+                        text: "Preview unavailable".into(),
+                        line: 1,
+                        messages: Vec::new(),
+                    })
+                }
+            }
+            self.loading = None;
+            changed = true;
+        }
+        changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::thread::sleep;
+
+    use super::*;
+    use crate::{
+        editor::{K, session::LastTab},
+        test_support::tempdir,
+    };
+
+    fn finish(session: &mut Session) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while session.project_search_running() {
+            assert!(Instant::now() < deadline);
+            session.poll_project_search();
+            sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn paging_keeps_selection_and_filter_change_discards_queued_rows() -> Result<()> {
+        let dir = tempdir()?;
+        let mut s = Session::default();
+        s.add(Some(dir.path().join("new.md")))?;
+        fs::write(dir.path().join("big.md"), "rain\n".repeat(100))?;
+        s.new_scratch();
+        s.active().replace(0, 0, "rain in a note");
+        s.panes.select(0);
+        s.start_global_search()?;
+        s.active().cycle_search_filter(false);
+        s.active().prompt_replace(0..0, "rain");
+        finish(&mut s);
+        assert_eq!(s.active().picker_page().unwrap().count, PAGE);
+        assert!(s.active().select_picker_row(PAGE - 1));
+        finish(&mut s);
+        let page = s.active().picker_page().unwrap();
+        assert_eq!((page.count, page.selected), (2 * PAGE, PAGE - 1));
+        s.active().cycle_search_filter(false);
+        assert!(s.active().search_preview().is_none());
+        finish(&mut s);
+        assert_eq!(s.active().picker_page().unwrap().count, 1);
+        assert_eq!(s.active().search_preview().unwrap().1, "rain in a note");
+        s.workspace_picker_key(K::Enter);
+        assert_eq!(s.active().buffer.text(), "rain in a note");
+        Ok(())
+    }
+
+    #[test]
+    fn ed_search_skips_only_the_request_for_the_original_query() -> Result<()> {
+        let dir = tempdir()?;
+        let db = dir.path().join("session.sqlite");
+        let mut s = Session::open_locked(&db, vec![dir.path().to_owned()], |_| {})?;
+        let mut store = chat::Store::open(&chat::path(&db))?;
+        let mut thread = chat::Thread {
+            document: Some(format!("project:{}", dir.path().display())),
+            messages: vec![chat::Message::new(chat::Role::User, "find rain"); 2],
+            ..Default::default()
+        };
+        store.save(&mut thread)?;
+        let id = thread.id;
+        thread.id = 0;
+        store.save(&mut thread)?;
+        s.show_search("rain", id, 1)?;
+        s.active().cycle_search_filter(true);
+        finish(&mut s);
+        assert_eq!(s.active().picker_page().unwrap().count, 3);
+        s.active().prompt_replace(0..4, "find");
+        finish(&mut s);
+        assert_eq!(s.active().picker_page().unwrap().count, 4);
+        Ok(())
+    }
+
+    #[test]
+    fn history_opens_as_copy_and_all_scratch_returns_to_owner() -> Result<()> {
+        let dir = tempdir()?;
+        let db = dir.path().join("session.sqlite");
+        let project = dir.path().join("Novel");
+        fs::create_dir(&project)?;
+        let mut s = Session::open_locked(&db, vec![project.clone()], |_| {})?;
+        s.active().replace(0, 0, "old rain");
+        s.active().key(K::Esc);
+        s.active().key(K::Char('i'));
+        s.active().replace(0, 3, "new");
+        assert_eq!(s.active().buffer.text(), "new rain");
+        s.close_tab(&db, LastTab::NewScratch)?;
+        s.start_global_search()?;
+        s.active().cycle_search_filter(true);
+        s.active().cycle_search_filter(true);
+        s.active().prompt_replace(0..0, "rain");
+        finish(&mut s);
+        let ed = s.active();
+        assert_eq!(ed.search_preview().map(|p| p.1), Some("old rain"), "{}", ed.search_status());
+        s.workspace_picker_key(K::Enter);
+        assert_eq!(s.active().buffer.text(), "old rain");
+        assert!(s.active().path.as_os_str().is_empty());
+        assert_eq!(s.project_root(), Some(project.as_path()));
+        s.close_folder()?;
+        s.start_global_search()?;
+        for _ in 0..3 {
+            s.active().cycle_search_filter(false);
+        }
+        s.active().prompt_replace(0..0, "new rain");
+        finish(&mut s);
+        assert_eq!(s.active().search_filter(), "All scratch");
+        assert_eq!(s.active().cmd, "new rain");
+        assert_eq!(s.active().picker_page().unwrap().count, 1);
+        s.workspace_picker_key(K::Enter);
+        assert_eq!(s.project_root(), Some(project.as_path()));
+        assert_eq!(s.active().buffer.text(), "new rain");
+        Ok(())
+    }
+
+    #[test]
+    fn pending_history_does_not_block_other_sources_or_erase_them_on_failure() -> Result<()> {
+        let (tx, rx) = sync_channel(1);
+        let mut workers = Workers::default();
+        workers.streams.push(Stream { source: "History", rx, remaining: PAGE });
+        let mut search = Search::new(PathBuf::new());
+        search.query("rain");
+        let text = Arc::new(String::from("rain"));
+        let entry =
+            Entry::matched("note".into(), Target::Live(None, 0, text.clone()), 0, "rain", 0..4);
+        let mut s = Session::default();
+        s.add(None)?;
+        s.active().buffer.text = text;
+        let (notes, rx) = sync_channel(1);
+        notes.send(Ok(entry)).unwrap();
+        drop(notes);
+        workers.streams.push(Stream { source: "Tabs", rx, remaining: PAGE });
+        search.poll(0, Some((workers, PathBuf::new())));
+        assert!(search.summary().contains("History…"));
+        search.results[0].clone().open(&mut s, "rain")?;
+        tx.send(Err(Error::other("unavailable"))).unwrap();
+        search.poll(0, None);
+        assert_eq!(search.results.len(), 1);
+        assert!(search.summary().contains("Failed: History"));
+        Ok(())
     }
 }

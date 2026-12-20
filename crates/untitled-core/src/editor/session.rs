@@ -375,6 +375,8 @@ pub struct Session<T = Editor> {
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub(super) closed_projects: HashMap<String, PathBuf>,
     #[serde(skip)]
+    pub(super) previous_search: Option<project_search::Previous>,
+    #[serde(skip)]
     pub(super) sqlite_history: Option<PathBuf>,
     #[serde(skip)]
     pub(super) sqlite_writer: (Cell<u64>, Arc<Mutex<u64>>),
@@ -580,6 +582,7 @@ impl<T> Session<T> {
             closed_tabs: Vec::new(),
             closed_ids: self.closed_ids.clone(),
             closed_projects: self.closed_projects.clone(),
+            previous_search: None,
             sqlite_history: self.sqlite_history.clone(),
             sqlite_writer: Default::default(),
         }
@@ -587,6 +590,14 @@ impl<T> Session<T> {
 }
 impl Session {
     pub fn workspace_key(&mut self, key: K, mods: KeyModifiers) -> Option<Outcome> {
+        if matches!(key, K::Tab | K::BackTab)
+            && (mods.is_empty() || mods == KeyModifiers::SHIFT)
+            && self.active().global_search()
+            && !self.active().has_japanese_preedit()
+        {
+            self.active().cycle_search_filter(key == K::BackTab || mods == KeyModifiers::SHIFT);
+            return Some(Outcome::Done);
+        }
         self.window_key(key, mods).or_else(|| {
             if mods.is_empty() {
                 self.workspace_picker_key(key).or_else(|| self.goto_tab(key))

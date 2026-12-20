@@ -513,7 +513,7 @@ impl Session {
             Workspaces => self.start_workspace_picker(),
             CloseFolder => return Outcome::CloseFolder,
             GlobalSearch => {
-                if let Err(err) = self.active().start_global_search() {
+                if let Err(err) = self.start_global_search() {
                     self.active().msg = err.to_string();
                 }
             }

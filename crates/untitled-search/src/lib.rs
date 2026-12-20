@@ -1,3 +1,3 @@
 mod scan;
 
-pub use scan::{Hit, Job};
+pub use scan::{Hit, Literal, scan};

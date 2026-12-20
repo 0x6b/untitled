@@ -59,7 +59,7 @@ enum Source {
     Buffers,
     Workspaces,
     Headings { offsets: Vec<Heading>, version: TextVersion, top: usize },
-    Search(Search),
+    Search(Box<Search>),
 }
 
 pub struct Heading {
@@ -83,7 +83,14 @@ pub struct PickerPage<'a> {
 pub enum PickerRow<'a> {
     File { path: &'a str, preview: &'a str },
     Heading { parents: Vec<&'a str>, title: &'a str, line: usize },
-    Search { path: &'a Path, line: usize, column: usize, snippet: &'a str, highlight: Range<usize> },
+    Search {
+        path: &'a Path,
+        chat: bool,
+        line: usize,
+        column: usize,
+        snippet: &'a str,
+        highlight: Range<usize>,
+    },
 }
 
 pub struct Picker {
@@ -694,14 +701,19 @@ impl Session {
                     }
                 }
                 Source::Search(search) => {
-                    if let Some(result) = search.results.get(p.selected) {
-                        let path = result.path.to_path_buf();
-                        let position = Position::new(result.line, result.column);
-                        self.active().close_picker();
-                        if let Err(err) = self.add(Some(path)) {
+                    if let Some(result) = search.results.get(p.selected).cloned() {
+                        if matches!(result.target, project_search::Target::Chat(..)) {
+                            let InputState::Picker(p) = &mut self.active().input else {
+                                unreachable!()
+                            };
+                            let Source::Search(search) = &mut p.source else { unreachable!() };
+                            search.preview = true;
+                            search.expanded = !search.expanded;
+                            return Some(Outcome::Done);
+                        }
+                        let query = self.suspend_search();
+                        if let Err(err) = result.open(self, &query) {
                             self.active().msg = err.to_string();
-                        } else {
-                            self.active().jump_to_position(position);
                         }
                     }
                 }
@@ -713,36 +725,132 @@ impl Session {
         Some(Outcome::Done)
     }
 
+    pub fn suspend_search(&mut self) -> String {
+        let workspace = self.workspace_id().clone();
+        let ed = self.active();
+        let InputState::Picker(p) = &mut ed.input else { unreachable!() };
+        let Source::Search(search) = std::mem::replace(&mut p.source, Source::Buffers) else {
+            unreachable!()
+        };
+        let query = ed.cmd.clone();
+        let previous = project_search::Previous {
+            workspace,
+            query: query.clone(),
+            selected: p.selected,
+            search,
+        };
+        ed.close_picker();
+        self.previous_search = Some(previous);
+        query
+    }
+
+    pub fn show_chat_context(&mut self, id: i64, position: Option<usize>) -> Result<()> {
+        let db = self.sqlite_history.clone().ok_or_else(|| std::io::Error::other("No chat history"))?;
+        let pos = position.unwrap_or(0);
+        let messages = untitled_store::chat::context(&db, None, id, pos as i64, 0, 0, 400)?;
+        let message = messages.first().ok_or_else(|| std::io::Error::other("Message not found"))?;
+        self.previous_search = None;
+        self.start_global_search()?;
+        let InputState::Picker(p) = &mut self.active().input else { unreachable!() };
+        let Source::Search(search) = &mut p.source else { unreachable!() };
+        search.show_message(db, id, pos, &message.text);
+        Ok(())
+    }
+
+    pub fn show_search(&mut self, query: &str, thread: i64, position: usize) -> Result<()> {
+        self.previous_search = None;
+        self.start_global_search()?;
+        let ed = self.active();
+        let InputState::Picker(p) = &mut ed.input else { unreachable!() };
+        let Source::Search(search) = &mut p.source else { unreachable!() };
+        search.request = Some((query.to_owned(), thread, position));
+        ed.prompt_replace(0..0, query);
+        Ok(())
+    }
+
+    pub(super) fn start_global_search(&mut self) -> Result<()> {
+        let root = self.active().project_root(&current_dir()?).to_owned();
+        let (search, selected, query) = match self.previous_search.take() {
+            Some(prev) if &prev.workspace == self.workspace_id() && prev.search.root == root => {
+                (prev.search, prev.selected, prev.query)
+            }
+            _ => (Box::new(Search::new(root)), 0, String::new()),
+        };
+        let ed = self.active();
+        ed.show_picker(Picker::new(
+            Source::Search(search),
+            Vec::new(),
+            ed.mode(),
+            selected,
+            Config::DEFAULT,
+        ));
+        ed.cmd = query;
+        Ok(())
+    }
+
     pub fn project_search_running(&self) -> bool {
         self.tabs.iter().any(|tab| {
             let InputState::Picker(picker) = &tab.input else { return false };
-            matches!(&picker.source, Source::Search(search) if search.running())
+            matches!(&picker.source, Source::Search(search) if search.running(picker.selected))
         })
     }
 
     pub fn poll_project_search(&mut self) -> bool {
         let mut changed = false;
-        fn buffer(e: &Editor) -> (&Path, &Arc<String>) {
-            (&e.path, &e.buffer.text)
-        }
-
         for i in 0..self.tabs.len() {
-            let (before, rest) = self.tabs.split_at_mut(i);
-            let (tab, after) = rest.split_first_mut().unwrap();
-            let InputState::Picker(picker) = &mut tab.input else { continue };
+            let tab = &self.tabs[i];
+            let Some((search, _)) = tab.search_picker() else { continue };
+            let start = search.ready().then(|| {
+                (search.start(self, &tab.cmd), self.sqlite_history.clone().unwrap_or_default())
+            });
+            let InputState::Picker(picker) = &mut self.tabs[i].input else { continue };
             let Source::Search(search) = &mut picker.source else { continue };
-            let buffers = before
-                .iter()
-                .map(buffer)
-                .chain([(tab.path.as_path(), &tab.buffer.text)])
-                .chain(after.iter().map(buffer));
-            changed |= search.poll(buffers);
+            changed |= search.poll(picker.selected, start);
         }
         changed
     }
 }
 
 impl Editor {
+    fn search_picker(&self) -> Option<(&Search, usize)> {
+        let InputState::Picker(p) = &self.input else { return None };
+        let Source::Search(s) = &p.source else { return None };
+        Some((s, p.selected))
+    }
+    pub fn global_search(&self) -> bool {
+        self.search_picker().is_some()
+    }
+    pub fn search_filter(&self) -> &'static str {
+        self.search_picker().map_or("All", |(s, _)| project_search::FILTERS[s.filter])
+    }
+    pub fn cycle_search_filter(&mut self, backwards: bool) {
+        let InputState::Picker(p) = &mut self.input else { return };
+        let Source::Search(s) = &mut p.source else { return };
+        let n = project_search::FILTERS.len();
+        s.filter = (s.filter + if backwards { n - 1 } else { 1 }) % n;
+        p.filter(&self.cmd);
+    }
+    pub fn search_preview(&self) -> Option<(&str, &str, usize)> {
+        let (s, i) = self.search_picker()?;
+        s.context(i)
+    }
+    pub fn search_messages(&self) -> Option<&[untitled_store::chat::Excerpt]> {
+        let (s, i) = self.search_picker()?;
+        s.messages(i)
+    }
+    pub fn search_chat(&self) -> Option<(i64, usize)> {
+        let (s, i) = self.search_picker()?;
+        match s.results.get(i)?.target {
+            project_search::Target::Chat(id, pos) => Some((id, pos)),
+            _ => None,
+        }
+    }
+    pub fn search_status(&self) -> String {
+        self.search_picker().map_or_else(String::new, |(s, _)| s.summary())
+    }
+    pub fn search_chat_expanded(&self) -> bool {
+        self.search_chat().is_some() && self.search_picker().is_some_and(|(s, _)| s.expanded)
+    }
     pub(super) fn jump_to_position(&mut self, coords: Position) {
         let doc = self.buffer.document();
         let pos = pos_at_coords(doc.slice(..), coords, true);
@@ -763,7 +871,8 @@ impl Editor {
                 Source::Search(s) => {
                     let hit = &s.results[i];
                     PickerRow::Search {
-                        path: hit.path.strip_prefix(&s.root).unwrap_or(&hit.path),
+                        path: hit.label.strip_prefix(&s.root).unwrap_or(&hit.label),
+                        chat: matches!(hit.target, project_search::Target::Chat(..)),
                         line: hit.line + 1,
                         column: hit.column + 1,
                         snippet: &hit.snippet,
@@ -803,18 +912,55 @@ impl Editor {
             return false;
         }
         p.selected = index;
+        if let Source::Search(s) = &mut p.source {
+            s.results_focused = true;
+        }
         true
     }
 
+    pub fn search_results_focused(&self) -> bool {
+        self.search_picker().is_some_and(|(s, _)| s.results_focused)
+    }
+
+    pub fn focus_search_input(&mut self) {
+        if let InputState::Picker(p) = &mut self.input
+            && let Source::Search(s) = &mut p.source
+        {
+            s.results_focused = false;
+        }
+    }
+
     pub fn picker_nav(&mut self, k: K) -> bool {
+        if self.search_results_focused() {
+            match k {
+                K::Char('p') => {
+                    self.toggle_preview();
+                    return true;
+                }
+                K::Left | K::Right => {
+                    self.focus_search_input();
+                    return true;
+                }
+                _ => (),
+            }
+        }
         let InputState::Picker(picker) = &mut self.input else { return false };
-        picker.navigate(k, self.rows.clamp(1, 8))
+        let moved = picker.navigate(k, self.rows.clamp(1, 8));
+        if moved && let Source::Search(s) = &mut picker.source {
+            s.results_focused = !s.results.is_empty();
+        }
+        moved
     }
     pub fn toggle_preview(&mut self) {
-        if let InputState::Picker(picker) = &mut self.input
-            && let Source::Files(files) = &mut picker.source
-        {
-            files.preview = !files.preview;
+        if let InputState::Picker(picker) = &mut self.input {
+            match &mut picker.source {
+                Source::Files(files) => files.preview = !files.preview,
+                Source::Search(s) => {
+                    s.preview = !s.preview;
+                    s.expanded = false;
+                }
+                _ => (),
+            }
         }
     }
     pub fn start_picker(&mut self, cwd: bool) -> Result<()> {
@@ -829,17 +975,6 @@ impl Editor {
         }
         let base = self.path.parent().filter(|p| p.is_absolute()).unwrap_or(current);
         base.ancestors().find(|p| p.join(".git").exists()).unwrap_or(base)
-    }
-    pub(super) fn start_global_search(&mut self) -> Result<()> {
-        let root = self.project_root(&current_dir()?).to_owned();
-        self.show_picker(Picker::new(
-            Source::Search(Search::new(root)),
-            Vec::new(),
-            self.mode(),
-            0,
-            Config::DEFAULT,
-        ));
-        Ok(())
     }
     pub(super) fn start_toc(&mut self) {
         let previous = self.mode();
