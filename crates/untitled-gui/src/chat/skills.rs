@@ -29,7 +29,7 @@ pub(super) fn reference_links(md: Markdown, skill: Option<&SkillUse>, web: bool)
             if let Err(error) = open_external(url)
                 && let Some(side) = &mut s.chat.0
             {
-                side.active.notice = error.to_string();
+                side.chats.active.notice = error.to_string();
             }
         } else if url.parse::<Uri>().is_ok() {
             if s.composing() || s.chat.prompt().is_some_and(Editor::has_japanese_preedit) {
@@ -97,11 +97,11 @@ impl Workspace {
     pub(super) fn list_skills(&mut self) {
         let Some(chat) = &mut self.chat.0 else { return };
         let Some(defs) = &self.definitions else {
-            chat.active.notice = "Cannot locate Ed directory".into();
+            chat.chats.active.notice = "Cannot locate Ed directory".into();
             return;
         };
         if let Some(error) = defs.load_error() {
-            chat.active.notice = error.to_owned();
+            chat.chats.active.notice = error.to_owned();
             return;
         }
         let entries: Vec<_> = defs
@@ -117,7 +117,7 @@ impl Workspace {
             .collect();
         chat.clear_command();
         if entries.is_empty() {
-            chat.active.notice = "No skills loaded".into();
+            chat.chats.active.notice = "No skills loaded".into();
         } else {
             chat.scroll_top = None;
             chat.screen = Screen::Skills { entries, selected: 0 };
@@ -143,7 +143,7 @@ impl Workspace {
         match result {
             Ok(file) if matches!(chat.screen, Screen::Skills { .. }) && file.path.is_some() => {
                 if let Err(error) = self.session.get_mut().add(file.path) {
-                    chat.active.notice = error.to_string();
+                    chat.chats.active.notice = error.to_string();
                 } else {
                     chat.screen = Screen::Compose;
                     self.focus_editor(tx);
@@ -164,7 +164,7 @@ impl Workspace {
                 self.focus_editor(tx);
                 self.chat_focused = true;
             }
-            Err(error) => chat.active.notice = error,
+            Err(error) => chat.chats.active.notice = error,
         }
         self.changed(tx);
     }
@@ -183,10 +183,10 @@ impl Workspace {
         match plan {
             Ok(plan) if plan.files.is_empty() => {
                 chat.clear_command();
-                chat.active.notice = "Ed defaults are already up to date".into();
+                chat.chats.active.notice = "Ed defaults are already up to date".into();
             }
             Ok(plan) => self.editor_menu = Some(Menu::RestoreEd(plan)),
-            Err(error) => chat.active.notice = error,
+            Err(error) => chat.chats.active.notice = error,
         }
     }
 
@@ -207,9 +207,9 @@ impl Workspace {
                     }
                 }
                 chat.clear_command();
-                chat.active.notice = "Restored Ed defaults and reloaded definitions".into();
+                chat.chats.active.notice = "Restored Ed defaults and reloaded definitions".into();
             }
-            Err(error) => chat.active.notice = error,
+            Err(error) => chat.chats.active.notice = error,
         }
         self.changed(tx);
     }

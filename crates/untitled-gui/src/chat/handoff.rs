@@ -18,7 +18,7 @@ pub(super) struct Pending {
 impl Workspace {
     pub(super) fn start_handoff(&mut self) {
         let side = self.chat.0.as_mut().unwrap();
-        let thread = &side.active.thread;
+        let thread = &side.chats.active.thread;
         let reviews = self.reviews.get_mut();
         let session = self.session.get_mut();
         let pending = session.all_tabs().find_map(|editor| {
@@ -29,7 +29,7 @@ impl Workspace {
             Ok(request) => request,
             Err(error) => {
                 let editor = pending.map_or(&session.tabs[session.panes.active()], |(e, _)| e);
-                side.active.notice = format!("{} · {error}", editor.title());
+                side.chats.active.notice = format!("{} · {error}", editor.title());
                 return;
             }
         };
@@ -53,7 +53,7 @@ impl Workspace {
 
 impl Sidebar {
     fn begin_handoff(&mut self) -> Weak<Pending> {
-        let thread = &self.active.thread;
+        let thread = &self.chats.active.thread;
         let pending = self.handoff.insert(Arc::new(Pending {
             source: Branch { thread: thread.id, count: thread.messages.len() },
             decisions: thread.decision_count(),
@@ -70,13 +70,13 @@ impl Sidebar {
     ) {
         let Some(pending) = token.upgrade() else { return };
         self.handoff = None;
-        let parent = &self.active.thread;
+        let parent = &self.chats.active.thread;
         if parent.id != pending.source.thread
             || parent.messages.len() != pending.source.count
             || parent.decision_count() != pending.decisions
-            || !self.unsaved_decisions.is_empty()
-            || self.active.running()
-            || self.active.unsaved
+            || self.chats.pending_decisions()
+            || self.chats.active.running()
+            || self.chats.active.unsaved
             || !matches!(self.screen, Screen::Compose)
             || self.prompt.cmd != pending.command
             || composing
@@ -85,12 +85,12 @@ impl Sidebar {
             return;
         }
         match result.and_then(|brief| {
-            self.store
+            self.chats.store
                 .handoff(parent, &brief.parent_title, brief.content)
                 .map_err(|_| "Cannot save handoff. Check chat.sqlite.".to_owned())
         }) {
             Ok(child) => self.resume(child),
-            Err(error) => self.active.notice = error,
+            Err(error) => self.chats.active.notice = error,
         }
     }
 
@@ -100,8 +100,8 @@ impl Sidebar {
         if id == 0 {
             return;
         }
-        let Ok(edges) = self.store.branches(id) else {
-            self.active.notice = "Cannot read handoff links".into();
+        let Ok(edges) = self.chats.store.branches(id) else {
+            self.chats.active.notice = "Cannot read handoff links".into();
             return;
         };
         let numbers = numbers(
@@ -132,15 +132,15 @@ impl Sidebar {
                 });
             }
         }
-        let Ok(chats) = self.store.side_chats(id) else {
-            self.active.notice = "Cannot read side chats".into();
+        let Ok(chats) = self.chats.store.side_chats(id) else {
+            self.chats.active.notice = "Cannot read side chats".into();
             return;
         };
         for (target, at, label, replies) in chats {
             self.links.push(Link { at, target, label, kind: Kind::Btw(replies) });
         }
-        if let Some(aside) = &self.active.thread.btw
-            && self.active.thread.id == 0
+        if let Some(aside) = &self.chats.active.thread.btw
+            && self.chats.active.thread.id == 0
         {
             self.links.push(Link {
                 at: aside.snapshot.len(),
@@ -173,11 +173,11 @@ impl Sidebar {
         via: Option<i64>,
         tx: &mut Tx,
     ) {
-        if !self.flush() {
+        if !self.chats.flush() {
             return;
         }
-        let Ok(thread) = self.store.load(id) else {
-            self.active.notice = "Cannot read conversation".into();
+        let Ok(thread) = self.chats.store.load(id) else {
+            self.chats.active.notice = "Cannot read conversation".into();
             return;
         };
         self.navigate(session, thread);
@@ -228,7 +228,7 @@ impl Link {
 
     pub(super) fn view(&self, side: &Sidebar, kit: &Kit, width: f32, font: f32) -> El {
         let id = self.target;
-        let source = side.active.thread.id;
+        let source = side.chats.active.thread.id;
         let via = match self.kind {
             Kind::Btw(replies) => return side.btw_view(id, &self.label, replies, kit, width, font),
             Kind::Handoff(via) => via,
@@ -243,8 +243,8 @@ impl Link {
                     return;
                 }
                 let Some(side) = &mut s.chat.0 else { return };
-                if side.active.thread.id != source
-                    || side.active.running()
+                if side.chats.active.thread.id != source
+                    || side.chats.active.running()
                     || side.prompt.has_japanese_preedit()
                 {
                     return;
@@ -304,11 +304,11 @@ mod tests {
             s.file = dir.path().join("session.sqlite");
             s.toggle(Panel::Ed, tx);
             let side = s.chat.0.as_mut().unwrap();
-            side.active
+            side.chats.active
                 .thread
                 .messages
                 .push(Message::new(Role::Assistant, "回答"));
-            side.active.persist(&mut side.store);
+            side.chats.active.persist(&mut side.chats.store);
             side.insert("/handoff");
             side.save();
             let brief = || {
@@ -322,9 +322,9 @@ mod tests {
             s.chat_key(K::Esc, Mods::NONE, tx);
             let side = s.chat.0.as_mut().unwrap();
             assert!(side.handoff.is_none());
-            assert_eq!(side.active.notice, "Stopped");
+            assert_eq!(side.chats.active.notice, "Stopped");
             side.finish_handoff(&cancelled, brief(), false);
-            assert_eq!(side.store.summaries().unwrap().len(), 1);
+            assert_eq!(side.chats.store.summaries().unwrap().len(), 1);
             let cancelled = side.begin_handoff();
             s.chat_key(K::Char('c'), Mods::CONTROL, tx);
             let side = s.chat.0.as_mut().unwrap();
@@ -332,27 +332,27 @@ mod tests {
             side.finish_handoff(&cancelled, brief(), false);
             assert!(side.handoff.is_some());
             side.finish_handoff(&retry, Err("timeout".into()), false);
-            assert_eq!(side.active.notice, "timeout");
+            assert_eq!(side.chats.active.notice, "timeout");
             assert_eq!(side.prompt.cmd, "/handoff");
             let stale = side.begin_handoff();
             side.clear_command();
             side.insert("別の下書き");
             side.save();
             side.finish_handoff(&stale, brief(), false);
-            assert_eq!(side.store.load(1).unwrap().draft, "別の下書き");
+            assert_eq!(side.chats.store.load(1).unwrap().draft, "別の下書き");
             side.clear_command();
             side.insert("/handoff");
             let switched = side.begin_handoff();
-            side.resume(side.store.load(1).unwrap());
+            side.resume(side.chats.store.load(1).unwrap());
             side.insert("/handoff");
             side.finish_handoff(&switched, brief(), false);
-            assert_eq!(side.store.summaries().unwrap().len(), 1);
+            assert_eq!(side.chats.store.summaries().unwrap().len(), 1);
             let current = side.begin_handoff();
             side.finish_handoff(&current, brief(), false);
-            assert_eq!(side.active.thread.id, 2);
+            assert_eq!(side.chats.active.thread.id, 2);
             assert!(side.prompt.cmd.is_empty());
-            assert_eq!(side.store.load(1).unwrap().messages.len(), 1);
-            assert!(side.store.find("/handoff").unwrap().is_empty());
+            assert_eq!(side.chats.store.load(1).unwrap().messages.len(), 1);
+            assert!(side.chats.store.find("/handoff").unwrap().is_empty());
         });
     }
 }

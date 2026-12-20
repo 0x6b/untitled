@@ -157,7 +157,7 @@ impl Research {
             .trailing(elapsed(total))
             .on_toggle(move |s: &mut Workspace| {
                 if let Some((chat, _)) = s.chat.conversation(thread) {
-                    let state = chat.research.entry(index).or_default();
+                    let state = chat.view.research.entry(index).or_default();
                     state.expanded = Some(!open);
                     state.deleting = None;
                 }
@@ -202,7 +202,7 @@ impl Research {
                 .trailing(elapsed(duration(agent)))
                 .on_toggle(move |s: &mut Workspace| {
                     if let Some((chat, _)) = s.chat.conversation(thread) {
-                        let state = chat.research.entry(index).or_default();
+                        let state = chat.view.research.entry(index).or_default();
                         if !state.open.remove(&n) {
                             state.open.insert(n);
                         }
@@ -279,7 +279,7 @@ impl Research {
                                     && let Err(error) = open_external(url)
                                     && let Some(side) = &mut s.chat.0
                                 {
-                                    side.active.notice = error.to_string();
+                                    side.chats.active.notice = error.to_string();
                                 }
                             }),
                     );
@@ -303,7 +303,7 @@ impl Research {
                                 .control_size(ControlSize::Small)
                                 .on_press(move |s: &mut Workspace, tx: &mut Tx| {
                                     if let Some(side) = &mut s.chat.0
-                                        && side.active.thread.id == thread
+                                        && side.chats.active.thread.id == thread
                                     {
                                         side.research_action(index, n, label);
                                         s.changed(tx);
@@ -325,10 +325,10 @@ impl Research {
 
 impl Sidebar {
     fn research_action(&mut self, index: usize, n: usize, label: &str) {
-        let chat = &mut self.active;
+        let chat = &mut self.chats.active;
         let Some(records) = chat.thread.research.get_mut(&index) else { return };
         let Some(record) = records.get(n) else { return };
-        let state = chat.research.entry(index).or_default();
+        let state = chat.view.research.entry(index).or_default();
         match label {
             "Quote" => {
                 if let Outcome::Report(report) = &record.outcome {
@@ -346,7 +346,7 @@ impl Sidebar {
                 state.open.clear();
                 state.deleting = None;
                 chat.mark_research(index);
-                chat.persist(&mut self.store);
+                chat.persist(&mut self.chats.store);
             }
             _ => state.deleting = None,
         }
@@ -365,7 +365,7 @@ fn retry_reuses_agent_id_without_replacing_a_stopped_attempt() {
         s.file = dir.path().join("session.sqlite");
         s.toggle(Panel::Ed, tx);
         let side = s.chat.0.as_mut().unwrap();
-        let chat = &mut side.active;
+        let chat = &mut side.chats.active;
         chat.thread.messages.push(Message::new(Role::User, "check"));
         let records = chat.thread.research.entry(0).or_default();
         let start = || AgentEvent::Started { task: "date".into(), web: true, forked: false };
@@ -375,18 +375,18 @@ fn retry_reuses_agent_id_without_replacing_a_stopped_attempt() {
         retry.update(records, "1".into(), start());
         retry.update(records, "1".into(), AgentEvent::Finished(Ok("a\nb".into())));
         chat.mark_research(0);
-        chat.persist(&mut side.store);
+        chat.persist(&mut side.chats.store);
         let id = chat.thread.id;
-        let saved = side.store.load(id).unwrap();
+        let saved = side.chats.store.load(id).unwrap();
         assert_eq!(saved.research[&0][0].outcome, Outcome::Stopped);
         assert_eq!(saved.research[&0][1].attempt, 2);
         assert!(saved.research[&0][1].delivered);
         side.resume(saved);
         side.research_action(0, 1, "Quote");
         side.research_action(0, 1, "Delete");
-        assert_eq!(side.store.load(id).unwrap().research[&0].len(), 2);
+        assert_eq!(side.chats.store.load(id).unwrap().research[&0].len(), 2);
         side.research_action(0, 1, "Confirm delete");
-        let saved = side.store.load(id).unwrap();
+        let saved = side.chats.store.load(id).unwrap();
         assert_eq!(saved.research[&0].len(), 1);
         assert_eq!(saved.draft, "> a\n> b\n");
         assert_eq!(saved.messages.len(), 1);

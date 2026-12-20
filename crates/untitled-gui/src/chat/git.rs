@@ -192,7 +192,7 @@ impl Commit {
                 .control_size(ControlSize::Small)
                 .on_press(|s: &mut Workspace, tx: &mut Tx| {
                     if let Some(side) = &mut s.chat.0 {
-                        side.active.stop(&mut side.store);
+                        crate::ed::stop(&mut side.chats.active, &mut side.chats.store);
                     }
                     s.changed(tx);
                 })
@@ -235,21 +235,21 @@ impl Workspace {
             return;
         }
         let Some(side) = &mut self.chat.0 else { return };
-        let chat = &mut side.active;
-        let Some(commit) = &mut chat.commit else { return };
+        let chat = &mut side.chats.active;
+        let Some(commit) = &mut chat.view.commit else { return };
         if commit.step != step || commit.input().is_some_and(Editor::has_japanese_preedit) {
             return;
         }
         match commit.advance(self.session.get_mut().active()) {
             Ok(Some(notice)) => {
-                chat.commit = None;
+                chat.view.commit = None;
                 chat.notice = notice;
             }
-            Ok(None) if commit.waiting() => chat.sources.push("Git diff".into()),
+            Ok(None) if commit.waiting() => chat.view.sources.push("Git diff".into()),
             Ok(None) => (),
             Err(Error::InvalidInput) => chat.notice = Error::InvalidInput.to_string(),
             Err(error) => {
-                chat.stop(&mut side.store);
+                crate::ed::stop(chat, &mut side.chats.store);
                 chat.notice = error.to_string();
             }
         }
@@ -258,7 +258,7 @@ impl Workspace {
 
     pub(super) fn git_key(&mut self, key: K, mods: Mods, tx: &mut Tx) {
         let side = self.chat.0.as_mut().unwrap();
-        let commit = side.active.commit.as_mut().unwrap();
+        let commit = side.chats.active.view.commit.as_mut().unwrap();
         if let Some(input) = commit.input_mut() {
             input.wrap_cols = side.cols.get();
             if input.japanese_key(key, mods) {
@@ -266,11 +266,11 @@ impl Workspace {
             }
         }
         match (key, mods) {
-            (K::Esc, _) | (K::Char('c'), Mods::CONTROL) => side.active.stop(&mut side.store),
+            (K::Esc, _) | (K::Char('c'), Mods::CONTROL) => crate::ed::stop(&mut side.chats.active, &mut side.chats.store),
             (K::Char('v'), Mods::CONTROL | Mods::SUPER) => {
                 tx.read_clipboard(|s: &mut Workspace, value, _| {
                     if let Some(commit) =
-                        s.chat.0.as_mut().and_then(|side| side.active.commit.as_mut())
+                        s.chat.0.as_mut().and_then(|side| side.chats.active.view.commit.as_mut())
                     {
                         commit.paste(value.text());
                     }

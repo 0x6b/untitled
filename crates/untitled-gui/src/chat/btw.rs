@@ -45,17 +45,17 @@ pub(super) fn marker(ink: Color) -> El {
 
 impl Sidebar {
     pub(super) fn main_chat(&self) -> &Conversation {
-        match &self.active.thread.btw {
-            Some(aside) => &self.background[&aside.parent],
-            None => &self.active,
+        match &self.chats.active.thread.btw {
+            Some(aside) => self.chats.get(aside.parent).unwrap(),
+            None => &self.chats.active,
         }
     }
 
     pub(super) fn reveal_input(&self, tx: &mut Tx) {
         let main = &self.main_chat().thread;
         let scope = format!("history-{}", main.id);
-        let key = format!("btw-{}", self.active.thread.id);
-        if let Some(aside) = &self.active.thread.btw
+        let key = format!("btw-{}", self.chats.active.thread.id);
+        if let Some(aside) = &self.chats.active.thread.btw
             && (aside.snapshot.len() < main.messages.len()
                 || self.links.last().is_some_and(|link| link.key() != key))
         {
@@ -75,7 +75,7 @@ impl Sidebar {
         width: f32,
         font: f32,
     ) -> El {
-        let open = self.active.thread.id == id;
+        let open = self.chats.active.thread.id == id;
         let title = title.lines().next().unwrap_or_default().trim();
         let label = if open { String::new() } else { title.to_owned() };
         let mut card = Collapsible::new(format!("BTW: {title}"), open)
@@ -94,16 +94,16 @@ impl Sidebar {
                     return;
                 }
                 let Some(side) = &mut s.chat.0 else { return };
-                if side.handoff.is_some() || !side.flush() {
+                if side.handoff.is_some() || !side.chats.flush() {
                     return;
                 }
                 if open {
                     side.back_to_main(None);
-                } else if let Ok(thread) = side.store.load(id) {
+                } else if let Ok(thread) = side.chats.store.load(id) {
                     side.resume(thread);
                     side.reveal_input(tx);
                 } else {
-                    side.active.notice = "Cannot open side chat".into();
+                    side.chats.active.notice = "Cannot open side chat".into();
                 }
                 s.focus_editor(tx);
                 s.chat_focused = true;
@@ -113,19 +113,19 @@ impl Sidebar {
         if open {
             let mut body = col().w_full().px(4.).pt(6.).gap(4.);
             let md = MarkdownView::new(kit, width - 44., Some(font));
-            for i in 0..self.active.thread.messages.len() {
+            for i in 0..self.chats.active.thread.messages.len() {
                 body = body.child(
-                    self.message(&self.active, i, kit, &md, width - 20., font)
+                    self.message(&self.chats.active, i, kit, &md, width - 20., font)
                         .key(format!("reply-{i}")),
                 );
             }
             card = card
                 .trailing(text("Esc to return").font(detail).color(kit.c.text_muted))
                 .child(body);
-        } else if self.background.get(&id).is_some_and(Conversation::running) {
+        } else if self.chats.get(id).is_some_and(Conversation::running) {
             card = card.trailing(spinner(kit));
         } else {
-            let count = self.background.get(&id).map_or(replies, |chat| {
+            let count = self.chats.get(id).map_or(replies, |chat| {
                 chat.thread
                     .messages
                     .iter()
@@ -143,17 +143,17 @@ impl Sidebar {
     }
 
     pub(super) fn begin_btw(&mut self, question: String) -> bool {
-        if self.active.thread.btw.is_some() {
-            self.active.notice = "Already in a side chat · Esc to return".into();
+        if self.chats.active.thread.btw.is_some() {
+            self.chats.active.notice = "Already in a side chat · Esc to return".into();
             return false;
         }
-        if self.active.thread.id == 0 {
-            self.active.persist(&mut self.store);
+        if self.chats.active.thread.id == 0 {
+            self.chats.active.persist(&mut self.chats.store);
         }
-        if !self.flush() {
+        if !self.chats.flush() {
             return false;
         }
-        let parent = &self.active.thread;
+        let parent = &self.chats.active.thread;
         let mut child = Thread {
             document: parent.document.clone(),
             btw: Some(Aside::fork(parent)),
@@ -162,8 +162,8 @@ impl Sidebar {
         if !question.is_empty() {
             child.messages.push(Message::new(Role::User, question));
         }
-        if !child.messages.is_empty() && self.store.save(&mut child).is_err() {
-            self.active.notice = "Cannot save side chat".into();
+        if !child.messages.is_empty() && self.chats.store.save(&mut child).is_err() {
+            self.chats.active.notice = "Cannot save side chat".into();
             return false;
         }
         self.resume(child);
@@ -171,12 +171,12 @@ impl Sidebar {
     }
 
     pub(super) fn back_to_main(&mut self, quote: Option<String>) {
-        if !self.flush() {
+        if !self.chats.flush() {
             return;
         }
-        let Some(aside) = &self.active.thread.btw else { return };
-        let Ok(parent) = self.store.load(aside.parent) else {
-            self.active.notice = "Cannot open main chat".into();
+        let Some(aside) = &self.chats.active.thread.btw else { return };
+        let Ok(parent) = self.chats.store.load(aside.parent) else {
+            self.chats.active.notice = "Cannot open main chat".into();
             return;
         };
         self.resume(parent);
@@ -199,21 +199,21 @@ fn inline_btw_switches_one_composer_at_the_original_fork() {
         s.file = dir.path().join("session.sqlite");
         s.toggle(Panel::Ed, tx);
         let side = s.chat.0.as_mut().unwrap();
-        side.active.thread.messages.push(Message::new(Role::User, "本筋"));
+        side.chats.active.thread.messages.push(Message::new(Role::User, "本筋"));
         side.insert("本筋の下書き");
         side.save();
         assert!(side.begin_btw(String::new()));
         side.insert("別の下書き");
         side.save();
-        side.active.thread.messages.push(Message::new(Role::User, "別相談"));
-        side.active.persist(&mut side.store);
+        side.chats.active.thread.messages.push(Message::new(Role::User, "別相談"));
+        side.chats.active.persist(&mut side.chats.store);
         side.back_to_main(None);
-        side.active.thread.messages.push(Message::new(Role::User, "続き"));
-        side.active.persist(&mut side.store);
+        side.chats.active.thread.messages.push(Message::new(Role::User, "続き"));
+        side.chats.active.persist(&mut side.chats.store);
     });
     rt.frame(0.02);
     let side = rt.state.chat.0.as_ref().unwrap();
-    let child = side.store.side_chats(side.active.thread.id).unwrap()[0].0;
+    let child = side.chats.store.side_chats(side.chats.active.thread.id).unwrap()[0].0;
     let trigger = format!("aside-{child}-trigger");
     for draft in ["別の下書き", "本筋の下書き"] {
         let (x, y) = rt.find(&trigger).unwrap();
@@ -249,14 +249,14 @@ fn side_chat_reopens_with_frozen_context_and_quotes_only_selected_text() {
         let side = s.chat.0.as_mut().unwrap();
         let mut answer = Message::new(Role::Assistant, "青い手帳");
         answer.review.push(ReviewItem { edits: vec![], accepted: None });
-        side.active.thread.messages.push(answer);
+        side.chats.active.thread.messages.push(answer);
         side.insert("本筋の下書き");
         side.save();
-        let parent = side.active.thread.id;
+        let parent = side.chats.active.thread.id;
         assert!(side.begin_btw("伏線にする？".into()));
-        let child = side.active.thread.id;
+        let child = side.chats.active.thread.id;
         assert_ne!(child, parent);
-        side.active
+        side.chats.active
             .thread
             .messages
             .push(Message::new(Role::Assistant, "緑の表紙を見せる"));
@@ -264,11 +264,11 @@ fn side_chat_reopens_with_frozen_context_and_quotes_only_selected_text() {
         side.save();
         side.back_to_main(None);
         assert_eq!(side.prompt.cmd, "本筋の下書き");
-        assert_eq!(ed::messages(&side.active.thread).len(), 1);
-        assert_eq!(side.active.thread.messages[0].review[0].accepted, None);
-        side.active.thread.messages.push(Message::new(Role::User, "後の決定"));
-        side.active.persist(&mut side.store);
-        side.store
+        assert_eq!(ed::messages(&side.chats.active.thread).len(), 1);
+        assert_eq!(side.chats.active.thread.messages[0].review[0].accepted, None);
+        side.chats.active.thread.messages.push(Message::new(Role::User, "後の決定"));
+        side.chats.active.persist(&mut side.chats.store);
+        side.chats.store
             .decide(Decision {
                 thread: parent,
                 position: 0,
@@ -281,7 +281,7 @@ fn side_chat_reopens_with_frozen_context_and_quotes_only_selected_text() {
         assert_eq!(store.find("青い手帳").unwrap().len(), 1);
         assert_eq!(store.find("伏線").unwrap()[0].thread, child);
         side.resume(store.load(child).unwrap());
-        let input = ed::messages(&side.active.thread);
+        let input = ed::messages(&side.chats.active.thread);
         assert_eq!(input.len(), 3);
         assert_eq!(input[0].content, "青い手帳");
         assert!(input[1].content.ends_with("伏線にする？"));
@@ -292,9 +292,9 @@ fn side_chat_reopens_with_frozen_context_and_quotes_only_selected_text() {
         editor.set_external_selection(0.."緑の表紙".len());
         s.chat_key(K::Char('q'), Mods::NONE, tx);
         let side = s.chat.0.as_ref().unwrap();
-        assert_eq!(side.active.thread.id, parent);
+        assert_eq!(side.chats.active.thread.id, parent);
         assert_eq!(side.prompt.cmd, "本筋の下書き\n> 緑の表紙\n");
-        assert_eq!(side.active.thread.messages.len(), 2);
-        assert!(!side.active.running());
+        assert_eq!(side.chats.active.thread.messages.len(), 2);
+        assert!(!side.chats.active.running());
     });
 }

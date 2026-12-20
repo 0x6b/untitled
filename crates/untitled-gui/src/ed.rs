@@ -25,7 +25,7 @@ use untitled_assistant::{
     review::Review,
 };
 use untitled_core::editor::{DocumentId, session::Session};
-use untitled_store::chat::{Message, Role, SkillUse, Store, Thread};
+use untitled_store::chat::{Message, Role, SkillUse, Store};
 
 #[cfg(test)]
 use crate::GuiCommand;
@@ -79,20 +79,18 @@ fn run(
     )
 }
 
+pub type Conversation = untitled_assistant::conversations::Conversation<Request, ChatView>;
+pub type Conversations = untitled_assistant::conversations::Conversations<Request, ChatView>;
+
 #[derive(Default)]
-pub struct Conversation {
-    pub thread: Thread,
+pub struct ChatView {
     pub sent_selection: bool,
     pub sources: Vec<String>,
     pub research: HashMap<usize, Research>,
-    dirty_research: Vec<usize>,
-    pub notice: String,
-    pub unsaved: bool,
     pub commit: Option<Commit>,
-    request: Option<Request>,
 }
 
-struct Request {
+pub struct Request {
     target: Option<Target>,
     document: DocumentId,
     message: (i64, usize),
@@ -116,11 +114,11 @@ impl Workspace {
         let Some((chat, store)) = self.chat.conversation(id) else {
             return;
         };
-        if !chat.matches(token) {
+        if !matches(chat, token) {
             return;
         }
         let applied = updates.iter().any(|u| matches!(u, Update::Apply(_)));
-        let focus = chat.receive(updates, self.session.get_mut(), self.reviews.get_mut(), store, can_search);
+        let focus = receive(chat, updates, self.session.get_mut(), self.reviews.get_mut(), store, can_search);
         if focus && can_focus {
             self.focus_editor(tx);
         }
@@ -130,278 +128,249 @@ impl Workspace {
     }
 }
 
-impl Conversation {
-    pub fn resume(thread: Thread) -> Self {
-        Self { thread, ..Self::default() }
+pub fn stop(chat: &mut Conversation, store: &mut Store) {
+    chat.view.commit = None;
+    if let Some(request) = chat.request.take() {
+        finish_research(chat, request.message.1 - 1, store);
+        chat.notice = "Stopped".into();
     }
+}
 
-    pub fn running(&self) -> bool {
-        self.request.is_some()
+fn finish_research(chat: &mut Conversation, position: usize, store: &mut Store) {
+    if let Some(records) = chat.thread.research.get_mut(&position)
+        && Research::stop(records)
+    {
+        chat.mark_research(position);
+        chat.persist(store);
     }
+}
 
-    pub fn stop(&mut self, store: &mut Store) {
-        self.commit = None;
-        if let Some(request) = self.request.take() {
-            self.finish_research(request.message.1 - 1, store);
-            self.notice = "Stopped".into();
-        }
-    }
-
-    fn finish_research(&mut self, position: usize, store: &mut Store) {
-        if let Some(records) = self.thread.research.get_mut(&position)
-            && Research::stop(records)
-        {
-            self.mark_research(position);
-            self.persist(store);
-        }
-    }
-
-    pub fn mark_research(&mut self, position: usize) {
-        if !self.dirty_research.contains(&position) {
-            self.dirty_research.push(position);
-        }
-    }
-
-    pub fn awaiting_reply(&self) -> bool {
-        self.thread.messages.last().is_some_and(|m| m.role == Role::User)
-    }
-
-    pub fn persist(&mut self, store: &mut Store) {
-        self.unsaved = store
-            .save_with_research(&mut self.thread, &self.dirty_research)
-            .is_err();
-        if !self.unsaved {
-            self.dirty_research.clear();
-        }
-    }
-
-    pub fn start(
-        &mut self,
-        turn: Option<Turn>,
-        session: &mut Session,
-        db: &Path,
-        handle: AppHandle<Workspace>,
-    ) {
-        let id = self.thread.id;
-        let messages = ed::messages(&self.thread);
-        self.sent_selection =
-            turn.is_some() && session.active().external_selections().next().is_some();
-        let count = self.thread.messages.len();
-        let position = count - 1;
-        let records = self.thread.research.get(&position).map_or(&[][..], Vec::as_slice);
-        self.research.insert(position, Research::next_attempt(records));
-        self.sources.clear();
-        self.notice.clear();
-        let (target, tools) = turn
-            .map(|turn| {
-                let (target, doc) = Document::capture_tabs(session, db.to_owned(), id);
-                (target, (doc, turn))
-            })
-            .unzip();
-        let (tx, rx) = unbounded();
-        let (confirm, confirmations) = channel();
-        let token = Arc::new(());
-        self.request = Some(Request {
-            target,
-            document: session.active().buffer.document_id().clone(),
-            message: (id, count),
-            receipt: false,
-            confirm,
-            receiver: rx.clone(),
-            token: token.clone(),
-        });
-        // Keep the target and tracked ranges on the UI thread. Batch stream updates so
-        // the UI only needs to save and lay out Markdown once per batch.
-        spawn(move || {
-            let worker = spawn(move || run(tools, &messages, &tx, &confirmations));
-            while let Ok(first) = rx.recv_blocking() {
-                sleep(Duration::from_millis(40));
-                let mut updates = vec![first];
-                while let Ok(update) = rx.try_recv() {
-                    updates.push(update);
-                }
-                let token = token.clone();
-                handle.update(move |s, tx| s.ed_updates(id, &token, updates, tx));
+pub fn start(
+    chat: &mut Conversation,
+    turn: Option<Turn>,
+    session: &mut Session,
+    db: &Path,
+    handle: AppHandle<Workspace>,
+) {
+    let id = chat.thread.id;
+    let messages = ed::messages(&chat.thread);
+    chat.view.sent_selection =
+        turn.is_some() && session.active().external_selections().next().is_some();
+    let count = chat.thread.messages.len();
+    let position = count - 1;
+    let records = chat.thread.research.get(&position).map_or(&[][..], Vec::as_slice);
+    chat.view.research.insert(position, Research::next_attempt(records));
+    chat.view.sources.clear();
+    chat.notice.clear();
+    let (target, tools) = turn
+        .map(|turn| {
+            let (target, doc) = Document::capture_tabs(session, db.to_owned(), id);
+            (target, (doc, turn))
+        })
+        .unzip();
+    let (tx, rx) = unbounded();
+    let (confirm, confirmations) = channel();
+    let token = Arc::new(());
+    chat.request = Some(Request {
+        target,
+        document: session.active().buffer.document_id().clone(),
+        message: (id, count),
+        receipt: false,
+        confirm,
+        receiver: rx.clone(),
+        token: token.clone(),
+    });
+    // Keep the target and tracked ranges on the UI thread. Batch stream updates so
+    // the UI only needs to save and lay out Markdown once per batch.
+    spawn(move || {
+        let worker = spawn(move || run(tools, &messages, &tx, &confirmations));
+        while let Ok(first) = rx.recv_blocking() {
+            sleep(Duration::from_millis(40));
+            let mut updates = vec![first];
+            while let Ok(update) = rx.try_recv() {
+                updates.push(update);
             }
-            let result = worker.join().unwrap_or_else(|_| Err("Ed worker stopped".into()));
-            handle.update(move |s, tx| {
-                if let Some((chat, store)) = s.chat.conversation(id)
-                    && chat.matches(&token)
+            let token = token.clone();
+            handle.update(move |s, tx| s.ed_updates(id, &token, updates, tx));
+        }
+        let result = worker.join().unwrap_or_else(|_| Err("Ed worker stopped".into()));
+        handle.update(move |s, tx| {
+            if let Some((chat, store)) = s.chat.conversation(id)
+                && matches(chat, &token)
+            {
+                let request = chat.request.take().unwrap();
+                finish_research(chat, request.message.1 - 1, store);
+                if chat.view.commit.as_ref().is_some_and(Commit::waiting) {
+                    chat.view.commit = None;
+                }
+                if let Err(error) = result {
+                    chat.notice = error;
+                } else if !request.receipt
+                    && !chat.unsaved
+                    && !chat.awaiting_reply()
+                    && store.claim_initial_title(id).unwrap_or(false)
                 {
-                    let request = chat.request.take().unwrap();
-                    chat.finish_research(request.message.1 - 1, store);
-                    if chat.commit.as_ref().is_some_and(Commit::waiting) {
-                        chat.commit = None;
-                    }
-                    if let Err(error) = result {
-                        chat.notice = error;
-                    } else if !request.receipt
-                        && !chat.unsaved
-                        && !chat.awaiting_reply()
-                        && store.claim_initial_title(id).unwrap_or(false)
-                    {
-                        s.chat.name_after_reply(id, s.handle.clone());
-                    }
-                    s.changed(tx);
+                    s.chat.name_after_reply(id, s.handle.clone());
                 }
-            });
+                s.changed(tx);
+            }
         });
-    }
+    });
+}
 
-    fn matches(&self, token: &Arc<()>) -> bool {
-        self.request.as_ref().is_some_and(|r| Arc::ptr_eq(&r.token, token))
-    }
+fn matches(chat: &Conversation, token: &Arc<()>) -> bool {
+    chat.request.as_ref().is_some_and(|r| Arc::ptr_eq(&r.token, token))
+}
 
-    fn receive(
-        &mut self,
-        updates: Vec<Update>,
-        session: &mut Session,
-        reviews: &mut HashMap<DocumentId, Review>,
-        store: &mut Store,
-        can_search: bool,
-    ) -> bool {
-        let mut changed = false;
-        let mut focus_editor = false;
-        for update in updates {
-            let awaiting_reply = self.awaiting_reply();
-            let request = self.request.as_mut().unwrap();
-            match update {
-                Update::Read(Source::Agent(id, event)) => {
-                    let position = request.message.1 - 1;
-                    let records = self.thread.research.entry(position).or_default();
-                    self.research.entry(position).or_default().update(records, id, event);
-                    self.mark_research(position);
-                    changed = true;
+fn receive(
+    chat: &mut Conversation,
+    updates: Vec<Update>,
+    session: &mut Session,
+    reviews: &mut HashMap<DocumentId, Review>,
+    store: &mut Store,
+    can_search: bool,
+) -> bool {
+    let mut changed = false;
+    let mut focus_editor = false;
+    for update in updates {
+        let awaiting_reply = chat.awaiting_reply();
+        let request = chat.request.as_mut().unwrap();
+        match update {
+            Update::Read(Source::Agent(id, event)) => {
+                let position = request.message.1 - 1;
+                let records = chat.thread.research.entry(position).or_default();
+                chat.view.research.entry(position).or_default().update(records, id, event);
+                chat.mark_research(position);
+                changed = true;
+            }
+            Update::Read(Source::Document(source)) => {
+                if !chat.view.sources.contains(&source) {
+                    chat.view.sources.push(source);
                 }
-                Update::Read(Source::Document(source)) => {
-                    if !self.sources.contains(&source) {
-                        self.sources.push(source);
+            }
+            Update::Apply(Action::ShowSearch(query)) => {
+                let editor = session.active();
+                let result = if can_search && editor.mode().is_editing()
+                    && !editor.has_japanese_preedit()
+                    && request.target.as_ref().is_some_and(|t| t.matches_tab(editor))
+                {
+                    let (thread, count) = request.message;
+                    session.show_search(&query, thread, count - 1)
+                        .map(|()| Receipt::Searching)
+                        .map_err(|_| "Could not open Search")
+                } else {
+                    Err("Search not opened. Return to the original tab and chat first.")
+                };
+                focus_editor |= result.is_ok();
+                let _ = request.confirm.send(result);
+            }
+            Update::Apply(Action::GitDiff) => {
+                let editor = session.active();
+                if !request.target.as_ref().is_some_and(|t| t.matches_tab(editor))
+                    || chat.view.commit.is_some()
+                {
+                    let _ =
+                        request.confirm.send(Err("Return to the original tab and try again"));
+                    continue;
+                }
+                match Commit::start(editor, Some(request.confirm.clone())) {
+                    Ok(commit) => {
+                        if commit.waiting() {
+                            chat.view.sources.push("Git diff".into());
+                        }
+                        chat.view.commit = Some(commit);
+                    }
+                    Err(error) => {
+                        chat.notice = error.to_string();
+                        let _ = request.confirm.send(Err(
+                            if matches!(error, untitled_git::Error::Unchanged) {
+                                "Unchanged since HEAD"
+                            } else {
+                                "Git unavailable; see local notice"
+                            },
+                        ));
                     }
                 }
-                Update::Apply(Action::ShowSearch(query)) => {
-                    let editor = session.active();
-                    let result = if can_search && editor.mode().is_editing()
-                        && !editor.has_japanese_preedit()
-                        && request.target.as_ref().is_some_and(|t| t.matches_tab(editor))
-                    {
-                        let (thread, count) = request.message;
-                        session.show_search(&query, thread, count - 1)
-                            .map(|()| Receipt::Searching)
-                            .map_err(|_| "Could not open Search")
-                    } else {
-                        Err("Search not opened. Return to the original tab and chat first.")
+            }
+            Update::Apply(Action::CommitMessage(message)) => {
+                let result = chat
+                    .view.commit
+                    .as_mut()
+                    .filter(|c| c.waiting())
+                    .ok_or("First request a Git diff this turn")
+                    .map(|commit| {
+                        commit.suggest(&message);
+                        Receipt::Pending
+                    });
+                let _ = request.confirm.send(result);
+            }
+            Update::Read(Source::Skill(name)) => {
+                chat.thread.messages[request.message.1 - 1].skill =
+                    Some(SkillUse { name, automatic: true, resources: Vec::new() });
+                changed = true;
+            }
+            Update::Read(Source::Resource(path)) => {
+                if let Some(skill) = &mut chat.thread.messages[request.message.1 - 1].skill
+                    && !skill.resources.contains(&path)
+                {
+                    skill.resources.push(path);
+                    changed = true;
+                }
+            }
+            Update::Apply(action) => {
+                let result =
+                    request.target.as_ref().ok_or("No edit target").and_then(|target| {
+                        ed::apply(action, target, session, reviews, request.message)
+                    });
+                let _ = request.confirm.send(result.map(|(value, title)| {
+                    let notice = match &value {
+                        Receipt::Diff(_) | Receipt::Pending | Receipt::Searching => unreachable!(),
+                        Receipt::Opened(_) => format!("Opened {title}"),
+                        Receipt::Created(_) => format!("Created {title}"),
+                        Receipt::Proposed(_) => format!("Review in {title} · Alt+n"),
                     };
-                    focus_editor |= result.is_ok();
-                    let _ = request.confirm.send(result);
-                }
-                Update::Apply(Action::GitDiff) => {
-                    let editor = session.active();
-                    if !request.target.as_ref().is_some_and(|t| t.matches_tab(editor))
-                        || self.commit.is_some()
-                    {
-                        let _ =
-                            request.confirm.send(Err("Return to the original tab and try again"));
-                        continue;
-                    }
-                    match Commit::start(editor, Some(request.confirm.clone())) {
-                        Ok(commit) => {
-                            if commit.waiting() {
-                                self.sources.push("Git diff".into());
-                            }
-                            self.commit = Some(commit);
-                        }
-                        Err(error) => {
-                            self.notice = error.to_string();
-                            let _ = request.confirm.send(Err(
-                                if matches!(error, untitled_git::Error::Unchanged) {
-                                    "Unchanged since HEAD"
-                                } else {
-                                    "Git unavailable; see local notice"
-                                },
-                            ));
-                        }
-                    }
-                }
-                Update::Apply(Action::CommitMessage(message)) => {
-                    let result = self
-                        .commit
-                        .as_mut()
-                        .filter(|c| c.waiting())
-                        .ok_or("First request a Git diff this turn")
-                        .map(|commit| {
-                            commit.suggest(&message);
-                            Receipt::Pending
-                        });
-                    let _ = request.confirm.send(result);
-                }
-                Update::Read(Source::Skill(name)) => {
-                    self.thread.messages[request.message.1 - 1].skill =
-                        Some(SkillUse { name, automatic: true, resources: Vec::new() });
-                    changed = true;
-                }
-                Update::Read(Source::Resource(path)) => {
-                    if let Some(skill) = &mut self.thread.messages[request.message.1 - 1].skill
-                        && !skill.resources.contains(&path)
-                    {
-                        skill.resources.push(path);
+                    let proposal = matches!(value, Receipt::Proposed(_));
+                    focus_editor |=
+                        proposal && session.active().buffer.document_id() == &request.document;
+                    // Retain a message for review feedback if stopped after applying.
+                    if awaiting_reply {
+                        let content = if proposal {
+                            "Sent suggestions to Review.".into()
+                        } else {
+                            notice.clone()
+                        };
+                        chat.thread.messages.push(Message::new(Role::Assistant, content));
+                        request.receipt = true;
                         changed = true;
                     }
-                }
-                Update::Apply(action) => {
-                    let result =
-                        request.target.as_ref().ok_or("No edit target").and_then(|target| {
-                            ed::apply(action, target, session, reviews, request.message)
-                        });
-                    let _ = request.confirm.send(result.map(|(value, title)| {
-                        let notice = match &value {
-                            Receipt::Diff(_) | Receipt::Pending | Receipt::Searching => unreachable!(),
-                            Receipt::Opened(_) => format!("Opened {title}"),
-                            Receipt::Created(_) => format!("Created {title}"),
-                            Receipt::Proposed(_) => format!("Review in {title} · Alt+n"),
-                        };
-                        let proposal = matches!(value, Receipt::Proposed(_));
-                        focus_editor |=
-                            proposal && session.active().buffer.document_id() == &request.document;
-                        // Retain a message for review feedback if stopped after applying.
-                        if awaiting_reply {
-                            let content = if proposal {
-                                "Sent suggestions to Review.".into()
-                            } else {
-                                notice.clone()
-                            };
-                            self.thread.messages.push(Message::new(Role::Assistant, content));
-                            request.receipt = true;
-                            changed = true;
-                        }
-                        if proposal {
-                            self.thread.messages[request.message.1].review =
-                                reviews[&request.document].snapshot();
-                            changed = true;
-                        }
-                        self.notice = notice;
-                        value
-                    }));
-                }
-                Update::Text(text) => {
-                    if awaiting_reply {
-                        self.thread.messages.push(Message::new(Role::Assistant, text));
-                    } else {
-                        let content = &mut self.thread.messages.last_mut().unwrap().content;
-                        if request.receipt {
-                            content.clear();
-                            request.receipt = false;
-                        }
-                        content.push_str(&text);
+                    if proposal {
+                        chat.thread.messages[request.message.1].review =
+                            reviews[&request.document].snapshot();
+                        changed = true;
                     }
-                    changed = true;
+                    chat.notice = notice;
+                    value
+                }));
+            }
+            Update::Text(text) => {
+                if awaiting_reply {
+                    chat.thread.messages.push(Message::new(Role::Assistant, text));
+                } else {
+                    let content = &mut chat.thread.messages.last_mut().unwrap().content;
+                    if request.receipt {
+                        content.clear();
+                        request.receipt = false;
+                    }
+                    content.push_str(&text);
                 }
+                changed = true;
             }
         }
-        if changed {
-            self.persist(store);
-        }
-        focus_editor
     }
+    if changed {
+        chat.persist(store);
+    }
+    focus_editor
 }
 
 #[test]
@@ -418,7 +387,7 @@ fn agent_spinners_finish_independently_of_ed() {
         s.toggle(Panel::Ed, tx);
         let (chat, store) = s.chat.conversation(0).unwrap();
         chat.thread.messages.push(Message::new(Role::User, "照合して"));
-        chat.research.insert(0, Research::next_attempt(&[]));
+        chat.view.research.insert(0, Research::next_attempt(&[]));
         chat.persist(store);
         id = chat.thread.id;
         let session = s.session.get_mut();
@@ -472,7 +441,7 @@ fn agent_spinners_finish_independently_of_ed() {
     }
     rt.update(|s, tx| {
         let (chat, store) = s.chat.conversation(id).unwrap();
-        chat.stop(store);
+        stop(chat, store);
         let saved = store.load(id).unwrap();
         let records = &saved.research[&0];
         assert_eq!(records.len(), 2);
@@ -690,7 +659,7 @@ fn automatic_skill_and_late_resource_link_to_the_original_request() {
             s.ed_updates(id, &token, vec![Update::Read(Source::Resource(resource.into()))], tx);
         }
         let (chat, store) = s.chat.conversation(id).unwrap();
-        chat.stop(store);
+        stop(chat, store);
         let saved = store.load(id).unwrap();
         let skill = saved.messages[0].skill.as_ref().unwrap();
         assert!(skill.automatic);
@@ -854,7 +823,7 @@ fn proposals_and_search_respect_the_focused_prompt() {
         assert!(s.chat.conversation(id).unwrap().0.running());
         if matches!(case, "project tab" | "parked project") {
             let (chat, store) = s.chat.conversation(id).unwrap();
-            chat.stop(store);
+            stop(chat, store);
             let saved = store.load(id).unwrap();
             assert_eq!(saved.target(1), Some(saved.targets[&0].as_str()));
             assert!(s.session.get_mut().active().buffer.text().is_empty());
@@ -870,7 +839,7 @@ fn proposals_and_search_respect_the_focused_prompt() {
         }
         if case == "prompt" {
             let (chat, store) = s.chat.conversation(id).unwrap();
-            chat.stop(store);
+            stop(chat, store);
             let saved = store.load(id).unwrap();
             assert_eq!(saved.messages[1].content, "Sent suggestions to Review.");
             assert_eq!(saved.messages[1].review[0].edits[0].original, "雨");

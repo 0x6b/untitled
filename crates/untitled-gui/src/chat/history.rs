@@ -295,7 +295,7 @@ impl Sidebar {
         } else {
             self.history.automatic.insert(id, token.clone());
         }
-        let Ok(thread) = self.store.load(id) else {
+        let Ok(thread) = self.chats.store.load(id) else {
             self.generated(id, &token, explicit, None);
             return;
         };
@@ -325,12 +325,12 @@ impl Sidebar {
             if let Some(title) = title {
                 h.edit(id, title);
             } else {
-                self.active.notice = "Could not suggest a title".into();
+                self.chats.active.notice = "Could not suggest a title".into();
             }
         } else if h.automatic.get(&id).is_some_and(|t| Arc::ptr_eq(t, token)) {
             h.automatic.remove(&id);
             if let Some(title) = title
-                && self.store.set_title(id, &title, false).unwrap_or(false)
+                && self.chats.store.set_title(id, &title, false).unwrap_or(false)
             {
                 h.retitle(id, &title);
             }
@@ -383,7 +383,7 @@ pub(super) fn tree(state: &Workspace, kit: &Kit, metrics: Metrics) -> El {
     .on_rename_cancel(|s, _, tx| {
         let side = s.chat.0.as_mut().unwrap();
         side.history.rename = None;
-        side.active.notice.clear();
+        side.chats.active.notice.clear();
         tx.instant();
     })
     .on_rename(|s, key, value, tx| {
@@ -393,13 +393,13 @@ pub(super) fn tree(state: &Workspace, kit: &Kit, metrics: Metrics) -> El {
         }
         let Some(Row::Thread(thread, ..)) = side.history.tree.get(key) else { return };
         let title = value.trim();
-        if side.store.set_title(thread.id, title, true).unwrap_or(false) {
+        if side.chats.store.set_title(thread.id, title, true).unwrap_or(false) {
             side.history.retitle(thread.id, title);
             side.refresh_links();
-            side.active.notice.clear();
+            side.chats.active.notice.clear();
         } else {
             let id = thread.id;
-            side.active.notice = if title.is_empty() || title.contains(['\n', '\r']) {
+            side.chats.active.notice = if title.is_empty() || title.contains(['\n', '\r']) {
                 "Enter a non-empty, single-line title"
             } else {
                 "Could not save title"
@@ -429,10 +429,10 @@ mod tests {
             s.file = dir.path().join("session.sqlite");
             s.toggle(Panel::Ed, tx);
             let side = s.chat.0.as_mut().unwrap();
-            side.active.thread.messages = vec![Message::new(Role::User, "最初の依頼")];
+            side.chats.active.thread.messages = vec![Message::new(Role::User, "最初の依頼")];
             side.insert("下書き");
             side.save();
-            side.store
+            side.chats.store
                 .save(&mut Thread { draft: "別の会話".into(), ..Default::default() })
                 .unwrap();
             side.history();
@@ -453,13 +453,13 @@ mod tests {
         let (dir, mut rt) = history();
         rt.update(|s, tx| {
             let side = s.chat.0.as_mut().unwrap();
-            let mut root = side.store.load(1).unwrap();
-            let parent = side.store.handoff(&root, "起点", "同名\n概要".into()).unwrap();
+            let mut root = side.chats.store.load(1).unwrap();
+            let parent = side.chats.store.handoff(&root, "起点", "同名\n概要".into()).unwrap();
             root.messages.extend(vec![Message::new(Role::Assistant, "続き"); 150]);
-            side.store.save(&mut root).unwrap();
-            side.store.handoff(&root, "起点", "同名\n別案".into()).unwrap();
-            let child = side.store.handoff(&parent, "同名", "孫\n概要".into()).unwrap();
-            side.store = Store::open(&dir.path().join("chat.sqlite")).unwrap();
+            side.chats.store.save(&mut root).unwrap();
+            side.chats.store.handoff(&root, "起点", "同名\n別案".into()).unwrap();
+            let child = side.chats.store.handoff(&parent, "同名", "孫\n概要".into()).unwrap();
+            side.chats.store = Store::open(&dir.path().join("chat.sqlite")).unwrap();
             side.resume(child);
             side.history();
             tx.instant();
@@ -470,11 +470,11 @@ mod tests {
         }
         let side = rt.state.chat.0.as_ref().unwrap();
         assert_eq!(side.history.tree.cursor(), Some("5/1"));
-        assert_eq!(side.active.thread.id, 5);
+        assert_eq!(side.chats.active.thread.id, 5);
         press(&mut rt, Key::Enter);
         let side = rt.state.chat.0.as_ref().unwrap();
         assert_eq!(side.prompt.cmd, "下書き");
-        assert_eq!(side.active.thread.messages.len(), 151);
+        assert_eq!(side.chats.active.thread.messages.len(), 151);
         assert!(rt.find("copy-message-0").is_some());
         assert!(rt.find("copy-message-150").is_none());
         assert!(
@@ -512,14 +512,14 @@ mod tests {
         press(&mut rt, Key::Enter);
         let side = rt.state.chat.0.as_mut().unwrap();
         side.generated(1, &old, false, Some("遅れた提案".into()));
-        let rows = side.store.summaries().unwrap();
+        let rows = side.chats.store.summaries().unwrap();
         assert_eq!(rows[1].title, "雨の結び");
         assert_eq!(rows[1].title_source.as_deref(), Some("manual"));
-        assert_eq!(side.store.load(1).unwrap().draft, "下書き");
+        assert_eq!(side.chats.store.load(1).unwrap().draft, "下書き");
         press(&mut rt, Key::Up);
         press(&mut rt, Key::Enter);
         let side = rt.state.chat.0.as_mut().unwrap();
-        assert_eq!(side.active.thread.id, 2);
+        assert_eq!(side.chats.active.thread.id, 2);
         assert_eq!(side.prompt.cmd, "別の会話");
     }
 
@@ -551,11 +551,11 @@ mod tests {
             });
             rt.frame(0.1);
             rt.frame(0.1);
-            let rows = rt.state.chat.0.as_ref().unwrap().store.summaries().unwrap();
+            let rows = rt.state.chat.0.as_ref().unwrap().chats.store.summaries().unwrap();
             assert_eq!(rows[0].title_source.as_deref(), Some("auto"));
             press(&mut rt, key);
         }
-        let rows = rt.state.chat.0.as_ref().unwrap().store.summaries().unwrap();
+        let rows = rt.state.chat.0.as_ref().unwrap().chats.store.summaries().unwrap();
         assert_eq!(rows[0].title, "新しい案");
         assert_eq!(rows[0].title_source.as_deref(), Some("manual"));
     }
@@ -576,6 +576,6 @@ mod tests {
         assert!(!rt.state.chat.prompt().unwrap().has_japanese_preedit());
         press(&mut rt, Key::Enter);
         let side = rt.state.chat.0.as_ref().unwrap();
-        assert_eq!(side.store.summaries().unwrap()[1].title, "東京");
+        assert_eq!(side.chats.store.summaries().unwrap()[1].title, "東京");
     }
 }
