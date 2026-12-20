@@ -17,6 +17,7 @@ pub enum Menu {
     PreviewLink(PointerPress, String),
     Tab(PointerPress, usize),
     ConfirmClose(HashSet<DocumentId>),
+    CloseFolder(WorkspaceId),
     RestoreEd(Restore),
 }
 
@@ -81,6 +82,41 @@ impl Menu {
                     .body_padded(true)
                     .body_scrollable(true)
                     .child(files)
+                    .footer(buttons)
+                    .on_close_tx(cancel)
+                    .build(kit, layer);
+                return;
+            }
+            Self::CloseFolder(_) => {
+                let cancel = |s: &mut Workspace, _: &mut Tx| s.editor_menu = None;
+                let buttons = row()
+                    .gap(6.)
+                    .child(
+                        Button::new("Cancel")
+                            .control_size(ControlSize::Small)
+                            .on_press(cancel)
+                            .build(kit)
+                            .key("cancel-folder-close"),
+                    )
+                    .child(
+                        Button::new("Close Folder")
+                            .control_size(ControlSize::Small)
+                            .on_press(|s: &mut Workspace, tx: &mut Tx| {
+                                if let Some(Self::CloseFolder(id)) = s.editor_menu.take()
+                                    && id == s.current
+                                {
+                                    s.close_project(true, tx);
+                                }
+                            })
+                            .build(kit)
+                            .key("confirm-folder-close"),
+                    );
+                Dialog::new("close-project", "Close folder and stop Terminal?")
+                    .open(true)
+                    .width(410.)
+                    .fit()
+                    .close_button(false)
+                    .description(format!("Closing {} ends its terminal session and may interrupt running commands. Switch workspaces to keep it running.", session.workspace_name()))
                     .footer(buttons)
                     .on_close_tx(cancel)
                     .build(kit, layer);

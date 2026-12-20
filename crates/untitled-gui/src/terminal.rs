@@ -165,6 +165,10 @@ fn terminal_preedit_keeps_focus_across_tab_and_shortcut_input() {
 }
 
 impl Terminal {
+    pub fn has_live_shell(&mut self) -> bool {
+        self.shell.as_mut().is_some_and(|shell| !matches!(shell.child.try_wait(), Ok(Some(_))))
+    }
+
     pub fn composing(&self) -> bool {
         !self.preedit.is_empty()
     }

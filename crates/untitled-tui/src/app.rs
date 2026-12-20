@@ -124,6 +124,14 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
                     session.active().msg = err.to_string();
                 }
             }
+            Action::Command(Outcome::CloseFolder) => {
+                if let Err(err) = session.close_folder() {
+                    session.active().msg = format!("Close failed: {err}");
+                } else {
+                    input.tab_order = Default::default();
+                    checkpoint.clear_deadline();
+                }
+            }
             Action::Command(Outcome::QuitAll) => match session.persist(&file) {
                 Ok(()) => break,
                 Err(err) => {

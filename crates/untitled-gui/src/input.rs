@@ -48,6 +48,45 @@ impl Workspace {
         tx.blur();
     }
 
+    pub(super) fn close_project(&mut self, confirmed: bool, tx: &mut Tx) {
+        if self.session.get_mut().project_root().is_none() {
+            self.session.get_mut().active().msg = "No folder open".into();
+            return;
+        }
+        if self.project_chat_busy()
+            || self.session.get_mut().tabs.iter().any(|e| {
+                self.reviews.borrow().get(e.buffer.document_id()).is_some_and(Review::busy)
+            })
+        {
+            self.session.get_mut().active().msg =
+                "Finish Ed or Review first, or switch workspaces instead".into();
+            return;
+        }
+        if !confirmed && self.terminal.get_mut().has_live_shell() {
+            self.editor_menu = Some(Menu::CloseFolder(self.current.clone()));
+            return;
+        }
+        if !self.chat_flush() {
+            self.session.get_mut().active().msg = "Chat not saved".into();
+            return;
+        }
+        let session = self.session.get_mut();
+        if let Err(err) = session.close_folder() {
+            session.active().msg = format!("Close failed: {err}");
+            return;
+        }
+        self.reviews
+            .get_mut()
+            .retain(|id, _| session.all_tabs().any(|e| e.buffer.document_id() == id));
+        self.previews = Default::default();
+        self.panes = Default::default();
+        self.images = Default::default();
+        self.focus_editor(tx);
+        let previous = self.current.clone();
+        self.changed(tx);
+        self.inactive.remove(&previous);
+    }
+
     pub fn close(&mut self, index: usize, last: LastTab, tx: &mut Tx) {
         if !self.chat_flush() {
             self.session.get_mut().active().msg = "Chat not saved".into();
@@ -657,6 +696,7 @@ impl Workspace {
                 let index = self.session.get_mut().panes.active();
                 self.close(index, LastTab::NewScratch, tx);
             }
+            Outcome::CloseFolder => self.close_project(false, tx),
             Outcome::QuitAll => tx.request_quit(),
             Outcome::OpenExternal(target) => {
                 if let Err(e) = open_external(target) {

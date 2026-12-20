@@ -541,6 +541,14 @@ impl Workspace {
         }
     }
 
+    pub fn project_chat_busy(&self) -> bool {
+        let Some(chat) = &self.chat.0 else { return false };
+        let scope = self.session.borrow().conversation_scope();
+        std::iter::once(&chat.active).chain(chat.background.values()).any(|c| {
+            c.thread.document == scope && (c.running() || c.commit.is_some())
+        }) || chat.handoff.is_some()
+    }
+
     pub fn chat_flush(&mut self) -> bool {
         self.chat.0.as_mut().is_none_or(Sidebar::flush)
     }

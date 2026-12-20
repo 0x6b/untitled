@@ -636,7 +636,10 @@ fn only_a_proposal_for_the_focused_prompt_returns_to_the_editor() {
                 s.chat_paste("next request");
             }
             "parked project" => {
-                s.session.get_mut().close_folder().unwrap();
+                s.close_project(false, tx);
+                assert!(s.session.get_mut().project_root().is_some());
+                assert!(s.session.get_mut().active().msg.contains("switch workspaces"));
+                s.session.get_mut().select_workspace(0).unwrap();
                 s.chat_follow();
             }
             "prompt" => (),
@@ -675,6 +678,9 @@ fn only_a_proposal_for_the_focused_prompt_returns_to_the_editor() {
                 s.chat.prompt_mut().unwrap().cmd = "/handoff".into();
                 s.chat_command(GuiCommand::SendChat, tx);
                 assert!(s.chat.conversation(id).unwrap().0.notice.contains("Finish Review"));
+                s.close_project(false, tx);
+                assert!(s.session.get_mut().project_root().is_some());
+                assert!(s.session.get_mut().active().msg.contains("Finish Ed or Review"));
             }
         }
         if case == "prompt" {

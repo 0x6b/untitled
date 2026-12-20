@@ -254,7 +254,7 @@ impl Metrics {
                             session.prompt_open_folder();
                             Ok(())
                         }
-                        WorkspaceAction::Close => session.close_folder(),
+                        WorkspaceAction::Close => return s.close_project(false, tx),
                     };
                     if let Err(err) = result {
                         session.active().msg = err.to_string();

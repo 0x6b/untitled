@@ -491,11 +491,7 @@ impl Session {
             EqualizePanes => self.panes.resize(0.5),
             Buffers => self.start_buffer_picker(),
             Workspaces => self.start_workspace_picker(),
-            CloseFolder => {
-                if let Err(err) = self.close_folder() {
-                    self.active().msg = err.to_string();
-                }
-            }
+            CloseFolder => return Outcome::CloseFolder,
             GlobalSearch => {
                 if let Err(err) = self.active().start_global_search() {
                     self.active().msg = err.to_string();
@@ -518,6 +514,7 @@ pub enum Outcome {
     OpenExternal(OsString),
     Done,
     Close(LastTab),
+    CloseFolder,
     QuitAll,
 }
 
