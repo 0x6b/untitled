@@ -27,6 +27,9 @@ static WORKER: LazyLock<Sender<Request>> = LazyLock::new(|| {
                 .map(|result| resolve(&text, result.messages))
                 .map_err(str::to_owned);
             let _ = reply.try_send((text, result));
+            if let Ok(engine) = &mut engine {
+                engine.request_gc();
+            }
         }
     });
     send
