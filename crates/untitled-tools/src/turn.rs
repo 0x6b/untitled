@@ -615,7 +615,9 @@ mod tests {
 
     #[test]
     fn saved_research_is_parent_only_scoped_and_paginated() {
-        use untitled_store::chat::{self, Citation, Message, ResearchOutcome, ResearchRecord, Role, Store, Thread};
+        use untitled_store::chat::{
+            self, Citation, Message, ResearchOutcome, ResearchRecord, Role, Store, Thread,
+        };
         let dir = tempdir().unwrap();
         let db = dir.path().join("session.sqlite");
         let mut session = Session::open_locked(&db, vec![], |_| {}).unwrap();
@@ -625,19 +627,24 @@ mod tests {
             messages: vec![Message::new(Role::User, "prompt")],
             ..Default::default()
         };
-        let reports = (1..=21).map(|attempt| ResearchRecord {
-            attempt,
-            id: format!("agent-{attempt}"),
-            task: "investigate".into(),
-            web: true,
-            forked: false,
-            start: 10,
-            finish: Some(11),
-            sources: vec!["source".into()],
-            citations: vec![Citation { title: "資料".into(), url: "https://example.org".into() }],
-            outcome: ResearchOutcome::Report(format!("{}end", "雨".repeat(8192))),
-            delivered: true,
-        }).collect();
+        let reports = (1..=21)
+            .map(|attempt| ResearchRecord {
+                attempt,
+                id: format!("agent-{attempt}"),
+                task: "investigate".into(),
+                web: true,
+                forked: false,
+                start: 10,
+                finish: Some(11),
+                sources: vec!["source".into()],
+                citations: vec![Citation {
+                    title: "資料".into(),
+                    url: "https://example.org".into(),
+                }],
+                outcome: ResearchOutcome::Report(format!("{}end", "雨".repeat(8192))),
+                delivered: true,
+            })
+            .collect();
         thread.research.insert(0, reports);
         store.save_with_research(&mut thread, &[0]).unwrap();
         let (_, mut doc) = Document::capture_tabs(&mut session, db.clone(), thread.id);
@@ -661,7 +668,10 @@ mod tests {
         let end = doc.call("read_research", &args);
         assert_eq!(end["report"], "end");
         assert!(end["next_cursor"].is_null());
-        let mut other = Thread { document: thread.document.clone(), ..Default::default() };
+        let mut other = Thread {
+            document: thread.document.clone(),
+            ..Default::default()
+        };
         store.save(&mut other).unwrap();
         let (_, mut unrelated) = Document::capture_tabs(&mut session, db.clone(), other.id);
         assert!(unrelated.call("read_research", &args)["error"].is_string());

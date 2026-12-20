@@ -77,7 +77,11 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
             weather = Weather::Fetching(spawn(fetch_weather));
         }
         let timeout = checkpoint.timeout();
-        let until = timeout.map(|t| Instant::now() + t).into_iter().chain(clock_deadline).min();
+        let until = timeout
+            .map(|t| Instant::now() + t)
+            .into_iter()
+            .chain(clock_deadline)
+            .min();
         let event = loop {
             let tick =
                 Duration::from_millis(if session.project_search_running() { 25 } else { 100 });

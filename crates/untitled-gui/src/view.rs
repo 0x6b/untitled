@@ -225,7 +225,13 @@ impl Metrics {
             .gap(4.)
             .hover_fill(kit.c.layer_02)
             .help(help)
-            .child(text(name).font(self.mono()).color(kit.c.text_base).shrink().truncate_fade())
+            .child(
+                text(name)
+                    .font(self.mono())
+                    .color(kit.c.text_base)
+                    .shrink()
+                    .truncate_fade(),
+            )
             .child(text("▴").font(self.mono()).color(kit.c.text_muted))
             .on_press(|s: &mut Workspace| {
                 if !s.composing() {
@@ -276,9 +282,8 @@ impl Metrics {
                 .separator()
                 .item(item("Open Folder…".into(), WorkspaceAction::Open).key("open-folder"));
             if session.project_root().is_some() {
-                menu = menu.item(
-                    item("Close Folder".into(), WorkspaceAction::Close).key("close-folder"),
-                );
+                menu = menu
+                    .item(item("Close Folder".into(), WorkspaceAction::Close).key("close-folder"));
             }
         }
         menu.build(kit, layer)
@@ -459,9 +464,13 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         // Clip the covered side without moving the document or changing its wrap width.
         let from_left = s.chat.reference().is_none();
         let offset = if from_left { preview_width } else { 0. };
-        content = el().size(visible, pane_h).clip_soft(0.).child(content.absolute(-offset, 0.));
+        content = el()
+            .size(visible, pane_h)
+            .clip_soft(0.)
+            .child(content.absolute(-offset, 0.));
         let edge = if from_left { preview_width - 1. } else { 0. };
-        let overlay = overlay.child(el().size(1., pane_h).fill(kit.c.border_muted).absolute(edge, 0.));
+        let overlay =
+            overlay.child(el().size(1., pane_h).fill(kit.c.border_muted).absolute(edge, 0.));
         editor = if from_left {
             editor.child(overlay).child(content)
         } else {

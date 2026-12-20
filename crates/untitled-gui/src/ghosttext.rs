@@ -222,7 +222,9 @@ impl Workspace {
     pub(super) fn sync_ghosttext(&mut self) {
         let session = self.session.get_mut();
         self.ghosttext.fields.retain(|id, _| {
-            session.all_tabs().any(|e| e.ghosttext_connected && e.buffer.document_id() == id)
+            session
+                .all_tabs()
+                .any(|e| e.ghosttext_connected && e.buffer.document_id() == id)
         });
         if self.ghosttext.polling || self.ghosttext.fields.is_empty() {
             return;

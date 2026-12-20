@@ -166,7 +166,9 @@ fn terminal_preedit_keeps_focus_across_tab_and_shortcut_input() {
 
 impl Terminal {
     pub fn has_live_shell(&mut self) -> bool {
-        self.shell.as_mut().is_some_and(|shell| !matches!(shell.child.try_wait(), Ok(Some(_))))
+        self.shell
+            .as_mut()
+            .is_some_and(|shell| !matches!(shell.child.try_wait(), Ok(Some(_))))
     }
 
     pub fn composing(&self) -> bool {
@@ -358,7 +360,10 @@ impl Shell {
         let cols = ((width - 16.) / cw).max(2.) as u16;
         let rows = (height / lh - 1.).max(1.) as u16;
         if (cols as usize, rows as usize) != (self.grid.columns(), self.grid.screen_lines())
-            && self.master.resize(PtySize { cols, rows, ..Default::default() }).is_ok()
+            && self
+                .master
+                .resize(PtySize { cols, rows, ..Default::default() })
+                .is_ok()
         {
             self.grid.resize(CrosswordsSize::new(cols.into(), rows.into()));
         }

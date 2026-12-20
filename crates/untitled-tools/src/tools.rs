@@ -355,7 +355,8 @@ pub struct SpawnAgent {
     /// Both roles research the manuscript and history without editing.
     #[serde(rename = "agent_type")]
     _agent_type: Option<AgentType>,
-    /// True forks the current thread history into the new agent; false or omitted starts with only the initial prompt.
+    /// True forks the current thread history into the new agent; false or omitted starts with only
+    /// the initial prompt.
     #[serde(default)]
     pub fork_context: bool,
 }

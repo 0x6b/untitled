@@ -75,7 +75,9 @@ mod tests {
         assert_eq!(usage.window, 1_050_000);
         let base = usage.fraction(&[], "");
         assert!(
-            base > ChatUsage::for_model(DEFAULT_MODEL, &json!([]), "").unwrap().fraction(&[], "")
+            base > ChatUsage::for_model(DEFAULT_MODEL, &json!([]), "")
+                .unwrap()
+                .fraction(&[], "")
         );
         let mut skill =
             ChatUsage::for_model(DEFAULT_MODEL, &tools, &"港の物語".repeat(100)).unwrap();

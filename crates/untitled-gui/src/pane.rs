@@ -914,7 +914,11 @@ impl Workspace {
         let m = m.compact();
         let cols = (status_width / m.cell) as usize;
         let style = theme["ui.statusline"];
-        let mut bar = row().key("status-bar").size(status_width, line).items_center().clip_soft(0.);
+        let mut bar = row()
+            .key("status-bar")
+            .size(status_width, line)
+            .items_center()
+            .clip_soft(0.);
         let overflow = m.overflow_message(ed);
         let mut caret = None;
         let mut status = if palette {

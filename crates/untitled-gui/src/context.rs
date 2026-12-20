@@ -48,9 +48,18 @@ impl Menu {
                 for file in &plan.files {
                     let action = if file.replaces_file() { "Replace" } else { "Create" };
                     files = files.child(
-                        row().w_full().gap(8.)
-                            .child(text(action).font(kit.ty.ui_medium).w(64.).color(kit.c.text_muted))
-                            .child(text(file.relative).font(kit.ty.ui).color(kit.c.text_base).wrap_anywhere()),
+                        row()
+                            .w_full()
+                            .gap(8.)
+                            .child(
+                                text(action).font(kit.ty.ui_medium).w(64.).color(kit.c.text_muted),
+                            )
+                            .child(
+                                text(file.relative)
+                                    .font(kit.ty.ui)
+                                    .color(kit.c.text_base)
+                                    .wrap_anywhere(),
+                            ),
                     );
                 }
                 let buttons = row()

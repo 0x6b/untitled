@@ -39,12 +39,17 @@ pub(super) async fn backup_before_workspace(
     }
     match destination.symlink_metadata() {
         Ok(meta) if meta.is_file() && meta.len() > 0 => return Ok(()),
-        Ok(_) => return Err(io::Error::other(format!("Invalid backup: {}", destination.display()))),
+        Ok(_) => {
+            return Err(io::Error::other(format!("Invalid backup: {}", destination.display())));
+        }
         Err(err) if err.kind() == io::ErrorKind::NotFound => {}
         Err(err) => return Err(err),
     }
     let temp = NamedTempFile::new_in(destination.parent().unwrap())?;
-    let path = temp.path().to_str().ok_or_else(|| io::Error::other("Invalid backup path"))?;
+    let path = temp
+        .path()
+        .to_str()
+        .ok_or_else(|| io::Error::other("Invalid backup path"))?;
     statement("VACUUM INTO ?1")
         .bind(path)
         .exec(db)

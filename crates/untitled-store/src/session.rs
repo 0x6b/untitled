@@ -98,8 +98,11 @@ async fn connect(path: &Path) -> Result<Db> {
         return Err(Error::new(ErrorKind::NotFound, "Session database is missing"));
     }
     let mut db = open_database(path).await?;
-    backup_before_workspace(&mut db, &path.with_file_name("session.pre-workspace.sqlite"), 1).await?;
-    migrate(&mut db, "session", &[], SESSION_MIGRATIONS).await.map_err(Error::other)?;
+    backup_before_workspace(&mut db, &path.with_file_name("session.pre-workspace.sqlite"), 1)
+        .await?;
+    migrate(&mut db, "session", &[], SESSION_MIGRATIONS)
+        .await
+        .map_err(Error::other)?;
     Ok(db)
 }
 

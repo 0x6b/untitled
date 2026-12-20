@@ -170,13 +170,17 @@ impl Definitions {
                     }
                 }
                 if RestoreFile::read(&dir, file.relative, file.content)? != *file {
-                    return Err(format!("{} changed. Run /ed restore-defaults again.", file.relative));
+                    return Err(format!(
+                        "{} changed. Run /ed restore-defaults again.",
+                        file.relative
+                    ));
                 }
                 if file.replaces_file() {
                     staged.persist(&file.path)
                 } else {
                     staged.persist_noclobber(&file.path)
-                }.map_err(|e| error(e.error))?;
+                }
+                .map_err(|e| error(e.error))?;
                 applied.push((&file.path, backup));
             }
             self.reload()
@@ -417,7 +421,8 @@ fn resources(
                 .unwrap()
                 .to_str()
                 .ok_or_else(|| format!("{}: invalid filename", path.display()))?;
-            files.insert(relative.replace(MAIN_SEPARATOR, "/"), Cow::Owned(text(&path, remaining)?));
+            files
+                .insert(relative.replace(MAIN_SEPARATOR, "/"), Cow::Owned(text(&path, remaining)?));
         }
     }
     Ok(())
@@ -490,7 +495,10 @@ fn load(dir: &Path) -> Result<Arc<Catalog>, String> {
         if name == "help" {
             for &(file, source) in HELP_REFERENCES {
                 if skill.resources.insert(file.into(), Cow::Borrowed(source)).is_some() {
-                    return Err(format!("{}: reserved for untitled help", root.join(file).display()));
+                    return Err(format!(
+                        "{}: reserved for untitled help",
+                        root.join(file).display()
+                    ));
                 }
             }
         }
@@ -578,7 +586,8 @@ mod tests {
         assert!(prompt.contains("\"help\""));
         assert!(!prompt.contains("references/USAGE.md"));
         let read = |turn: &mut Turn| {
-            turn.invoke("read_skill_resource", &json!({"path":"references/USAGE.md"})).unwrap()
+            turn.invoke("read_skill_resource", &json!({"path":"references/USAGE.md"}))
+                .unwrap()
         };
         assert!(read(&mut auto)["error"].is_string());
         let help = auto.invoke("use_skill", &json!({"name":"help"})).unwrap();
@@ -716,7 +725,11 @@ mod tests {
         let mut defs = Definitions::open(temp.path().to_owned());
         let old = defs.turn(None).unwrap();
         let plan = defs.plan_restore().unwrap();
-        assert!(plan.files.iter().any(|f| f.relative == "skills/tighten/SKILL.md" && f.replaces_file()));
+        assert!(
+            plan.files
+                .iter()
+                .any(|f| f.relative == "skills/tighten/SKILL.md" && f.replaces_file())
+        );
         assert!(defs.turn(Some("logic")).is_err());
         write(&path, "external").unwrap();
         assert!(defs.restore(&plan).is_err());

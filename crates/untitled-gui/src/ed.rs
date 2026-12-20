@@ -33,7 +33,10 @@ use crate::GuiCommand;
 use crate::tests::editor;
 #[cfg(test)]
 use crate::{Panel, app};
-use crate::{Workspace, chat::{agents::Research, git::Commit}};
+use crate::{
+    Workspace,
+    chat::{agents::Research, git::Commit},
+};
 
 enum Update {
     Text(String),
@@ -52,7 +55,8 @@ fn run(
     let reply = tx.downgrade();
     let delta = move |text: &str| {
         reply.upgrade().is_some_and(|tx| {
-            !tx.is_closed() && (text.is_empty() || tx.try_send(Update::Text(text.to_owned())).is_ok())
+            !tx.is_closed()
+                && (text.is_empty() || tx.try_send(Update::Text(text.to_owned())).is_ok())
         })
     };
     let Some((document, turn)) = tools else {
@@ -165,7 +169,9 @@ impl Conversation {
     }
 
     pub fn persist(&mut self, store: &mut Store) {
-        self.unsaved = store.save_with_research(&mut self.thread, &self.dirty_research).is_err();
+        self.unsaved = store
+            .save_with_research(&mut self.thread, &self.dirty_research)
+            .is_err();
         if !self.unsaved {
             self.dirty_research.clear();
         }
@@ -180,19 +186,23 @@ impl Conversation {
     ) {
         let id = self.thread.id;
         let messages = ed::messages(&self.thread);
-        self.sent_selection = turn.is_some() && session.active().external_selections().next().is_some();
+        self.sent_selection =
+            turn.is_some() && session.active().external_selections().next().is_some();
         let count = self.thread.messages.len();
         let position = count - 1;
         let records = self.thread.research.get(&position).map_or(&[][..], Vec::as_slice);
         self.research.insert(position, Research::next_attempt(records));
         self.sources.clear();
         self.notice.clear();
-        let (target, tools) = turn.map(|turn| {
-            let (target, doc) = Document::capture_tabs(session, db.to_owned(), id);
-            // Git access depends only on the writer's exact words, not the project target label.
-            let prompt = &self.thread.messages.last().unwrap().content;
-            (target, (doc.with_git_request(ed::GitRequest::from_prompt(prompt)), turn))
-        }).unzip();
+        let (target, tools) = turn
+            .map(|turn| {
+                let (target, doc) = Document::capture_tabs(session, db.to_owned(), id);
+                // Git access depends only on the writer's exact words, not the project target
+                // label.
+                let prompt = &self.thread.messages.last().unwrap().content;
+                (target, (doc.with_git_request(ed::GitRequest::from_prompt(prompt)), turn))
+            })
+            .unzip();
         let (tx, rx) = unbounded();
         let (confirm, confirmations) = channel();
         let token = Arc::new(());
@@ -274,7 +284,9 @@ impl Conversation {
                 }
                 Update::Apply(Action::GitDiff) => {
                     let editor = session.active();
-                    if !request.target.as_ref().is_some_and(|t| t.matches_tab(editor)) || self.commit.is_some() {
+                    if !request.target.as_ref().is_some_and(|t| t.matches_tab(editor))
+                        || self.commit.is_some()
+                    {
                         let _ =
                             request.confirm.send(Err("Return to the original tab and try again"));
                         continue;
@@ -324,9 +336,10 @@ impl Conversation {
                     }
                 }
                 Update::Apply(action) => {
-                    let result = request.target.as_ref().ok_or("No edit target").and_then(|target| {
-                        ed::apply(action, target, session, reviews, request.message)
-                    });
+                    let result =
+                        request.target.as_ref().ok_or("No edit target").and_then(|target| {
+                            ed::apply(action, target, session, reviews, request.message)
+                        });
                     let _ = request.confirm.send(result.map(|(value, title)| {
                         let notice = match &value {
                             Receipt::Diff(_) | Receipt::Pending => unreachable!(),
@@ -406,23 +419,41 @@ fn agent_spinners_finish_independently_of_ed() {
             receiver: unbounded().1,
             token: token.clone(),
         });
-        s.ed_updates(id, &token, vec![
-            agent("1", Started { task: "日付".into(), web: false, forked: true }),
-            agent("2", Started { task: "色".into(), web: false, forked: false }),
-        ], tx);
+        s.ed_updates(
+            id,
+            &token,
+            vec![
+                agent("1", Started { task: "日付".into(), web: false, forked: true }),
+                agent("2", Started { task: "色".into(), web: false, forked: false }),
+            ],
+            tx,
+        );
         tx.instant();
     });
     for (count, updates) in [
         (2, vec![]),
         (1, vec![agent("2", Finished(Ok("青".into())))]),
-        (0, vec![agent("1", Finished(Ok("五月".into()))), agent("1", ed::AgentEvent::Delivered), Update::Text("結果".into())]),
+        (
+            0,
+            vec![
+                agent("1", Finished(Ok("五月".into()))),
+                agent("1", ed::AgentEvent::Delivered),
+                Update::Text("結果".into()),
+            ],
+        ),
     ] {
         rt.update(|s, tx| {
             s.ed_updates(id, &token, updates, tx);
             tx.instant();
         });
         rt.frame(0.02);
-        assert_eq!(rt.elements().iter().filter(|e| e.key.as_deref() == Some("agent-spinner")).count(), count);
+        assert_eq!(
+            rt.elements()
+                .iter()
+                .filter(|e| e.key.as_deref() == Some("agent-spinner"))
+                .count(),
+            count
+        );
         let (x, y) = rt.find("ed-spinner").unwrap();
         let (px, py) = rt.find("prompt").unwrap();
         assert!(px < x && x < rt.find("chat-usage").unwrap().0 && (py - y).abs() < 1.);
@@ -435,7 +466,13 @@ fn agent_spinners_finish_independently_of_ed() {
         assert_eq!(records.len(), 2);
         assert!(records[0].forked && records[0].delivered);
         assert!(!records[1].delivered);
-        assert_eq!(ed::messages(&saved).iter().map(|m| m.content.as_str()).collect::<Vec<_>>(), ["照合して", "結果"]);
+        assert_eq!(
+            ed::messages(&saved)
+                .iter()
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>(),
+            ["照合して", "結果"]
+        );
         *chat = Conversation::resume(saved);
         tx.instant();
     });

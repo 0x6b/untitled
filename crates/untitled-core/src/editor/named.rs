@@ -193,7 +193,10 @@ impl PrefixCommand {
         {
             return Some(Self::TabNumber(digit as u8 - b'0'));
         }
-        Self::SHORTCUTS.iter().find(|b| b.0 == key && b.1 == mods).map(|b| b.2)
+        Self::SHORTCUTS
+            .iter()
+            .find(|b| b.0 == key && b.1 == mods)
+            .map(|b| b.2)
     }
 
     fn bindings(prefix: Pending) -> &'static [(char, Self, &'static str)] {
@@ -238,12 +241,14 @@ impl PrefixCommand {
         Self::bindings(prefix).iter().find(|b| b.0 == key).map(|b| b.1)
     }
     pub(super) fn hints(prefix: Pending) -> impl Iterator<Item = KeyHint> {
-        Self::bindings(prefix).iter().map(|&(key, command, description)| KeyHint {
-            keys: vec![key.to_string()],
-            description,
-            submenu: command == Self::WindowMenu,
-            command: Some(command),
-        })
+        Self::bindings(prefix)
+            .iter()
+            .map(|&(key, command, description)| KeyHint {
+                keys: vec![key.to_string()],
+                description,
+                submenu: command == Self::WindowMenu,
+                command: Some(command),
+            })
     }
 }
 

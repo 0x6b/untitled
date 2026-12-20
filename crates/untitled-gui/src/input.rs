@@ -55,7 +55,10 @@ impl Workspace {
         }
         if self.project_chat_busy()
             || self.session.get_mut().tabs.iter().any(|e| {
-                self.reviews.borrow().get(e.buffer.document_id()).is_some_and(Review::busy)
+                self.reviews
+                    .borrow()
+                    .get(e.buffer.document_id())
+                    .is_some_and(Review::busy)
             })
         {
             self.session.get_mut().active().msg =
@@ -690,7 +693,9 @@ impl Workspace {
             Outcome::Tab(cmd, index) => self.tab_command(cmd, index, tx),
             Outcome::CycleTab { forward, count } => {
                 let session = self.session.get_mut();
-                session.panes.select(self.tab_order.cycle_target(session, forward, count));
+                session
+                    .panes
+                    .select(self.tab_order.cycle_target(session, forward, count));
             }
             Outcome::Close(_) => {
                 let index = self.session.get_mut().panes.active();

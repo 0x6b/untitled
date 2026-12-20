@@ -14,7 +14,10 @@ use untitled_store::chat::{ResearchOutcome as Outcome, ResearchRecord as Record}
 use crate::{Workspace, markdown::MarkdownView};
 
 pub(super) fn spinner(kit: &Kit) -> El {
-    Spinner::new().size(kit.text_size(16.)).color(kit.c.border_focus).build(kit)
+    Spinner::new()
+        .size(kit.text_size(16.))
+        .color(kit.c.border_focus)
+        .build(kit)
 }
 
 pub(super) fn running(record: &Record) -> bool {
@@ -31,7 +34,10 @@ pub(crate) struct Research {
 
 impl Research {
     pub(crate) fn next_attempt(records: &[Record]) -> Self {
-        Self { attempt: records.last().map_or(1, |r| r.attempt + 1), ..Self::default() }
+        Self {
+            attempt: records.last().map_or(1, |r| r.attempt + 1),
+            ..Self::default()
+        }
     }
 
     pub(crate) fn update(&self, records: &mut Vec<Record>, id: String, event: AgentEvent) {
@@ -346,8 +352,9 @@ impl super::Sidebar {
 
 #[test]
 fn retry_reuses_agent_id_without_replacing_a_stopped_attempt() {
-    use crate::{Panel, tests::editor};
     use untitled_store::chat::{Message, Role};
+
+    use crate::{Panel, tests::editor};
 
     let dir = tempfile::tempdir().unwrap();
     let mut rt = editor("draft");

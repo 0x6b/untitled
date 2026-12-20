@@ -43,8 +43,12 @@ pub enum AgentEvent {
 
 pub fn web_prompt(input: &str) -> Option<&str> {
     let rest = input.strip_prefix("/web")?;
-    (rest.is_empty() || rest.starts_with(char::is_whitespace))
-        .then(|| rest.split(['\r', '\n', '\u{2028}', '\u{2029}']).next().unwrap().trim())
+    (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| {
+        rest.split(['\r', '\n', '\u{2028}', '\u{2029}'])
+            .next()
+            .unwrap()
+            .trim()
+    })
 }
 
 pub fn web_query(input: &str) -> Result<Option<&str>, &'static str> {
@@ -138,7 +142,9 @@ pub fn run(
 
 fn missing_citations(reply: &str, sources: &[String]) -> String {
     fn destination(url: &str) -> &str {
-        url.strip_suffix("?utm_source=openai").unwrap_or(url).trim_end_matches('/')
+        url.strip_suffix("?utm_source=openai")
+            .unwrap_or(url)
+            .trim_end_matches('/')
     }
     // Ed may cite only the relevant release note from a broader research report.
     if untitled_markdown::link_destinations(reply)
@@ -224,7 +230,11 @@ pub fn messages(thread: &Thread) -> Vec<Message> {
     annotated(thread.id, &thread.messages, &thread.targets)
 }
 
-fn annotated(id: i64, messages: &[chat::Message], targets: &HashMap<usize, String>) -> Vec<Message> {
+fn annotated(
+    id: i64,
+    messages: &[chat::Message],
+    targets: &HashMap<usize, String>,
+) -> Vec<Message> {
     let latest = messages
         .iter()
         .rposition(|m| m.review.iter().any(|i| i.accepted.is_some()));
@@ -254,8 +264,7 @@ fn annotated(id: i64, messages: &[chat::Message], targets: &HashMap<usize, Strin
                 })
                 .collect();
             if !decisions.is_empty() {
-                let note =
-                    json!({"conversation_id": id, "position": position, "items": decisions});
+                let note = json!({"conversation_id": id, "position": position, "items": decisions});
                 write!(message.content, "\n\nWriter's decisions in Review: {note}").unwrap();
             }
             message
@@ -263,7 +272,12 @@ fn annotated(id: i64, messages: &[chat::Message], targets: &HashMap<usize, Strin
         .collect()
 }
 
-fn read_source<'a>(document: &Document, name: &str, args: &'a Value, result: &'a Value) -> Option<&'a str> {
+fn read_source<'a>(
+    document: &Document,
+    name: &str,
+    args: &'a Value,
+    result: &'a Value,
+) -> Option<&'a str> {
     if result.get("error").is_some() {
         return None;
     }
@@ -321,7 +335,9 @@ mod tests {
             ..Default::default()
         };
         store.save(&mut thread).unwrap();
-        thread.messages[1].review.push(chat::ReviewItem { edits: vec![], accepted: None });
+        thread.messages[1]
+            .review
+            .push(chat::ReviewItem { edits: vec![], accepted: None });
         store.save(&mut thread).unwrap();
         thread.messages[1].content = "提案しました".into();
         store.save(&mut thread).unwrap();

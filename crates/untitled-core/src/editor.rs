@@ -164,7 +164,12 @@ impl KeyHelp {
         use helix_core::movement::Direction;
 
         let instruction = |description| {
-            vec![KeyHint { keys: Vec::new(), description, submenu: false, command: None }]
+            vec![KeyHint {
+                keys: Vec::new(),
+                description,
+                submenu: false,
+                command: None,
+            }]
         };
         let actions: &[(Action, &str)] = match self.pending {
             Pending::Goto => &[

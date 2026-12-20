@@ -114,7 +114,10 @@ pub fn chat(
     let key = api_key("Ed")?;
     let mut request = chat_request(&chat_model(), messages, instructions);
     request["tools"] = tools;
-    while remaining.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok() {
+    while remaining
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+        .is_ok()
+    {
         if !delta("") {
             return Err("Stopped".into());
         }

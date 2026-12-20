@@ -298,7 +298,11 @@ impl Document {
             task: page.task,
             report: page.report,
             sources: page.sources,
-            citations: page.citations.into_iter().map(|c| Citation { url: c.url, title: c.title }).collect(),
+            citations: page
+                .citations
+                .into_iter()
+                .map(|c| Citation { url: c.url, title: c.title })
+                .collect(),
             next_cursor: page.truncated.then(|| cursor + SIZE),
         })
     }

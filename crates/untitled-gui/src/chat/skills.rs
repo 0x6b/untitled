@@ -54,9 +54,10 @@ pub(super) fn links(skill: &SkillUse, reply: &str, kit: &Kit) -> El {
             })
     };
     let mode = if skill.automatic { "Auto" } else { "Manual" };
-    let mut list = col()
-        .w_full()
-        .child(link(format!("Skill: ${} · {mode}", skill.name), None, None));
+    let mut list =
+        col()
+            .w_full()
+            .child(link(format!("Skill: ${} · {mode}", skill.name), None, None));
     let destinations: Vec<_> = untitled_markdown::link_destinations(reply).collect();
     for path in &skill.resources {
         let line = destinations
@@ -73,12 +74,16 @@ pub(super) fn links(skill: &SkillUse, reply: &str, kit: &Kit) -> El {
 }
 
 fn check_saved(session: &Session, plan: &Restore) -> Result<(), String> {
-    if let Some(file) = plan
-        .files
-        .iter()
-        .find(|file| session.tabs.iter().any(|ed| ed.path == file.path && ed.buffer.is_dirty()))
-    {
-        return Err(format!("Save or discard unsaved changes to {} before restoring.", file.relative));
+    if let Some(file) = plan.files.iter().find(|file| {
+        session
+            .tabs
+            .iter()
+            .any(|ed| ed.path == file.path && ed.buffer.is_dirty())
+    }) {
+        return Err(format!(
+            "Save or discard unsaved changes to {} before restoring.",
+            file.relative
+        ));
     }
     Ok(())
 }
@@ -142,7 +147,10 @@ impl Workspace {
             Ok(file) => {
                 chat.screen = Screen::Compose;
                 chat.reference = Some(FilePreview::reference(
-                    resource.unwrap_or("SKILL.md"), &file.text, line, tx,
+                    resource.unwrap_or("SKILL.md"),
+                    &file.text,
+                    line,
+                    tx,
                 ));
                 self.focus_editor(tx);
                 self.chat_focused = true;

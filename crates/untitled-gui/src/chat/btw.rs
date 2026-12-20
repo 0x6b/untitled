@@ -121,7 +121,11 @@ impl Sidebar {
             card = card.trailing(agents::spinner(kit));
         } else {
             let count = self.background.get(&id).map_or(replies, |chat| {
-                chat.thread.messages.iter().filter(|m| m.role == Role::Assistant).count()
+                chat.thread
+                    .messages
+                    .iter()
+                    .filter(|m| m.role == Role::Assistant)
+                    .count()
             });
             let label = match count {
                 0 => "No replies".into(),
@@ -212,7 +216,13 @@ fn inline_btw_switches_one_composer_at_the_original_fork() {
         rt.pointer_up(x, y);
         rt.frame(0.02);
         assert_eq!(rt.state.chat.prompt().unwrap().cmd, draft);
-        assert_eq!(rt.elements().iter().filter(|e| e.key.as_deref() == Some("prompt")).count(), 1);
+        assert_eq!(
+            rt.elements()
+                .iter()
+                .filter(|e| e.key.as_deref() == Some("prompt"))
+                .count(),
+            1
+        );
         let fork = rt.find(&trigger).unwrap().1;
         assert!(rt.find("message-0").unwrap().1 < fork);
         assert!(fork < rt.find("message-1").unwrap().1);
@@ -222,8 +232,9 @@ fn inline_btw_switches_one_composer_at_the_original_fork() {
 
 #[test]
 fn side_chat_reopens_with_frozen_context_and_quotes_only_selected_text() {
-    use crate::{Panel, tests::editor};
     use untitled_store::chat::ReviewItem;
+
+    use crate::{Panel, tests::editor};
 
     let dir = tempfile::tempdir().unwrap();
     let mut rt = editor("private manuscript");
@@ -240,7 +251,10 @@ fn side_chat_reopens_with_frozen_context_and_quotes_only_selected_text() {
         assert!(side.begin_btw("伏線にする？".into()));
         let child = side.active.thread.id;
         assert_ne!(child, parent);
-        side.active.thread.messages.push(Message::new(Role::Assistant, "緑の表紙を見せる"));
+        side.active
+            .thread
+            .messages
+            .push(Message::new(Role::Assistant, "緑の表紙を見せる"));
         side.insert("別の下書き");
         side.save();
         side.back_to_main(None);
@@ -250,7 +264,12 @@ fn side_chat_reopens_with_frozen_context_and_quotes_only_selected_text() {
         side.active.thread.messages.push(Message::new(Role::User, "後の決定"));
         side.active.persist(&mut side.store);
         side.store
-            .decide(Decision { thread: parent, position: 0, item: 0, accepted: true })
+            .decide(Decision {
+                thread: parent,
+                position: 0,
+                item: 0,
+                accepted: true,
+            })
             .unwrap();
         let mut store = Store::open(&path(&s.file)).unwrap();
         assert!(!store.claim_initial_title(child).unwrap());

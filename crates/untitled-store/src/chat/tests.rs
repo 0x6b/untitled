@@ -36,7 +36,10 @@ fn report(attempt: usize) -> ResearchRecord {
         start: 1234,
         finish: Some(5678),
         sources: vec!["source".into()],
-        citations: vec![Citation { url: "https://example.org".into(), title: "資料".into() }],
+        citations: vec![Citation {
+            url: "https://example.org".into(),
+            title: "資料".into(),
+        }],
         outcome: ResearchOutcome::Report("private report".into()),
         delivered: true,
     }
@@ -56,9 +59,15 @@ fn research_saves_are_atomic_selective_and_separate_from_messages() -> Result<()
     assert!(store.summaries()?.is_empty());
     thread.research.remove(&1);
     thread.messages.push(Message::new(Role::User, "next"));
-    thread.research.insert(2, vec![ResearchRecord {
-        outcome: ResearchOutcome::Running, finish: None, delivered: false, ..report(3)
-    }]);
+    thread.research.insert(
+        2,
+        vec![ResearchRecord {
+            outcome: ResearchOutcome::Running,
+            finish: None,
+            delivered: false,
+            ..report(3)
+        }],
+    );
     store.save_with_research(&mut thread, &[0, 2])?;
     drop(store);
     let mut store = Store::open(&db)?;
@@ -96,7 +105,10 @@ fn deleting_first_research_record_keeps_surviving_handoff_ids() -> Result<()> {
     store.save_with_research(&mut parent, &[0])?;
     let child = store.handoff(&parent, "parent", "child".into())?;
     let ids = || -> Result<Vec<_>> {
-        Ok(list_research(&db, child.id, None, 0, 10)?.into_iter().map(|r| r.research_id).collect())
+        Ok(list_research(&db, child.id, None, 0, 10)?
+            .into_iter()
+            .map(|r| r.research_id)
+            .collect())
     };
     let before = ids()?;
     assert_eq!(before.len(), 3);
@@ -118,11 +130,17 @@ fn research_visibility_stops_at_each_handoff_even_for_late_delivery_and_retries(
     let mut root = Thread {
         document: Some("doc".into()),
         messages: vec![Message::new(Role::User, "prompt")],
-        research: HashMap::from([(0, vec![
-            report(1),
-            ResearchRecord { delivered: false, ..report(2) },
-            ResearchRecord { outcome: ResearchOutcome::Failed("error".into()), ..report(3) },
-        ])]),
+        research: HashMap::from([(
+            0,
+            vec![
+                report(1),
+                ResearchRecord { delivered: false, ..report(2) },
+                ResearchRecord {
+                    outcome: ResearchOutcome::Failed("error".into()),
+                    ..report(3)
+                },
+            ],
+        )]),
         ..Default::default()
     };
     let list = |id| list_research(&db, id, Some("doc"), 0, 10);
@@ -144,7 +162,10 @@ fn research_visibility_stops_at_each_handoff_even_for_late_delivery_and_retries(
     store.save_with_research(&mut child, &[1])?;
     let leaf = store.handoff(&child, "child", "leaf".into())?;
     let visible = list(leaf.id)?;
-    assert_eq!(visible.iter().map(|r| (r.generation, r.attempt)).collect::<Vec<_>>(), [(1, 6), (2, 1)]);
+    assert_eq!(
+        visible.iter().map(|r| (r.generation, r.attempt)).collect::<Vec<_>>(),
+        [(1, 6), (2, 1)]
+    );
     assert!(read(leaf.id, key)?.is_some());
     assert!(read_research(&db, leaf.id, Some("other"), key, 0, 100)?.is_none());
     assert_eq!(list(root.id)?.len(), 4);

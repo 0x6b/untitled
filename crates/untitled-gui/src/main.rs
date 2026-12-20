@@ -249,7 +249,8 @@ impl Workspace {
             self.nes.clear();
             sync(&mut session.tabs, false, failure);
         }
-        self.browser.update(session, self.panels.files, self.browser_focused, tx);
+        self.browser
+            .update(session, self.panels.files, self.browser_focused, tx);
         if self.preedit.is_empty()
             && let Some(path) = self.deferred_disk.take()
         {
@@ -489,8 +490,11 @@ fn app(session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<Works
         include_bytes!("../../../assets/fonts/NotoColorEmoji.ttf"),
     ];
     spec.families = ("Warpnine Mono", "Warpnine Mono");
-    let app = App::new(spec)
-        .titlebar(Titlebar::new(TITLE_HEIGHT).own_frame(true).controls(!cfg!(target_os = "linux")));
+    let app = App::new(spec).titlebar(
+        Titlebar::new(TITLE_HEIGHT)
+            .own_frame(true)
+            .controls(!cfg!(target_os = "linux")),
+    );
     let handle = app.handle();
     let ready = handle.clone();
     app.args(Vec::new())

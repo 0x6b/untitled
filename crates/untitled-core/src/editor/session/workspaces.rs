@@ -1,5 +1,6 @@
-use super::*;
 use WorkspaceId::*;
+
+use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum WorkspaceId {
@@ -15,9 +16,11 @@ impl WorkspaceId {
             Scratch => "Scratch".into(),
             Files => "Files".into(),
             GhostText => "GhostText".into(),
-            Project(root) => {
-                root.file_name().unwrap_or(root.as_os_str()).to_string_lossy().into_owned()
-            }
+            Project(root) => root
+                .file_name()
+                .unwrap_or(root.as_os_str())
+                .to_string_lossy()
+                .into_owned(),
         }
     }
 }
@@ -61,7 +64,9 @@ impl<T> Session<T> {
     }
 
     pub fn all_tabs_mut(&mut self) -> impl Iterator<Item = &mut T> {
-        self.tabs.iter_mut().chain(self.parked.iter_mut().flat_map(|w| &mut w.tabs))
+        self.tabs
+            .iter_mut()
+            .chain(self.parked.iter_mut().flat_map(|w| &mut w.tabs))
     }
 
     pub(super) fn valid_workspaces(&self) -> bool {
@@ -103,14 +108,19 @@ impl Session {
         if let Some(root) = self.project_root() {
             return Some(format!("project:{}", root.display()));
         }
-        self.tabs.get(self.panes.active())?.persistent_document_id().map(str::to_owned)
+        self.tabs
+            .get(self.panes.active())?
+            .persistent_document_id()
+            .map(str::to_owned)
     }
 
     pub(super) fn enable_workspaces(&mut self) {
         if self.workspace.is_none() {
             // Old checkpoints have a single tab list. Partition it without reopening files.
-            let active_file =
-                self.tabs.get(self.panes.active()).is_some_and(|e| !e.path.as_os_str().is_empty());
+            let active_file = self
+                .tabs
+                .get(self.panes.active())
+                .is_some_and(|e| !e.path.as_os_str().is_empty());
             self.workspace = Some(if active_file { Files } else { Scratch });
             let other = if active_file { Scratch } else { Files };
             let mut moved = Vec::new();
@@ -201,7 +211,10 @@ impl Session {
     }
 
     pub fn active_workspace_index(&self) -> usize {
-        self.choices().iter().position(|id| id == self.workspace_id()).unwrap_or(0)
+        self.choices()
+            .iter()
+            .position(|id| id == self.workspace_id())
+            .unwrap_or(0)
     }
 
     pub fn select_workspace(&mut self, index: usize) -> Result<()> {
@@ -235,7 +248,11 @@ impl Session {
         if self.workspace.as_ref() == Some(&id) {
             return;
         }
-        let next = self.parked.iter().position(|w| w.id == id).map(|i| self.parked.remove(i));
+        let next = self
+            .parked
+            .iter()
+            .position(|w| w.id == id)
+            .map(|i| self.parked.remove(i));
         let previous = self.workspace.replace(id).unwrap_or(Scratch);
         if !self.tabs.is_empty() || matches!(previous, Project(_)) {
             self.parked.insert(
@@ -264,7 +281,11 @@ impl Session {
 
     pub(super) fn leave_empty_workspace(&mut self) {
         if self.tabs.is_empty() && matches!(self.workspace_id(), Files | GhostText) {
-            let id = self.parked.iter().find(|w| !w.closed).map_or(Scratch, |w| w.id.clone());
+            let id = self
+                .parked
+                .iter()
+                .find(|w| !w.closed)
+                .map_or(Scratch, |w| w.id.clone());
             self.switch_to_workspace(id);
         }
     }
@@ -365,7 +386,8 @@ impl Session {
                 }
             }
         }
-        self.parked.retain(|w| !w.tabs.is_empty() || matches!(w.id, Project(_)));
+        self.parked
+            .retain(|w| !w.tabs.is_empty() || matches!(w.id, Project(_)));
         if self.tabs.is_empty() {
             self.new_scratch();
         }

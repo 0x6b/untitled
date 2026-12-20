@@ -58,7 +58,11 @@ pub struct Message {
 }
 
 impl Message {
-    pub fn target<'a>(&self, position: usize, targets: &'a HashMap<usize, String>) -> Option<&'a str> {
+    pub fn target<'a>(
+        &self,
+        position: usize,
+        targets: &'a HashMap<usize, String>,
+    ) -> Option<&'a str> {
         let request = if self.review.is_empty() { position } else { position.checked_sub(1)? };
         targets.get(&request).map(String::as_str)
     }
@@ -148,7 +152,11 @@ pub struct Aside {
 
 impl Aside {
     pub fn fork(thread: &Thread) -> Self {
-        Self { parent: thread.id, snapshot: thread.messages.clone(), targets: thread.targets.clone() }
+        Self {
+            parent: thread.id,
+            snapshot: thread.messages.clone(),
+            targets: thread.targets.clone(),
+        }
     }
 }
 
@@ -277,7 +285,9 @@ impl ThreadRow {
         }
         let btw = if let Some(parent) = self.btw_parent {
             let rows = sql::query("SELECT btw_snapshot FROM threads WHERE id = ?1")
-                .bind(self.id).exec(&mut *db).await?;
+                .bind(self.id)
+                .exec(&mut *db)
+                .await?;
             let json: String = scalar(rows)?;
             let snapshot: Aside = from_str(&json)
                 .map_err(|_| toasty::Error::invalid_statement("Invalid side chat snapshot"))?;
@@ -403,7 +413,9 @@ impl Store {
                 .map_err(Error::other)?;
             let backup = path.with_file_name("chat.pre-workspace.sqlite");
             backup_before_workspace(&mut db, &backup, 6).await?;
-            migrate_wal(&mut db, "chat", CREATE, MIGRATIONS).await.map_err(Error::other)?;
+            migrate_wal(&mut db, "chat", CREATE, MIGRATIONS)
+                .await
+                .map_err(Error::other)?;
             Ok::<_, Error>(db)
         })?;
         Ok(Self { db, runtime })
@@ -583,12 +595,15 @@ impl Store {
                     (SELECT count(*) FROM messages WHERE thread_id = t.id AND role = 'assistant')
              FROM threads t LEFT JOIN messages m ON m.thread_id = t.id AND m.position = 0
              WHERE t.btw_parent = ?1 ORDER BY t.id",
-        ).bind(parent);
-        self.runtime.block_on(query.exec(&mut self.db.clone()))
+        )
+        .bind(parent);
+        self.runtime
+            .block_on(query.exec(&mut self.db.clone()))
             .map_err(Error::other)?
             .into_iter()
             .map(|row| {
-                let (id, at, title, replies) = <(i64, i64, String, i64)>::load(row).map_err(Error::other)?;
+                let (id, at, title, replies) =
+                    <(i64, i64, String, i64)>::load(row).map_err(Error::other)?;
                 Ok((id, at as usize, title, replies as usize))
             })
             .collect()
@@ -698,8 +713,12 @@ impl Store {
     pub fn save_with_research(&mut self, thread: &mut Thread, positions: &[usize]) -> Result<()> {
         // A streaming tail and Review decisions can change after the fork. Keep the
         // snapshot out of searchable messages and only serialize it on creation.
-        let snapshot = thread.btw.as_ref().filter(|_| thread.id == 0)
-            .map(to_string).transpose()?;
+        let snapshot = thread
+            .btw
+            .as_ref()
+            .filter(|_| thread.id == 0)
+            .map(to_string)
+            .transpose()?;
         thread.id = self
             .runtime
             .block_on(async {
@@ -958,7 +977,14 @@ pub fn list_research(
         .map(|row| {
             let (research_id, generation, position, attempt, task, start) =
                 <(i64, i64, i64, i64, String, i64)>::load(row).map_err(Error::other)?;
-            Ok(ResearchSummary { research_id, generation, position, attempt, task, start })
+            Ok(ResearchSummary {
+                research_id,
+                generation,
+                position,
+                attempt,
+                task,
+                start,
+            })
         })
         .collect()
 }

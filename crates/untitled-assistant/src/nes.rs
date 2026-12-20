@@ -163,7 +163,8 @@ impl Draft {
             .iter()
             .filter(|e| {
                 (!session.workspace_enabled() || session.project_root().is_some())
-                    && e.buffer.document_id() != buffer.document_id() && !e.buffer.text().is_empty()
+                    && e.buffer.document_id() != buffer.document_id()
+                    && !e.buffer.text().is_empty()
             })
             .collect();
         others.sort_by_cached_key(|e| {

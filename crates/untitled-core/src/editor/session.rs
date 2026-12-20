@@ -43,11 +43,11 @@ mod workspaces;
 #[cfg(test)]
 use std::time;
 use std::{cell::Cell, sync::Mutex};
-use workspaces::Parked;
-pub use workspaces::WorkspaceId;
 
 pub use checkpoint::CheckpointSchedule;
 use named::TabCommand;
+use workspaces::Parked;
+pub use workspaces::WorkspaceId;
 
 use super::{
     archive::check_editor,
@@ -98,7 +98,9 @@ fn persist_document(path: &Path, text: &str, existed: bool) -> Result<()> {
     #[cfg(unix)]
     let mut temp = if !existed {
         use std::os::unix::fs::PermissionsExt;
-        Builder::new().permissions(fs::Permissions::from_mode(0o666)).tempfile_in(dir)?
+        Builder::new()
+            .permissions(fs::Permissions::from_mode(0o666))
+            .tempfile_in(dir)?
     } else {
         NamedTempFile::new_in(dir)?
     };
@@ -199,7 +201,10 @@ impl Editor {
     }
     pub fn title(&self) -> String {
         if let Some(source) = &self.ghosttext_source {
-            return source.host.as_ref().map_or_else(|| "👻".into(), |host| format!("👻{host}"));
+            return source
+                .host
+                .as_ref()
+                .map_or_else(|| "👻".into(), |host| format!("👻{host}"));
         }
         self.path.file_name().map_or_else(
             || match self.scratch_number {
@@ -246,8 +251,13 @@ impl Editor {
             if !self.buffer.dirty && self.buffer.baseline.as_ref() == Some(&self.buffer.text) {
                 self.buffer.baseline = Some(self.buffer.text.clone());
             }
-            self.buffer.history_bytes =
-                self.buffer.undo.iter().chain(&self.buffer.redo).map(Revision::bytes).sum();
+            self.buffer.history_bytes = self
+                .buffer
+                .undo
+                .iter()
+                .chain(&self.buffer.redo)
+                .map(Revision::bytes)
+                .sum();
             self.buffer.trim_history();
         }
         valid
@@ -867,7 +877,10 @@ impl Session {
             self.panes.select(index);
             return Ok(());
         }
-        let db = self.sqlite_history.as_deref().ok_or_else(|| Error::other("No SQLite history"))?;
+        let db = self
+            .sqlite_history
+            .as_deref()
+            .ok_or_else(|| Error::other("No SQLite history"))?;
         let doc = untitled_store::checkpoint(db, id)?;
         let editor = decode_editor(&doc.state)?;
         check(&editor)?;
@@ -881,7 +894,8 @@ impl Session {
         match editor.path.metadata() {
             Err(error) if !from_chat && error.kind() == ErrorKind::NotFound => {
                 self.add(None)?;
-                self.active().replace_with_origin(0, 0, editor.buffer.text.as_str(), None);
+                self.active()
+                    .replace_with_origin(0, 0, editor.buffer.text.as_str(), None);
                 return Ok(());
             }
             Err(error) => return Err(error),
@@ -902,7 +916,10 @@ impl Session {
                 return self.open_folder(&path);
             }
             self.resume_saved(&path, false)?;
-            let existing = self.all_tabs().find(|e| e.path == path).map(Editor::persistent_document_id);
+            let existing = self
+                .all_tabs()
+                .find(|e| e.path == path)
+                .map(Editor::persistent_document_id);
             if let Some(id) = existing {
                 if expected_id.is_some() && id != expected_id {
                     return Err(Error::other("File is already open under a different identity"));
@@ -1372,7 +1389,9 @@ fn open_link_reuses_tabs_and_jumps_to_decoded_headings() -> Result<()> {
     assert_eq!(s.active().path, notes.canonicalize()?);
     assert_eq!(s.active().buffer.head, title.find("##").unwrap());
     let mut external = Session::default();
-    external.tabs.push(Editor::from_text("[site](https://example.org/a)".into()));
+    external
+        .tabs
+        .push(Editor::from_text("[site](https://example.org/a)".into()));
     assert!(external.active().space_key(K::Char(' '), |_| unreachable!()));
     assert_eq!(
         external.workspace_key(K::Char('o'), KeyModifiers::NONE),
@@ -1478,8 +1497,11 @@ fn path_completion_keeps_directory_and_cycles_unicode_names() -> Result<()> {
     }
     for command in ["open", "w"] {
         let prefix = format!("{command} {}/", dir.path().display());
-        let mut e =
-            Editor { input: Mode::Command.into(), cmd: prefix.clone(), ..Default::default() };
+        let mut e = Editor {
+            input: Mode::Command.into(),
+            cmd: prefix.clone(),
+            ..Default::default()
+        };
         e.key(K::Tab);
         assert_eq!(e.cmd, format!("{prefix}犬.md"));
         assert_eq!(e.candidates(8).find(|(_, selected)| *selected), Some(("犬.md", true)));

@@ -26,7 +26,8 @@ use rune::Runtime;
 use rune::{Color, El, Ime, ScrollSpec, TextHighlight, TextStyle, Tx, col, el, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, FileNode, FileTree, IconButton, IconButtonVariant, Kit,
-    Markdown, MissingImage, ScrollBar, SidebarHeader, TextInput, Tree, TreeItem, TreeModel, TreeStyle,
+    Markdown, MissingImage, ScrollBar, SidebarHeader, TextInput, Tree, TreeItem, TreeModel,
+    TreeStyle,
     glyphs::{CLOSE, EYE},
     markdown::Highlight,
     shell::{Sidebar, SplitPane},
@@ -45,7 +46,8 @@ use crate::tests::panel_key;
 #[cfg(test)]
 use crate::tests::repeat_key;
 use crate::{
-    GuiCommand, K, Mods, Session, Workspace, markdown::MarkdownView, palette::prompt_edit, view::Metrics,
+    GuiCommand, K, Mods, Session, Workspace, markdown::MarkdownView, palette::prompt_edit,
+    view::Metrics,
 };
 
 fn file_path(editor: &Editor) -> Option<&Path> {
@@ -176,7 +178,10 @@ fn files_preview_renders_only_markdown() {
         let mut rt = editor("");
         rt.state.session.get_mut().add(Some(path)).unwrap();
         crate::tests::focus_explorer(&mut rt, dir.path());
-        rt.key(rune::KeyEvent { key: rune::Key::Text("p".into()), mods: rune::Mods::NONE });
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Text("p".into()),
+            mods: rune::Mods::NONE,
+        });
         rt.frame(0.05);
         assert!(rt.find("file-overlay").unwrap().0 < rt.find("editor").unwrap().0);
         let expected = if name == "notes.txt" { "# 日本語\n\n**太字**" } else { "太字" };
@@ -319,7 +324,11 @@ impl Browser {
             if folder == path {
                 break;
             }
-            if self.entries.iter().any(|e| e.path == folder && e.directory && !e.open) {
+            if self
+                .entries
+                .iter()
+                .any(|e| e.path == folder && e.directory && !e.open)
+            {
                 self.toggle_folder(&folder);
             }
         }
@@ -492,16 +501,21 @@ fn workspace_menu_switches_projects_and_hides_explorer_outside_a_project() {
     assert!(rt.find("close-folder").unwrap().1 < rt.find(trigger).unwrap().1);
     for root in &roots {
         let path = root.to_string_lossy();
-        assert!(rt.elements().iter().any(|e| {
-            e.text.as_deref().is_some_and(|t| t.contains(path.as_ref()))
-        }));
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| { e.text.as_deref().is_some_and(|t| t.contains(path.as_ref())) })
+        );
     }
     click(&mut rt, "close-folder");
     assert!(rt.find("files-tree").is_none());
     assert!(!rt.state.browser_focused);
     click(&mut rt, trigger);
     let choices = rt.state.session.get_mut().workspace_choices();
-    let recent = choices.iter().position(|(_, detail)| detail.starts_with("Recent")).unwrap();
+    let recent = choices
+        .iter()
+        .position(|(_, detail)| detail.starts_with("Recent"))
+        .unwrap();
     click(&mut rt, &format!("workspace-{recent}"));
     assert_eq!(rt.state.browser.dir, roots[1]);
     assert!(rt.find("files-tree").is_some());

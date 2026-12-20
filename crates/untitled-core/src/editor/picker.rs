@@ -194,7 +194,11 @@ impl Picker {
         }
         let selected = offsets.partition_point(|h| h.offset <= buffer.head).saturating_sub(1);
         Self::new(
-            Source::Headings { offsets, version: buffer.text_version.clone(), top: 0 },
+            Source::Headings {
+                offsets,
+                version: buffer.text_version.clone(),
+                top: 0,
+            },
             names,
             previous,
             selected,
@@ -271,7 +275,11 @@ impl Picker {
             self.fill(self.selected + 1);
         }
         let Source::Files(files) = &mut self.source else { return "".lines().take(4) };
-        let id = self.hits.get(self.selected).map(|&(_, i)| i).filter(|_| files.preview);
+        let id = self
+            .hits
+            .get(self.selected)
+            .map(|&(_, i)| i)
+            .filter(|_| files.preview);
         if files.cached.as_ref().map(|c| c.0) != id {
             files.cached = id.map(|i| {
                 let path = files.root.join(&self.names[i]);
@@ -379,8 +387,11 @@ fn picker_label(name: &str, text: &str) -> (String, String) {
     let Some(line) = text.lines().map(str::trim).find(|line| !line.is_empty()) else {
         return (name.to_owned(), String::new());
     };
-    let preview: String =
-        line.chars().take(120).map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let preview: String = line
+        .chars()
+        .take(120)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
     (name.to_owned(), preview)
 }
 
@@ -501,7 +512,11 @@ fn picker_respects_ignore_rules_and_preserves_dirty_buffer() -> Result<()> {
     write(root.join("binary.md"), b"\x00binary")?;
     let mut e = Editor {
         path: root.join("docs/note.md"),
-        buffer: Buffer { text: "draft".to_owned().into(), dirty: true, ..Default::default() },
+        buffer: Buffer {
+            text: "draft".to_owned().into(),
+            dirty: true,
+            ..Default::default()
+        },
         ..Default::default()
     };
     e.start_picker(false)?;
@@ -510,7 +525,11 @@ fn picker_respects_ignore_rules_and_preserves_dirty_buffer() -> Result<()> {
     assert_eq!(rows.len(), 5);
     assert!(rows.contains(&PickerRow::File { path: "README", preview: "notes" }));
     assert!(rows.contains(&PickerRow::File { path: "memo.json", preview: "{}" }));
-    assert!(!rows.iter().any(|r| matches!(r, PickerRow::File { path: "binary.md", .. })));
+    assert!(
+        !rows
+            .iter()
+            .any(|r| matches!(r, PickerRow::File { path: "binary.md", .. }))
+    );
     assert!(rows.contains(&PickerRow::File { path: "memo.TXT", preview: "初稿 です" }));
     e.clipboard_paste("設計".into());
     e.key(K::Tab);
@@ -577,7 +596,10 @@ fn buffer_labels_stay_distinct_when_filtering_by_a_hidden_parent() {
 impl Session {
     pub(super) fn start_workspace_picker(&mut self) {
         let choices = self.workspace_choices();
-        let names = choices.iter().map(|(label, detail)| format!("{label} {detail}")).collect();
+        let names = choices
+            .iter()
+            .map(|(label, detail)| format!("{label} {detail}"))
+            .collect();
         let mut picker = Picker::new(
             Source::Workspaces,
             names,

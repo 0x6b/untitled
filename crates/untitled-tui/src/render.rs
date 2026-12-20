@@ -66,7 +66,10 @@ impl TextRect {
     pub(crate) fn contains(&self, col: u16, row: u16) -> bool {
         self.cols.contains(&col)
             && self.rows.contains(&row)
-            && !self.panel.as_ref().is_some_and(|(xs, ys)| xs.contains(&col) && ys.contains(&row))
+            && !self
+                .panel
+                .as_ref()
+                .is_some_and(|(xs, ys)| xs.contains(&col) && ys.contains(&row))
     }
 }
 
@@ -98,8 +101,10 @@ fn tab_bar(session: &Session, order: &TabOrder, width: usize, theme: &Theme) -> 
     };
     let tabs = order.displayed(session);
     let active = tabs.iter().position(|&i| i == session.panes.active()).unwrap();
-    let labels: Vec<_> =
-        tabs.iter().map(|&i| format!(" {} ", tab_title(&session.tabs[i]))).collect();
+    let labels: Vec<_> = tabs
+        .iter()
+        .map(|&i| format!(" {} ", tab_title(&session.tabs[i])))
+        .collect();
     let mut start = active;
     let mut spare = width.saturating_sub(labels[active].width() + prefix.width());
     while start > 0 && labels[start - 1].width() <= spare {
@@ -177,7 +182,11 @@ fn picker_rows(page: PickerPage<'_>, height: usize) -> Vec<TerminalRow> {
         .collect();
     let len = page.rows.len();
     if len == 0 {
-        lines.push(TerminalRow { label: page.status.into(), selected: false, binding: None });
+        lines.push(TerminalRow {
+            label: page.status.into(),
+            selected: false,
+            binding: None,
+        });
     }
     for (i, row) in page.rows.into_iter().enumerate() {
         let index = page.start + i;
@@ -200,7 +209,11 @@ fn picker_rows(page: PickerPage<'_>, height: usize) -> Vec<TerminalRow> {
                 format!("{path}:{line}:{column}  ·  {snippet}")
             }
         };
-        lines.push(TerminalRow { label, selected: index == page.selected, binding: None });
+        lines.push(TerminalRow {
+            label,
+            selected: index == page.selected,
+            binding: None,
+        });
     }
     lines
 }
@@ -320,8 +333,9 @@ fn draw(
     let cursorlines: HashSet<_> =
         ed.buffer.spans().cursors(&original).map(|(c, _)| c.line).collect();
     let display = ime.then(|| ed.japanese_display(&original)).flatten();
-    let primary =
-        display.as_ref().map_or(ed.buffer.head()..ed.buffer.head(), |d| d.primary.clone());
+    let primary = display
+        .as_ref()
+        .map_or(ed.buffer.head()..ed.buffer.head(), |d| d.primary.clone());
     let clause = display.as_ref().and_then(|d| d.clause.as_ref());
     let active = clause.map(|r| primary.start + r.start..primary.start + r.end);
     let layout = display.as_ref().map(|d| d.layout());
@@ -690,7 +704,9 @@ fn opening_candidates_keeps_the_bottom_line_in_place() {
     let theme = Session::<Editor>::default().appearance.theme(true);
     let mut cache = PaneCache::default();
     let mut paint = |ed: &mut Editor| {
-        draw(ed, &mut sink(), &mut cache, theme, true, (8, 2, 64, 13), None).unwrap().0
+        draw(ed, &mut sink(), &mut cache, theme, true, (8, 2, 64, 13), None)
+            .unwrap()
+            .0
     };
     let before = paint(&mut ed).hits.unwrap()[11][0];
     ed.japanese_key(KeyCode::Char(' '), KeyModifiers::NONE);

@@ -31,9 +31,11 @@ pub(super) fn namespace() -> Value {
 fn input(task: SpawnAgent, history: &[Message]) -> ToolResult<Vec<Message>> {
     let content = match (task.message, task.items) {
         (Some(text), None) => text,
-        (None, Some(items)) => {
-            items.into_iter().map(|AgentItem::Text { text }| text).collect::<Vec<_>>().join("\n")
-        }
+        (None, Some(items)) => items
+            .into_iter()
+            .map(|AgentItem::Text { text }| text)
+            .collect::<Vec<_>>()
+            .join("\n"),
         _ => return Err("Provide either message or items"),
     };
     if content.trim().is_empty() {
@@ -282,8 +284,9 @@ impl Agents {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use untitled_core::editor::session::Session;
+
+    use super::*;
 
     #[test]
     fn research_is_isolated_unless_forked_and_never_inherits_actions() {

@@ -211,7 +211,10 @@ pub(super) fn prepare_session(
         .collect::<Result<Vec<_>>>()?;
     let count = documents.len() - usize::from(closed.is_some());
     let tabs = documents[..count].iter().map(|(_, j)| j.document.clone()).collect();
-    let mut workspace = Workspace { session: session.with_tabs(tabs), positions: BTreeMap::new() };
+    let mut workspace = Workspace {
+        session: session.with_tabs(tabs),
+        positions: BTreeMap::new(),
+    };
     for w in &mut workspace.session.parked {
         if !w.saved.is_empty() {
             w.tabs.clear();
@@ -282,8 +285,9 @@ pub(super) fn prepare_session(
     sequence.set(ticket);
     let writer = writer.clone();
     Ok(move || {
-        let mut latest =
-            writer.lock().map_err(|_| Error::other("SQLite checkpoint worker stopped"))?;
+        let mut latest = writer
+            .lock()
+            .map_err(|_| Error::other("SQLite checkpoint worker stopped"))?;
         if ticket <= *latest {
             return Ok(());
         }
@@ -458,7 +462,10 @@ pub(super) fn recover_document(path: &Path, id: &str) -> Result<Editor> {
 /// List revision IDs and parent IDs for manual inspection (root is 0).
 #[cfg(test)]
 fn revision_parents(path: &Path, document: &str) -> Result<Vec<(i64, i64)>> {
-    Ok(store::revisions(path, document)?.into_values().map(|r| r.ids).collect())
+    Ok(store::revisions(path, document)?
+        .into_values()
+        .map(|r| r.ids)
+        .collect())
 }
 
 /// Read the text of an archived revision without changing ordinary Redo.

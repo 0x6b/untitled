@@ -45,7 +45,10 @@ impl Meter {
                     estimate = if input.btw {
                         untitled_assistant::ed::btw_usage()
                     } else {
-                        input.turn.as_ref().and_then(|turn| chat_usage(input.selected, git, turn))
+                        input
+                            .turn
+                            .as_ref()
+                            .and_then(|turn| chat_usage(input.selected, git, turn))
                     };
                     cached = Some(key);
                 }

@@ -139,9 +139,14 @@ impl Sidebar {
         for (target, at, label, replies) in chats {
             self.links.push(Link { at, target, label, kind: Kind::Btw(replies) });
         }
-        if let Some(aside) = &self.active.thread.btw && self.active.thread.id == 0 {
+        if let Some(aside) = &self.active.thread.btw
+            && self.active.thread.id == 0
+        {
             self.links.push(Link {
-                at: aside.snapshot.len(), target: 0, label: String::new(), kind: Kind::Btw(0),
+                at: aside.snapshot.len(),
+                target: 0,
+                label: String::new(),
+                kind: Kind::Btw(0),
             });
         }
         self.links.sort_by_key(|l| l.at);
