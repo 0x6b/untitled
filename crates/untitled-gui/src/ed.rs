@@ -49,7 +49,7 @@ fn run(
     messages: &[ed::Message],
     tx: &async_channel::Sender<Update>,
     confirmations: &mpsc::Receiver<ToolResult<Receipt>>,
-) -> Result<(), String> {
+) -> Result<Option<f32>, String> {
     // A cancelled research worker must not keep the reply channel open.
     let reads = tx.downgrade();
     let reply = tx.downgrade();
@@ -203,14 +203,16 @@ pub fn start(
                 if chat.view.commit.as_ref().is_some_and(Commit::waiting) {
                     chat.view.commit = None;
                 }
-                if let Err(error) = result {
-                    chat.notice = error;
-                } else if !request.receipt
-                    && !chat.unsaved
-                    && !chat.awaiting_reply()
-                    && store.claim_initial_title(id).unwrap_or(false)
-                {
-                    s.chat.name_after_reply(id, s.handle.clone());
+                match result {
+                    Err(error) => chat.notice = error,
+                    Ok(usage) => {
+                        if !request.receipt && !chat.unsaved && !chat.awaiting_reply()
+                            && store.claim_initial_title(id).unwrap_or(false)
+                        {
+                            s.chat.name_after_reply(id, s.handle.clone());
+                        }
+                        s.chat.record_usage(id, usage);
+                    }
                 }
                 s.changed(tx);
             }

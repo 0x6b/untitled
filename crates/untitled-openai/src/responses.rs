@@ -18,6 +18,7 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, from_str, json};
+use tiktoken::pricing::{Provider, get_model};
 
 pub(super) const RESPONSES: &str = "https://api.openai.com/v1/responses";
 pub(super) const DEFAULT_MODEL: &str = "gpt-6.1-terra";
@@ -102,7 +103,8 @@ fn strict(schema: &mut Value) {
     }
 }
 
-/// Keep tool results and encrypted reasoning local to this turn.
+/// Return the fraction of the context window used by the final response only.
+/// Earlier tool calls are already included in that request's input.
 pub fn chat(
     messages: &[Message],
     instructions: &str,
@@ -110,9 +112,10 @@ pub fn chat(
     remaining: &AtomicUsize,
     mut call: impl FnMut(Option<&str>, &str, &Value) -> Value,
     mut delta: impl FnMut(&str) -> bool,
-) -> Result<(), String> {
+) -> Result<Option<f32>, String> {
     let key = api_key("Ed")?;
-    let mut request = chat_request(&chat_model(), messages, instructions);
+    let model = chat_model();
+    let mut request = chat_request(&model, messages, instructions);
     request["tools"] = tools;
     while remaining
         .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
@@ -122,15 +125,23 @@ pub fn chat(
             return Err("Stopped".into());
         }
         let response = post(RESPONSES, key.trim(), &request, Duration::from_secs(60))?;
-        let output = read_chat(BufReader::new(response), &mut delta)?;
+        let (output, tokens) = read_chat(BufReader::new(response), &mut delta)?;
         if !delta("") {
             return Err("Stopped".into());
         }
         if !continue_chat(&mut request, output, &mut call)? {
-            return Ok(());
+            return Ok(tokens.and_then(|total| context_fraction(&model, total)));
         }
     }
     Err("Ed reached the tool limit. Try a narrower request.".into())
+}
+
+fn context_fraction(id: &str, total: u64) -> Option<f32> {
+    let model = get_model(id)?;
+    if model.id != id || model.provider != Provider::OpenAI || model.context_window == 0 {
+        return None;
+    }
+    Some(total as f32 / model.context_window as f32)
 }
 
 fn continue_chat(
@@ -245,7 +256,7 @@ fn read_event(reader: &mut impl BufRead, line: &mut String, data: &mut String) -
 fn read_chat(
     mut reader: impl BufRead,
     mut delta: impl FnMut(&str) -> bool,
-) -> Result<Vec<Value>, String> {
+) -> Result<(Vec<Value>, Option<u64>), String> {
     const INVALID: &str = "OpenAI returned an invalid chat response.";
     const INCOMPLETE: &str = "OpenAI did not complete the reply.";
     let mut line = String::new();
@@ -261,7 +272,7 @@ fn read_chat(
             ChatEvent::Text { delta: text } => {
                 received_text |= !text.is_empty();
                 if !delta(&text) {
-                    return Ok(Vec::new());
+                    return Ok((Vec::new(), None));
                 }
             }
             ChatEvent::Completed { mut response } => {
@@ -269,7 +280,7 @@ fn read_chat(
                 if !received_text && !output.iter().any(|item| item["type"] == "function_call") {
                     return Err("OpenAI returned no text.".into());
                 }
-                return Ok(output);
+                return Ok((output, response["usage"]["total_tokens"].as_u64()));
             }
             ChatEvent::Incomplete => return Err(INCOMPLETE.into()),
             ChatEvent::Failed => return Err("OpenAI could not generate a reply.".into()),
@@ -375,7 +386,8 @@ mod tests {
             {"type":"function_call","name":"read_selection","call_id":"c1","arguments":"{}"}]);
         let event = json!({"type":"response.completed","response":{"output":output}});
         let stream = format!("data: {event}\n\n");
-        let items = read_chat(stream.as_bytes(), |_| panic!()).unwrap();
+        let (items, usage) = read_chat(stream.as_bytes(), |_| panic!()).unwrap();
+        assert_eq!(usage, None);
         let mut request = chat_request("test", &[], "");
         assert!(
             continue_chat(&mut request, items, &mut |namespace, name, _| {
@@ -395,6 +407,19 @@ mod tests {
 
     const DELTA: &str =
         "data: {\"type\":\"response.output_text.delta\",\"delta\":\"こんにちは\"}\n\n";
+
+    #[test]
+    fn context_uses_reported_total_and_only_known_windows() {
+        let event = json!({"type":"response.completed", "response":{"usage":{
+            "input_tokens": 100000, "output_tokens": 2400, "total_tokens": 102400
+        }}});
+        let stream = format!("{DELTA}data: {event}\n\n");
+        let (_, tokens) = read_chat(stream.as_bytes(), |_| true).unwrap();
+        assert_eq!(tokens, Some(102400));
+        assert_eq!(context_fraction("gpt-4o", tokens.unwrap()), Some(0.8));
+        assert_eq!(context_fraction(DEFAULT_MODEL, 525000), Some(0.5));
+        assert_eq!(context_fraction("gpt-6.1-terra-custom", 525000), None);
+    }
 
     #[test]
     fn chat_delivers_only_text_deltas_until_completed() {

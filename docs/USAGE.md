@@ -239,7 +239,7 @@ From the manuscript, `:new-chat`, `:list-chats`, `:search-chat`, `:search-all-ch
 
 Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> or run `:ed` (also `:chat`) to show or hide Ed on the right. Set `OPENAI_API_KEY` before launching the GUI. Ed defaults to `gpt-6.1-terra` with `low` reasoning effort. Set `OPENAI_CHAT_MODEL` to choose another model that supports function calling. Other models use their own default reasoning effort.
 
-The ring beside the message box estimates how much of the model’s context window the next request would use. Hover over it or press <kbd>Shift</kbd>+<kbd>Tab</kbd> in the draft to see the percentage. Ed counts the conversation, completed Review decisions, draft, instructions and tool definitions locally. It sends nothing to measure the draft. `?` means the model limit or tokenizer is unavailable. For GPT-6, the local tokenizer uses `o200k_base` as an approximation. The model may limit input before the full window is used.
+The ring beside the message box shows how much of the model’s context window the last reply used. Hover over it or press <kbd>Shift</kbd>+<kbd>Tab</kbd> in the draft to see the percentage. Ed uses the total tokens the API reports for the final request, including input and output. Typing a draft does not change the ring. It shows `?` until Ed receives usage for this conversation in the current session, or if the model limit is unknown.
 
 To ask about a passage, select it and press <kbd>Space</kbd> <kbd>r</kbd>, run `:quote`, or right-click and choose **Quote in Ed**. Ed inserts the primary selection into the draft without sending it. Add your question and press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> to send.
 
@@ -359,7 +359,7 @@ The totals under each reply count change sets, including those with no recorded 
 
 **Ed saves the complete original and replacement text of every proposed edit and each explicit decision in plain text in `chat.sqlite`.** This includes declined and undecided items, even after another proposal. A whole-document rewrite can save another copy of the entire manuscript. Review controls and edit positions do not return after restart. If Ed shows `Chat not saved`, check the database and retry closing or switching. Retrying saves the decision without applying the edit twice.
 
-For normal requests and `/handoff`, Ed attaches wording only for decided items in the last proposal in this conversation with any decisions. Earlier decisions include only identifiers and outcomes. Ed can retrieve earlier wording from this conversation and its ancestors when needed. These annotations leave the original messages and Markdown copies unchanged. The usage ring counts the same annotations for a normal request, excluding `/handoff` itself. It does not estimate the separate tool-free brief request.
+For normal requests and `/handoff`, Ed attaches wording only for decided items in the last proposal in this conversation with any decisions. Earlier decisions include only identifiers and outcomes. Ed can retrieve earlier wording from this conversation and its ancestors when needed. These annotations leave the original messages and Markdown copies unchanged.
 
 ### Reading and searching chats
 

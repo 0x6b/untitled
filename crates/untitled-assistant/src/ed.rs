@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use untitled_core::editor::{DocumentId, session::Session};
 use untitled_markdown::link_destinations;
 pub use untitled_openai::Message;
-use untitled_openai::{ChatUsage, Role, chat as stream, chat_instructions, function};
+use untitled_openai::{Role, chat as stream, chat_instructions, function};
 use untitled_store::{chat, chat::Thread};
 use untitled_tools::Tool;
 pub use untitled_tools::{Action, Document, Receipt, Target, ToolResult};
@@ -76,7 +76,7 @@ pub fn run(
     read: impl Fn(Source) + Clone + Send + 'static,
     mut apply: impl FnMut(Action) -> ToolResult<Receipt>,
     delta: impl Fn(&str) -> bool + Clone + Send + 'static,
-) -> Result<(), String> {
+) -> Result<Option<f32>, String> {
     let prompt = messages
         .last()
         .filter(|m| m.role == Role::User)
@@ -99,7 +99,7 @@ pub fn run(
         sources = report.citations.into_iter().map(|c| c.url).collect();
     }
     let mut reply = String::new();
-    stream(
+    let usage = stream(
         &input,
         &instructions,
         tools,
@@ -139,7 +139,7 @@ pub fn run(
     if !sources.is_empty() && !delta(&missing_citations(&reply, &sources)) {
         return Err("Stopped".into());
     }
-    Ok(())
+    Ok(usage)
 }
 
 fn missing_citations(reply: &str, sources: &[String]) -> String {
@@ -157,19 +157,9 @@ fn missing_citations(reply: &str, sources: &[String]) -> String {
     sources.iter().map(|url| format!("\n\n<{url}>")).collect()
 }
 
-pub fn chat_usage(selected: bool, turn: &Turn) -> Option<ChatUsage> {
-    let mut tools = definitions(untitled_tools::tools(selected), true);
-    let local = turn.prepare(&mut tools);
-    ChatUsage::new(&tools, &chat_instructions(&local))
-}
-
 const BTW: &str = "You are Ed in a side conversation. Answer the latest question in the writer's language using only this conversation and explicit quotes. Messages before the side conversation are background, not tasks to resume. Distinguish possibilities from decisions. If a passage is missing, ask the writer to quote it.";
 
-pub fn btw_usage() -> Option<ChatUsage> {
-    ChatUsage::new(&json!([]), BTW)
-}
-
-pub fn run_btw(messages: &[Message], delta: impl FnMut(&str) -> bool) -> Result<(), String> {
+pub fn run_btw(messages: &[Message], delta: impl FnMut(&str) -> bool) -> Result<Option<f32>, String> {
     stream(messages, BTW, json!([]), &AtomicUsize::new(1), |_, _, _| Value::Null, delta)
 }
 

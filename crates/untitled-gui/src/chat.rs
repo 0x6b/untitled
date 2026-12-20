@@ -145,7 +145,6 @@ struct Sidebar {
     prompt: Editor,
     completion: Completion,
     cols: Cell<usize>,
-    usage: Meter,
     has_selection: bool,
     focused: bool,
 }
@@ -405,6 +404,12 @@ impl Chat {
     pub fn conversation(&mut self, id: i64) -> Option<(&mut Conversation, &mut Store)> {
         self.0.as_mut()?.chats.get_mut(id)
     }
+
+    pub fn record_usage(&mut self, id: i64, fraction: Option<f32>) {
+        if let Some(side) = &mut self.0 {
+            side.chats.record_usage(id, fraction);
+        }
+    }
 }
 
 impl Workspace {
@@ -434,7 +439,6 @@ impl Workspace {
                 prompt: Editor::default(),
                 completion: Default::default(),
                 cols: Cell::new(40),
-                usage: Meter::new(self.handle.clone()),
                 has_selection: false,
                 focused: true,
             };
@@ -488,23 +492,6 @@ impl Workspace {
             && search.input.cmd != search.query
         {
             chat.refresh_results();
-        }
-        if self.panels.ed && !chat.chats.detached() && matches!(chat.screen, Screen::Compose) {
-            let messages = ed::messages(&chat.chats.active.thread);
-            let draft =
-                if matches!(local_command(&chat.prompt.cmd), Some(("handoff" | "btw" | "back", _)))
-                {
-                    ""
-                } else {
-                    &chat.prompt.cmd
-                };
-            let manual = manual_skill(draft);
-            let turn = self
-                .definitions
-                .as_ref()
-                .filter(|_| !btw)
-                .and_then(|defs| defs.turn(manual).ok());
-            chat.usage.update(messages, draft, chat.has_selection, turn, btw);
         }
     }
 
@@ -1437,8 +1424,9 @@ impl Workspace {
         let btw = chat.thread.btw.is_some();
         let messages = &chat.thread.messages;
         let cell = font * (9. / 16.);
+        let usage = Meter { fraction: side.chats.usage(), btw };
         let indicators = if matches!(side.screen, Screen::Compose) && chat.view.commit.is_none() {
-            side.usage.width(kit) + 4. + if chat.running() { kit.text_size(16.) + 4. } else { 0. }
+            usage.width(kit) + 4. + if chat.running() { kit.text_size(16.) + 4. } else { 0. }
         } else {
             0.
         };
@@ -1825,7 +1813,7 @@ impl Workspace {
                 if chat.running() {
                     compose = compose.child(spinner(kit).key("ed-spinner"));
                 }
-                bottom = Some(field.child(compose.child(side.usage.view(kit))));
+                bottom = Some(field.child(compose.child(usage.view(kit))));
             }
         }
         if let Some(commit) = &chat.view.commit {
@@ -2266,6 +2254,27 @@ mod tests {
         rt.click_by_role("link", "Source");
         rt.frame(0.05);
         assert!(matches!(rt.state.chat.0.as_ref().unwrap().screen, Screen::Read { position: 0, .. }));
+    }
+
+    #[test]
+    fn draft_edits_keep_the_last_reported_usage() {
+        let dir = tempdir().unwrap();
+        let mut rt = tests::editor("abc");
+        rt.update(|s, tx| {
+            s.file = dir.path().join("session.sqlite");
+            s.toggle(Panel::Ed, tx);
+            let side = s.chat.0.as_mut().unwrap();
+            side.insert("draft");
+            side.save();
+            side.chats.record_usage(side.chats.active.thread.id, Some(0.8));
+        });
+        rt.frame(0.02);
+        rt.key(KeyEvent { key: Key::Text("続き".into()), mods: rune::Mods::NONE });
+        rt.frame(0.02);
+        assert_eq!(rt.state.chat.0.as_ref().unwrap().chats.active.thread.draft, "draft続き");
+        let elements = rt.elements();
+        let meter = elements.iter().find(|e| e.key.as_deref() == Some("chat-usage")).unwrap();
+        assert_eq!(meter.label.as_deref(), Some("Last response: ≈80% of context"));
     }
 
     #[test]

@@ -200,7 +200,7 @@ impl Agents {
                                 active()
                             },
                         )
-                        .map(|()| report);
+                        .map(|_| report);
                         if active() {
                             notify(AgentEvent::Finished(result.clone()));
                         }

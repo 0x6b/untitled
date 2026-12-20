@@ -52,6 +52,7 @@ pub struct Conversations<R, V> {
     pub document: Option<String>,
     background: HashMap<i64, Conversation<R, V>>,
     selected: HashMap<String, i64>,
+    usage: HashMap<i64, f32>,
     decisions: Vec<Decision>,
 }
 
@@ -66,6 +67,7 @@ impl<R, V: Default> Conversations<R, V> {
             document,
             background: HashMap::new(),
             selected: HashMap::new(),
+            usage: HashMap::new(),
             decisions: Vec::new(),
         };
         chats.resume(thread);
@@ -110,6 +112,18 @@ impl<R, V: Default> Conversations<R, V> {
         }
         self.background.retain(|id, chat| Some(*id) == parent || chat.running() || chat.unsaved);
         true
+    }
+
+    pub fn record_usage(&mut self, id: i64, fraction: Option<f32>) {
+        if let Some(value) = fraction {
+            self.usage.insert(id, value);
+        } else {
+            self.usage.remove(&id);
+        }
+    }
+
+    pub fn usage(&self) -> Option<f32> {
+        self.usage.get(&self.active.thread.id).copied()
     }
 
     pub fn unsaved(&self) -> bool {
@@ -197,9 +211,12 @@ fn switching_documents_preserves_pending_replies_and_selected_drafts() {
     chats.active.request = Some(7);
     assert!(chats.follow(Some("b")).unwrap());
     chats.save_draft("second");
+    chats.record_usage(first, Some(0.8));
+    assert_eq!(chats.usage(), None);
     assert_eq!(chats.get(first).unwrap().request, Some(7));
     assert!(chats.follow(Some("a")).unwrap());
     assert_eq!(chats.active.thread.draft, "first");
+    assert_eq!(chats.usage(), Some(0.8));
     assert_eq!(chats.active.request.take(), Some(7));
     assert!(!chats.follow(Some("a")).unwrap());
     assert!(chats.follow(Some("b")).unwrap());
