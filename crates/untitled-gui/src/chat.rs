@@ -1783,6 +1783,7 @@ mod tests {
     use std::fs::create_dir_all;
     #[cfg(test)]
     use std::fs::write;
+    use std::path::Path;
 
     #[cfg(test)]
     use rune::Env;
@@ -2022,6 +2023,7 @@ mod tests {
         assert_ne!(restored, "custom");
         let session = rt.state.session.get_mut();
         assert_eq!(session.active().buffer.text(), std::fs::read_to_string(skill).unwrap());
+        let path = path.canonicalize().unwrap();
         assert_eq!(session.tabs.iter().find(|ed| ed.path == path).unwrap().buffer.text(), restored);
         assert!(rt.state.chat.prompt().unwrap().cmd.is_empty());
         rt.update(|s, tx| {
@@ -2375,7 +2377,8 @@ mod tests {
         let old = s.chat.0.as_ref().unwrap().active.thread.id;
         s.session.get_mut().open_folder(&root).unwrap();
         s.chat_follow();
-        assert_eq!(s.chat.0.as_ref().unwrap().target.as_deref(), Some("part/draft.md"));
+        let target = s.chat.0.as_ref().unwrap().target.as_deref().unwrap();
+        assert_eq!(Path::new(target), Path::new("part/draft.md"));
         assert!(s.chat.prompt().unwrap().cmd.is_empty());
         s.chat_paste("project draft");
         let first = s.chat.0.as_ref().unwrap().active.thread.id;
