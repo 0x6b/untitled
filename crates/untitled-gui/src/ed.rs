@@ -594,6 +594,11 @@ fn check_git_approval(dirty: bool) {
             .get("error")
             .is_some()
     );
+    let premature = doc.invoke("propose_git_commit", &json!({"message":"Subject"}), |action| {
+        rt.update(|s, tx| s.ed_updates(id, &token, vec![Update::Apply(action)], tx));
+        replies.try_recv().unwrap()
+    });
+    assert!(premature.get("error").is_some());
     rt.update(|s, tx| s.ed_updates(id, &token, vec![Update::Apply(Action::GitDiff)], tx));
     let click = |rt: &mut Runtime<Workspace>, label| {
         rt.frame(0.1);
