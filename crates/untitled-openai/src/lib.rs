@@ -5,6 +5,7 @@ mod nes;
 mod responses;
 mod title;
 mod usage;
+pub mod web;
 
 pub use decisions::choose_phrase;
 pub use nes::{Suggestion, suggest, suggestion_request};
