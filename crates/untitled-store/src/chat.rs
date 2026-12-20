@@ -31,7 +31,7 @@ pub fn path(session: &Path) -> PathBuf {
     session.with_file_name("chat.sqlite")
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, toasty::Embed)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, toasty::Embed)]
 #[serde(rename_all = "lowercase")]
 #[column(type = text)]
 pub enum Role {
@@ -47,7 +47,7 @@ pub struct SkillUse {
     pub resources: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message {
     pub role: Role,
     pub content: String,
@@ -58,6 +58,11 @@ pub struct Message {
 }
 
 impl Message {
+    pub fn target<'a>(&self, position: usize, targets: &'a HashMap<usize, String>) -> Option<&'a str> {
+        let request = if self.review.is_empty() { position } else { position.checked_sub(1)? };
+        targets.get(&request).map(String::as_str)
+    }
+
     pub fn new(role: Role, content: impl Into<String>) -> Self {
         Self {
             role,
@@ -75,7 +80,7 @@ pub struct Edit {
     pub replacement: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewItem {
     pub edits: Vec<Edit>,
     pub accepted: Option<bool>,
@@ -97,13 +102,26 @@ pub struct Thread {
     pub messages: Vec<Message>,
     /// Project-relative document names keyed by request position, separate from copied text.
     pub targets: HashMap<usize, String>,
+    pub btw: Option<Aside>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Aside {
+    #[serde(skip)]
+    pub parent: i64,
+    pub snapshot: Vec<Message>,
+    pub targets: HashMap<usize, String>,
+}
+
+impl Aside {
+    pub fn fork(thread: &Thread) -> Self {
+        Self { parent: thread.id, snapshot: thread.messages.clone(), targets: thread.targets.clone() }
+    }
 }
 
 impl Thread {
     pub fn target(&self, position: usize) -> Option<&str> {
-        let message = self.messages.get(position)?;
-        let request = if message.review.is_empty() { position } else { position.checked_sub(1)? };
-        self.targets.get(&request).map(String::as_str)
+        self.messages.get(position)?.target(position, &self.targets)
     }
 
     pub fn decision_count(&self) -> usize {
@@ -125,6 +143,7 @@ pub struct Branch {
 pub struct ThreadSummary {
     pub id: i64,
     pub parent: Option<Branch>,
+    pub btw_parent: Option<i64>,
     pub document: Option<String>,
     pub title: String,
     pub title_source: Option<String>,
@@ -150,6 +169,7 @@ struct ThreadRow {
     title_source: Option<String>,
     parent_thread_id: Option<i64>,
     parent_message_count: Option<i64>,
+    btw_parent: Option<i64>,
 }
 
 #[derive(Model)]
@@ -206,6 +226,16 @@ impl ThreadRow {
             let (position, name) = <(i64, String)>::load(row)?;
             targets.insert(position as usize, name);
         }
+        let btw = if let Some(parent) = self.btw_parent {
+            let rows = sql::query("SELECT btw_snapshot FROM threads WHERE id = ?1")
+                .bind(self.id).exec(&mut *db).await?;
+            let json: String = scalar(rows)?;
+            let snapshot: Aside = from_str(&json)
+                .map_err(|_| toasty::Error::invalid_statement("Invalid side chat snapshot"))?;
+            Some(Aside { parent, ..snapshot })
+        } else {
+            None
+        };
         for row in sql::query("SELECT position, metadata FROM skill_uses WHERE thread_id = ?1")
             .bind(self.id)
             .exec(db)
@@ -218,6 +248,7 @@ impl ThreadRow {
         }
         Ok(Thread {
             id: self.id,
+            btw,
             document: self.document,
             draft: self.draft,
             messages,
@@ -259,6 +290,7 @@ const CREATE: &[&str] = &[
         title_source TEXT CHECK (title_source IN ('auto', 'manual')),
         replied INTEGER NOT NULL DEFAULT 0,
         parent_thread_id INTEGER REFERENCES threads(id),
+        btw_parent INTEGER REFERENCES threads(id), btw_snapshot TEXT,
         parent_decisions INTEGER NOT NULL DEFAULT 0,
         parent_message_count INTEGER CHECK ((parent_thread_id IS NULL) = (parent_message_count IS NULL) AND parent_message_count > 0)
     )",
@@ -291,6 +323,10 @@ const MIGRATIONS: &[&[&str]] = &[
     &[REVIEWS, "ALTER TABLE threads ADD COLUMN parent_decisions INTEGER NOT NULL DEFAULT 0"],
     &[SKILL_USES],
     &[MESSAGE_TARGETS],
+    &[
+        "ALTER TABLE threads ADD COLUMN btw_parent INTEGER REFERENCES threads(id)",
+        "ALTER TABLE threads ADD COLUMN btw_snapshot TEXT",
+    ],
 ];
 
 impl Store {
@@ -439,6 +475,7 @@ impl Store {
                 .map_err(Error::other)?;
         Ok(Thread {
             id,
+            btw: None,
             document: parent.document.clone(),
             draft: String::new(),
             targets: HashMap::new(),
@@ -474,6 +511,25 @@ impl Store {
             .map_err(Error::other)
     }
 
+    /// Only the expanded side conversation needs a full transcript.
+    pub fn side_chats(&self, parent: i64) -> Result<Vec<(i64, usize, String, usize)>> {
+        let query = sql::query(
+            "SELECT t.id, json_array_length(t.btw_snapshot, '$.snapshot'),
+                    substr(coalesce(t.title, m.body, t.draft), 1, 120),
+                    (SELECT count(*) FROM messages WHERE thread_id = t.id AND role = 'assistant')
+             FROM threads t LEFT JOIN messages m ON m.thread_id = t.id AND m.position = 0
+             WHERE t.btw_parent = ?1 ORDER BY t.id",
+        ).bind(parent);
+        self.runtime.block_on(query.exec(&mut self.db.clone()))
+            .map_err(Error::other)?
+            .into_iter()
+            .map(|row| {
+                let (id, at, title, replies) = <(i64, i64, String, i64)>::load(row).map_err(Error::other)?;
+                Ok((id, at as usize, title, replies as usize))
+            })
+            .collect()
+    }
+
     pub fn summaries(&self) -> Result<Vec<ThreadSummary>> {
         let mut db = self.db.clone();
         self.runtime
@@ -503,6 +559,7 @@ impl Store {
                                 .unwrap_or("Untitled");
                             ThreadSummary {
                                 id: t.id,
+                                btw_parent: t.btw_parent,
                                 parent: t.parent_thread_id.zip(t.parent_message_count).map(
                                     |(thread, count)| Branch { thread, count: count as usize },
                                 ),
@@ -530,7 +587,8 @@ impl Store {
                 UNION ALL
                 SELECT id, -1, substr(draft, instr(draft, ?1), 80)
                 FROM threads WHERE instr(draft, ?1) > 0
-            ) SELECT thread_id, position, preview FROM hits JOIN threads ON id = thread_id
+            ) SELECT thread_id, position, CASE WHEN btw_parent IS NULL THEN preview ELSE 'BTW · ' || preview END
+              FROM hits JOIN threads ON id = thread_id
               ORDER BY updated DESC, position",
         )
         .bind(needle);
@@ -568,6 +626,10 @@ impl Store {
     }
 
     pub fn save(&mut self, thread: &mut Thread) -> Result<()> {
+        // A streaming tail and Review decisions can change after the fork. Keep the
+        // snapshot out of searchable messages and only serialize it on creation.
+        let snapshot = thread.btw.as_ref().filter(|_| thread.id == 0)
+            .map(to_string).transpose()?;
         thread.id = self
             .runtime
             .block_on(async {
@@ -585,6 +647,15 @@ impl Store {
                 .exec(&mut tx)
                 .await?;
                 let id: i64 = scalar(rows)?;
+                if let (Some(aside), Some(snapshot)) = (&thread.btw, snapshot) {
+                    let rows = sql::query(
+                        "UPDATE threads SET btw_parent = ?1, btw_snapshot = ?2, replied = 1
+                         WHERE id = ?3 AND EXISTS (SELECT 1 FROM threads p WHERE p.id = ?1
+                         AND p.document IS threads.document AND p.btw_parent IS NULL AND p.id != ?3)
+                         RETURNING id",
+                    ).bind(aside.parent).bind(snapshot).bind(id).exec(&mut tx).await?;
+                    let _: i64 = scalar(rows)?;
+                }
                 // Only the tail can still be streaming. Earlier messages are immutable.
                 let fields = MessageRow::fields();
                 let last = MessageRow::filter(fields.thread_id().eq(id))
@@ -669,6 +740,7 @@ impl Store {
 
 pub struct Excerpt {
     pub conversation_id: i64,
+    pub side_conversation: bool,
     pub generation: Option<i64>,
     pub review_item: Option<i64>,
     pub decision: Option<String>,
@@ -708,13 +780,14 @@ fn excerpts(session: &Path, query: Query) -> Result<Vec<Excerpt>> {
     read_rows(session, query)?
         .into_iter()
         .map(|row| {
-            let (conversation_id, position, role, text, more, generation, review_item, decision) =
-                <(i64, i64, Role, String, i64, Option<i64>, Option<i64>, Option<String>)>::load(
+            let (conversation_id, position, role, text, more, generation, review_item, decision, aside) =
+                <(i64, i64, Role, String, i64, Option<i64>, Option<i64>, Option<String>, i64)>::load(
                     row,
                 )
                 .map_err(Error::other)?;
             Ok(Excerpt {
                 conversation_id,
+                side_conversation: aside != 0,
                 generation,
                 review_item,
                 decision,
@@ -760,9 +833,9 @@ pub fn search_lineage(
             "{LINEAGE}
         SELECT thread_id, position, role,
             substr(body, max(1, min(length(body) - 399, instr(body, ?2) - 120)), 400),
-            length(body) > 400, generation, NULL AS review_item, NULL FROM prior WHERE instr(body, ?2) > 0
+            length(body) > 400, generation, NULL AS review_item, NULL, 0 FROM prior WHERE instr(body, ?2) > 0
         UNION ALL
-        SELECT thread_id, position, role, '', 0, generation, review_item, decision FROM proposals
+        SELECT thread_id, position, role, '', 0, generation, review_item, decision, 0 FROM proposals
         WHERE EXISTS (SELECT 1 FROM json_each(edits) WHERE instr(value ->> 'original', ?2) > 0
             OR instr(value ->> 'replacement', ?2) > 0)
         ORDER BY generation, position DESC, review_item LIMIT ?4 OFFSET ?3"
@@ -788,7 +861,7 @@ pub fn review_detail(
         sql::query(format!(
             "{LINEAGE}
         SELECT thread_id, position, role, substr(edits, ?5 + 1, ?6), length(edits) - ?5 > ?6,
-            generation, review_item, decision FROM proposals
+            generation, review_item, decision, 0 FROM proposals
         WHERE thread_id = ?2 AND position = ?3 AND review_item = ?4"
         ))
         .bind(current)
@@ -814,7 +887,8 @@ pub fn context(
     excerpts(
         session,
         sql::query(format!(
-            "{prefix} SELECT thread_id, position, role, substr(body, ?5 + 1, ?6), length(body) - ?5 > ?6, {generation}, NULL, NULL
+            "{prefix} SELECT thread_id, position, role, substr(body, ?5 + 1, ?6), length(body) - ?5 > ?6, {generation}, NULL, NULL,
+            EXISTS (SELECT 1 FROM threads WHERE id = ?2 AND btw_parent IS NOT NULL)
          FROM {table} WHERE thread_id = ?2 AND position BETWEEN ?3 AND ?4 ORDER BY position",
         ))
         .bind(lineage.unwrap_or_default())
@@ -837,7 +911,7 @@ pub fn search(
     excerpts(session, sql::query(
         "SELECT t.id, m.position, m.role,
             substr(m.body, max(1, min(length(m.body) - 399, instr(m.body, ?1) - 120)), 400),
-            length(m.body) > 400, NULL, NULL, NULL
+            length(m.body) > 400, NULL, NULL, NULL, t.btw_parent IS NOT NULL
          FROM threads t JOIN messages m ON m.thread_id = t.id
          WHERE t.id != ?2 AND t.document IN (SELECT value FROM json_each(?3)) AND instr(m.body, ?1) > 0
          ORDER BY t.updated DESC, m.position DESC LIMIT ?5 OFFSET ?4"

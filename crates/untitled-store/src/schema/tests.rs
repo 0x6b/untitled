@@ -51,7 +51,7 @@ fn stores_adopt_unversioned_data_and_refuse_newer_versions() -> Result<()> {
         open()?;
         let version = match name {
             "session" => 2,
-            "chat" => 7,
+            "chat" => 8,
             _ => 1,
         };
         assert_eq!(sql(&path, &["PRAGMA user_version"])?, version);
@@ -59,6 +59,8 @@ fn stores_adopt_unversioned_data_and_refuse_newer_versions() -> Result<()> {
             sql(
                 &path,
                 &[
+                    "ALTER TABLE threads DROP COLUMN btw_snapshot",
+                    "ALTER TABLE threads DROP COLUMN btw_parent",
                     "DROP TABLE review_items",
                     "ALTER TABLE threads DROP COLUMN parent_decisions",
                     "DROP TABLE skill_uses",
@@ -111,7 +113,7 @@ fn workspace_backups_are_required_once_before_upgrading() -> Result<()> {
     let dir = tempdir()?;
     let parent = dir.path().join("user's data");
     fs::create_dir(&parent)?;
-    for (name, version) in [("session", 1), ("chat", 6)] {
+    for (name, version, current) in [("session", 1, 2), ("chat", 6, 8)] {
         let path = parent.join(format!("{name}.sqlite"));
         let backup = parent.join(format!("{name}.pre-workspace.sqlite"));
         let open = || match name {
@@ -130,6 +132,8 @@ fn workspace_backups_are_required_once_before_upgrading() -> Result<()> {
             let mut setup = vec![change];
             if name == "chat" {
                 setup.push("DROP TABLE message_targets");
+                setup.push("ALTER TABLE threads DROP COLUMN btw_parent");
+                setup.push("ALTER TABLE threads DROP COLUMN btw_snapshot");
             }
             setup.extend([stamp.as_str(), "PRAGMA user_version"]);
             sql(&path, &setup)
@@ -140,7 +144,7 @@ fn workspace_backups_are_required_once_before_upgrading() -> Result<()> {
         assert_eq!(sql(&path, &["PRAGMA user_version"])?, version);
         fs::remove_dir(&backup)?;
         open()?;
-        assert_eq!(sql(&path, &["PRAGMA user_version"])?, version + 1);
+        assert_eq!(sql(&path, &["PRAGMA user_version"])?, current);
         assert_eq!(sql(&backup, &["PRAGMA user_version"])?, version);
         assert_eq!(sql(&backup, &["SELECT value FROM marker"])?, 42);
 

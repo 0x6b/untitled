@@ -22,6 +22,7 @@ const PAGE: usize = 20;
 #[derive(Serialize, JsonSchema)]
 pub(super) struct ConversationPage {
     conversation_id: i64,
+    side_conversation: bool,
     messages: Vec<PastMessage>,
 }
 
@@ -39,6 +40,7 @@ struct PastMessage {
 #[derive(Serialize, JsonSchema)]
 pub(super) struct ConversationHit {
     conversation_id: i64,
+    side_conversation: bool,
     review_item: Option<i64>,
     decision: Option<String>,
     generation: Option<i64>,
@@ -273,6 +275,7 @@ impl Document {
         .into_iter()
         .map(|row| ConversationHit {
             conversation_id: row.conversation_id,
+            side_conversation: row.side_conversation,
             review_item: row.review_item,
             decision: row.decision,
             generation: row.generation,
@@ -320,6 +323,7 @@ impl Document {
         if !rows.iter().any(|row| row.position == args.position) {
             return Err(MISSING);
         }
+        let side_conversation = rows[0].side_conversation;
         let messages = rows
             .into_iter()
             .map(|row| PastMessage {
@@ -331,7 +335,7 @@ impl Document {
                 next_cursor: row.truncated.then(|| cursor + SIZE),
             })
             .collect();
-        Ok(ConversationPage { conversation_id: id, messages })
+        Ok(ConversationPage { conversation_id: id, side_conversation, messages })
     }
 
     pub(super) fn list_documents(&self, args: &Cursor) -> ToolResult<Page<DocumentInfo>> {

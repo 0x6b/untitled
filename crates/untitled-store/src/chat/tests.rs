@@ -67,6 +67,47 @@ fn searching_never_creates_a_database_and_treats_wildcards_literally() -> Result
 }
 
 #[test]
+fn side_chat_search_returns_only_the_branch_within_document_scope() -> Result<()> {
+    let dir = tempdir()?;
+    let session = dir.path().join("session.sqlite");
+    let mut store = Store::open(&path(&session))?;
+    let mut main = Thread {
+        document: Some("港".into()),
+        messages: vec![Message::new(Role::User, "手帳")],
+        targets: HashMap::from([(0, "港.md".into())]),
+        ..Default::default()
+    };
+    store.save(&mut main)?;
+    store.execute("ALTER TABLE threads DROP COLUMN btw_parent")?;
+    store.execute("ALTER TABLE threads DROP COLUMN btw_snapshot")?;
+    store.execute("PRAGMA user_version=7")?;
+    drop(store);
+    let mut store = Store::open(&path(&session))?;
+    assert_eq!(store.load(main.id)?, main);
+    let mut side = Thread {
+        document: Some("別の原稿".into()),
+        btw: Some(Aside::fork(&main)),
+        messages: vec![Message::new(Role::User, "伏線")],
+        ..Default::default()
+    };
+    assert!(store.save(&mut side).is_err());
+    assert_eq!(store.summaries()?.len(), 1);
+    side.document.clone_from(&main.document);
+    store.save(&mut side)?;
+    assert_eq!(store.load(side.id)?, side);
+    assert_eq!(store.side_chats(main.id)?[0].1, 1);
+    let find = |doc: &str, query| search(&session, main.id, &[doc.to_owned()], query, 0, 10);
+    assert!(find("別の原稿", "伏線")?.is_empty());
+    assert!(find("港", "手帳")?.is_empty());
+    let hits = find("港", "伏線")?;
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].side_conversation);
+    assert!(context(&session, None, side.id, 0, 0, 0, 100)?[0].side_conversation);
+    assert!(search_lineage(&session, main.id, "伏線", 0, 10)?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn sidebar_finds_literal_text_in_replies_and_unsent_drafts() -> Result<()> {
     let dir = tempdir()?;
     let store = Store::open(&dir.path().join("chat.sqlite"))?;
@@ -184,6 +225,8 @@ fn review_migration_does_not_infer_decisions_or_rewrite_briefs() -> Result<()> {
     store.save(&mut parent)?;
     let child = store.handoff(&parent, "原稿", "旧版\n概要".into())?;
     let edges = store.branches(parent.id)?;
+    store.execute("ALTER TABLE threads DROP COLUMN btw_parent")?;
+    store.execute("ALTER TABLE threads DROP COLUMN btw_snapshot")?;
     store.execute("DROP TABLE skill_uses")?;
     store.execute("DROP TABLE review_items")?;
     store.execute("ALTER TABLE threads DROP COLUMN parent_decisions")?;
@@ -223,6 +266,8 @@ fn review_and_receipt_commit_together_and_survive_stream_replacement() -> Result
     store.save(&mut thread)?;
     thread.messages[0].content = "提案しました".into();
     store.save(&mut thread)?;
+    store.execute("ALTER TABLE threads DROP COLUMN btw_parent")?;
+    store.execute("ALTER TABLE threads DROP COLUMN btw_snapshot")?;
     store.execute("DROP TABLE skill_uses")?;
     store.execute("PRAGMA user_version=5")?;
     drop(store);
