@@ -45,7 +45,7 @@ impl Project {
             .build()
             .flatten()
             .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
-            .map(|e| e.into_path())
+            .map(ignore::DirEntry::into_path)
             .filter(|path| path.to_str().is_some() && path.canonicalize().is_ok_and(|p| p == *path))
     }
 

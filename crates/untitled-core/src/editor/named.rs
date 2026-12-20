@@ -562,7 +562,7 @@ impl Editor {
             #[cfg(feature = "ime")]
             UserDictionary => self.msg = "Command requires a workspace".into(),
             New | QuitAll | Only | Theme | OpenProject => {
-                self.msg = "Command requires a workspace".into()
+                self.msg = "Command requires a workspace".into();
             }
         }
         Outcome::Done

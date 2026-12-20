@@ -784,7 +784,7 @@ impl Store {
                     }
                 }
                 for &position in positions {
-                    let records = thread.research.get(&position).map(Vec::as_slice).unwrap_or_default();
+                    let records = thread.research.get(&position).map_or_default(Vec::as_slice);
                     if !records.is_empty()
                         && !thread.messages.get(position).is_some_and(|m| m.role == Role::User)
                     {

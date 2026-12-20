@@ -79,7 +79,6 @@ impl Completion {
                 }
             }
         } else if btw {
-            return;
         } else if cmd.starts_with('$') || web_skill.is_some() {
             if let Some(definitions) = definitions {
                 for (name, description, hint) in definitions.skill_descriptions() {

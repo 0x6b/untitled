@@ -324,7 +324,7 @@ impl Browser {
         let Some(path) = path else { return };
         // Reveal nested files without changing the root or loading unrelated branches.
         let mut folder = root.to_owned();
-        for part in path.strip_prefix(root).unwrap().iter() {
+        for part in path.strip_prefix(root).unwrap() {
             folder.push(part);
             if folder == path {
                 break;

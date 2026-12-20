@@ -259,7 +259,7 @@ impl Research {
                                 .color(kit.c.danger.fg)
                                 .w_full()
                                 .wrap_anywhere(),
-                        )
+                        );
                     }
                     _ => (),
                 }
