@@ -51,7 +51,7 @@ fn stores_adopt_unversioned_data_and_refuse_newer_versions() -> Result<()> {
         open()?;
         let version = match name {
             "session" => 2,
-            "chat" => 8,
+            "chat" => 9,
             _ => 1,
         };
         assert_eq!(sql(&path, &["PRAGMA user_version"])?, version);
@@ -59,6 +59,8 @@ fn stores_adopt_unversioned_data_and_refuse_newer_versions() -> Result<()> {
             sql(
                 &path,
                 &[
+                    "DROP TABLE research",
+                    "ALTER TABLE threads DROP COLUMN parent_research",
                     "ALTER TABLE threads DROP COLUMN btw_snapshot",
                     "ALTER TABLE threads DROP COLUMN btw_parent",
                     "DROP TABLE review_items",
@@ -113,7 +115,7 @@ fn workspace_backups_are_required_once_before_upgrading() -> Result<()> {
     let dir = tempdir()?;
     let parent = dir.path().join("user's data");
     fs::create_dir(&parent)?;
-    for (name, version, current) in [("session", 1, 2), ("chat", 6, 8)] {
+    for (name, version, current) in [("session", 1, 2), ("chat", 6, 9)] {
         let path = parent.join(format!("{name}.sqlite"));
         let backup = parent.join(format!("{name}.pre-workspace.sqlite"));
         let open = || match name {
@@ -131,6 +133,8 @@ fn workspace_backups_are_required_once_before_upgrading() -> Result<()> {
             let stamp = format!("PRAGMA user_version={version}");
             let mut setup = vec![change];
             if name == "chat" {
+                setup.push("DROP TABLE research");
+                setup.push("ALTER TABLE threads DROP COLUMN parent_research");
                 setup.push("DROP TABLE message_targets");
                 setup.push("ALTER TABLE threads DROP COLUMN btw_parent");
                 setup.push("ALTER TABLE threads DROP COLUMN btw_snapshot");

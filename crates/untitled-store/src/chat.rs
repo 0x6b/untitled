@@ -94,6 +94,37 @@ pub struct Decision {
     pub accepted: bool,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Citation {
+    pub url: String,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ResearchOutcome {
+    Running,
+    Report(String),
+    Failed(String),
+    Stopped,
+    Interrupted,
+}
+
+/// Local agent activity. Both timestamps are Unix milliseconds.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ResearchRecord {
+    pub attempt: usize,
+    pub id: String,
+    pub task: String,
+    pub web: bool,
+    pub forked: bool,
+    pub start: i64,
+    pub finish: Option<i64>,
+    pub sources: Vec<String>,
+    pub citations: Vec<Citation>,
+    pub outcome: ResearchOutcome,
+    pub delivered: bool,
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Thread {
     pub id: i64,
@@ -102,6 +133,8 @@ pub struct Thread {
     pub messages: Vec<Message>,
     /// Project-relative document names keyed by request position, separate from copied text.
     pub targets: HashMap<usize, String>,
+    /// Agent attempts keyed by the initiating user message position.
+    pub research: HashMap<usize, Vec<ResearchRecord>>,
     pub btw: Option<Aside>,
 }
 
@@ -217,6 +250,22 @@ impl ThreadRow {
                 accepted: accepted.map(|v| v != 0),
             });
         }
+        let mut research = HashMap::<usize, Vec<ResearchRecord>>::new();
+        for row in sql::query(
+            "SELECT position, record FROM research WHERE thread_id = ?1 ORDER BY position, item",
+        )
+        .bind(self.id)
+        .exec(&mut *db)
+        .await?
+        {
+            let (position, json) = <(i64, String)>::load(row)?;
+            let mut record: ResearchRecord = from_str(&json)
+                .map_err(|_| toasty::Error::invalid_statement("Invalid research record"))?;
+            if record.outcome == ResearchOutcome::Running {
+                record.outcome = ResearchOutcome::Interrupted;
+            }
+            research.entry(position as usize).or_default().push(record);
+        }
         let mut targets = HashMap::new();
         for row in sql::query("SELECT position, name FROM message_targets WHERE thread_id = ?1")
             .bind(self.id)
@@ -253,6 +302,7 @@ impl ThreadRow {
             draft: self.draft,
             messages,
             targets,
+            research,
         })
     }
 }
@@ -268,6 +318,15 @@ const REVIEWS: &str = "CREATE TABLE review_items (
     CHECK ((accepted IS NULL) = (sequence IS NULL)), UNIQUE(thread_id, sequence),
     PRIMARY KEY (thread_id, position, item),
     FOREIGN KEY (thread_id, position) REFERENCES messages(thread_id, position)
+)";
+
+// Never reuse a deleted report's sequence: handoffs retain their original cutoff.
+const RESEARCH: &str = "CREATE TABLE research (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    thread_id INTEGER NOT NULL, position INTEGER NOT NULL, item INTEGER NOT NULL,
+    attempt INTEGER NOT NULL, agent_id TEXT NOT NULL, record TEXT NOT NULL,
+    UNIQUE(thread_id, position, attempt, agent_id),
+    FOREIGN KEY (thread_id, position) REFERENCES messages(thread_id, position) ON DELETE CASCADE
 )";
 
 const SKILL_USES: &str = "CREATE TABLE skill_uses (
@@ -292,6 +351,7 @@ const CREATE: &[&str] = &[
         parent_thread_id INTEGER REFERENCES threads(id),
         btw_parent INTEGER REFERENCES threads(id), btw_snapshot TEXT,
         parent_decisions INTEGER NOT NULL DEFAULT 0,
+        parent_research INTEGER NOT NULL DEFAULT 0,
         parent_message_count INTEGER CHECK ((parent_thread_id IS NULL) = (parent_message_count IS NULL) AND parent_message_count > 0)
     )",
     "CREATE TABLE messages (
@@ -301,6 +361,7 @@ const CREATE: &[&str] = &[
         PRIMARY KEY (thread_id, position)
     )",
     REVIEWS,
+    RESEARCH,
     SKILL_USES,
     MESSAGE_TARGETS,
 ];
@@ -327,6 +388,7 @@ const MIGRATIONS: &[&[&str]] = &[
         "ALTER TABLE threads ADD COLUMN btw_parent INTEGER REFERENCES threads(id)",
         "ALTER TABLE threads ADD COLUMN btw_snapshot TEXT",
     ],
+    &[RESEARCH, "ALTER TABLE threads ADD COLUMN parent_research INTEGER NOT NULL DEFAULT 0"],
 ];
 
 impl Store {
@@ -434,8 +496,9 @@ impl Store {
                     let mut tx = self.db.transaction().await?;
                     let rows = sql::query(
                 "INSERT INTO threads (document, draft, updated, title, title_source, replied,
-                                      parent_thread_id, parent_message_count, parent_decisions)
-                 SELECT document, '', (SELECT MAX(updated)+1 FROM threads), ?1, 'auto', 1, id, ?2, ?8
+                                      parent_thread_id, parent_message_count, parent_decisions, parent_research)
+                 SELECT document, '', (SELECT MAX(updated)+1 FROM threads), ?1, 'auto', 1, id, ?2, ?8,
+                        (SELECT COALESCE(MAX(sequence), 0) FROM research)
                  FROM threads WHERE id = ?3 AND document IS ?4 AND draft = ?5
                  AND (SELECT COUNT(sequence) FROM review_items WHERE thread_id = ?3) = ?8
                  AND (SELECT COUNT(*) FROM messages WHERE thread_id = ?3) = ?2
@@ -479,6 +542,7 @@ impl Store {
             document: parent.document.clone(),
             draft: String::new(),
             targets: HashMap::new(),
+            research: HashMap::new(),
             messages: vec![Message {
                 role: Role::Assistant,
                 content,
@@ -626,6 +690,12 @@ impl Store {
     }
 
     pub fn save(&mut self, thread: &mut Thread) -> Result<()> {
+        self.save_with_research(thread, &[])
+    }
+
+    /// Save the transcript and replace only the indicated prompts' research.
+    /// A missing or empty entry deletes that prompt's records.
+    pub fn save_with_research(&mut self, thread: &mut Thread, positions: &[usize]) -> Result<()> {
         // A streaming tail and Review decisions can change after the fork. Keep the
         // snapshot out of searchable messages and only serialize it on creation.
         let snapshot = thread.btw.as_ref().filter(|_| thread.id == 0)
@@ -692,6 +762,33 @@ impl Store {
                         sql::query("INSERT INTO message_targets (thread_id, position, name) VALUES (?1, ?2, ?3)")
                             .bind(id).bind(position as i64).bind(target)
                             .exec(&mut tx).await?;
+                    }
+                }
+                for &position in positions {
+                    let records = thread.research.get(&position).map(Vec::as_slice).unwrap_or_default();
+                    if !records.is_empty()
+                        && !thread.messages.get(position).is_some_and(|m| m.role == Role::User)
+                    {
+                        return Err(toasty::Error::invalid_statement("Expected a user prompt"));
+                    }
+                    let keys: Vec<_> = records.iter().map(|r| (r.attempt, &r.id)).collect();
+                    sql::query("DELETE FROM research WHERE thread_id = ?1 AND position = ?2
+                        AND (attempt, agent_id) NOT IN (SELECT value ->> 0, value ->> 1 FROM json_each(?3))")
+                        .bind(id).bind(position as i64).bind(to_string(&keys).unwrap())
+                        .exec(&mut tx).await?;
+                    // Item is display order only. Moving a report must not move it
+                    // past a handoff cutoff, but changing its contents must.
+                    for (item, record) in records.iter().enumerate() {
+                        sql::query("INSERT INTO research(thread_id, position, item, attempt, agent_id, record)
+                            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                            ON CONFLICT(thread_id, position, attempt, agent_id) DO UPDATE SET
+                                sequence = CASE WHEN research.record = excluded.record
+                                    THEN research.sequence ELSE excluded.sequence END,
+                                item = excluded.item, record = excluded.record
+                            WHERE research.item != excluded.item OR research.record != excluded.record")
+                            .bind(id).bind(position as i64).bind(item as i64)
+                            .bind(record.attempt as i64).bind(&record.id)
+                            .bind(to_string(record).unwrap()).exec(&mut tx).await?;
                     }
                 }
                 // A tool call may arrive after the first chunk of the assistant's reply.
@@ -802,15 +899,16 @@ fn excerpts(session: &Path, query: Query) -> Result<Vec<Excerpt>> {
 
 // Each edge supplies its own exclusive end. Position zero in a child is
 // a generated brief, not evidence of the writer's original words.
-const LINEAGE: &str = "WITH RECURSIVE chain(id, stop, decisions, generation, seen) AS (
-    SELECT ?1, NULL, NULL, 0, printf(',%d,', ?1)
+const LINEAGE: &str = "WITH RECURSIVE chain(id, stop, decisions, cutoff, generation, seen) AS (
+    SELECT ?1, NULL, NULL, NULL, 0, printf(',%d,', ?1)
     UNION ALL
-    SELECT t.parent_thread_id, t.parent_message_count, t.parent_decisions, c.generation + 1,
+    SELECT t.parent_thread_id, t.parent_message_count, t.parent_decisions, t.parent_research, c.generation + 1,
            c.seen || t.parent_thread_id || ','
     FROM chain c JOIN threads t ON t.id = c.id
+    JOIN threads parent ON parent.id = t.parent_thread_id AND parent.document IS t.document
     WHERE t.parent_thread_id IS NOT NULL AND instr(c.seen, printf(',%d,', t.parent_thread_id)) = 0
 ), prior AS (
-    SELECT m.*, c.generation, c.decisions FROM chain c JOIN threads t ON t.id = c.id
+    SELECT m.*, c.generation, c.decisions, c.cutoff FROM chain c JOIN threads t ON t.id = c.id
     JOIN messages m ON m.thread_id = c.id
     WHERE (c.stop IS NULL OR m.position < c.stop) AND (t.parent_thread_id IS NULL OR m.position > 0)
 ), proposals AS (
@@ -819,6 +917,90 @@ const LINEAGE: &str = "WITH RECURSIVE chain(id, stop, decisions, generation, see
              WHEN r.accepted THEN 'accepted' ELSE 'declined' END AS decision
     FROM prior p JOIN review_items r USING (thread_id, position)
 )";
+
+// Both listing and direct lookup check the captured workspace and every handoff
+// in the same read-only statement. A report ID alone grants no access.
+const REPORTS: &str = ", reports AS (
+    SELECT r.*, p.generation FROM prior p JOIN research r USING (thread_id, position)
+    WHERE EXISTS (SELECT 1 FROM threads WHERE id = ?1 AND document IS ?2)
+      AND p.role = 'user' AND (p.cutoff IS NULL OR r.sequence <= p.cutoff)
+      AND r.record ->> 'delivered' = 1 AND json_type(r.record, '$.outcome.Report') = 'text'
+)";
+
+pub struct ResearchSummary {
+    pub research_id: i64,
+    pub generation: i64,
+    pub position: i64,
+    pub attempt: i64,
+    pub task: String,
+    pub start: i64,
+}
+
+pub fn list_research(
+    session: &Path,
+    current: i64,
+    document: Option<&str>,
+    cursor: i64,
+    limit: i64,
+) -> Result<Vec<ResearchSummary>> {
+    let query = sql::query(format!(
+        "{LINEAGE}{REPORTS}
+         SELECT sequence, generation, position, record ->> 'attempt',
+                substr(record ->> 'task', 1, 400), record ->> 'start'
+         FROM reports ORDER BY generation, sequence DESC LIMIT ?4 OFFSET ?3"
+    ))
+    .bind(current)
+    .bind_typed(document, Type::Text)
+    .bind(cursor)
+    .bind(limit);
+    read_rows(session, query)?
+        .into_iter()
+        .map(|row| {
+            let (research_id, generation, position, attempt, task, start) =
+                <(i64, i64, i64, i64, String, i64)>::load(row).map_err(Error::other)?;
+            Ok(ResearchSummary { research_id, generation, position, attempt, task, start })
+        })
+        .collect()
+}
+
+pub struct ResearchPage {
+    pub task: String,
+    pub report: String,
+    pub sources: Vec<String>,
+    pub citations: Vec<Citation>,
+    pub truncated: bool,
+}
+
+pub fn read_research(
+    session: &Path,
+    current: i64,
+    document: Option<&str>,
+    research_id: i64,
+    cursor: i64,
+    size: i64,
+) -> Result<Option<ResearchPage>> {
+    let query = sql::query(format!(
+        "{LINEAGE}{REPORTS}
+         SELECT record ->> 'task', substr(record ->> '$.outcome.Report', ?4 + 1, ?5),
+                record -> 'sources', record -> 'citations', length(record ->> '$.outcome.Report') - ?4 > ?5
+         FROM reports WHERE sequence = ?3"
+    ))
+    .bind(current)
+    .bind_typed(document, Type::Text)
+    .bind(research_id)
+    .bind(cursor)
+    .bind(size);
+    let Some(row) = read_rows(session, query)?.pop() else { return Ok(None) };
+    let (task, report, sources, citations, more) =
+        <(String, String, String, String, i64)>::load(row).map_err(Error::other)?;
+    Ok(Some(ResearchPage {
+        task,
+        report,
+        sources: from_str(&sources)?,
+        citations: from_str(&citations)?,
+        truncated: more != 0,
+    }))
+}
 
 pub fn search_lineage(
     session: &Path,
