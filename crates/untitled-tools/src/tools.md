@@ -50,6 +50,14 @@ Find a literal, case-sensitive phrase in sent messages. `lineage` also searches 
 
 Read a message with `context` neighbors on each side (`review_item`: null). Use `lineage: true` for this conversation and its ancestors as of each handoff. To check earlier Review wording, pass `lineage: true`, the conversation ID, position, and one-based `review_item` with context 0. This returns that item's original and replacement edits as JSON text and its decision. Returns `{output}`, up to 8192 characters per message. Continue with the same identifiers and `next_cursor` as `cursor` until null. Continuations omit neighbors.
 
+## list_research
+
+Find saved agent reports without starting a new search. Lists up to 20 delivered reports from this conversation (generation 0) and its handoff ancestors as of each handoff: `{output}`. Tasks show the first 400 characters; `start` is Unix milliseconds. Pass `research_id` to `read_research` for the report and sources.
+
+## read_research
+
+Read a saved report using `research_id` from `list_research`. Returns `{output}` with up to 8192 report characters and the original sources, without fetching them again. Continue with the same ID and `next_cursor` as `cursor` until null.
+
 ## list_documents
 
 List accessible documents with editor history or open tabs. Returns `{output}`. Saved revision number `current` and Unix milliseconds `updated_at` are null before the first checkpoint. Use `read_document` when `closed` is false. Only the active tab accepts edits.

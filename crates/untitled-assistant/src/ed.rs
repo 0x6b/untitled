@@ -263,11 +263,13 @@ fn annotated(id: i64, messages: &[chat::Message], targets: &HashMap<usize, Strin
         .collect()
 }
 
-fn read_source<'a>(document: &Document, name: &str, args: &'a Value, result: &Value) -> Option<&'a str> {
+fn read_source<'a>(document: &Document, name: &str, args: &'a Value, result: &'a Value) -> Option<&'a str> {
     if result.get("error").is_some() {
         return None;
     }
     Some(match name {
+        "list_research" => "research history",
+        "read_research" => result["task"].as_str().unwrap_or("saved research"),
         "read_project_file" => args["path"].as_str()?,
         "read_selection" => "selection",
         "read_document"

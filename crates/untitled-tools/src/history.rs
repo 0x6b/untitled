@@ -20,6 +20,31 @@ const UNAVAILABLE: &str = "Document or revision unavailable";
 const PAGE: usize = 20;
 
 #[derive(Serialize, JsonSchema)]
+pub(super) struct ResearchInfo {
+    research_id: i64,
+    generation: i64,
+    position: i64,
+    attempt: i64,
+    task: String,
+    start: i64,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct ResearchReport {
+    task: String,
+    report: String,
+    sources: Vec<String>,
+    citations: Vec<Citation>,
+    next_cursor: Option<i64>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct Citation {
+    url: String,
+    title: String,
+}
+
+#[derive(Serialize, JsonSchema)]
 pub(super) struct ConversationPage {
     conversation_id: i64,
     side_conversation: bool,
@@ -220,6 +245,62 @@ impl Document {
             }
         }
         Ok(Page::new(results, cursor, PAGE))
+    }
+
+    fn research_scope(&self) -> ToolResult<Option<&str>> {
+        if self.chat_scope.is_none() && !self.legacy_chat {
+            return Err("No conversation scope");
+        }
+        Ok(self.chat_scope.as_deref())
+    }
+
+    pub(super) fn list_research(&self, args: &Cursor) -> ToolResult<Page<ResearchInfo>> {
+        let cursor = args.cursor.unwrap_or_default();
+        let rows = chat::list_research(
+            &self.history,
+            self.thread,
+            self.research_scope()?,
+            cursor.try_into().map_err(|_| "Invalid cursor")?,
+            PAGE as i64 + 1,
+        )
+        .map_err(|_| "Cannot list saved research")?
+        .into_iter()
+        .map(|r| ResearchInfo {
+            research_id: r.research_id,
+            generation: r.generation,
+            position: r.position,
+            attempt: r.attempt,
+            task: r.task,
+            start: r.start,
+        })
+        .collect();
+        Ok(Page::new(rows, cursor, PAGE))
+    }
+
+    pub(super) fn read_research(&self, args: &ReadResearch) -> ToolResult<ResearchReport> {
+        const SIZE: i64 = 8192;
+        const MISSING: &str = "Saved report unavailable; use list_research for available IDs";
+        let cursor = args.cursor.unwrap_or_default();
+        if cursor < 0 || args.research_id < 1 {
+            return Err("Expected a positive research_id and a nonnegative cursor");
+        }
+        let page = chat::read_research(
+            &self.history,
+            self.thread,
+            self.research_scope()?,
+            args.research_id,
+            cursor,
+            SIZE,
+        )
+        .map_err(|_| MISSING)?
+        .ok_or(MISSING)?;
+        Ok(ResearchReport {
+            task: page.task,
+            report: page.report,
+            sources: page.sources,
+            citations: page.citations.into_iter().map(|c| Citation { url: c.url, title: c.title }).collect(),
+            next_cursor: page.truncated.then(|| cursor + SIZE),
+        })
     }
 
     // Handoffs inherit the parent's immutable document key. Check it even

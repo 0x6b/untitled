@@ -614,6 +614,63 @@ mod tests {
     }
 
     #[test]
+    fn saved_research_is_parent_only_scoped_and_paginated() {
+        use untitled_store::chat::{self, Citation, Message, ResearchOutcome, ResearchRecord, Role, Store, Thread};
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("session.sqlite");
+        let mut session = Session::open_locked(&db, vec![], |_| {}).unwrap();
+        let mut store = Store::open(&chat::path(&db)).unwrap();
+        let mut thread = Thread {
+            document: session.conversation_scope(),
+            messages: vec![Message::new(Role::User, "prompt")],
+            ..Default::default()
+        };
+        let reports = (1..=21).map(|attempt| ResearchRecord {
+            attempt,
+            id: format!("agent-{attempt}"),
+            task: "investigate".into(),
+            web: true,
+            forked: false,
+            start: 10,
+            finish: Some(11),
+            sources: vec!["source".into()],
+            citations: vec![Citation { title: "資料".into(), url: "https://example.org".into() }],
+            outcome: ResearchOutcome::Report(format!("{}end", "雨".repeat(8192))),
+            delivered: true,
+        }).collect();
+        thread.research.insert(0, reports);
+        store.save_with_research(&mut thread, &[0]).unwrap();
+        let (_, mut doc) = Document::capture_tabs(&mut session, db.clone(), thread.id);
+        for name in ["list_research", "read_research"] {
+            assert!(doc.tools().iter().any(|t| t.name == name));
+            assert!(!Document::is_read(name));
+        }
+        let first = doc.call("list_research", &json!({}));
+        assert_eq!(first["results"].as_array().unwrap().len(), 20);
+        assert!(!first.to_string().contains(['雨', '資']));
+        let last = doc.call("list_research", &json!({"cursor": first["next_cursor"]}));
+        assert_eq!(last["results"].as_array().unwrap().len(), 1);
+        assert!(last["next_cursor"].is_null());
+        let mut args = json!({"research_id": last["results"][0]["research_id"]});
+        let page = doc.call("read_research", &args);
+        assert_eq!(page["task"], "investigate");
+        assert_eq!(page["report"], "雨".repeat(8192));
+        assert_eq!(page["sources"], json!(["source"]));
+        assert_eq!(page["citations"], json!([{"title":"資料","url":"https://example.org"}]));
+        args["cursor"] = page["next_cursor"].clone();
+        let end = doc.call("read_research", &args);
+        assert_eq!(end["report"], "end");
+        assert!(end["next_cursor"].is_null());
+        let mut other = Thread { document: thread.document.clone(), ..Default::default() };
+        store.save(&mut other).unwrap();
+        let (_, mut unrelated) = Document::capture_tabs(&mut session, db.clone(), other.id);
+        assert!(unrelated.call("read_research", &args)["error"].is_string());
+        session.add(None).unwrap();
+        let (_, mut outside) = Document::capture_tabs(&mut session, db, thread.id);
+        assert!(outside.call("read_research", &args)["error"].is_string());
+    }
+
+    #[test]
     fn guessed_document_and_chat_ids_cannot_escape_the_turn_scope() {
         use untitled_store::chat::{self, Message, Role, Store, Thread};
         let dir = tempdir().unwrap();

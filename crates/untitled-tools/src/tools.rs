@@ -278,6 +278,16 @@ pub(super) struct SearchConversations {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub(super) struct ReadResearch {
+    /// Saved report ID from list_research, not a live agent ID.
+    #[schemars(range(min = 1))]
+    pub research_id: i64,
+    #[schemars(description = CURSOR, range(min = 0))]
+    pub cursor: Option<i64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(super) struct ReadConversation {
     pub lineage: Option<bool>,
     #[schemars(range(min = 1))]
@@ -421,7 +431,8 @@ macro_rules! tools {
 
         impl Document {
             pub fn is_read(name: &str) -> bool {
-                matches!(name, $(stringify!($read))|*)
+                // This allowlist controls both child tool discovery and execution.
+                !matches!(name, "list_research" | "read_research") && matches!(name, $(stringify!($read))|*)
             }
 
             pub fn dispatch(&mut self, name: &str, args: &Value, apply: impl FnOnce(Action) -> ToolResult<Receipt>) -> ToolResult<Value> {
@@ -467,6 +478,8 @@ tools! {
         diff_revisions(DiffRevisions) -> RevisionDiff,
         search_conversations(SearchConversations) -> Page<ConversationHit>,
         read_conversation(ReadConversation) -> ConversationPage,
+        list_research(Cursor) -> Page<ResearchInfo>,
+        read_research(ReadResearch) -> ResearchReport,
     }
     actions {
         propose_git_commit(CommitMessage),

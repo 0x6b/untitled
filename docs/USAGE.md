@@ -318,7 +318,13 @@ In a project, Ed can search project conversations, revisions of open drafts and 
 
 Ed sends the results it retrieves to OpenAI without asking again, including document titles, saved versions, differences, and matching messages. It does not upload the entire archive on each send. The archive includes closed drafts and undo branches.
 
-For independent checks, try “Have two agents compare the dates and character names across these chapters.” Ed can run two read-only agents in parallel using the configured chat model. They can read the same draft snapshots and history as Ed, and can receive the conversation for context. Only Ed can propose edits. Agent reports reach Ed only when it requests them during that reply. **Delegation makes additional API requests.** Stopping the reply cancels further work, but requests in progress may still incur charges.
+For independent checks, try “Have two agents compare the dates and character names across these chapters.” Ed can run two read-only agents in parallel using the configured chat model. They can read draft snapshots and conversation history and can receive the conversation for context. Only Ed can propose edits. **Delegation makes additional API requests.** Stopping the reply cancels further work, but requests in progress may still incur charges.
+
+Open **Research** under your request to see each agent’s task, time, sources and report without contacting OpenAI. Web sources are citations, not a browsing history. The search time is separate from publication dates. A completed report says **Delivered to Ed** only if Ed received it, whether or not Ed used it. Web reports arrive automatically. Other agents must wait for Ed to collect their reports. Retrying keeps earlier attempts. Restarting marks unfinished work as interrupted and never reruns it.
+
+Ed saves these records locally in plain text in `chat.sqlite`. Tasks and reports may quote your draft. **Quote** inserts a report into your unsent draft, even if Ed never received it. **Delete** removes one record after confirmation and leaves existing quotes intact.
+
+Records stay out of ordinary search, `/copy`, `/btw`, handoff summaries and subsequent prompts unless you quote them. Ask “Which sources did the last search cite?” to let Ed retrieve saved reports. Only Ed can retrieve delivered reports from this conversation and its direct handoff ancestors within the current workspace, up to each handoff. Retrieved material goes to OpenAI. For a fresh check, use `/web` again.
 
 Try “Compare the last two saved versions of this draft. What changed in the ending?” For a missing passage, ask “Find the paragraph about the river I deleted and recover that version in a scratch tab.” Ed searches saved checkpoints, so very recent edits may be missing. Restoring a version leaves the original untouched.
 
