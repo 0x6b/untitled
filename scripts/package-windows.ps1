@@ -56,7 +56,8 @@ try {
         Sort-Object -Property package_id -CaseSensitive -Unique
     $inventory = $packages | ForEach-Object {
         $source = Split-Path -Parent $_.manifest_path
-        $files = @(Get-ChildItem -LiteralPath $source -File | Where-Object { $_.Name -match '^(licen[cs]e|copying|notice|copyright)' })
+        $files = @(Get-ChildItem -LiteralPath $source | Where-Object { $_.Name -match '^(licen[cs]e|copying|notice|copyright)' } |
+            ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -File -Recurse })
         if ($_.target.name -eq 'rune') {
             $root = Split-Path -Parent (Split-Path -Parent $source)
             $files += Get-Item -LiteralPath (Join-Path $root 'LICENSE'), (Join-Path $root 'THIRD_PARTY_NOTICES.md')
