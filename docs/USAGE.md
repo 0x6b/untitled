@@ -241,11 +241,25 @@ On any History row, including an ancestor, press `r` to rename locally or Shift+
 
 The default [`$help` skill](ED-HELP.md) answers questions about untitled using the manuals bundled with your version. Try `$help Markdown プレビューを開くには？` or ask without the prefix for automatic selection. Click a citation to preview the highlighted line beside the answer without changing tabs.
 
-Use `/ed open-directory` to find Ed’s configuration folder. Only when this folder is absent does untitled install `ED.md` and `skills/help/SKILL.md`. Updates leave existing folders alone. Edit `ED.md` for writing guidance and optionally add `PREFERENCES.md`. Save your files and run `/ed reload`. If any file fails to load, Ed shows the error and keeps the last working set. Requests already underway keep their original definitions.
+Type `$` in Ed to browse installed skills. Use a name at the very start of the draft or ask in ordinary language. Ed can choose at most one skill per request. Alongside `$help`, untitled includes five writing skills:
 
-`/ed restore-defaults` previews changes to `ED.md` only. Save or discard any unsaved edits to that file first. Choose **Restore** to write the bundled version and reload definitions, or **Cancel** to leave everything unchanged. Ed keeps `PREFERENCES.md`, custom files, skills and conversations. If the target changes during confirmation, run the command again.
+| Try | What Ed checks |
+| --- | --- |
+| `$tighten 会話文はそのままで` | Cut redundant wording without losing the writer's voice, intentional repetition or qualifications. |
+| `$translate 英語に。コードはそのまま` | Translate prose consistently while preserving Markdown, code and link targets. |
+| `$logic この稟議書で決裁できる？` | Check the opening recommendation, reasoning, double counting and missing evidence that could change the decision. |
+| `$consistency 人物の年齢と時系列を確認して` | Compare passages for conflicting facts, names, terminology or dates. |
+| `$yomiyasu 社外向けの案内文として整えて` | Refine unnatural Japanese without changing meaning or certainty. Request yomiyasu by name or explicitly ask for a Japanese revision skill. |
 
-To add `$tighten`, create `skills/tighten/SKILL.md` with YAML front matter (`name: tighten` and a `description` of when to use it, between two `---` lines), then write the instructions below. Run `/ed reload` and `/ed skills` to check the listing. `$tighten 会話文はそのままで` selects that skill for one request. Only a `$name` at the start of the draft invokes a skill explicitly. Ed can also choose a skill from a plain-language request.
+The [built-in definitions](../crates/untitled-assistant/src/defaults/) ship inside the binary. `$yomiyasu` adapts [nanaism/yomiyasu-pocket 2.0.0](https://github.com/nanaism/yomiyasu-pocket/blob/1f74853520bb4b79b8be688407c058c0c21f9790/yomiyasu-pocket.txt) for technical prose and Markdown. It asks Ed to preserve terminology, UI labels, code and link targets and to compare the revision with the original. It needs no reference files or scripts.
+
+The logic and translation instructions are original to Ed, informed by the vertical and horizontal checks in [Pyramid Principle](https://github.com/radarist/structured-analytic-skills/blob/d503ff5b164a6bed567a9c48214fd0517cad64dd/skills/pyramid-principle/SKILL.md) and the terminology and review passes in [baoyu-translate](https://github.com/JimLiu/baoyu-skills/blob/bf1ff076e25f8da4a339eb1c8cf03361fea5ea4c/skills/baoyu-translate/SKILL.md).
+
+Use `/ed open-directory` to find Ed’s configuration folder. Only when that folder is absent does untitled create it with `ED.md` and all six skills. Ed reads definitions from disk. App updates never add missing skills or overwrite your edits automatically. Edit `ED.md` for writing guidance and optionally add `PREFERENCES.md`. Save your files and run `/ed reload`. If any file fails to load, Ed shows the error and keeps the last working set. Requests already underway keep their original definitions.
+
+`/ed restore-defaults` lists missing files under **Create** and changed files under **Replace**. Review the list carefully: **Restore** writes every listed file, including customized copies of `ED.md` and `SKILL.md`, then reloads definitions. Save or discard unsaved edits to those files first and back up customizations you want to keep. **Cancel** leaves everything unchanged. Ed keeps `PREFERENCES.md`, local references, other unlisted files and conversations. If a target changes during confirmation, run the command again.
+
+To customize `$tighten`, edit `skills/tighten/SKILL.md`. To add your own skill, create `skills/<name>/SKILL.md` with YAML front matter (`name` and a `description` of when to use it, between two `---` lines), then write the instructions below. Run `/ed reload` and `/ed skills` to check the listing. Move a folder out of `skills/` and reload to remove that skill.
 
 The `name` must match the folder name. Use 1–64 lowercase ASCII letters, digits or hyphens, with no leading, trailing or consecutive hyphens. The `description` must contain 1–1,024 characters. Neither the description nor the instructions below the front matter can be blank.
 
@@ -253,7 +267,7 @@ Add `argument-hint: '[目標の文字数]'` to the front matter to show what to 
 
 In `/ed skills`, click a skill or use ↑, ↓ and Enter to edit its `SKILL.md` in a tab. Esc returns to the draft. Chat history labels skills you chose **Manual** and skills Ed chose **Auto**. Click the skill name or a **Read** path to preview the current definition or resource. Press Esc or click **×** to close the preview. History stores the skill name, how it was selected and the paths Ed read, without copying file contents. Links only open files in the loaded definitions.
 
-**Ed sends writing guidance and preferences to OpenAI with each request.** For automatic selection it sends skill names and descriptions first. The active skill supplies its instructions and a list of files under its `references/` and `assets/` folders. Ed can send the contents of those files on demand. Use only UTF-8 text, no links, and keep the definitions and resources together within 1 MiB. Ed does not run skill scripts.
+**Ed sends writing guidance and preferences to OpenAI with each request.** For automatic selection it sends skill names and descriptions first. The active skill supplies its instructions and a list of resources. Ed can send the contents of those files on demand. Put local resources under `references/` and `assets/`. Use only UTF-8 text, no links, and keep local definitions and resources together within 1 MiB. Ed does not run skill scripts.
 
 ### What Ed can read
 

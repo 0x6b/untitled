@@ -2,7 +2,7 @@
 
 Open Ed in the desktop editor with `:ed`. Type a question and press <kbd>Ctrl</kbd>+<kbd>Enter</kbd>. You can ask about either editor, even though chat itself runs only on desktop. As with [other Ed requests](USAGE.md#desktop-chat), set `OPENAI_API_KEY` before starting the app.
 
-When untitled creates the Ed folder, it installs `skills/help/SKILL.md`. If you already have an Ed folder, check `/ed skills` for `$help`. To add it without changing other definitions, save the [default definition](../crates/untitled-assistant/src/defaults/help/SKILL.md) at that path under `/ed open-directory` and run `/ed reload`.
+When untitled creates the Ed folder, it installs `skills/help/SKILL.md`. If `$help` is missing or customized, `/ed restore-defaults` previews changes to this file and the other [Ed defaults](USAGE.md#writing-guidance-and-skills). To restore only `$help`, save the [default definition](../crates/untitled-assistant/src/defaults/help/SKILL.md) at that path under `/ed open-directory` and run `/ed reload`.
 
 ## Automatic and manual help
 
