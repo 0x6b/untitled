@@ -796,6 +796,13 @@ fn archive_visits_branches_and_opens_by_identity() -> Result<()> {
     assert_eq!(draft.title, "[scratch]");
     assert_eq!(draft.current, 1);
     assert_eq!(entries.iter().find(|e| e.id == named).unwrap().title, "猫.txt");
+    let visible = [file.clone()].into();
+    let project = archive::workspace_documents(&db, Some(&visible), |_| false)?;
+    assert_eq!(project.len(), 1);
+    assert!(project[0].closed && project[0].id == named);
+    let open = archive::workspace_documents(&db, None, |id| id == scratch)?;
+    assert_eq!(open.len(), 1);
+    assert!(!open[0].closed && open[0].id == scratch);
     let rows = archive::revisions(&db, &scratch)?;
     assert_eq!(rows.iter().map(|&(r, p, _)| (r, p)).collect::<Vec<_>>(), [(3, 1), (2, 1), (1, 0)]);
     assert_eq!(archive::read(&db, &scratch, 2)?, "猫旧案犬鳥星旧案月");

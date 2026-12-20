@@ -51,13 +51,13 @@ fn documents(
         if !(closed || history && (open || !visible.is_empty())) {
             return Ok(None);
         }
-        let editor = decode_editor(&doc.state)?;
-        let allowed = match archive::describe(&editor).0 {
+        let (entry, in_project) = archive::Entry::decode(doc, &visible)?;
+        let allowed = match entry.kind {
             archive::Kind::Scratch => closed || history && open,
-            archive::Kind::Saved => history && (open || visible.contains(&editor.path)),
+            archive::Kind::Saved => history && (open || in_project),
             archive::Kind::GhostText => false,
         };
-        Ok(allowed.then_some(doc.id))
+        Ok(allowed.then_some(entry.id))
     });
     if cancelled.load(Relaxed) {
         return Ok(Vec::new());

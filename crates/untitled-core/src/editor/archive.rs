@@ -2,9 +2,9 @@
 
 use std::{
     cmp::Reverse,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{Error, ErrorKind, Result},
-    path::Path,
+    path::{Path, PathBuf},
     slice::from_mut,
 };
 
@@ -48,20 +48,48 @@ pub(super) fn check_editor(editor: &Editor) -> Result<()> {
     Ok(())
 }
 
-/// List the most recently checkpointed documents first, without directory names.
-pub fn documents(path: &Path) -> Result<Vec<Entry>> {
-    let mut entries = store::documents(path, |doc| {
+impl Entry {
+    pub(super) fn decode(doc: store::Document, visible: &HashSet<PathBuf>) -> Result<(Self, bool)> {
         let editor = decode_editor(&doc.state)?;
         let (kind, title) = describe(&editor);
-        Ok(Entry {
+        let in_project = kind == Kind::Saved && visible.contains(&editor.path);
+        let entry = Self {
             id: doc.id,
             title,
             current: doc.current,
             updated_at: doc.updated_at,
             closed: doc.closed,
             kind,
-        })
+        };
+        Ok((entry, in_project))
+    }
+}
+
+/// List the most recently checkpointed documents first, without directory names.
+pub fn documents(path: &Path) -> Result<Vec<Entry>> {
+    let visible = HashSet::new();
+    let mut entries = store::documents(path, |doc| Ok(Entry::decode(doc, &visible)?.0))?;
+    entries.sort_by_key(|entry| Reverse(entry.updated_at));
+    Ok(entries)
+}
+
+/// Only a saved path still visible in the project can establish membership for a closed tab.
+pub fn workspace_documents(
+    path: &Path,
+    visible: Option<&HashSet<PathBuf>>,
+    is_open: impl Fn(&str) -> bool,
+) -> Result<Vec<Entry>> {
+    let empty = HashSet::new();
+    let entries = store::documents(path, |doc| {
+        let open = is_open(&doc.id);
+        if !open && visible.is_none() {
+            return Ok(None);
+        }
+        let (mut entry, in_project) = Entry::decode(doc, visible.unwrap_or(&empty))?;
+        entry.closed = !open;
+        Ok((open || in_project).then_some(entry))
     })?;
+    let mut entries: Vec<_> = entries.into_iter().flatten().collect();
     entries.sort_by_key(|entry| Reverse(entry.updated_at));
     Ok(entries)
 }

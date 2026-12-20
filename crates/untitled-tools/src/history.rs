@@ -1,14 +1,10 @@
-use std::{cmp::Reverse, collections::HashSet, slice::from_ref};
+use std::{collections::HashSet, slice::from_ref};
 
 use imara_diff::{Algorithm, BasicLineDiffPrinter, Diff, InternedInput};
 use jiff::Timestamp;
 use schemars::JsonSchema;
 use serde::Serialize;
-use serde_json::from_slice;
-use untitled_core::editor::{
-    Editor,
-    archive::{Entry, Kind, describe, read, revisions, visit},
-};
+use untitled_core::editor::archive::{Entry, Kind, read, revisions, visit, workspace_documents};
 use untitled_core::uri::Uri;
 use untitled_store::chat::{self, Role, Store, context, review_detail, search, search_lineage};
 
@@ -151,35 +147,11 @@ fn kinds(filter: Option<&[Kind]>) -> ToolResult<&[Kind]> {
 
 impl Document {
     fn documents(&self) -> ToolResult<Vec<Entry>> {
-        // A closed tab has no live workspace. Only a saved path still visible
-        // in the Project can establish membership; never infer it from a title.
-        let paths = self.project.as_ref().map(|p| p.files().collect::<HashSet<_>>());
-        let entries = untitled_store::documents(&self.history, |doc| {
-            let open = self.current.as_ref() == Some(&doc.id) || self.tabs.contains_key(&doc.id);
-            if !open && paths.is_none() {
-                return Ok(None);
-            }
-            let editor: Editor = from_slice(&doc.state)?;
-            let (kind, title) = describe(&editor);
-            if !open
-                && !(kind == Kind::Saved
-                    && paths.as_ref().is_some_and(|p| p.contains(&editor.path)))
-            {
-                return Ok(None);
-            }
-            Ok(Some(Entry {
-                id: doc.id,
-                title,
-                kind,
-                current: doc.current,
-                updated_at: doc.updated_at,
-                closed: !open,
-            }))
+        let paths = self.project.as_ref().map(|p| p.files().collect());
+        workspace_documents(&self.history, paths.as_ref(), |id| {
+            self.current.as_deref() == Some(id) || self.tabs.contains_key(id)
         })
-        .map_err(|_| UNAVAILABLE)?;
-        let mut docs: Vec<_> = entries.into_iter().flatten().collect();
-        docs.sort_by_key(|d| Reverse(d.updated_at));
-        Ok(docs)
+        .map_err(|_| UNAVAILABLE)
     }
 
     fn check_document(&self, id: &str) -> ToolResult<()> {
