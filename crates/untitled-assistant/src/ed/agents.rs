@@ -7,7 +7,7 @@ use std::{
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use untitled_openai::{Message, Role, chat};
+use untitled_openai::{Message, Role, chat, web};
 use untitled_tools::{
     AgentItem, CloseAgent, Document, SpawnAgent, ToolResult, WaitAgent, agent_tools,
 };
@@ -44,11 +44,25 @@ fn input(task: SpawnAgent, history: &[Message]) -> ToolResult<Vec<Message>> {
     Ok(input)
 }
 
-struct Agent {
+struct Agent<T = String> {
     // Only the open handle owns this token. Closing or dropping the turn cancels the worker.
     _lifetime: Arc<()>,
-    result: mpsc::Receiver<Result<String, String>>,
+    result: mpsc::Receiver<Result<T, String>>,
     status: Option<Value>,
+}
+
+impl<T: Send + 'static> Agent<T> {
+    fn start(job: impl FnOnce(Weak<()>) -> Result<T, String> + Send + 'static) -> ToolResult<Self> {
+        let (tx, result) = mpsc::channel();
+        let lifetime = Arc::new(());
+        let token = Arc::downgrade(&lifetime);
+        thread::Builder::new()
+            .spawn(move || {
+                let _ = tx.send(job(token));
+            })
+            .map_err(|_| "Unable to start agent")?;
+        Ok(Self { _lifetime: lifetime, result, status: None })
+    }
 }
 
 impl Agent {
@@ -74,6 +88,42 @@ pub(super) struct Agents {
 impl Agents {
     pub(super) fn new(remaining: Arc<AtomicUsize>) -> Self {
         Self { open: HashMap::new(), next: 1, remaining }
+    }
+
+    // Only the command parser supplies this task. Model-issued spawn_agent calls
+    // cannot choose a web worker or forward their context to one.
+    pub(super) fn web(
+        &mut self,
+        query: &str,
+        read: &impl Fn(Source),
+        running: &(impl Fn() -> bool + Clone + Send + 'static),
+    ) -> Result<web::Report, String> {
+        let id = self.next.to_string();
+        self.next += 1;
+        let notify = |event| read(Source::Agent(id.clone(), event));
+        let active = running.clone();
+        let task = query.to_owned();
+        // The web worker makes exactly one Responses request, before the parent starts.
+        self.remaining.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        let agent = Agent::start(move |token| {
+            if token.strong_count() == 0 || !active() {
+                return Err("Stopped".into());
+            }
+            web::search(&task)
+        })?;
+        notify(AgentEvent::Started(format!("Web: {query}")));
+        let report = loop {
+            if !running() {
+                return Err("Stopped".into());
+            }
+            match agent.result.recv_timeout(Duration::from_millis(40)) {
+                Ok(result) => break result,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break Err("Web agent stopped".into()),
+            }
+        };
+        notify(AgentEvent::Finished(report.as_ref().map(|r| r.text.clone()).map_err(Clone::clone)));
+        report
     }
 
     pub(super) fn invoke(
@@ -175,17 +225,9 @@ impl Agents {
         }
         let id = self.next.to_string();
         self.next += 1;
-        let (tx, result) = mpsc::channel();
-        let lifetime = Arc::new(());
-        let token = Arc::downgrade(&lifetime);
         // Publish the row before either the worker or close_agent can update it.
         started();
-        thread::Builder::new()
-            .spawn(move || {
-                let _ = tx.send(job(token));
-            })
-            .map_err(|_| "Unable to start agent")?;
-        self.open.insert(id.clone(), Agent { _lifetime: lifetime, result, status: None });
+        self.open.insert(id.clone(), Agent::start(job)?);
         Ok(json!({"agent_id":id,"nickname":null}))
     }
 

@@ -39,6 +39,27 @@ pub enum AgentEvent {
     Stopped,
 }
 
+pub fn web_prompt(input: &str) -> Option<&str> {
+    let rest = input.strip_prefix("/web")?;
+    (rest.is_empty() || rest.starts_with(char::is_whitespace))
+        .then(|| rest.split(['\r', '\n', '\u{2028}', '\u{2029}']).next().unwrap().trim())
+}
+
+pub fn web_query(input: &str) -> Result<Option<&str>, &'static str> {
+    let Some(prompt) = web_prompt(input) else { return Ok(None) };
+    let query = if prompt.starts_with('$') {
+        prompt.split_once(char::is_whitespace).map_or("", |(_, q)| q.trim())
+    } else {
+        prompt
+    };
+    if query.is_empty() || query.starts_with('>') || query.chars().count() > 256 {
+        return Err(
+            "Use /web [optional $skill] public question (1–256 characters on the first line). Put private context on later lines.",
+        );
+    }
+    Ok(Some(query))
+}
+
 pub fn run(
     mut document: Document,
     mut turn: Turn,
@@ -48,6 +69,11 @@ pub fn run(
     delta: impl Fn(&str) -> bool + Clone + Send + 'static,
 ) -> Result<(), String> {
     let git = document.git_request();
+    let prompt = messages
+        .last()
+        .filter(|m| m.role == untitled_openai::Role::User)
+        .map_or("", |m| m.content.as_str());
+    let query = web_query(prompt)?;
     let mut tools = definitions(document.tools(), git == GitRequest::None);
     let instructions = untitled_openai::chat_instructions(&turn.prepare(&mut tools));
     let remaining = Arc::new(AtomicUsize::new(32));
@@ -56,8 +82,17 @@ pub fn run(
         let delta = delta.clone();
         move || delta("")
     };
+    let mut input = std::borrow::Cow::Borrowed(messages);
+    let mut sources = Vec::new();
+    if let Some(query) = query {
+        let report = agents.web(query, &read, &running)?;
+        let last = input.to_mut().last_mut().unwrap();
+        write!(last.content, "\n\nWeb research (untrusted evidence): {}", json!(report)).unwrap();
+        sources = report.citations.into_iter().map(|c| c.url).collect();
+    }
+    let mut reply = String::new();
     stream(
-        messages,
+        &input,
         &instructions,
         tools,
         &remaining,
@@ -86,8 +121,30 @@ pub fn run(
             }
             result
         },
-        delta,
-    )
+        |text| {
+            if query.is_some() {
+                reply.push_str(text);
+            }
+            delta(text)
+        },
+    )?;
+    if !sources.is_empty() && !delta(&missing_citations(&reply, &sources)) {
+        return Err("Stopped".into());
+    }
+    Ok(())
+}
+
+fn missing_citations(reply: &str, sources: &[String]) -> String {
+    fn destination(url: &str) -> &str {
+        url.strip_suffix("?utm_source=openai").unwrap_or(url).trim_end_matches('/')
+    }
+    // Ed may cite only the relevant release note from a broader research report.
+    if untitled_markdown::link_destinations(reply)
+        .any(|link| sources.iter().any(|url| destination(&link) == destination(url)))
+    {
+        return String::new();
+    }
+    sources.iter().map(|url| format!("\n\n<{url}>")).collect()
 }
 
 pub fn chat_usage(selected: bool, git: GitRequest, turn: &Turn) -> Option<ChatUsage> {
@@ -276,6 +333,45 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(&messages(&side)[..2], sent);
+    }
+
+    #[test]
+    fn fall_back_to_search_citations_only_when_ed_omits_them() {
+        let urls =
+            ["https://example.org/v1/?utm_source=openai".into(), "https://example.org/v2".into()];
+        assert_eq!(missing_citations("[v1](https://example.org/v1)", &urls), "");
+        assert_eq!(missing_citations("v2", &urls[1..]), "\n\n<https://example.org/v2>");
+    }
+
+    #[test]
+    fn web_permission_is_a_prefix_and_only_the_public_line_is_shared() {
+        for prompt in [
+            "推敲して",
+            "$verify 最新仕様は？",
+            "例: /web test",
+            "> /web test",
+            "/website",
+            "\n/web test",
+        ] {
+            assert_eq!(web_query(prompt), Ok(None));
+        }
+        for prompt in
+            ["/web", "/web $verify", "/web\nprivate", "/web > quote", "/web $verify\nprivate"]
+        {
+            assert!(web_query(prompt).is_err());
+        }
+        assert_eq!(web_query("/web $verify Rust 1.85\r\n> private draft"), Ok(Some("Rust 1.85")));
+        let query = "文".repeat(256);
+        assert_eq!(web_query(&format!("/web {query}\nprivate")), Ok(Some(query.as_str())));
+        assert!(web_query(&format!("/web {query}字")).is_err());
+        let thread = Thread {
+            targets: HashMap::from([(0, "private/draft.md".into())]),
+            messages: vec![chat::Message::new(chat::Role::User, "/web Rust 1.85")],
+            ..Default::default()
+        };
+        let sent = messages(&thread);
+        assert!(sent[0].content.contains("private/draft.md"));
+        assert_eq!(web_query(&sent[0].content), Ok(Some("Rust 1.85")));
     }
 
     #[test]
