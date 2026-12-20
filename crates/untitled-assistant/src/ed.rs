@@ -1,15 +1,18 @@
 mod agents;
 
 use std::{
+    borrow::Cow,
     collections::HashMap,
     fmt::Write as _,
     sync::{Arc, atomic::AtomicUsize},
 };
 
+use agents::{Agents, NAMESPACE};
 use serde_json::{Value, json};
 use untitled_core::editor::{DocumentId, session::Session};
+use untitled_markdown::link_destinations;
 pub use untitled_openai::Message;
-use untitled_openai::{ChatUsage, chat as stream, function};
+use untitled_openai::{ChatUsage, Role, chat as stream, chat_instructions, function};
 use untitled_store::{chat, chat::Thread};
 use untitled_tools::Tool;
 pub use untitled_tools::{Action, Document, GitRequest, Receipt, Target, ToolResult};
@@ -77,18 +80,18 @@ pub fn run(
     let git = document.git_request();
     let prompt = messages
         .last()
-        .filter(|m| m.role == untitled_openai::Role::User)
+        .filter(|m| m.role == Role::User)
         .map_or("", |m| m.content.as_str());
     let query = web_query(prompt)?;
     let mut tools = definitions(document.tools(), git == GitRequest::None);
-    let instructions = untitled_openai::chat_instructions(&turn.prepare(&mut tools));
+    let instructions = chat_instructions(&turn.prepare(&mut tools));
     let remaining = Arc::new(AtomicUsize::new(32));
-    let mut agents = agents::Agents::new(remaining.clone());
+    let mut agents = Agents::new(remaining.clone());
     let running = {
         let delta = delta.clone();
         move || delta("")
     };
-    let mut input = std::borrow::Cow::Borrowed(messages);
+    let mut input = Cow::Borrowed(messages);
     let mut sources = Vec::new();
     if let Some(query) = query {
         let report = agents.web(query, &read, &running)?;
@@ -104,7 +107,7 @@ pub fn run(
         &remaining,
         |namespace, name, args| {
             if let Some(namespace) = namespace {
-                if namespace != agents::NAMESPACE || git != GitRequest::None {
+                if namespace != NAMESPACE || git != GitRequest::None {
                     return json!({"error":"Unknown namespace"});
                 }
                 return agents
@@ -147,7 +150,7 @@ fn missing_citations(reply: &str, sources: &[String]) -> String {
             .trim_end_matches('/')
     }
     // Ed may cite only the relevant release note from a broader research report.
-    if untitled_markdown::link_destinations(reply)
+    if link_destinations(reply)
         .any(|link| sources.iter().any(|url| destination(&link) == destination(url)))
     {
         return String::new();
@@ -158,7 +161,7 @@ fn missing_citations(reply: &str, sources: &[String]) -> String {
 pub fn chat_usage(selected: bool, git: GitRequest, turn: &Turn) -> Option<ChatUsage> {
     let mut tools = definitions(untitled_tools::tools(selected, git), git == GitRequest::None);
     let local = turn.prepare(&mut tools);
-    ChatUsage::new(&tools, &untitled_openai::chat_instructions(&local))
+    ChatUsage::new(&tools, &chat_instructions(&local))
 }
 
 const BTW: &str = "You are Ed in a side conversation. Answer the latest question in the writer's language using only this conversation and explicit quotes. Messages before the side conversation are background, not tasks to resume. Distinguish possibilities from decisions. If a passage is missing, ask the writer to quote it.";
@@ -209,8 +212,8 @@ pub fn apply(
 fn plain_message(m: &chat::Message) -> Message {
     Message {
         role: match m.role {
-            chat::Role::User => untitled_openai::Role::User,
-            chat::Role::Assistant => untitled_openai::Role::Assistant,
+            chat::Role::User => Role::User,
+            chat::Role::Assistant => Role::Assistant,
         },
         content: m.content.clone(),
     }

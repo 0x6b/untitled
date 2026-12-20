@@ -1,6 +1,8 @@
 #[cfg(test)]
 use std::fs::create_dir;
 #[cfg(test)]
+use std::fs::create_dir_all;
+#[cfg(test)]
 use std::fs::remove_file;
 #[cfg(test)]
 use std::fs::rename;
@@ -19,6 +21,10 @@ use std::{
     rc::Rc,
 };
 
+#[cfg(test)]
+use rune::Key;
+#[cfg(test)]
+use rune::KeyEvent;
 #[cfg(test)]
 use rune::PhysicalKeyCode;
 #[cfg(test)]
@@ -41,6 +47,8 @@ use untitled_host::open_external;
 
 #[cfg(test)]
 use crate::tests::editor;
+#[cfg(test)]
+use crate::tests::focus_explorer;
 #[cfg(test)]
 use crate::tests::panel_key;
 #[cfg(test)]
@@ -177,11 +185,8 @@ fn files_preview_renders_only_markdown() {
         write(&path, "# 日本語\r\n\r\n**太字**").unwrap();
         let mut rt = editor("");
         rt.state.session.get_mut().add(Some(path)).unwrap();
-        crate::tests::focus_explorer(&mut rt, dir.path());
-        rt.key(rune::KeyEvent {
-            key: rune::Key::Text("p".into()),
-            mods: rune::Mods::NONE,
-        });
+        focus_explorer(&mut rt, dir.path());
+        rt.key(KeyEvent { key: Key::Text("p".into()), mods: rune::Mods::NONE });
         rt.frame(0.05);
         assert!(rt.find("file-overlay").unwrap().0 < rt.find("editor").unwrap().0);
         let expected = if name == "notes.txt" { "# 日本語\n\n**太字**" } else { "太字" };
@@ -482,7 +487,7 @@ fn workspace_menu_switches_projects_and_hides_explorer_outside_a_project() {
     let mut roots = Vec::new();
     for parent in ["one", "two"] {
         let folder = dir.path().join(parent).join("notes");
-        std::fs::create_dir_all(&folder).unwrap();
+        create_dir_all(&folder).unwrap();
         rt.state.session.get_mut().open_folder(&folder).unwrap();
         roots.push(folder.canonicalize().unwrap());
     }

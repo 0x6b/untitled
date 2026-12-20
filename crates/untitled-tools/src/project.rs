@@ -1,3 +1,5 @@
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::{
     collections::HashMap,
     fs::File,
@@ -57,7 +59,7 @@ impl Project {
                 return None;
             }
             #[cfg(unix)]
-            if std::os::unix::fs::MetadataExt::nlink(&meta) != 1 {
+            if MetadataExt::nlink(&meta) != 1 {
                 return None;
             }
             let mut text = String::new();

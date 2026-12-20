@@ -1,14 +1,15 @@
-use std::{cmp::Reverse, collections::HashSet};
+use std::{cmp::Reverse, collections::HashSet, slice::from_ref};
 
 use imara_diff::{Algorithm, BasicLineDiffPrinter, Diff, InternedInput};
 use jiff::Timestamp;
 use schemars::JsonSchema;
 use serde::Serialize;
+use serde_json::from_slice;
 use untitled_core::editor::{
     Editor,
     archive::{Entry, Kind, describe, read, revisions, visit},
 };
-use untitled_store::chat::{self, Role, context, review_detail, search, search_lineage};
+use untitled_store::chat::{self, Role, Store, context, review_detail, search, search_lineage};
 
 use super::{
     Action, Document, ToolResult,
@@ -155,7 +156,7 @@ impl Document {
             if !open && paths.is_none() {
                 return Ok(None);
             }
-            let editor: Editor = serde_json::from_slice(&doc.state)?;
+            let editor: Editor = from_slice(&doc.state)?;
             let (kind, title) = describe(&editor);
             if !open
                 && !(kind == Kind::Saved
@@ -313,7 +314,7 @@ impl Document {
         let path = chat::path(&self.history);
         if (self.chat_scope.is_some() || self.legacy_chat)
             && path.is_file()
-            && chat::Store::open(&path)
+            && Store::open(&path)
                 .and_then(|store| store.load(id))
                 .is_ok_and(|thread| thread.document == self.chat_scope)
         {
@@ -347,14 +348,7 @@ impl Document {
             {
                 return Ok(Page::new(Vec::new(), 0, LIMIT));
             }
-            search(
-                &self.history,
-                self.thread,
-                std::slice::from_ref(scope),
-                query,
-                cursor,
-                LIMIT as i64 + 1,
-            )
+            search(&self.history, self.thread, from_ref(scope), query, cursor, LIMIT as i64 + 1)
         }
         .map_err(|_| "Cannot search past chats")?
         .into_iter()

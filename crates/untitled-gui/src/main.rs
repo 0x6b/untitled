@@ -40,6 +40,7 @@ use std::{
     collections::{HashMap, HashSet},
     io,
     io::{Error, ErrorKind, Result},
+    mem::replace,
     ops::Range,
     path::PathBuf,
     rc::Rc,
@@ -227,7 +228,7 @@ impl Workspace {
             return;
         }
         if &self.current != session.workspace_id() {
-            let previous = std::mem::replace(&mut self.current, session.workspace_id().clone());
+            let previous = replace(&mut self.current, session.workspace_id().clone());
             let next = self.inactive.remove(&self.current).unwrap_or_else(|| InactiveView {
                 explorer: session.project_root().is_some(),
                 ..Default::default()
@@ -237,10 +238,10 @@ impl Workspace {
             self.inactive.insert(
                 previous,
                 InactiveView {
-                    browser: std::mem::replace(&mut self.browser, next.browser),
+                    browser: replace(&mut self.browser, next.browser),
                     terminal: self.terminal.replace(next.terminal),
-                    tabs: std::mem::replace(&mut self.tab_order, next.tabs),
-                    explorer: std::mem::replace(&mut self.panels.files, next.explorer),
+                    tabs: replace(&mut self.tab_order, next.tabs),
+                    explorer: replace(&mut self.panels.files, next.explorer),
                 },
             );
             self.browser_focused = false;

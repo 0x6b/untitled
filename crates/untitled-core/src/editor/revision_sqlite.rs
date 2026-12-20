@@ -12,7 +12,7 @@ use std::{
     },
 };
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::from_slice;
 #[cfg(test)]
 use untitled_store::inspection::closed_documents;
@@ -406,7 +406,7 @@ pub(super) fn reopen_file(path: &Path, mut editor: Editor) -> Result<Editor> {
 pub(super) fn load_recent(path: &Path, ids: Vec<String>) -> Result<Vec<Editor>> {
     // Use the live session's tab list, not the last autosave's. As on startup,
     // read only the active undo branches, in one consistent transaction.
-    load(path, |_: &mut serde::de::IgnoredAny| ids, restore_editor)?
+    load(path, |_: &mut IgnoredAny| ids, restore_editor)?
         .map(|(_, editors)| editors)
         .ok_or_else(|| Error::other("Missing project checkpoint"))
 }

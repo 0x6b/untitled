@@ -1,4 +1,8 @@
+use std::collections::HashSet;
+
 use WorkspaceId::*;
+use fs::read_dir;
+use revision_sqlite::load_recent;
 
 use super::*;
 
@@ -70,7 +74,7 @@ impl<T> Session<T> {
     }
 
     pub(super) fn valid_workspaces(&self) -> bool {
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         if let Some(id) = &self.workspace {
             seen.insert(id);
         }
@@ -343,7 +347,7 @@ impl Session {
         if ids.is_empty() {
             return Ok(());
         }
-        let mut editors = revision_sqlite::load_recent(db, ids)?;
+        let mut editors = load_recent(db, ids)?;
         for (&(wi, i, _), editor) in selected.iter().zip(&mut editors) {
             self.parked[wi].saved[i].restore(editor)?;
         }
@@ -360,7 +364,7 @@ impl Session {
 
     pub fn open_folder(&mut self, path: &Path) -> Result<()> {
         let root = path.canonicalize()?;
-        fs::read_dir(&root)?;
+        read_dir(&root)?;
         if root.to_str().is_none() {
             return Err(Error::other("Folder path must be UTF-8"));
         }
@@ -483,6 +487,11 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(test)]
+    use fs::create_dir;
+    #[cfg(test)]
+    use fs::rename;
+
     use super::*;
 
     #[test]
@@ -490,7 +499,7 @@ mod tests {
         let dir = tempdir()?;
         let db = dir.path().join("session.sqlite");
         let book = dir.path().join("book");
-        fs::create_dir(&book)?;
+        create_dir(&book)?;
         let chapter = book.join("chapter.md");
         write(&chapter, "original")?;
         let mut old = Session::restore(&db)?;
@@ -568,7 +577,7 @@ mod tests {
         let db = dir.path().join("session.sqlite");
         let mut s = Session::open_locked(&db, vec![dir.path().to_owned()], |_| {})?;
         s.active().replace(0, 0, "in progress");
-        fs::rename(&db, dir.path().join("offline"))?;
+        rename(&db, dir.path().join("offline"))?;
         assert!(s.close_folder().is_err());
         assert!(s.project_root().is_some());
         assert_eq!(s.active().buffer.text(), "in progress");
@@ -597,7 +606,7 @@ mod tests {
         let dir = tempdir()?;
         let db = dir.path().join("session.sqlite");
         let root = dir.path().join("project");
-        fs::create_dir(&root)?;
+        create_dir(&root)?;
         let mut s = Session::open_locked(&db, vec![root.clone()], |_| {})?;
         let bad = dir.path().join("bad");
         write(&bad, [255])?;

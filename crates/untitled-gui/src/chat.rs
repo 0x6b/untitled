@@ -43,13 +43,15 @@ mod handoff;
 mod history;
 mod skills;
 mod usage;
-use std::sync::Arc;
+use std::{iter::once, sync::Arc};
 
+use agents::{running, spinner};
+use btw::button;
 use completion::{COMMANDS, Completion, MANAGEMENT};
 use git::Commit;
 use handoff::{Link, Pending};
 use history::{History, tree};
-use skills::links;
+use skills::{links, reference_links};
 use untitled_assistant::ed;
 use untitled_host::open_external;
 use usage::Meter;
@@ -578,7 +580,7 @@ impl Workspace {
     pub fn project_chat_busy(&self) -> bool {
         let Some(chat) = &self.chat.0 else { return false };
         let scope = self.session.borrow().conversation_scope();
-        std::iter::once(&chat.active)
+        once(&chat.active)
             .chain(chat.background.values())
             .any(|c| c.thread.document == scope && (c.running() || c.commit.is_some()))
             || chat.handoff.is_some()
@@ -1260,7 +1262,7 @@ impl Sidebar {
             let skill = request.and_then(|request| request.skill.as_ref());
             let web = request.is_some_and(|m| ed::web_prompt(&m.content).is_some());
             let reply = markdown.render(col().w_full(), blocks, |md, last| {
-                let md = skills::reference_links(md, skill, web);
+                let md = reference_links(md, skill, web);
                 md.missing_image(MissingImage::AltText).streaming(streaming && last)
             });
             item = item.child(reply);
@@ -1567,7 +1569,7 @@ impl Workspace {
                     if chat.running() { chat.sent_selection } else { side.has_selection };
                 let mut actions = row().items_center();
                 if !side.detached() && side.handoff.is_none() {
-                    actions = actions.child(btw::button(kit, metrics, btw));
+                    actions = actions.child(button(kit, metrics, btw));
                 }
                 actions = actions
                     .child(action(&CLOCK, "History (Ctrl+L)", K::Char('l'), Mods::CONTROL))
@@ -1603,8 +1605,8 @@ impl Workspace {
                     .pb(6.)
                     .scroll(ScrollSpec { stick_bottom: true });
                 if count > 0 {
-                    let ticking = main.running()
-                        && main.thread.research.values().flatten().any(agents::running);
+                    let ticking =
+                        main.running() && main.thread.research.values().flatten().any(running);
                     cx.wake_at_wall_time(
                         SystemTime::now() + Duration::from_secs(if ticking { 1 } else { 60 }),
                     );
@@ -1759,7 +1761,7 @@ impl Workspace {
                 let mut compose =
                     row().w_full().items_center().gap(4.).child(prompt.min_w(0.).shrink());
                 if chat.running() {
-                    compose = compose.child(agents::spinner(kit).key("ed-spinner"));
+                    compose = compose.child(spinner(kit).key("ed-spinner"));
                 }
                 bottom = Some(field.child(compose.child(side.usage.view(kit))));
             }

@@ -1,5 +1,6 @@
 use std::{sync::Arc, thread::spawn};
 
+use btw::marker;
 use rune::{AppHandle, TextEdit};
 use rune_kit::{Tree, TreeItem, TreeModel, TreeStyle};
 use untitled_assistant::ed::suggest_title;
@@ -362,7 +363,7 @@ pub(super) fn tree(state: &Workspace, kit: &Kit, metrics: Metrics) -> El {
                 write!(label, " ({n})").unwrap();
             }
             let item = TreeItem::new(label);
-            if t.btw_parent.is_some() { item.leading(btw::marker(muted)) } else { item }
+            if t.btw_parent.is_some() { item.leading(marker(muted)) } else { item }
         }
     })
     .row_el(move |_, node, row, item| match node {

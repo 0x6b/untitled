@@ -1,4 +1,4 @@
-use std::{io, path::Path};
+use std::{io, io::ErrorKind, path::Path};
 
 use tempfile::NamedTempFile;
 use toasty::{
@@ -42,7 +42,7 @@ pub(super) async fn backup_before_workspace(
         Ok(_) => {
             return Err(io::Error::other(format!("Invalid backup: {}", destination.display())));
         }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) if err.kind() == ErrorKind::NotFound => {}
         Err(err) => return Err(err),
     }
     let temp = NamedTempFile::new_in(destination.parent().unwrap())?;

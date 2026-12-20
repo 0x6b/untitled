@@ -42,7 +42,7 @@ mod save;
 mod workspaces;
 #[cfg(test)]
 use std::time;
-use std::{cell::Cell, sync::Mutex};
+use std::{cell::Cell, collections::HashMap, sync::Mutex};
 
 pub use checkpoint::CheckpointSchedule;
 use named::TabCommand;
@@ -371,7 +371,7 @@ pub struct Session<T = Editor> {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) closed_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
-    pub(super) closed_projects: std::collections::HashMap<String, PathBuf>,
+    pub(super) closed_projects: HashMap<String, PathBuf>,
     #[serde(skip)]
     pub(super) sqlite_history: Option<PathBuf>,
     #[serde(skip)]

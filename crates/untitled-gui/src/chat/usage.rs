@@ -5,7 +5,7 @@ use rune::{AppHandle, El, row, text};
 use rune_kit::{Kit, ProgressCircle};
 use untitled_assistant::{
     definitions::Turn,
-    ed::{GitRequest, Message, chat_usage},
+    ed::{GitRequest, Message, btw_usage, chat_usage},
 };
 
 use crate::Workspace;
@@ -43,7 +43,7 @@ impl Meter {
                 let key = (input.selected, git, input.turn.clone(), input.btw);
                 if cached.as_ref() != Some(&key) {
                     estimate = if input.btw {
-                        untitled_assistant::ed::btw_usage()
+                        btw_usage()
                     } else {
                         input
                             .turn

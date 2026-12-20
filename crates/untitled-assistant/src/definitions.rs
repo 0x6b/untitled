@@ -16,7 +16,7 @@ use std::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use serde_yaml_ng::from_str;
-use tempfile::NamedTempFile;
+use tempfile::{NamedTempFile, tempdir_in};
 use untitled_core::editor::session::absolute;
 use untitled_openai::function;
 
@@ -339,7 +339,7 @@ fn initialize(dir: &Path) -> Result<(), String> {
     let error = |e| format!("{}: {e}", dir.display());
     let parent = dir.parent().unwrap();
     create_dir_all(parent).map_err(error)?;
-    let staged = tempfile::tempdir_in(parent).map_err(error)?;
+    let staged = tempdir_in(parent).map_err(error)?;
     for &(relative, content) in FILES {
         let path = staged.path().join(relative);
         create_dir_all(path.parent().unwrap()).map_err(error)?;
@@ -512,6 +512,8 @@ mod tests {
     #[cfg(all(test, unix))]
     use std::fs::hard_link;
     #[cfg(test)]
+    use std::fs::remove_dir_all;
+    #[cfg(test)]
     use std::fs::remove_file;
     #[cfg(all(test, unix))]
     use std::fs::rename;
@@ -620,7 +622,7 @@ mod tests {
         write(root.join("references/USAGE.md"), "stale").unwrap();
         assert!(defs.reload().unwrap_err().contains("references/USAGE.md"));
         assert_eq!(read(&mut defs.turn(Some("help")).unwrap()), response);
-        std::fs::remove_dir_all(&root).unwrap();
+        remove_dir_all(&root).unwrap();
         defs.reload().unwrap();
         assert!(defs.turn(Some("help")).is_err());
         let mut reopened = Definitions::open(dir);

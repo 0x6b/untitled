@@ -6,6 +6,7 @@ use std::{
     str,
 };
 
+use dunce::simplified;
 use gix::{
     Commit, ObjectId, Repository,
     actor::SignatureRef,
@@ -105,7 +106,7 @@ impl Manuscript {
         let file = file.canonicalize()?;
         let repo = discover_opts(
             // Match gitdir includes against ordinary Windows paths, without the verbatim prefix.
-            dunce::simplified(file.parent().ok_or(Error::NotFile)?),
+            simplified(file.parent().ok_or(Error::NotFile)?),
             Default::default(),
             Options::default()
                 .strict_config(true)

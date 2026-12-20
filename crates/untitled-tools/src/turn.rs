@@ -359,11 +359,19 @@ impl Action {
 #[cfg(test)]
 mod tests {
     #[cfg(test)]
+    use std::fs::create_dir;
+    #[cfg(test)]
+    use std::fs::create_dir_all;
+    #[cfg(test)]
     use std::fs::write;
+    #[cfg(all(test, unix))]
+    use std::os::unix::fs::symlink;
 
     #[cfg(test)]
     use tempfile::tempdir;
     use untitled_core::editor::Mode;
+    #[cfg(test)]
+    use untitled_store::chat::path;
 
     use super::*;
 
@@ -550,7 +558,7 @@ mod tests {
     fn project_search_and_read_share_filters_and_prefer_snapshots() {
         let dir = tempdir().unwrap();
         let root = dir.path().join("project");
-        std::fs::create_dir_all(root.join("notes")).unwrap();
+        create_dir_all(root.join("notes")).unwrap();
         write(root.join("notes/open"), "disk").unwrap();
         write(root.join(".gitignore"), "ignored\n!.hidden\n").unwrap();
         write(root.join(".ignore"), "ignored2\n").unwrap();
@@ -561,7 +569,7 @@ mod tests {
         write(root.join("invalid"), [0xff]).unwrap();
         write(root.join("big"), vec![b'x'; 2 * 1024 * 1024 + 1]).unwrap();
         #[cfg(unix)]
-        std::os::unix::fs::symlink("../external", root.join("link")).unwrap();
+        symlink("../external", root.join("link")).unwrap();
         let mut session = Session::default();
         session.open_folder(&root).unwrap();
         session.add(Some(root.join("notes/open"))).unwrap();
@@ -616,12 +624,12 @@ mod tests {
     #[test]
     fn saved_research_is_parent_only_scoped_and_paginated() {
         use untitled_store::chat::{
-            self, Citation, Message, ResearchOutcome, ResearchRecord, Role, Store, Thread,
+            Citation, Message, ResearchOutcome, ResearchRecord, Role, Store, Thread,
         };
         let dir = tempdir().unwrap();
         let db = dir.path().join("session.sqlite");
         let mut session = Session::open_locked(&db, vec![], |_| {}).unwrap();
-        let mut store = Store::open(&chat::path(&db)).unwrap();
+        let mut store = Store::open(&path(&db)).unwrap();
         let mut thread = Thread {
             document: session.conversation_scope(),
             messages: vec![Message::new(Role::User, "prompt")],
@@ -682,11 +690,11 @@ mod tests {
 
     #[test]
     fn guessed_document_and_chat_ids_cannot_escape_the_turn_scope() {
-        use untitled_store::chat::{self, Message, Role, Store, Thread};
+        use untitled_store::chat::{Message, Role, Store, Thread};
         let dir = tempdir().unwrap();
         let db = dir.path().join("session.sqlite");
         let mut session = Session::open_locked(&db, vec![], |_| {}).unwrap();
-        let mut store = Store::open(&chat::path(&db)).unwrap();
+        let mut store = Store::open(&path(&db)).unwrap();
         session.active().replace(0, 0, "secret");
         let outside = session.conversation_scope().unwrap();
         let mut foreign = Thread {
@@ -697,7 +705,7 @@ mod tests {
         store.save(&mut foreign).unwrap();
         session.persist(&db).unwrap();
         let root = dir.path().join("project");
-        std::fs::create_dir(&root).unwrap();
+        create_dir(&root).unwrap();
         for project in [false, true] {
             if project {
                 session.open_folder(&root).unwrap();

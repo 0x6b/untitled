@@ -1,6 +1,7 @@
 use std::{
     collections::HashMap,
     io::Result,
+    mem::take,
     path::PathBuf,
     sync::mpsc::channel,
     thread::{JoinHandle, spawn},
@@ -55,7 +56,7 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
     runtime_log::event("ut.terminal_ready");
     'screen: loop {
         if &workspace != session.workspace_id() {
-            inactive_orders.insert(workspace, std::mem::take(&mut input.tab_order));
+            inactive_orders.insert(workspace, take(&mut input.tab_order));
             workspace = session.workspace_id().clone();
             input.tab_order = inactive_orders.remove(&workspace).unwrap_or_default();
             sync(&mut session.tabs, false, failure);

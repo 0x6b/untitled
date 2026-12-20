@@ -6,11 +6,14 @@ use rune_kit::{
     Button, Collapsible, ControlSize, Kit, MissingImage, Spinner,
     glyphs::{CHECK, CIRCLE_X, CLOSE},
 };
+#[cfg(test)]
+use tempfile::tempdir;
 use untitled_assistant::ed::AgentEvent;
 use untitled_host::open_external;
 use untitled_markdown::reply_sections;
 use untitled_store::chat::{ResearchOutcome as Outcome, ResearchRecord as Record};
 
+use super::{Sidebar, skills::reference_links};
 use crate::{Workspace, markdown::MarkdownView};
 
 pub(super) fn spinner(kit: &Kit) -> El {
@@ -241,7 +244,7 @@ impl Research {
                             col().w_full(),
                             &reply_sections(report),
                             |md, _| {
-                                super::skills::reference_links(
+                                reference_links(
                                     md.missing_image(MissingImage::AltText),
                                     None,
                                     agent.web,
@@ -320,7 +323,7 @@ impl Research {
     }
 }
 
-impl super::Sidebar {
+impl Sidebar {
     fn research_action(&mut self, index: usize, n: usize, label: &str) {
         let chat = &mut self.active;
         let Some(records) = chat.thread.research.get_mut(&index) else { return };
@@ -356,7 +359,7 @@ fn retry_reuses_agent_id_without_replacing_a_stopped_attempt() {
 
     use crate::{Panel, tests::editor};
 
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempdir().unwrap();
     let mut rt = editor("draft");
     rt.update(|s, tx| {
         s.file = dir.path().join("session.sqlite");

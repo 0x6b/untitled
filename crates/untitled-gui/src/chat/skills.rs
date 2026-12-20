@@ -1,5 +1,8 @@
+use rune::Link;
+use rune_kit::Markdown;
 use untitled_assistant::definitions::Restore;
 use untitled_core::editor::session::Session;
+use untitled_markdown::link_destinations;
 
 use super::*;
 use crate::context::Menu;
@@ -10,11 +13,7 @@ fn citation(url: &str) -> Option<(&str, usize)> {
     (line > 0 && number.bytes().all(|b| b.is_ascii_digit())).then_some((path, line))
 }
 
-pub(super) fn reference_links(
-    md: rune_kit::Markdown,
-    skill: Option<&SkillUse>,
-    web: bool,
-) -> rune_kit::Markdown {
+pub(super) fn reference_links(md: Markdown, skill: Option<&SkillUse>, web: bool) -> Markdown {
     let skill = skill.filter(|s| !s.resources.is_empty());
     if !web && skill.is_none() {
         return md;
@@ -44,7 +43,7 @@ pub(super) fn links(skill: &SkillUse, reply: &str, kit: &Kit) -> El {
     let link = |label: String, resource: Option<String>, line: Option<usize>| {
         let name = skill.name.clone();
         text(label.clone())
-            .link(rune::Link::new(0..label.len(), label))
+            .link(Link::new(0..label.len(), label))
             .font(kit.ty.ui_compact)
             .color(kit.c.border_focus)
             .self_end()
@@ -58,7 +57,7 @@ pub(super) fn links(skill: &SkillUse, reply: &str, kit: &Kit) -> El {
         col()
             .w_full()
             .child(link(format!("Skill: ${} · {mode}", skill.name), None, None));
-    let destinations: Vec<_> = untitled_markdown::link_destinations(reply).collect();
+    let destinations: Vec<_> = link_destinations(reply).collect();
     for path in &skill.resources {
         let line = destinations
             .iter()

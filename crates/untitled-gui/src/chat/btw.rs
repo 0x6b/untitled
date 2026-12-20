@@ -1,8 +1,13 @@
+use agents::spinner;
+use rune::Icon;
+use rune_kit::{Collapsible, ControlSize};
+#[cfg(test)]
+use tempfile::tempdir;
 use untitled_store::chat::Aside;
 
 use super::*;
 
-static COMMENT: rune::Icon = rune::Icon {
+static COMMENT: Icon = Icon {
     name: "side-chat",
     view: 16.,
     body: r#"<path d="M2 2.5H14V11H8L4 14V11H2Z" stroke="currentColor" stroke-linejoin="round"/>"#,
@@ -73,7 +78,7 @@ impl Sidebar {
         let open = self.active.thread.id == id;
         let title = title.lines().next().unwrap_or_default().trim();
         let label = if open { String::new() } else { title.to_owned() };
-        let mut card = rune_kit::Collapsible::new(format!("BTW: {title}"), open)
+        let mut card = Collapsible::new(format!("BTW: {title}"), open)
             .key(format!("aside-{id}"))
             .leading(marker(kit.c.text_muted))
             .ghost()
@@ -83,7 +88,7 @@ impl Sidebar {
             .title_with(move |font, ink| {
                 text(label).font(font).color(ink).min_w(0.).shrink().truncate()
             })
-            .control_size(rune_kit::ControlSize::Regular)
+            .control_size(ControlSize::Regular)
             .on_toggle_tx(move |s: &mut Workspace, tx: &mut Tx| {
                 if s.composing() || s.chat.prompt().is_some_and(Editor::has_japanese_preedit) {
                     return;
@@ -118,7 +123,7 @@ impl Sidebar {
                 .trailing(text("Esc to return").font(detail).color(kit.c.text_muted))
                 .child(body);
         } else if self.background.get(&id).is_some_and(Conversation::running) {
-            card = card.trailing(agents::spinner(kit));
+            card = card.trailing(spinner(kit));
         } else {
             let count = self.background.get(&id).map_or(replies, |chat| {
                 chat.thread
@@ -188,7 +193,7 @@ impl Sidebar {
 fn inline_btw_switches_one_composer_at_the_original_fork() {
     use crate::{Panel, tests::editor};
 
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempdir().unwrap();
     let mut rt = editor("原稿");
     rt.update(|s, tx| {
         s.file = dir.path().join("session.sqlite");
@@ -236,7 +241,7 @@ fn side_chat_reopens_with_frozen_context_and_quotes_only_selected_text() {
 
     use crate::{Panel, tests::editor};
 
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempdir().unwrap();
     let mut rt = editor("private manuscript");
     rt.update(|s, tx| {
         s.file = dir.path().join("session.sqlite");

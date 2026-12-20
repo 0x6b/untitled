@@ -1,13 +1,21 @@
 use std::{
     collections::HashMap,
-    sync::{Arc, Weak, atomic::AtomicUsize, mpsc},
-    thread,
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicUsize, Ordering},
+        mpsc::{Receiver, RecvTimeoutError, TryRecvError, channel},
+    },
+    thread::{Builder, sleep},
     time::{Duration, Instant},
 };
 
 use serde::Deserialize;
-use serde_json::{Value, json};
-use untitled_openai::{Message, Role, chat, web};
+use serde_json::{Map, Value, json};
+use untitled_openai::{
+    Message, Role, chat,
+    web::{Report, search},
+};
+use untitled_store::chat::Citation;
 use untitled_tools::{
     AgentItem, CloseAgent, Document, SpawnAgent, ToolResult, WaitAgent, agent_tools,
 };
@@ -49,16 +57,16 @@ fn input(task: SpawnAgent, history: &[Message]) -> ToolResult<Vec<Message>> {
 struct Agent<T = String> {
     // Only the open handle owns this token. Closing or dropping the turn cancels the worker.
     _lifetime: Arc<()>,
-    result: mpsc::Receiver<Result<T, String>>,
+    result: Receiver<Result<T, String>>,
     status: Option<Value>,
 }
 
 impl<T: Send + 'static> Agent<T> {
     fn start(job: impl FnOnce(Weak<()>) -> Result<T, String> + Send + 'static) -> ToolResult<Self> {
-        let (tx, result) = mpsc::channel();
+        let (tx, result) = channel();
         let lifetime = Arc::new(());
         let token = Arc::downgrade(&lifetime);
-        thread::Builder::new()
+        Builder::new()
             .spawn(move || {
                 let _ = tx.send(job(token));
             })
@@ -73,8 +81,8 @@ impl Agent {
             self.status = Some(match self.result.try_recv() {
                 Ok(Ok(text)) => json!({"completed":text}),
                 Ok(Err(error)) => json!({"errored":error}),
-                Err(mpsc::TryRecvError::Disconnected) => json!({"errored":"Agent stopped"}),
-                Err(mpsc::TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => json!({"errored":"Agent stopped"}),
+                Err(TryRecvError::Empty) => return None,
             });
         }
         self.status.as_ref()
@@ -99,19 +107,19 @@ impl Agents {
         query: &str,
         read: &impl Fn(Source),
         running: &(impl Fn() -> bool + Clone + Send + 'static),
-    ) -> Result<web::Report, String> {
+    ) -> Result<Report, String> {
         let id = self.next.to_string();
         self.next += 1;
         let notify = |event| read(Source::Agent(id.clone(), event));
         let active = running.clone();
         let task = query.to_owned();
         // The web worker makes exactly one Responses request, before the parent starts.
-        self.remaining.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        self.remaining.fetch_sub(1, Ordering::Relaxed);
         let agent = Agent::start(move |token| {
             if token.strong_count() == 0 || !active() {
                 return Err("Stopped".into());
             }
-            web::search(&task)
+            search(&task)
         })?;
         notify(AgentEvent::Started { task: query.into(), web: true, forked: false });
         let report = loop {
@@ -120,8 +128,8 @@ impl Agents {
             }
             match agent.result.recv_timeout(Duration::from_millis(40)) {
                 Ok(result) => break result,
-                Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(mpsc::RecvTimeoutError::Disconnected) => break Err("Web agent stopped".into()),
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => break Err("Web agent stopped".into()),
             }
         };
         if let Ok(report) = &report {
@@ -129,10 +137,7 @@ impl Agents {
                 report
                     .citations
                     .iter()
-                    .map(|c| untitled_store::chat::Citation {
-                        title: c.title.clone(),
-                        url: c.url.clone(),
-                    })
+                    .map(|c| Citation { title: c.title.clone(), url: c.url.clone() })
                     .collect(),
             ));
         }
@@ -265,7 +270,7 @@ impl Agents {
     ) -> ToolResult<Value> {
         let deadline = Instant::now() + timeout;
         while running() {
-            let mut status = serde_json::Map::new();
+            let mut status = Map::new();
             for id in targets {
                 let agent = self.open.get_mut(id).ok_or("Unknown agent")?;
                 if let Some(result) = agent.status() {
@@ -276,7 +281,7 @@ impl Agents {
             if !status.is_empty() || left.is_zero() {
                 return Ok(json!({"timed_out":status.is_empty(),"status":status}));
             }
-            thread::sleep(left.min(Duration::from_millis(40)));
+            sleep(left.min(Duration::from_millis(40)));
         }
         Err("Stopped")
     }
@@ -284,6 +289,9 @@ impl Agents {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(test)]
+    use std::sync::mpsc::channel;
+
     use untitled_core::editor::session::Session;
 
     use super::*;
@@ -320,8 +328,8 @@ mod tests {
     #[test]
     fn wait_returns_the_fast_agent_while_the_first_is_still_blocked() {
         let mut agents = Agents::new(Arc::new(AtomicUsize::new(32)));
-        let (started, ready) = mpsc::channel();
-        let (release, blocked) = mpsc::channel();
+        let (started, ready) = channel();
+        let (release, blocked) = channel();
         let limit = Duration::from_secs(3);
         let slow = agents
             .spawn(
@@ -353,7 +361,7 @@ mod tests {
         let mut session = Session::default();
         session.add(None).unwrap();
         let (_, doc) = Document::capture_tabs(&mut session, Default::default(), 1);
-        let (events, received) = mpsc::channel();
+        let (events, received) = channel();
         let read = move |source| events.send(source).unwrap();
         let waited = agents
             .invoke("wait_agent", &json!({"targets":ids}), &doc, &[], &read, &|| true)
