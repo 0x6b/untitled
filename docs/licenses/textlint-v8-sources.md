@@ -1,19 +1,34 @@
-# Windows ARM64 distribution notices
+# textlint-v8 sources and distribution notices
 
-For the default `aarch64-pc-windows-msvc` prebuilt V8, ship the generated
-`licenses/THIRD_PARTY_NOTICES.txt` in the same ZIP as the executable. It includes the licenses for
+For each target, ship `licenses/THIRD_PARTY_NOTICES.txt` from the same Cargo
+build as the executable. Do not reuse another target's notice. It includes the licenses for
 the bundled npm modules and Kuromojin's analyzer and dictionary, including the
 NAIST copyright and disclaimer and ICOT's full `NO WARRANTY` terms. Ship the
 textlint-v8 `LICENSE` separately. The application does not need a CLI flag.
 
-## Packaging
+## Shared source inputs
+
+For a downstream source bundle, preserve the exact app tree and patches,
+its `Cargo.lock` and build/packaging scripts, the exact registry `.crate`
+files (or equivalent verifiable contents), and the Git dependencies at the
+commits in `Cargo.lock`. The [textlint-v8 0.5.2 crate](https://static.crates.io/crates/textlint-v8/textlint-v8-0.5.2.crate)
+contains the npm lock, configuration and build scripts. Fetch the npm tarballs
+from `resolved` in `textlint-v8.lock` and check their `integrity` values.
+
+For the dictionary, retain the [Kuromojin 3.1.0 source and conversion scripts](https://github.com/textlint/kuromojin/tree/4b62c4a9c9a31b2c4ef01fc4e5731826d59b485c),
+[kuromoji.js 0.1.2 source](https://github.com/takuyaa/kuromoji.js/tree/d0357c1427acb912815fc8ab59f284dd08bad0fa)
+and the [mecab-ipadic 2.7.0-20070801 data sources with notices](https://deb.debian.org/debian/pool/main/m/mecab-ipadic/mecab-ipadic_2.7.0-20070801+main.orig.tar.gz).
+Untitled's separate Shizuku dictionary uses the source revision and packing
+script listed in `licenses/NOTICE-Shizuku`.
+
+## Windows ARM64 only (`aarch64-pc-windows-msvc`)
 
 The Windows workflow passes the final build's Cargo JSON messages to
 `scripts/package-windows.ps1`. The script selects the `out_dir` of crates.io
 `textlint-v8` 0.5.2 and packages the generated notice with Untitled's other
 dependency notices. See the [upstream distribution guide](https://github.com/0x6b/textlint-v8/blob/v0.5.2/docs/distribution.md) for how the generated notice is assembled.
 
-## Native archive and source
+### Native archive and source
 
 The notice applies to the default release asset with the checksum below. Set
 `RUSTY_V8_ARCHIVE_SHA256` to this value in release CI and use a clean build
@@ -50,19 +65,6 @@ V8's vendored builtins/codegen and the Wasm C/C++ API. Rust crates used by
 V8's Temporal integration are tracked separately in the Cargo runtime graph;
 do not infer their absence from the COFF member names.
 
-For a downstream source bundle, preserve the exact app tree and patches,
-its `Cargo.lock` and build/packaging scripts, the exact registry `.crate`
-files (or equivalent verifiable contents), and the Git dependencies at the
-commits in `Cargo.lock`. The [textlint-v8 0.5.2 crate](https://static.crates.io/crates/textlint-v8/textlint-v8-0.5.2.crate)
-contains the npm lock, configuration and build scripts. Fetch the npm tarballs
-from `resolved` in `textlint-v8.lock` and check their `integrity` values.
-
-For the dictionary, retain the [Kuromojin 3.1.0 source and conversion scripts](https://github.com/textlint/kuromojin/tree/4b62c4a9c9a31b2c4ef01fc4e5731826d59b485c),
-[kuromoji.js 0.1.2 source](https://github.com/takuyaa/kuromoji.js/tree/d0357c1427acb912815fc8ab59f284dd08bad0fa)
-and the [mecab-ipadic 2.7.0-20070801 data sources with notices](https://deb.debian.org/debian/pool/main/m/mecab-ipadic/mecab-ipadic_2.7.0-20070801+main.orig.tar.gz).
-Untitled's separate Shizuku dictionary uses the source revision and packing
-script listed in `licenses/NOTICE-Shizuku` in the ZIP.
-
 For V8, preserve both the [published `v8 158.0.0` crate](https://static.crates.io/crates/v8/v8-158.0.0.crate) and the tagged
 rusty_v8 source with its pinned recursive submodules, preserving Chromium
 patches and build files. A GitHub tag source ZIP alone omits submodules; the
@@ -76,7 +78,7 @@ scripts needed to regenerate the snapshot, code, and ICU data. This is an
 inventory for a downstream source package, not a finding that every listed
 permissive license individually requires source distribution.
 
-## Open checks before releasing the app
+### Open checks before releasing the app
 
 - This audit did not relink or reproduce the Windows executable or compare its
   link map with the archive. Check actual MSVC runtime/SDK redistributables in

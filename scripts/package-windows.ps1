@@ -41,8 +41,8 @@ try {
         'LICENSE-simdutf' = 'vendor/simdutf/LICENSE'
         'LICENSE-simdutf-cpp-MIT' = 'vendor/simdutf/cpp/LICENSE-MIT'
         'LICENSE-simdutf-cpp-APACHE' = 'vendor/simdutf/cpp/LICENSE-APACHE'
-        'README.md' = 'docs/licenses/windows-arm64/README.md'
-        'textlint-v8-sources.md' = 'docs/licenses/windows-arm64/textlint-v8-sources.md'
+        'README.md' = 'docs/licenses/README.md'
+        'textlint-v8-sources.md' = 'docs/licenses/textlint-v8-sources.md'
         'THIRD_PARTY_NOTICES.txt' = $notice
     }
     foreach ($name in $notices.Keys) {
