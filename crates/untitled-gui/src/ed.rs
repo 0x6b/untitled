@@ -33,7 +33,7 @@ use crate::GuiCommand;
 use crate::tests::editor;
 #[cfg(test)]
 use crate::{Panel, app};
-use crate::{Workspace, chat::git::Commit};
+use crate::{Workspace, chat::{agents::Research, git::Commit}};
 
 enum Update {
     Text(String),
@@ -48,24 +48,28 @@ fn run(
     tx: &async_channel::Sender<Update>,
     confirmations: &mpsc::Receiver<ToolResult<Receipt>>,
 ) -> Result<(), String> {
+    // A cancelled research worker must not keep the reply channel open.
+    let reads = tx.downgrade();
+    let reply = tx.downgrade();
+    let delta = move |text: &str| {
+        reply.upgrade().is_some_and(|tx| {
+            !tx.is_closed() && (text.is_empty() || tx.try_send(Update::Text(text.to_owned())).is_ok())
+        })
+    };
     ed::run(
         document,
         turn,
         messages,
-        |source| {
-            let _ = tx.try_send(Update::Read(source));
+        move |source| {
+            if let Some(tx) = reads.upgrade() {
+                let _ = tx.try_send(Update::Read(source));
+            }
         },
         |action| {
             tx.try_send(Update::Apply(action)).map_err(|_| "Stopped")?;
             confirmations.recv().map_err(|_| "Stopped")?
         },
-        |text| {
-            if text.is_empty() {
-                !tx.is_closed()
-            } else {
-                tx.try_send(Update::Text(text.to_owned())).is_ok()
-            }
-        },
+        delta,
     )
 }
 
@@ -74,6 +78,7 @@ pub struct Conversation {
     pub thread: Thread,
     pub sent_selection: bool,
     pub sources: Vec<String>,
+    pub research: HashMap<usize, Research>,
     pub notice: String,
     pub unsaved: bool,
     pub commit: Option<Commit>,
@@ -131,7 +136,10 @@ impl Conversation {
 
     pub fn stop(&mut self) {
         self.commit = None;
-        if self.request.take().is_some() {
+        if let Some(request) = self.request.take() {
+            if let Some(group) = self.research.get_mut(&(request.message.1 - 1)) {
+                group.stop();
+            }
             self.notice = "Stopped".into();
         }
     }
@@ -154,6 +162,8 @@ impl Conversation {
         let id = self.thread.id;
         let messages = ed::messages(&self.thread);
         self.sent_selection = session.active().external_selections().next().is_some();
+        let count = self.thread.messages.len();
+        self.research.remove(&(count - 1));
         self.sources.clear();
         self.notice.clear();
         let (target, document) = Document::capture_tabs(session, db.to_owned(), id);
@@ -166,7 +176,7 @@ impl Conversation {
         self.request = Some(Request {
             target,
             document: session.active().buffer.document_id().clone(),
-            message: (id, messages.len()),
+            message: (id, count),
             receipt: false,
             confirm,
             receiver: rx.clone(),
@@ -191,6 +201,9 @@ impl Conversation {
                     && chat.matches(&token)
                 {
                     let request = chat.request.take().unwrap();
+                    if let Some(group) = chat.research.get_mut(&(request.message.1 - 1)) {
+                        group.stop();
+                    }
                     if chat.commit.as_ref().is_some_and(Commit::waiting) {
                         chat.commit = None;
                     }
@@ -226,6 +239,9 @@ impl Conversation {
             let awaiting_reply = self.awaiting_reply();
             let request = self.request.as_mut().unwrap();
             match update {
+                Update::Read(Source::Agent(id, event)) => {
+                    self.research.entry(request.message.1 - 1).or_default().update(id, event);
+                }
                 Update::Read(Source::Document(source)) => {
                     if !self.sources.contains(&source) {
                         self.sources.push(source);
@@ -335,6 +351,60 @@ impl Conversation {
         }
         proposed_here
     }
+}
+
+#[test]
+fn agent_spinners_finish_independently_of_ed() {
+    use ed::AgentEvent::{Finished, Started};
+
+    let dir = tempdir().unwrap();
+    let mut rt = editor("draft");
+    let token = Arc::new(());
+    let mut id = 0;
+    let agent = |name: &str, event| Update::Read(Source::Agent(name.into(), event));
+    rt.update(|s, tx| {
+        s.file = dir.path().join("session.sqlite");
+        s.toggle(Panel::Ed, tx);
+        let (chat, store) = s.chat.conversation(0).unwrap();
+        chat.thread.messages.push(Message::new(Role::User, "照合して"));
+        chat.persist(store);
+        id = chat.thread.id;
+        let session = s.session.get_mut();
+        chat.request = Some(Request {
+            target: Document::capture_tabs(session, s.file.clone(), id).0,
+            document: session.active().buffer.document_id().clone(),
+            message: (id, 1),
+            receipt: false,
+            confirm: channel().0,
+            receiver: unbounded().1,
+            token: token.clone(),
+        });
+        s.ed_updates(id, &token, vec![
+            agent("1", Started("日付".into())), agent("2", Started("色".into())),
+        ], tx);
+        tx.instant();
+    });
+    for (count, updates) in [
+        (2, vec![]),
+        (1, vec![agent("2", Finished(Ok("青".into())))]),
+        (0, vec![agent("1", Finished(Ok("五月".into()))), Update::Text("結果".into())]),
+    ] {
+        rt.update(|s, tx| {
+            s.ed_updates(id, &token, updates, tx);
+            tx.instant();
+        });
+        rt.frame(0.02);
+        assert_eq!(rt.elements().iter().filter(|e| e.key.as_deref() == Some("agent-spinner")).count(), count);
+        let (x, y) = rt.find("ed-spinner").unwrap();
+        let (px, py) = rt.find("prompt").unwrap();
+        assert!(px < x && x < rt.find("chat-usage").unwrap().0 && (py - y).abs() < 1.);
+    }
+    rt.update(|s, tx| {
+        s.chat.conversation(id).unwrap().0.stop();
+        tx.instant();
+    });
+    rt.frame(0.02);
+    assert!(rt.find("ed-spinner").is_none());
 }
 
 #[test]

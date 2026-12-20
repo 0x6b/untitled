@@ -229,7 +229,7 @@ From the manuscript, `:new-chat`, `:list-chats`, `:search-chat`, `:search-all-ch
 
 Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> or run `:ed` (also `:chat`) to show or hide Ed on the right. Set `OPENAI_API_KEY` before launching the GUI. Ed defaults to `gpt-6.1-terra` with `low` reasoning effort. Set `OPENAI_CHAT_MODEL` to choose another model that supports function calling. Other models use their own default reasoning effort.
 
-The ring below the message box estimates how much of the model’s context window the next request would use. Hover over it or press <kbd>Shift</kbd>+<kbd>Tab</kbd> in the draft to see the percentage. Ed counts the conversation, completed Review decisions, draft, instructions and tool definitions locally. It sends nothing to measure the draft. `?` means the model limit or tokenizer is unavailable. For GPT-6, the local tokenizer uses `o200k_base` as an approximation. The model may limit input before the full window is used.
+The ring beside the message box estimates how much of the model’s context window the next request would use. Hover over it or press <kbd>Shift</kbd>+<kbd>Tab</kbd> in the draft to see the percentage. Ed counts the conversation, completed Review decisions, draft, instructions and tool definitions locally. It sends nothing to measure the draft. `?` means the model limit or tokenizer is unavailable. For GPT-6, the local tokenizer uses `o200k_base` as an approximation. The model may limit input before the full window is used.
 
 To ask about a passage, select it and press <kbd>Space</kbd> <kbd>r</kbd>, run `:quote`, or right-click and choose **Quote in Ed**. Ed inserts the primary selection into the draft without sending it. Add your question and press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> to send.
 
@@ -308,6 +308,8 @@ In a project, try “Take the last sentence from the notes tab and insert it aft
 In a project, Ed can search project conversations, revisions of open drafts and saved history for files still visible in the project. Your own History search covers all workspaces. GhostText entries omit the browser host, page URL and field ID.
 
 Ed sends the results it retrieves to OpenAI without asking again, including document titles, saved versions, differences, and matching messages. It does not upload the entire archive on each send. The archive includes closed drafts and undo branches.
+
+For independent checks, try “Have two agents compare the dates and character names across these chapters.” Ed can run two read-only agents in parallel using the configured chat model. They can read the same draft snapshots and history as Ed, and can receive the conversation for context. Only Ed can propose edits. Agent reports reach Ed only when it requests them during that reply. **Delegation makes additional API requests.** Stopping the reply cancels further work, but requests in progress may still incur charges.
 
 Try “Compare the last two saved versions of this draft. What changed in the ending?” For a missing passage, ask “Find the paragraph about the river I deleted and recover that version in a scratch tab.” Ed searches saved checkpoints, so very recent edits may be missing. Restoring a version leaves the original untouched.
 

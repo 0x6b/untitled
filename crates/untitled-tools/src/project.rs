@@ -19,6 +19,7 @@ use super::{
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 const PAGE: usize = 20;
 
+#[derive(Clone)]
 pub(super) struct Project {
     pub root: PathBuf,
     pub open: HashMap<PathBuf, Arc<String>>,

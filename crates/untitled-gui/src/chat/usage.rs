@@ -80,6 +80,14 @@ impl Meter {
         let _ = self.queue.force_send(input);
     }
 
+    fn handoff(&self) -> bool {
+        matches!(self.reading, Reading::Estimate(f) if f >= 0.8)
+    }
+
+    pub fn width(&self, kit: &Kit) -> f32 {
+        kit.text_size(if self.handoff() { 96. } else { 24. })
+    }
+
     pub fn view(&self, kit: &Kit) -> El {
         let (label, indicator) = match self.reading {
             Reading::Estimate(fraction) => {
@@ -106,21 +114,14 @@ impl Meter {
             .key("chat-usage")
             .label(&label)
             .focusable(true)
-            .hover_group()
-            .self_end()
+            .help(label)
+            .w(self.width(kit))
+            .justify_center()
             .items_center()
             .gap(6.)
-            .h(18.)
-            .radius(4.)
-            .px(4.)
-            .child(
-                text(label)
-                    .font(kit.ty.ui)
-                    .color(kit.c.text_muted)
-                    .truncate()
-                    .group_opacity(0., 1.),
-            );
-        if matches!(self.reading, Reading::Estimate(f) if f >= 0.8) {
+            .h(kit.text_size(24.))
+            .radius(4.);
+        if self.handoff() {
             meter = meter.child(text("/handoff").font(kit.ty.ui).color(kit.c.text_base));
         }
         meter.child(indicator)

@@ -35,6 +35,7 @@ use crate::{
     view::{Metrics, caret_color, wheel_steps},
 };
 
+pub(crate) mod agents;
 mod completion;
 pub(crate) mod git;
 mod handoff;
@@ -1183,18 +1184,6 @@ impl Sidebar {
                     .wrap(),
             );
         }
-        if i + (if chat.awaiting_reply() { 1 } else { 2 }) == messages.len()
-            && !chat.sources.is_empty()
-        {
-            item = item.child(
-                text(format!("Read: {}", chat.sources.join(", ")))
-                    .key("sources")
-                    .font(detail)
-                    .color(kit.c.text_muted)
-                    .w_full()
-                    .wrap(),
-            );
-        }
         let mut footer = row().items_center().gap(3.).group_opacity(0., 1.);
         if m.role == Role::User {
             footer = footer.self_end();
@@ -1212,8 +1201,32 @@ impl Sidebar {
         let copy = IconButton::from_el(icon(&COPY, detail.size).color(kit.c.text_muted))
             .side(detail.size + 6.)
             .variant(IconButtonVariant::Ghost);
-        item.child(footer.child(copy_button(kit, copy, chat.thread.id, Some(i))))
+        let footer = footer.child(copy_button(kit, copy, chat.thread.id, Some(i)));
+        if i + (if chat.awaiting_reply() { 1 } else { 2 }) == messages.len()
+            && !chat.sources.is_empty()
+        {
+            let sources = text(format!("Read: {}", chat.sources.join(", ")))
+                .key("sources")
+                .font(detail)
+                .color(kit.c.text_muted)
+                .min_w(0.)
+                .grow(1.)
+                .shrink()
+                .wrap();
+            item = item.child(row().w_full().items_center().gap(6.).child(sources).child(footer));
+        } else {
+            item = item.child(footer);
+        }
+        if let Some(group) = chat.research.get(&i) {
+            let research = group.view(chat.thread.id, i, kit, markdown, detail);
+            item = item.child(research.mt(6.).mb(6.).px(6.).py(4.).radius(8.).fill(side_background(kit)));
+        }
+        item
     }
+}
+
+fn side_background(kit: &Kit) -> Color {
+    if kit.dark { kit.c.layer_02 } else { kit.c.layer_01.mix(kit.c.layer_03, 0.14) }
 }
 
 impl Workspace {
@@ -1248,7 +1261,12 @@ impl Workspace {
         let chat = &side.active;
         let messages = &chat.thread.messages;
         let cell = font * (9. / 16.);
-        let cols = ((width - 30.) / cell).max(4.) as usize;
+        let indicators = if matches!(side.screen, Screen::Compose) && chat.commit.is_none() {
+            side.usage.width(kit) + 4. + if chat.running() { kit.text_size(16.) + 4. } else { 0. }
+        } else {
+            0.
+        };
+        let cols = ((width - 30. - indicators) / cell).max(4.) as usize;
         side.cols.set(cols);
         let finding = self.chat.searching();
         let rows = ((height / line) as usize)
@@ -1467,7 +1485,8 @@ impl Workspace {
                     .pb(6.)
                     .scroll(ScrollSpec { stick_bottom: true });
                 if !messages.is_empty() {
-                    cx.wake_at_wall_time(SystemTime::now() + Duration::from_secs(60));
+                    let ticking = chat.running() && chat.research.values().any(agents::Research::running);
+                    cx.wake_at_wall_time(SystemTime::now() + Duration::from_secs(if ticking { 1 } else { 60 }));
                     let markdown = MarkdownView::new(kit, width - 24., Some(font));
                     let kit = kit.clone();
                     body = body.child(
@@ -1605,7 +1624,12 @@ impl Workspace {
                 {
                     field = field.child(menu);
                 }
-                bottom = Some(field.child(prompt).child(side.usage.view(kit)));
+                let mut compose = row().w_full().items_center().gap(4.)
+                    .child(prompt.min_w(0.).shrink());
+                if chat.running() {
+                    compose = compose.child(agents::spinner(kit).key("ed-spinner"));
+                }
+                bottom = Some(field.child(compose.child(side.usage.view(kit))));
             }
         }
         if let Some(commit) = &chat.commit {
@@ -1939,7 +1963,9 @@ mod tests {
             tx.instant();
         });
         rt.frame(0.02);
-        assert!(rt.find("chat-usage").unwrap().1 > rt.find("prompt").unwrap().1);
+        let (x, y) = rt.find("chat-usage").unwrap();
+        let (px, py) = rt.find("prompt").unwrap();
+        assert!(x > px && (y - py).abs() < 1.);
         rt.key(KeyEvent {
             key: Key::Tab,
             mods: rune::Mods { shift: true, ..rune::Mods::NONE },

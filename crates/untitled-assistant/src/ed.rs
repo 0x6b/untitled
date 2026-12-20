@@ -1,4 +1,10 @@
-use std::{collections::HashMap, fmt::Write as _, sync::atomic::AtomicUsize};
+mod agents;
+
+use std::{
+    collections::HashMap,
+    fmt::Write as _,
+    sync::{Arc, atomic::AtomicUsize},
+};
 
 use serde_json::{Value, json};
 use untitled_core::editor::{DocumentId, session::Session};
@@ -23,24 +29,47 @@ pub enum Source {
     Document(String),
     Skill(String),
     Resource(String),
+    Agent(String, AgentEvent),
+}
+
+pub enum AgentEvent {
+    Started(String),
+    Read(String),
+    Finished(Result<String, String>),
+    Stopped,
 }
 
 pub fn run(
     mut document: Document,
     mut turn: Turn,
     messages: &[Message],
-    mut read: impl FnMut(Source),
+    read: impl Fn(Source) + Clone + Send + 'static,
     mut apply: impl FnMut(Action) -> ToolResult<Receipt>,
-    delta: impl FnMut(&str) -> bool,
+    delta: impl Fn(&str) -> bool + Clone + Send + 'static,
 ) -> Result<(), String> {
-    let mut tools = functions(&document);
+    let git = document.git_request();
+    let mut tools = definitions(document.tools(), git == GitRequest::None);
     let instructions = untitled_openai::chat_instructions(&turn.prepare(&mut tools));
+    let remaining = Arc::new(AtomicUsize::new(32));
+    let mut agents = agents::Agents::new(remaining.clone());
+    let running = {
+        let delta = delta.clone();
+        move || delta("")
+    };
     stream(
         messages,
         &instructions,
         tools,
-        &AtomicUsize::new(32),
-        |_, name, args| {
+        &remaining,
+        |namespace, name, args| {
+            if let Some(namespace) = namespace {
+                if namespace != agents::NAMESPACE || git != GitRequest::None {
+                    return json!({"error":"Unknown namespace"});
+                }
+                return agents
+                    .invoke(name, args, &document, messages, &read, &running)
+                    .unwrap_or_else(|error| json!({"error":error}));
+            }
             if let Some(result) = turn.invoke(name, args) {
                 if result.get("error").is_none() {
                     read(if name == "use_skill" {
@@ -52,14 +81,8 @@ pub fn run(
                 return result;
             }
             let result = document.invoke(name, args, &mut apply);
-            if result.get("error").is_none() {
-                if name == "read_project_file"
-                    && let Some(path) = args["path"].as_str()
-                {
-                    read(Source::Document(path.to_owned()));
-                } else if let Some(source) = read_source(&document, name, args) {
-                    read(Source::Document(source.to_owned()));
-                }
+            if let Some(source) = read_source(&document, name, args, &result) {
+                read(Source::Document(source.to_owned()));
             }
             result
         },
@@ -67,21 +90,21 @@ pub fn run(
     )
 }
 
-fn functions(document: &Document) -> Value {
-    definitions(document.tools())
-}
-
 pub fn chat_usage(selected: bool, git: GitRequest, turn: &Turn) -> Option<ChatUsage> {
-    let mut tools = definitions(untitled_tools::tools(selected, git));
+    let mut tools = definitions(untitled_tools::tools(selected, git), git == GitRequest::None);
     let local = turn.prepare(&mut tools);
     ChatUsage::new(&tools, &untitled_openai::chat_instructions(&local))
 }
 
-fn definitions(tools: Vec<Tool>) -> Value {
-    tools
+fn definitions(tools: Vec<Tool>, delegate: bool) -> Value {
+    let mut functions: Vec<_> = tools
         .into_iter()
         .map(|tool| function(tool.name, &tool.description, tool.input_schema))
-        .collect()
+        .collect();
+    if delegate {
+        functions.push(agents::namespace());
+    }
+    Value::Array(functions)
 }
 
 /// Return the receipt and the title of the affected tab, which may be in the background.
@@ -159,8 +182,12 @@ pub fn messages(thread: &Thread) -> Vec<Message> {
         .collect()
 }
 
-fn read_source(document: &Document, name: &str, args: &Value) -> Option<&'static str> {
+fn read_source<'a>(document: &Document, name: &str, args: &'a Value, result: &Value) -> Option<&'a str> {
+    if result.get("error").is_some() {
+        return None;
+    }
     Some(match name {
+        "read_project_file" => args["path"].as_str()?,
         "read_selection" => "selection",
         "read_document"
             if !args["document_id"].is_null()
@@ -227,7 +254,7 @@ mod tests {
     fn openai_functions_use_strict_schemas() {
         let (_, doc) = Document::capture_tabs(&mut draft(), PathBuf::new(), 1);
         let doc = doc.with_git_request(GitRequest::Commit);
-        let functions = functions(&doc);
+        let functions = definitions(doc.tools(), false);
         let functions = functions.as_array().unwrap();
         assert_eq!(functions.len(), doc.tools().len());
         for function in functions {

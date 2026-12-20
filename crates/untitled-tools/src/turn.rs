@@ -94,6 +94,10 @@ impl Document {
         self
     }
 
+    pub fn git_request(&self) -> GitRequest {
+        self.git
+    }
+
     pub fn tools(&self) -> Vec<Tool> {
         let mut tools = tools::tools(self.selected, self.git);
         if self.project.is_none() {
