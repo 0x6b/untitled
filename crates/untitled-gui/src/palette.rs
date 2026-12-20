@@ -134,7 +134,7 @@ pub fn build(
     };
     let converting = ed.japanese_active_clause().is_some();
     let mut list = if converting {
-        candidates(&ed.conversion_rows(ed.rows), kit, m).0
+        candidates(ed.conversion_rows(ed.rows), kit, m).0
     } else {
         PopupList::<Workspace>::new(key, "").label(label)
     }

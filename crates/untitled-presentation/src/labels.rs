@@ -1,4 +1,18 @@
-use untitled_core::editor::{CursorStatus, Editor, Mode};
+use untitled_core::editor::{CursorStatus, Editor, MenuRow, Mode};
+
+pub fn menu_label(row: MenuRow) -> String {
+    match row {
+        MenuRow::Registration { reading, text, preedit } => {
+            format!("Register {reading}: {text}{preedit}▏")
+        }
+        MenuRow::RegistrationHelp => "Enter: confirm / save · Esc: cancel".into(),
+        MenuRow::Notice(text)
+        | MenuRow::Completion { name: text, .. }
+        | MenuRow::Candidate { text, .. } => text,
+        MenuRow::FindCharacter => "Type the character to find".into(),
+        MenuRow::ReplaceCharacter => "Type the replacement character".into(),
+    }
+}
 
 pub fn tab_title(ed: &Editor) -> String {
     let mut title = ed.title().replace(char::is_control, "�");

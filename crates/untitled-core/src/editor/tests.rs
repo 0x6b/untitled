@@ -984,6 +984,7 @@ fn japanese_display_maps_wrapped_preedits_back_to_each_document_caret() {
     assert_eq!(cells.text, "a変換猫b変換犬\r\nc変換鳥");
     assert_eq!(display.primary, 11..17);
     assert_eq!(display.clause, Some(0..6));
+    assert_eq!(display.primary_clause(), Some(11..17));
     let expected = [(1, 1), (5, 11), (11, 23)];
     for (source, start) in expected {
         assert_eq!(display.source(start), (source, Some(0)));

@@ -20,7 +20,7 @@ use untitled_assistant::prediction::Suggestion;
 use untitled_core::editor::{Editor, InputOrigin, MenuRow, TextVersion};
 use untitled_host::startup;
 use untitled_layout::{candidate_panel, whitespace_mark};
-use untitled_presentation::{cursor_details, mode_badge, startup_clock_row};
+use untitled_presentation::{cursor_details, menu_label, mode_badge, startup_clock_row};
 use view::{Metrics, caret_color, wheel_steps};
 
 use super::*;
@@ -147,43 +147,28 @@ struct Scroll {
     clipped: f32,
 }
 
-fn menu_label(item: &MenuRow) -> String {
-    match item {
-        MenuRow::Registration { reading, text, preedit } => {
-            format!("Register {reading}: {text}{preedit}▏")
-        }
-        MenuRow::RegistrationHelp => "Enter: confirm / save · Esc: cancel".into(),
-        MenuRow::Notice(text)
-        | MenuRow::Completion { name: text, .. }
-        | MenuRow::Candidate { text, .. } => text.clone(),
-        MenuRow::FindCharacter => "Type the character to find".into(),
-        MenuRow::ReplaceCharacter => "Type the replacement character".into(),
-    }
-}
-
-pub fn candidates(items: &[MenuRow], kit: &Kit, m: Metrics) -> (PopupList<Workspace>, f32) {
+pub fn candidates(items: Vec<MenuRow>, kit: &Kit, m: Metrics) -> (PopupList<Workspace>, f32) {
     let mut width = 0_f32;
     let list = PopupList::new("ime", "")
         .label("Conversion candidates")
         .viewport_key("ime-candidates")
         .active(items.iter().position(MenuRow::selected))
         .max_height(items.len() as f32 * m.line)
-        .items(items.iter().enumerate().map(|(i, item)| {
+        .items(items.into_iter().enumerate().map(|(i, item)| {
             // Clipped pages retain their original digit shortcuts. Hints have no digit.
             let MenuRow::Candidate { digit, text: word, selected } = item else {
                 let label = menu_label(item);
                 width = width.max(label.width() as f32 * m.font * 0.6 + 20.);
                 return PopupItem::section_header(format!("hint-{i}"), label).height(m.line);
             };
-            let word = word.as_str();
             let digit = digit.to_string();
             width = width.max(word.width() as f32 * m.font * 0.6 + 44.);
-            PopupItem::new(digit.as_str(), word)
+            PopupItem::new(digit.as_str(), word.as_str())
                 .height(m.line)
                 .leading(Keybind::new(&[&digit]).build(kit))
                 .label_with(
-                    text(word.to_owned())
-                        .font(if *selected {
+                    text(word)
+                        .font(if selected {
                             TextStyle::new(m.font, 700.).mono()
                         } else {
                             m.mono()
@@ -307,11 +292,7 @@ impl Workspace {
         let source = |at| display.as_ref().map_or((at, None), |d| d.source(at));
         let boundary = |at| labels.source_boundary(source(at).0);
         let head = original.at(ed.buffer.head());
-        let clause = display.as_ref().and_then(|d| {
-            d.clause
-                .as_ref()
-                .map(|r| d.primary.start + r.start..d.primary.start + r.end)
-        });
+        let clause = display.as_ref().and_then(|d| d.primary_clause());
         let caret = cells.at(display.as_ref().map_or_else(
             || to_display(head.at),
             |d| {
@@ -877,7 +858,7 @@ impl Workspace {
                 kit.metrics.popup_row =
                     Some(PopupRowMetrics { height: line, radius: 3., selected_fill: None });
                 kit.ty.ui_compact = m.mono();
-                let (list, w) = candidates(&items, &kit, m);
+                let (list, w) = candidates(items, &kit, m);
                 let list = list.build_list(&kit);
                 let w = w.min(width);
                 let x = (left + cw * anchor.col as f32).min(width - w);
@@ -890,7 +871,7 @@ impl Workspace {
             for (i, item) in menu.into_iter().enumerate() {
                 let style = theme[if item.selected() { "ui.menu.selected" } else { "ui.menu" }];
                 page = page.child(
-                    text(menu_label(&item))
+                    text(menu_label(item))
                         .key(format!("menu-{p}-{i}"))
                         .font(m.mono())
                         .color(Color::srgb(style.fg.unwrap()))

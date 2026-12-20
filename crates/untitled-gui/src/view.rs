@@ -611,7 +611,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     if let Some((ed, anchor, placement)) = target
         && ed.japanese_active_clause().is_some()
     {
-        let (list, w) = candidates(&ed.conversion_rows(ed.rows), &kit, m);
+        let (list, w) = candidates(ed.conversion_rows(ed.rows), &kit, m);
         list.anchor(anchor)
             .placement(placement)
             .width((w + 6.).min(width))

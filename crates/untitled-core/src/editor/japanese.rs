@@ -123,6 +123,11 @@ impl Editor {
 }
 
 impl InlineDisplay {
+    /// Translate the preedit-local clause to byte offsets in the primary display insertion.
+    pub fn primary_clause(&self) -> Option<Range<usize>> {
+        self.clause.as_ref().map(|r| self.primary.start + r.start..self.primary.start + r.end)
+    }
+
     /// Keep the caret at the end of the actual preedit, before the virtual suffix.
     pub fn append_prediction(&mut self, suffix: &str) {
         let [edit] = self.edits.as_mut_slice() else { return };

@@ -35,7 +35,7 @@ use untitled_core::{
 use untitled_host::startup;
 use untitled_layout::{candidate_panel, whitespace_mark};
 use untitled_presentation::{
-    TabOrder, cursor_details, mode_badge, picker_message, search_filter, search_status,
+    TabOrder, cursor_details, menu_label, mode_badge, picker_message, search_filter, search_status,
     startup_clock_row, tab_title,
 };
 
@@ -164,13 +164,7 @@ impl From<MenuRow> for TerminalRow {
         let selected = row.selected();
         let label = match row {
             MenuRow::Candidate { digit, text, .. } => format!("{digit}. {text}"),
-            MenuRow::Registration { reading, text, preedit } => {
-                format!("Register {reading}: {text}{preedit}▏")
-            }
-            MenuRow::RegistrationHelp => "Enter: confirm / save · Esc: cancel".into(),
-            MenuRow::Notice(text) | MenuRow::Completion { name: text, .. } => text,
-            MenuRow::FindCharacter => "Type the character to find".into(),
-            MenuRow::ReplaceCharacter => "Type the replacement character".into(),
+            _ => menu_label(row),
         };
         Self { label, selected, binding: None }
     }
@@ -370,7 +364,7 @@ fn draw(
         .as_ref()
         .map_or(ed.buffer.head()..ed.buffer.head(), |d| d.primary.clone());
     let clause = display.as_ref().and_then(|d| d.clause.as_ref());
-    let active = clause.map(|r| primary.start + r.start..primary.start + r.end);
+    let active = display.as_ref().and_then(|d| d.primary_clause());
     let layout = display.as_ref().map(|d| d.layout());
     let cells = layout.as_ref().unwrap_or(&original);
     let panel_anchor = active.as_ref().map(|r| {
