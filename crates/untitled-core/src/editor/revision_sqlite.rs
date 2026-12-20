@@ -212,6 +212,11 @@ pub(super) fn prepare_session(
     let count = documents.len() - usize::from(closed.is_some());
     let tabs = documents[..count].iter().map(|(_, j)| j.document.clone()).collect();
     let mut workspace = Workspace { session: session.with_tabs(tabs), positions: BTreeMap::new() };
+    for w in &mut workspace.session.parked {
+        if !w.saved.is_empty() {
+            w.tabs.clear();
+        }
+    }
     let committed = Arc::new(AtomicBool::new(false));
     let mut archived = Vec::new();
     let documents = documents
@@ -392,6 +397,14 @@ pub(super) fn reopen_file(path: &Path, mut editor: Editor) -> Result<Editor> {
     }
     editor.start_disk_history(Journal::new(path));
     Ok(editor)
+}
+
+pub(super) fn load_recent(path: &Path, ids: Vec<String>) -> Result<Vec<Editor>> {
+    // Use the live session's tab list, not the last autosave's. As on startup,
+    // read only the active undo branches, in one consistent transaction.
+    load(path, |_: &mut serde::de::IgnoredAny| ids, restore_editor)?
+        .map(|(_, editors)| editors)
+        .ok_or_else(|| Error::other("Missing project checkpoint"))
 }
 
 pub(super) fn load_session(path: &Path) -> Result<Session> {

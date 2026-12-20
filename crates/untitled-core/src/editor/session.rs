@@ -549,6 +549,7 @@ impl<T> Session<T> {
                     id: w.id.clone(),
                     panes: w.panes,
                     closed: w.closed,
+                    saved: w.saved.clone(),
                     tabs: tail.by_ref().take(w.tabs.len()).collect(),
                 })
                 .collect(),
@@ -772,7 +773,9 @@ impl Session {
         if *from != path
             && let Some(history) = &self.sqlite_history
         {
-            if self.all_tabs().any(|tab| tab.path == path) {
+            if self.all_tabs().any(|tab| tab.path == path)
+                || self.parked.iter().any(|w| w.saved.iter().any(|t| t.path == path))
+            {
                 return Err(Error::other("Destination already has an open tab"));
             }
             if !from.as_os_str().is_empty() {
@@ -898,8 +901,10 @@ impl Session {
             if path.is_dir() && expected_id.is_none() {
                 return self.open_folder(&path);
             }
-            if self.all_tabs().any(|e| e.path == path) {
-                if expected_id.is_some() {
+            self.resume_saved(&path, false)?;
+            let existing = self.all_tabs().find(|e| e.path == path).map(Editor::persistent_document_id);
+            if let Some(id) = existing {
+                if expected_id.is_some() && id != expected_id {
                     return Err(Error::other("File is already open under a different identity"));
                 }
                 self.route_file(&path);

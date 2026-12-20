@@ -22,13 +22,37 @@ impl WorkspaceId {
     }
 }
 
-// Inactive tabs keep the same Editor and document identity. Switching is not a close.
+#[derive(Clone, Serialize, Deserialize)]
+pub(in crate::editor) struct SavedTab {
+    id: String,
+    pub(super) path: PathBuf,
+    position: TabPosition,
+}
+
+impl SavedTab {
+    fn restore(&self, e: &mut Editor) -> Result<()> {
+        self.position.clone().restore(e);
+        if e.path != self.path || !e.validate_history() {
+            return Err(Error::other("Invalid saved project tab"));
+        }
+        e.finish_command();
+        e.buffer.normalize();
+        if let Err(err) = e.sync_with_disk(false) {
+            e.msg = err.to_string();
+        }
+        Ok(())
+    }
+}
+
+// Switching retains live editors. Recent projects keep only SQLite references.
 #[derive(Serialize, Deserialize)]
 pub(in crate::editor) struct Parked<T> {
     pub(super) id: WorkspaceId,
-    pub(super) tabs: Vec<T>,
+    pub(in crate::editor) tabs: Vec<T>,
     pub(super) panes: Panes,
     pub(super) closed: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(in crate::editor) saved: Vec<SavedTab>,
 }
 
 impl<T> Session<T> {
@@ -46,8 +70,11 @@ impl<T> Session<T> {
             seen.insert(id);
         }
         self.parked.iter().all(|w| {
+            let len = w.tabs.len() + w.saved.len();
             seen.insert(&w.id)
-                && (w.tabs.is_empty() || w.panes.tabs().iter().all(|&i| i < w.tabs.len()))
+                && (w.saved.is_empty()
+                    || (w.closed && w.tabs.is_empty() && matches!(w.id, Project(_))))
+                && (len == 0 || w.panes.tabs().iter().all(|&i| i < len))
         })
     }
 }
@@ -97,6 +124,7 @@ impl Session {
                 self.parked.push(Parked {
                     id: other,
                     tabs: moved,
+                    saved: Vec::new(),
                     panes: Panes::default(),
                     closed: false,
                 });
@@ -215,6 +243,7 @@ impl Session {
                 Parked {
                     id: previous,
                     tabs: take(&mut self.tabs),
+                    saved: Vec::new(),
                     panes: take(&mut self.panes),
                     closed: false,
                 },
@@ -244,9 +273,67 @@ impl Session {
         if self.project_root().is_none() {
             return Err(Error::other("No folder open"));
         }
+        let project = self.workspace_id().clone();
         let next = if self.parked.iter().any(|w| w.id == Files) { Files } else { Scratch };
+        let previous_number = self.last_scratch_number;
         self.activate_workspace(next)?;
         self.parked[0].closed = true;
+        if let Some(db) = &self.sqlite_history {
+            let w = &mut self.parked[0];
+            w.saved = w
+                .tabs
+                .iter()
+                .map(|e| SavedTab {
+                    id: document_id(e).unwrap().to_owned(),
+                    path: e.path.clone(),
+                    position: CheckpointKind::Sqlite.capture(e).position,
+                })
+                .collect();
+            // Checkpoint the documents and the Recent entry together. Keep the live
+            // editors available for rollback until the transaction commits.
+            if let Err(err) = self.persist(db) {
+                if self.last_scratch_number != previous_number {
+                    self.tabs.clear();
+                    self.last_scratch_number = previous_number;
+                }
+                self.switch_to_workspace(project);
+                return Err(err);
+            }
+            self.parked[0].tabs = Vec::new();
+        }
+        Ok(())
+    }
+
+    // Stage every read before changing the current workspace. Opening a single
+    // chapter must leave the rest of its closed project unloaded.
+    pub(super) fn resume_saved(&mut self, path: &Path, folder: bool) -> Result<()> {
+        let Some(db) = &self.sqlite_history else { return Ok(()) };
+        let mut selected = Vec::new();
+        let mut ids = Vec::new();
+        for (wi, w) in self.parked.iter().enumerate() {
+            let entire = folder && matches!(&w.id, Project(root) if root == path);
+            for (i, tab) in w.saved.iter().enumerate() {
+                if entire || tab.path == path || (folder && tab.path.starts_with(path)) {
+                    selected.push((wi, i, entire));
+                    ids.push(tab.id.clone());
+                }
+            }
+        }
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let mut editors = revision_sqlite::load_recent(db, ids)?;
+        for (&(wi, i, _), editor) in selected.iter().zip(&mut editors) {
+            self.parked[wi].saved[i].restore(editor)?;
+        }
+        for ((wi, i, entire), editor) in selected.into_iter().zip(editors).rev() {
+            let w = &mut self.parked[wi];
+            w.saved.remove(i);
+            if !entire {
+                w.panes.closed(i, w.saved.len());
+            }
+            w.tabs.insert(0, editor);
+        }
         Ok(())
     }
 
@@ -265,13 +352,16 @@ impl Session {
         }) {
             return Err(Error::other("Close the overlapping project first"));
         }
+        self.resume_saved(&root, true)?;
         self.switch_to_workspace(Project(root.clone()));
         for w in &mut self.parked {
             let start = self.tabs.len();
             for i in (0..w.tabs.len()).rev() {
                 if w.tabs[i].path.starts_with(&root) {
                     self.tabs.insert(start, w.tabs.remove(i));
-                    w.panes.closed(i, w.tabs.len());
+                    if w.saved.is_empty() {
+                        w.panes.closed(i, w.tabs.len());
+                    }
                 }
             }
         }
@@ -303,7 +393,9 @@ impl Session {
                 && let Some(i) = w.tabs.iter().position(|t| t.path == path)
             {
                 self.tabs.push(w.tabs.remove(i));
-                w.panes.closed(i, w.tabs.len());
+                if w.saved.is_empty() {
+                    w.panes.closed(i, w.tabs.len());
+                }
                 break;
             }
         }
@@ -357,11 +449,10 @@ impl Session {
     }
 
     pub(super) fn follow_document(&mut self, id: &str) -> Result<()> {
-        if let Some(w) = self
-            .parked
-            .iter()
-            .find(|w| w.tabs.iter().any(|e| e.persistent_document_id() == Some(id)))
-        {
+        if let Some(w) = self.parked.iter().find(|w| {
+            w.tabs.iter().any(|e| e.persistent_document_id() == Some(id))
+                || w.saved.iter().any(|tab| tab.id == id)
+        }) {
             self.activate_workspace(w.id.clone())?;
         }
         Ok(())
@@ -411,11 +502,55 @@ mod tests {
         assert_eq!(s.tabs[1].buffer.text(), "別案");
         assert_eq!(s.all_tabs().count(), 3);
         s.close_folder()?;
+        assert_eq!(s.all_tabs().count(), 1);
+        let mut s = Session::open_locked(&db, vec![], |_| {})?;
+        assert_eq!(s.all_tabs().count(), 1);
         s.open_argument(chapter)?;
+        assert_eq!(s.active().buffer.text(), "new original");
+        assert_eq!(s.all_tabs().count(), 2);
         assert_eq!(s.conversation_scope(), id);
         s.open_folder(&book)?;
         assert_eq!(s.tabs.len(), 2);
         assert_eq!(s.all_tabs().count(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn recent_releases_text_and_restores_positions_and_history() -> Result<()> {
+        let dir = tempdir()?;
+        let db = dir.path().join("session.sqlite");
+        let mut s = Session::open_locked(&db, vec![dir.path().to_owned()], |_| {})?;
+        s.active().replace(0, 0, "chapter");
+        let weak = Arc::downgrade(&s.active().buffer.snapshot());
+        s.new_scratch();
+        s.active().replace(0, 0, "second");
+        s.panes.split_to(0, Axis::Vertical);
+        s.persist(&db)?;
+        s.active().set_external_selection(2..5);
+        s.close_folder()?;
+        assert!(weak.upgrade().is_none());
+        s.persist(&db)?;
+        let mut s = Session::open_locked(&db, vec![], |_| {})?;
+        s.open_folder(dir.path())?;
+        assert_eq!(s.panes.tabs(), &[1, 0]);
+        assert_eq!(s.active().external_selection(), 2..5);
+        assert_eq!(s.active().buffer.text(), "chapter");
+        s.active().key(K::Char('u'));
+        assert_eq!(s.active().buffer.text(), "");
+        Ok(())
+    }
+
+    #[test]
+    fn failed_close_keeps_the_project_live() -> Result<()> {
+        let dir = tempdir()?;
+        let db = dir.path().join("session.sqlite");
+        let mut s = Session::open_locked(&db, vec![dir.path().to_owned()], |_| {})?;
+        s.active().replace(0, 0, "in progress");
+        fs::rename(&db, dir.path().join("offline"))?;
+        assert!(s.close_folder().is_err());
+        assert!(s.project_root().is_some());
+        assert_eq!(s.active().buffer.text(), "in progress");
+        assert_eq!(s.all_tabs().count(), 1);
         Ok(())
     }
 
