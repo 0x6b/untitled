@@ -558,8 +558,9 @@ mod tests {
     fn project_search_and_read_share_filters_and_prefer_snapshots() {
         let dir = tempdir().unwrap();
         let root = dir.path().join("project");
+        let relative = PathBuf::from("notes").join("open");
         create_dir_all(root.join("notes")).unwrap();
-        write(root.join("notes/open"), "disk").unwrap();
+        write(root.join(&relative), "disk").unwrap();
         write(root.join(".gitignore"), "ignored\n!.hidden\n").unwrap();
         write(root.join(".ignore"), "ignored2\n").unwrap();
         for name in ["ignored", "ignored2", ".hidden", "../external"] {
@@ -572,7 +573,7 @@ mod tests {
         symlink("../external", root.join("link")).unwrap();
         let mut session = Session::default();
         session.open_folder(&root).unwrap();
-        session.add(Some(root.join("notes/open"))).unwrap();
+        session.add(Some(root.join(&relative))).unwrap();
         session.active().set_mode(Mode::Insert);
         session.active().set_external_selection(0..4);
         session.active().replace(0, 4, "雨の日");
@@ -591,11 +592,11 @@ mod tests {
         assert_eq!(
             doc.call("search_project", &json!({"query":"雨"}))["results"],
             json!([
-                {"path":"notes/open", "line":1, "excerpt":"雨の日"},
+                {"path":relative, "line":1, "excerpt":"雨の日"},
                 {"path":"unopened", "line":2, "excerpt":"雨の夜"}
             ])
         );
-        assert_eq!(doc.call("read_project_file", &json!({"path":"notes/open"}))["text"], "雨の日");
+        assert_eq!(doc.call("read_project_file", &json!({"path":relative}))["text"], "雨の日");
         assert_eq!(
             doc.call("read_project_file", &json!({"path":"unopened","start_line":2,"end_line":2}))
                 ["text"],
