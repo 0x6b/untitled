@@ -96,6 +96,16 @@ pub fn chat_usage(selected: bool, git: GitRequest, turn: &Turn) -> Option<ChatUs
     ChatUsage::new(&tools, &untitled_openai::chat_instructions(&local))
 }
 
+const BTW: &str = "You are Ed in a side conversation. Answer the latest question in the writer's language using only this conversation and explicit quotes. Messages before the side conversation are background, not tasks to resume. Distinguish possibilities from decisions. If a passage is missing, ask the writer to quote it.";
+
+pub fn btw_usage() -> Option<ChatUsage> {
+    ChatUsage::new(&json!([]), BTW)
+}
+
+pub fn run_btw(messages: &[Message], delta: impl FnMut(&str) -> bool) -> Result<(), String> {
+    stream(messages, BTW, json!([]), &AtomicUsize::new(1), |_, _, _| Value::Null, delta)
+}
+
 fn definitions(tools: Vec<Tool>, delegate: bool) -> Value {
     let mut functions: Vec<_> = tools
         .into_iter()
@@ -142,17 +152,29 @@ fn plain_message(m: &chat::Message) -> Message {
 }
 
 pub fn messages(thread: &Thread) -> Vec<Message> {
-    let latest = thread
-        .messages
+    if let Some(aside) = &thread.btw {
+        let mut history = annotated(aside.parent, &aside.snapshot, &aside.targets);
+        let mut side = thread.messages.iter().map(plain_message);
+        if let Some(mut first) = side.next() {
+            first.content.insert_str(0, "[Side conversation begins]\n");
+            history.push(first);
+            history.extend(side);
+        }
+        return history;
+    }
+    annotated(thread.id, &thread.messages, &thread.targets)
+}
+
+fn annotated(id: i64, messages: &[chat::Message], targets: &HashMap<usize, String>) -> Vec<Message> {
+    let latest = messages
         .iter()
         .rposition(|m| m.review.iter().any(|i| i.accepted.is_some()));
-    thread
-        .messages
+    messages
         .iter()
         .enumerate()
         .map(|(position, source)| {
             let mut message = plain_message(source);
-            if let Some(target) = thread.target(position) {
+            if let Some(target) = source.target(position, targets) {
                 let label = match source.role {
                     chat::Role::User => "Target document for this request",
                     chat::Role::Assistant => "Proposed edits in",
@@ -174,7 +196,7 @@ pub fn messages(thread: &Thread) -> Vec<Message> {
                 .collect();
             if !decisions.is_empty() {
                 let note =
-                    json!({"conversation_id": thread.id, "position": position, "items": decisions});
+                    json!({"conversation_id": id, "position": position, "items": decisions});
                 write!(message.content, "\n\nWriter's decisions in Review: {note}").unwrap();
             }
             message
@@ -248,6 +270,12 @@ mod tests {
         assert!(sent[0].content.contains("part/原稿.md"));
         assert!(sent[1].content.contains("part/原稿.md"));
         assert_eq!(saved, thread);
+        let side = Thread {
+            btw: Some(chat::Aside::fork(&saved)),
+            messages: vec![chat::Message::new(chat::Role::User, "どの原稿？")],
+            ..Default::default()
+        };
+        assert_eq!(&messages(&side)[..2], sent);
     }
 
     #[test]
