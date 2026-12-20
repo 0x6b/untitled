@@ -51,7 +51,13 @@ impl History {
         );
         let row = |t: &ThreadSummary, via| Row::Thread(t.clone(), via, numbers.get(&t.id).copied());
         for thread in &threads {
-            let group = if related(thread) { "This document" } else { "Other conversations" };
+            let group = if !related(thread) {
+                "Other conversations"
+            } else if document.is_some_and(|id| id.starts_with("project:")) {
+                "This project"
+            } else {
+                "This document"
+            };
             if !self.tree.contains(group) {
                 self.tree.insert(None, group, Row::Group(group));
             }

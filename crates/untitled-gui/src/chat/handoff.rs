@@ -19,11 +19,16 @@ impl Workspace {
     pub(super) fn start_handoff(&mut self) {
         let side = self.chat.0.as_mut().unwrap();
         let thread = &side.active.thread;
-        let editor = self.session.get_mut().active();
-        let review = self.reviews.get_mut().get(editor.buffer.document_id());
-        let request = match Handoff::prepare(thread, review) {
+        let reviews = self.reviews.get_mut();
+        let session = self.session.get_mut();
+        let pending = session.all_tabs().find_map(|editor| {
+            let review = reviews.get(editor.buffer.document_id())?;
+            (review.belongs_to(thread.id) && review.busy()).then_some((editor, review))
+        });
+        let request = match Handoff::prepare(thread, pending.map(|(_, review)| review)) {
             Ok(request) => request,
             Err(error) => {
+                let editor = pending.map_or(&session.tabs[session.panes.active()], |(e, _)| e);
                 side.active.notice = format!("{} · {error}", editor.title());
                 return;
             }

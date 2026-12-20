@@ -20,24 +20,19 @@ pub fn suggest_title(thread: &Thread, current: Option<&str>, explicit: bool) -> 
 }
 
 pub enum Source {
-    Document(&'static str),
+    Document(String),
     Skill(String),
     Resource(String),
 }
 
 pub fn run(
-    document: Document,
+    mut document: Document,
     mut turn: Turn,
     messages: &[Message],
     mut read: impl FnMut(Source),
     mut apply: impl FnMut(Action) -> ToolResult<Receipt>,
     delta: impl FnMut(&str) -> bool,
 ) -> Result<(), String> {
-    let git = messages
-        .last()
-        .filter(|m| m.role == untitled_openai::Role::User)
-        .map_or(GitRequest::None, |m| GitRequest::from_prompt(&m.content));
-    let mut document = document.with_git_request(git);
     let mut tools = functions(&document);
     let instructions = turn.prepare(&mut tools);
     stream(
@@ -55,10 +50,17 @@ pub fn run(
                 }
                 return result;
             }
-            if let Some(source) = read_source(&document, name, args) {
-                read(Source::Document(source));
+            let result = document.invoke(name, args, &mut apply);
+            if result.get("error").is_none() {
+                if name == "read_project_file"
+                    && let Some(path) = args["path"].as_str()
+                {
+                    read(Source::Document(path.to_owned()));
+                } else if let Some(source) = read_source(&document, name, args) {
+                    read(Source::Document(source.to_owned()));
+                }
             }
-            document.invoke(name, args, &mut apply)
+            result
         },
         delta,
     )
@@ -126,6 +128,13 @@ pub fn messages(thread: &Thread) -> Vec<Message> {
         .enumerate()
         .map(|(position, source)| {
             let mut message = plain_message(source);
+            if let Some(target) = thread.target(position) {
+                let label = match source.role {
+                    chat::Role::User => "Target document for this request",
+                    chat::Role::Assistant => "Proposed edits in",
+                };
+                write!(message.content, "\n\n{label}: {}", json!(target)).unwrap();
+            }
             let decisions: Vec<_> = source
                 .review
                 .iter()
@@ -159,6 +168,7 @@ fn read_source(document: &Document, name: &str, args: &Value) -> Option<&'static
             "other tabs"
         }
         "read_document" => "tab text",
+        "search_project" => "project search",
         "get_outline" => "outline",
         "find" => "matches",
         "search_conversations" if args["scope"] == "lineage" => "chat & Review history",
@@ -185,6 +195,31 @@ mod tests {
 
     fn call(doc: &mut Document, name: &str, args: &Value) -> Value {
         doc.invoke(name, args, |_| panic!("unexpected action for {name}"))
+    }
+
+    #[test]
+    fn project_targets_survive_streaming_without_rewriting_the_transcript() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("chat.sqlite");
+        let mut store = Store::open(&db).unwrap();
+        let request = chat::Message::new(chat::Role::User, "直して");
+        let mut thread = Thread {
+            document: Some("project:/book".into()),
+            targets: HashMap::from([(0, "part/原稿.md".into())]),
+            messages: vec![request, chat::Message::new(chat::Role::Assistant, "確認中")],
+            ..Default::default()
+        };
+        store.save(&mut thread).unwrap();
+        thread.messages[1].review.push(chat::ReviewItem { edits: vec![], accepted: None });
+        store.save(&mut thread).unwrap();
+        thread.messages[1].content = "提案しました".into();
+        store.save(&mut thread).unwrap();
+        drop(store);
+        let saved = Store::open(&db).unwrap().load(thread.id).unwrap();
+        let sent = messages(&saved);
+        assert!(sent[0].content.contains("part/原稿.md"));
+        assert!(sent[1].content.contains("part/原稿.md"));
+        assert_eq!(saved, thread);
     }
 
     #[test]

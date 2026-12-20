@@ -73,7 +73,7 @@ fn run(
 pub struct Conversation {
     pub thread: Thread,
     pub sent_selection: bool,
-    pub sources: Vec<&'static str>,
+    pub sources: Vec<String>,
     pub notice: String,
     pub unsaved: bool,
     pub commit: Option<Commit>,
@@ -157,6 +157,9 @@ impl Conversation {
         self.sources.clear();
         self.notice.clear();
         let (target, document) = Document::capture_tabs(session, db.to_owned(), id);
+        // Git access depends only on the writer's exact words, not the project target label.
+        let prompt = &self.thread.messages.last().unwrap().content;
+        let document = document.with_git_request(ed::GitRequest::from_prompt(prompt));
         let (tx, rx) = unbounded();
         let (confirm, confirmations) = channel();
         let token = Arc::new(());
@@ -238,7 +241,7 @@ impl Conversation {
                     match Commit::start(editor, Some(request.confirm.clone())) {
                         Ok(commit) => {
                             if commit.waiting() {
-                                self.sources.push("Git diff");
+                                self.sources.push("Git diff".into());
                             }
                             self.commit = Some(commit);
                         }
@@ -575,12 +578,17 @@ fn only_a_proposal_for_the_focused_prompt_returns_to_the_editor() {
         "japanese",
         "reading",
         "other tab",
+        "project tab",
+        "parked project",
         "stale text",
     ] {
         let dir = tempdir().unwrap();
         let file = dir.path().join("session.sqlite");
         let mut session = Session::restore(&file).unwrap();
         session.new_scratch();
+        if matches!(case, "project tab" | "parked project") {
+            session.open_folder(dir.path()).unwrap();
+        }
         session.active().replace(0, 0, "朝は雨");
         session.active().set_external_selection(0..0);
         let mut rt = app(session, file, None)
@@ -590,6 +598,9 @@ fn only_a_proposal_for_the_focused_prompt_returns_to_the_editor() {
         s.toggle(Panel::Ed, tx);
         let (chat, store) = s.chat.conversation(0).unwrap();
         chat.thread.messages.push(Message::new(Role::User, "直して"));
+        if s.session.get_mut().project_root().is_some() {
+            chat.thread.targets.insert(0, s.session.get_mut().active().title());
+        }
         chat.persist(store);
         let id = chat.thread.id;
         let session = s.session.get_mut();
@@ -619,6 +630,15 @@ fn only_a_proposal_for_the_focused_prompt_returns_to_the_editor() {
                 s.chat_key(K::Tab, Mods::NONE, tx);
             }
             "other tab" => s.session.get_mut().new_scratch(),
+            "project tab" => {
+                s.session.get_mut().new_scratch();
+                s.chat_follow();
+                s.chat_paste("next request");
+            }
+            "parked project" => {
+                s.session.get_mut().close_folder().unwrap();
+                s.chat_follow();
+            }
             "prompt" => (),
             "stale text" => {
                 s.session.get_mut().active().replace(6, 9, "雪");
@@ -644,6 +664,19 @@ fn only_a_proposal_for_the_focused_prompt_returns_to_the_editor() {
         assert_eq!(s.chat_focused, case != "prompt", "{case}");
         assert!(s.panels.ed);
         assert!(s.chat.conversation(id).unwrap().0.running());
+        if matches!(case, "project tab" | "parked project") {
+            let (chat, store) = s.chat.conversation(id).unwrap();
+            chat.stop();
+            let saved = store.load(id).unwrap();
+            assert_eq!(saved.target(1), Some(saved.targets[&0].as_str()));
+            assert!(s.session.get_mut().active().buffer.text().is_empty());
+            if case == "project tab" {
+                assert_eq!(s.chat.prompt().unwrap().cmd, "next request");
+                s.chat.prompt_mut().unwrap().cmd = "/handoff".into();
+                s.chat_command(GuiCommand::SendChat, tx);
+                assert!(s.chat.conversation(id).unwrap().0.notice.contains("Finish Review"));
+            }
+        }
         if case == "prompt" {
             let (chat, store) = s.chat.conversation(id).unwrap();
             chat.stop();

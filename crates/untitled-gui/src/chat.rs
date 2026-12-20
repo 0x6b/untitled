@@ -125,6 +125,7 @@ struct Sidebar {
     replies: RefCell<HashMap<usize, Vec<Section>>>,
     background: HashMap<i64, Conversation>,
     document: Option<String>,
+    target: Option<String>,
     selected: HashMap<String, i64>,
     screen: Screen,
     scroll_top: Option<usize>,
@@ -191,7 +192,7 @@ impl Sidebar {
         if let Some(id) = thread.document.as_deref()
             && session.open_conversation_document(id).is_ok()
         {
-            self.document.clone_from(&thread.document);
+            self.document = session.conversation_scope();
         }
         self.resume(thread);
     }
@@ -429,6 +430,7 @@ impl Chat {
         self.0.as_ref().is_some_and(|chat| {
             chat.active.thread.id == id
                 && matches!(chat.screen, Screen::Compose)
+                && (chat.target.is_none() || chat.prompt.cmd.is_empty())
                 && !chat.prompt.has_japanese_preedit()
         })
     }
@@ -447,8 +449,8 @@ impl Chat {
 impl Workspace {
     pub fn chat_open(&mut self) {
         if self.chat.0.is_none() {
+            let document = self.session.get_mut().conversation_scope();
             let editor = self.session.get_mut().active();
-            let document = editor.persistent_document_id().map(str::to_owned);
             let Ok(store) = Store::open(&path(&self.file)) else {
                 editor.msg = "Cannot open chat.sqlite".into();
                 return;
@@ -467,6 +469,7 @@ impl Workspace {
                 replies: RefCell::default(),
                 background: HashMap::new(),
                 document: document.clone(),
+                target: None,
                 selected: HashMap::new(),
                 screen: Screen::Compose,
                 scroll_top: None,
@@ -495,12 +498,19 @@ impl Workspace {
             chat.handoff = None;
             return;
         }
-        let editor = session.active();
-        if !chat.follow(editor.persistent_document_id()) {
+        if !chat.follow(session.conversation_scope().as_deref()) {
             chat.active.notice = "Cannot switch conversations. Check chat.sqlite.".into();
             self.chat_focused = false;
+            return;
         }
-        chat.has_selection = editor.external_selections().next().is_some();
+        chat.target = session.project_root().map(|root| {
+            let editor = &session.tabs[session.panes.active()];
+            editor.path.strip_prefix(root).map_or_else(
+                |_| editor.title(),
+                |path| path.display().to_string(),
+            )
+        });
+        chat.has_selection = session.active().external_selections().next().is_some();
         chat.focused = self.chat_focused;
         if !self.panels.ed || !chat.focused || !matches!(chat.screen, Screen::Compose) {
             chat.handoff = None;
@@ -663,7 +673,14 @@ impl Workspace {
         let manual = if sending {
             manual_skill(&chat.prompt.cmd)
         } else if chat.active.awaiting_reply() {
-            manual_skill(&chat.active.thread.messages.last().unwrap().content)
+            let thread = &chat.active.thread;
+            if let Some(target) = thread.target(thread.messages.len() - 1)
+                && chat.target.as_deref() != Some(target)
+            {
+                chat.active.notice = format!("Return to {target} to retry this request");
+                return;
+            }
+            manual_skill(&thread.messages.last().unwrap().content)
         } else {
             return;
         };
@@ -681,8 +698,12 @@ impl Workspace {
                 automatic: false,
                 resources: Vec::new(),
             });
-            chat.active.thread.messages.push(message);
-            chat.active.thread.draft.clear();
+            let thread = &mut chat.active.thread;
+            if let Some(target) = &chat.target {
+                thread.targets.insert(thread.messages.len(), target.clone());
+            }
+            thread.messages.push(message);
+            thread.draft.clear();
             chat.prompt.prompt_replace(0..chat.prompt.cmd.len(), "");
             chat.active.persist(&mut chat.store);
         }
@@ -1058,6 +1079,14 @@ impl Sidebar {
         let content = m.content.trim_matches(['\r', '\n']);
         let detail = TextStyle::new(font * (10. / 14.), 400.).mono();
         let mut item = col().w_full().hover_group_pointer();
+        if let Some(target) = chat.thread.target(i) {
+            let label = if m.role == Role::User { "Target" } else { "Review in" };
+            let name = text(format!("{label}: {target}"))
+                .font(detail)
+                .color(kit.c.text_muted)
+                .wrap_anywhere();
+            item = item.child(if m.role == Role::User { name.self_end() } else { name });
+        }
         if m.role == Role::User {
             let bubble = col()
                 .max_w(width * 0.8)
@@ -1247,7 +1276,7 @@ impl Workspace {
         {
             "Chat not saved".to_owned()
         } else if side.detached() && matches!(side.screen, Screen::Compose | Screen::Read { .. }) {
-            "Document unavailable · Read only · Ctrl+L for history".into()
+            "Outside current chat scope · Read only · Ctrl+L for history".into()
         } else if side.handoff.is_some() {
             "Preparing handoff… · Esc or Ctrl+C to stop".into()
         } else {
@@ -1552,6 +1581,15 @@ impl Workspace {
                 content = content.child(field.pt(6.).child(prompt));
             } else {
                 let mut field = field.pb(4.).gap(4.);
+                if let Some(target) = &side.target {
+                    field = field.child(
+                        text(format!("Project · Target: {target}"))
+                            .font(kit.ty.ui)
+                            .color(kit.c.text_muted)
+                            .help(target.clone())
+                            .truncate(),
+                    );
+                }
                 if side.focused
                     && marked.is_empty()
                     && !input.has_japanese_preedit()
@@ -2118,6 +2156,53 @@ mod tests {
         s.session.get_mut().panes.select(0);
         s.chat_follow();
         assert_eq!(s.chat.prompt().unwrap().cmd, "別の下書き");
+    }
+
+    #[test]
+    fn project_tabs_share_the_selected_chat_but_not_the_request_target() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("session.sqlite");
+        let root = dir.path().join("book");
+        let other = dir.path().join("other");
+        create_dir_all(root.join("part")).unwrap();
+        create_dir_all(&other).unwrap();
+        let path = root.join("part/draft.md");
+        write(&path, "first").unwrap();
+        let session = Session::open_locked(&file, vec![path], |_| {}).unwrap();
+        let mut rt = app(session, file, None)
+            .headless_runtime((1100., 720.), Env::new(false, 1.));
+        let s = &mut rt.state;
+        let tx = &mut Tx::default();
+        s.show_ed(tx);
+        s.chat_paste("old file draft");
+        let old = s.chat.0.as_ref().unwrap().active.thread.id;
+        s.session.get_mut().open_folder(&root).unwrap();
+        s.chat_follow();
+        assert_eq!(s.chat.0.as_ref().unwrap().target.as_deref(), Some("part/draft.md"));
+        assert!(s.chat.prompt().unwrap().cmd.is_empty());
+        s.chat_paste("project draft");
+        let first = s.chat.0.as_ref().unwrap().active.thread.id;
+        s.session.get_mut().new_scratch();
+        s.chat_follow();
+        let side = s.chat.0.as_ref().unwrap();
+        assert_eq!(side.target, Some(s.session.get_mut().active().title()));
+        assert_eq!(side.prompt.cmd, "project draft");
+        s.chat_command(GuiCommand::NewChat, tx);
+        s.chat_paste("second draft");
+        let side = s.chat.0.as_mut().unwrap();
+        side.open_thread(s.session.get_mut(), first, None, tx);
+        s.session.get_mut().open_folder(&other).unwrap();
+        s.chat_follow();
+        assert!(s.chat.prompt().unwrap().cmd.is_empty());
+        s.session.get_mut().open_folder(&root).unwrap();
+        s.chat_follow();
+        assert_eq!(s.chat.prompt().unwrap().cmd, "project draft");
+        let side = s.chat.0.as_mut().unwrap();
+        side.open_thread(s.session.get_mut(), old, None, tx);
+        s.chat_follow();
+        let side = s.chat.0.as_ref().unwrap();
+        assert_eq!(side.active.thread.draft, "old file draft");
+        assert!(side.detached());
     }
 
     #[test]
