@@ -25,6 +25,7 @@ mod prediction;
 mod presentation;
 mod preview;
 mod review;
+mod search;
 mod sidebar;
 mod terminal;
 #[cfg(feature = "textlint")]
@@ -152,6 +153,7 @@ struct Workspace {
     schedule: CheckpointSchedule,
     saving: bool,
     searching: bool,
+    search_wheel: f32,
     preedit: String,
     preedit_clause: Option<Range<usize>>,
     shift_tap: ShiftTap,
@@ -542,6 +544,7 @@ fn app(session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<Works
             schedule: Default::default(),
             saving: false,
             searching: false,
+            search_wheel: 0.,
             preedit: String::new(),
             preedit_clause: None,
             shift_tap: ShiftTap::Idle,

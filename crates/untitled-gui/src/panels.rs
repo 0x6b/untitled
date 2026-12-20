@@ -14,6 +14,7 @@ pub struct Panels {
     pub files: bool,
     pub outline: bool,
     pub ed: bool,
+    pub search_width: Option<f32>,
     pub left: RefCell<PaneState>,
     pub right: RefCell<PaneState>,
     // Only explicit toggles and divider drags change the reference layout. Resizing
@@ -56,7 +57,7 @@ impl Panels {
         self.reference.set(None);
     }
 
-    pub fn layout(&self, width: f32, session: &Session, left: bool) -> Widths {
+    pub fn layout(&self, width: f32, session: &Session, left: bool, search: bool) -> Widths {
         let default_ed = (width / 3.).round().clamp(420., 640.);
         let base = self.reference.get().unwrap_or_else(|| {
             let mut w = Widths::default();
@@ -98,7 +99,15 @@ impl Panels {
         } else {
             w.editor = width;
         }
-        if !left {
+        if search {
+            // Search temporarily replaces Explorer, even when Explorer is collapsed.
+            let target = self.search_width.unwrap_or(300.).max(MIN_FILES);
+            w.files = target.min((width - w.ed - width * 0.25).max(MIN_FILES)).min(width);
+            if width - w.files - w.ed < width * 0.2 {
+                w.ed = 0.;
+            }
+            w.editor = width - w.files - w.ed;
+        } else if !left {
             w.editor += w.files;
             w.files = 0.;
         }

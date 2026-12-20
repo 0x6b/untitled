@@ -216,28 +216,7 @@ pub fn build(
                                     .color(kit.c.text_muted),
                             )
                     }
-                    PickerRow::Search { path, line, snippet, highlight, .. } => {
-                        let file = path.file_name().unwrap_or_default().to_string_lossy();
-                        let location = format!("{file}:{line}");
-                        let mut body = text(snippet.to_owned())
-                            .font(kit.ty.ui)
-                            .color(kit.c.text_base)
-                            .truncate();
-                        if !highlight.is_empty() {
-                            body = body.spans(vec![
-                                rune::Span::new(highlight.start, highlight.end).bold(),
-                            ]);
-                        }
-                        PopupItem::new(id, format!("{location} {snippet}"))
-                            .label_with(body)
-                            .trailing(
-                                text(location)
-                                    .font(kit.ty.ui_compact)
-                                    .color(kit.c.text_muted)
-                                    .max_w(width * 0.42)
-                                    .truncate(),
-                            )
-                    }
+                    PickerRow::Search { .. } => unreachable!("global search uses the sidebar"),
                 }
                 .height(22.)
             }))

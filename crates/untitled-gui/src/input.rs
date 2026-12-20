@@ -640,6 +640,24 @@ impl Workspace {
         if mods == Mods::SHIFT {
             mods = Mods::NONE;
         }
+        let ed = session.active();
+        if mods.is_empty() && ed.search_results_focused() && !ed.has_japanese_preedit() {
+            match key {
+                K::Char('q') => return self.quote_search(tx),
+                K::Char(c @ ('y' | 'Y')) => {
+                    let result = session.search_link(c == 'Y');
+                    return self.copy_link_result(result, tx);
+                }
+                _ => (),
+            }
+        }
+        if key == K::Enter
+            && mods.is_empty()
+            && !ed.has_japanese_preedit()
+            && let Some((thread, position)) = ed.search_chat()
+        {
+            return self.open_search_chat(thread, position, tx);
+        }
         if let Some(outcome) = session.workspace_key(key, mods) {
             return self.finish(outcome, tx);
         }

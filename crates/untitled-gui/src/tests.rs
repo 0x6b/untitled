@@ -903,6 +903,86 @@ fn palette_filters_before_tab_and_waits_for_enter_to_run() {
     assert!(rt.find("files-tree").is_some());
 }
 
+pub(super) fn finish_search(rt: &mut Runtime<Workspace>) {
+    rt.frame(0.1);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let session = rt.state.session.get_mut();
+    while session.project_search_running() {
+        assert!(Instant::now() < deadline, "search did not finish");
+        session.poll_project_search();
+        sleep(Duration::from_millis(10));
+    }
+    rt.update(|s, tx| s.changed(tx));
+    rt.frame(0.1);
+}
+
+#[test]
+fn global_search_replaces_explorer_and_navigates_without_opening_on_single_click() {
+    let dir = tempdir().unwrap();
+    let mut rt = editor("");
+    rt.update(|s, tx| {
+        add_file(s.session.get_mut(), dir.path());
+        s.panels.files = true;
+        s.panels.reset();
+        s.changed(tx);
+    });
+    write(dir.path().join("notes.md"), "# 猫\nother\n**猫**").unwrap();
+    rt.frame(0.2);
+    assert!(rt.find("files-tree").is_some());
+    for key in [Key::Escape, Key::Text(" /".into())] {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+    }
+    rt.frame(0.1);
+    assert!(rt.find("files-tree").is_none());
+    assert!(rt.find("picker").is_none());
+    assert!(rt.find("search-input").unwrap().0 < rt.find("editor").unwrap().0);
+    let (x, y) = rt.find("search-filter").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.1);
+    assert_eq!(rt.state.session.get_mut().active().search_filter(), "Files");
+    rt.ime(Ime::Commit("猫".into()));
+    finish_search(&mut rt);
+    let (x, y) = rt.find("search-hit-1").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    finish_search(&mut rt);
+    assert_eq!(rt.state.session.get_mut().active().search_preview().unwrap().2, 3);
+    let width = |key: &str| rt.elements().iter().find(|e| e.key.as_deref() == Some(key)).unwrap().rect[2];
+    assert!((width("file-overlay") - width("editor") * 0.7).abs() <= 1.);
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("# 猫\nother\n**猫**")));
+    for visible in [false, true] {
+        rt.key(KeyEvent { key: Key::Text("p".into()), mods: rune::Mods::NONE });
+        rt.frame(0.1);
+        assert_eq!(rt.find("file-overlay").is_some(), visible);
+        assert_eq!(rt.state.session.get_mut().active().cmd, "猫");
+    }
+    rt.key(KeyEvent { key: Key::Command('t'), mods: rune::Mods { ctrl: true, ..rune::Mods::NONE } });
+    rt.frame(0.1);
+    assert!(rt.find("file-overlay").is_none());
+    rt.key(KeyEvent { key: Key::Up, mods: rune::Mods::NONE });
+    rt.frame(0.1);
+    assert_eq!(rt.state.session.get_mut().active().picker_page().unwrap().selected, 0);
+    rt.key(KeyEvent { key: Key::Enter, mods: rune::Mods::NONE });
+    rt.frame(0.1);
+    assert!(rt.state.session.get_mut().active().path.ends_with("notes.md"));
+    assert!(rt.find("files-tree").is_some());
+    rt.key(KeyEvent { key: Key::Text(" /".into()), mods: rune::Mods::NONE });
+    finish_search(&mut rt);
+    let ed = rt.state.session.get_mut().active();
+    assert_eq!(ed.search_filter(), "Files");
+    assert_eq!(ed.cmd, "猫");
+    assert_eq!(ed.picker_page().unwrap().count, 2);
+    for key in [Key::Right, Key::Text("p".into())] {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+    }
+    rt.frame(0.1);
+    assert_eq!(rt.state.session.get_mut().active().cmd, "猫p");
+    rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
+    rt.frame(0.1);
+    assert!(rt.find("global-search").is_none());
+}
+
 #[test]
 fn picker_click_uses_the_filtered_page_instead_of_the_visible_row_number() {
     let mut rt = editor("# Skip\n");

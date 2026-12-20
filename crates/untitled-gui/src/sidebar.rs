@@ -137,6 +137,7 @@ pub(super) struct FilePreview {
     path: PathBuf,
     text: String,
     target: Option<(usize, Range<usize>)>,
+    query: Option<String>,
 }
 
 impl FilePreview {
@@ -160,21 +161,35 @@ impl FilePreview {
         let text = source
             .replace("\r\n", "\n")
             .replace(|c: char| c != '\n' && c.is_control(), " ");
-        Self { path, text, target: None }
+        Self { path, text, target: None, query: None }
     }
 
-    pub(super) fn reference(path: &str, source: &str, line: Option<usize>, tx: &mut Tx) -> Self {
+    fn at_line(path: &str, source: &str, line: Option<usize>) -> Self {
         let mut file = Self::new(path.into(), source);
         if let Some(line) = line {
             let mut starts = once(0).chain(file.text.match_indices('\n').map(|(i, _)| i + 1));
             if let Some(start) = starts.nth(line - 1) {
                 let end = starts.next().map_or(file.text.len(), |next| next - 1);
                 file.target = Some((line, start..end));
-                tx.scroll_center_in_instant("ed-reference", "cited-line");
-                return file;
             }
         }
-        tx.scroll_to_instant("ed-reference", 0., 0.);
+        file
+    }
+
+    pub(super) fn search(ed: &Editor, matched: &str) -> Option<Self> {
+        let (title, source, line) = ed.search_preview()?;
+        let mut file = Self::at_line(title, source, Some(line));
+        file.query = Some(matched.to_owned());
+        Some(file)
+    }
+
+    pub(super) fn reference(path: &str, source: &str, line: Option<usize>, tx: &mut Tx) -> Self {
+        let file = Self::at_line(path, source, line);
+        if file.target.is_some() {
+            tx.scroll_center_in_instant("ed-reference", "cited-line");
+        } else {
+            tx.scroll_to_instant("ed-reference", 0., 0.);
+        }
         file
     }
 }
@@ -1189,18 +1204,22 @@ impl FilePreview {
         kit: &Kit,
         close: fn(&mut Workspace),
     ) -> El {
-        let Metrics { line, font, theme, .. } = metrics;
+        let Metrics { font, theme, .. } = metrics;
         let inactive = theme["ui.statusline.inactive"];
         let ink = Color::srgb(inactive.fg.unwrap());
         let mono = TextStyle::new(font, 400.).mono();
         let (title, body) = if let Some(file) = preview {
-            let mut title = file_name(&file.path);
-            if let Some((number, _)) = &file.target {
-                title = format!("{title}:{number}");
-            }
+            let title = if file.query.is_some() {
+                file.path.display().to_string()
+            } else if let Some((number, _)) = &file.target {
+                format!("{}:{number}", file_name(&file.path))
+            } else {
+                file_name(&file.path)
+            };
             let target = file.target.as_ref().map(|(_, range)| range.clone());
             let accent = kit.c.border_focus.alpha(0.2);
-            let body = if is_markdown(&file.path) {
+            // Search is literal, including Markdown syntax and partial source lines.
+            let body = if file.query.is_none() && is_markdown(&file.path) {
                 let view = MarkdownView::new(kit, width - 24., Some(font));
                 let mut md = Markdown::new(&file.text)
                     .selectable(true)
@@ -1224,12 +1243,35 @@ impl FilePreview {
                     };
                     body = body.text_highlight(mark.key("cited-line"));
                 }
+                if let Some(query) = file.query.as_deref().filter(|q| !q.is_empty()) {
+                    body = body.text_highlights(file.text.match_indices(query).map(|(at, hit)| {
+                        TextHighlight::new(at..at + hit.len(), kit.c.border_focus.alpha(0.45))
+                    }));
+                    let scroll = key.clone();
+                    body = body.key(format!("{key}-target")).on_mount(move |_: &mut Workspace, tx| {
+                        tx.scroll_center_in_instant(scroll.clone(), "cited-line");
+                    });
+                }
                 body
             };
             (title, body)
         } else {
             ("Preview".into(), text("Select a file").font(kit.ty.ui).color(ink))
         };
+        Self::frame(title, body, key, (width, height), metrics, kit, close)
+    }
+
+    pub(super) fn frame(
+        title: String,
+        body: El,
+        key: String,
+        (width, height): (f32, f32),
+        metrics: Metrics,
+        kit: &Kit,
+        close: fn(&mut Workspace),
+    ) -> El {
+        let line = metrics.line;
+        let inactive = metrics.theme["ui.statusline.inactive"];
         let close = IconButton::new(&CLOSE)
             .label("Close preview")
             .control_size(ControlSize::Small)

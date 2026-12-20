@@ -366,7 +366,9 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let paper = Color::srgb(theme["ui.background"].bg.unwrap());
     let files = s.panels.files && session.project_root().is_some();
     let outline = s.panels.outline && s.browser.has_headings(session.active());
-    let widths = s.panels.layout(width, &session, files || outline);
+    let search = session.active().global_search()
+        && !s.chat_focused && !s.browser_focused && !s.terminal.borrow().focused();
+    let widths = s.panels.layout(width, &session, files || outline, search);
     let main = widths.editor;
     let left = widths.files;
     let terminal = s.terminal.borrow().visible();
@@ -439,9 +441,22 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .size(main, pane_h);
         (content, bar.or(other))
     };
+    let search_panel = search.then(|| search::panel(session.active(), &s.preedit, left, h, m, &kit));
     let visible = (main * 0.3).round();
     let preview_width = main - visible;
-    let overlay = if let Some(reference) = s.chat.reference() {
+    let overlay = if let Some(results) = &search_panel {
+        let ed = session.active();
+        let key = format!("search-preview-{}", results.selected);
+        let close = |s: &mut Workspace| s.session.get_mut().active().toggle_preview();
+        if let Some(body) = crate::chat::search_preview(ed, preview_width - 24., m.font, &kit, &key) {
+            let (title, _, _) = ed.search_preview().unwrap();
+            Some(FilePreview::frame(title.into(), body, key, (preview_width, pane_h), m, &kit, close))
+        } else {
+            FilePreview::search(ed, &results.matched).map(|file| {
+                FilePreview::overlay(Some(&file), key, preview_width, pane_h, m, &kit, close)
+            })
+        }
+    } else if let Some(reference) = s.chat.reference() {
         Some(FilePreview::overlay(
             Some(reference),
             "ed-reference".into(),
@@ -462,7 +477,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .fill(paper);
     if let Some(overlay) = overlay {
         // Clip the covered side without moving the document or changing its wrap width.
-        let from_left = s.chat.reference().is_none();
+        let from_left = search || s.chat.reference().is_none();
         let offset = if from_left { preview_width } else { 0. };
         content = el()
             .size(visible, pane_h)
@@ -502,16 +517,23 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .sidebar_padding(0., 0.)
             .grip_keys("sidebar-resize", "ed-resize");
         if left > 0. {
-            let files = s.browser.panel(s, session.active(), files, left, m, &kit);
+            let files = match search_panel {
+                Some(results) => results.panel,
+                None => s.browser.panel(s, session.active(), files, left, m, &kit),
+            };
             split = split
                 .sidebar(
                     &s.panels.left.borrow(),
                     |s: &mut Workspace| s.panels.left.get_mut(),
                     files,
                 )
-                .on_sidebar_width_change_tx(|s: &mut Workspace, size, tx| {
-                    s.session.get_mut().files_width = Some(size);
-                    s.panels.resize(Panel::Files, size);
+                .on_sidebar_width_change_tx(move |s: &mut Workspace, size, tx| {
+                    if search {
+                        s.panels.search_width = Some(size);
+                    } else {
+                        s.session.get_mut().files_width = Some(size);
+                        s.panels.resize(Panel::Files, size);
+                    }
                     s.changed(tx);
                 });
         }
@@ -578,6 +600,8 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .editing_filter
             .as_deref()
             .map(|ed| (ed, "file-filter", Placement::BottomStart))
+    } else if search {
+        Some((&*session.active(), "search-input", Placement::BottomStart))
     } else if matches!(session.active().mode(), Mode::Pattern | Mode::Keep | Mode::Remove) {
         Some((&*session.active(), "status-bar", Placement::TopStart))
     } else {
@@ -594,7 +618,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .max_height((h - 2. * line - 12.).max(line))
             .build(&kit, &mut layer);
     }
-    if matches!(session.active().mode(), Mode::Command | Mode::Files | Mode::Search)
+    if !search && matches!(session.active().mode(), Mode::Command | Mode::Files | Mode::Search)
         && !s.chat_focused
         && !s.browser_focused
         && !s.terminal.borrow().focused()
