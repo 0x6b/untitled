@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, fmt::Write as _};
 
 use WorkspaceId::*;
 use fs::read_dir;
@@ -207,7 +207,7 @@ impl Session {
                     format!("{count} tabs")
                 };
                 if let Project(path) = &id {
-                    detail.push_str(&format!(" · {}", path.display()));
+                    write!(detail, " · {}", path.display()).unwrap();
                 }
                 (id.label(), detail)
             })
