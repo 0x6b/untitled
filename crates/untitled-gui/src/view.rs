@@ -6,14 +6,15 @@ use palette::build;
 use pane::candidates;
 use rune::{Cx, El, Icon, SurfaceFit, TextStyle, WheelEvent, col, color::Color, el, row, text};
 use rune_kit::{
-    Button, ControlSize, Dialog, IconButton, IconButtonVariant, KeybindMetrics, Kit, Placement,
-    Toast, ToastRegion,
+    Button, ControlSize, Dialog, IconButton, IconButtonVariant, KeybindMetrics, Kit, MenuItem,
+    Placement, Toast, ToastRegion,
     glyphs::{CLOSE, EYE, FILE_TEXT, FOLDER, PLUS, SPARKLE},
     shell::{
         SplitPane, SplitView, TabItem, TabOrientation, TabOverflow::Scroll, TabStrip,
         WindowTitlebar,
     },
 };
+use unicode_width::UnicodeWidthStr;
 use untitled_core::{
     editor::Editor,
     theme::{Appearance, Theme},
@@ -21,7 +22,7 @@ use untitled_core::{
 use untitled_presentation::tab_title;
 
 use super::*;
-use crate::sidebar::{FilePreview, file_path};
+use crate::sidebar::FilePreview;
 
 const DIVIDER: f32 = 1.;
 pub const PANEL_BUTTONS: f32 = 90.;
@@ -66,6 +67,7 @@ pub struct Metrics {
     pub cell: f32,
     pub line: f32,
     pub theme: &'static Theme,
+    pub status_width: f32,
 }
 
 impl Metrics {
@@ -79,14 +81,13 @@ impl Metrics {
             ..self
         }
     }
-    pub fn overflow_message(self, ed: &Editor, width: f32) -> bool {
-        use unicode_width::UnicodeWidthStr;
+    pub fn overflow_message(self, ed: &Editor) -> bool {
         ed.mode().is_editing()
             && ed.pending() == Pending::None
             && !ed.has_japanese_preedit()
             && !ed.msg.is_empty()
             && (ed.msg.contains('\n')
-                || (ed.msg.width() + 18) as f32 * self.cell > width - PANEL_BUTTONS)
+                || (ed.msg.width() + 18) as f32 * self.cell > self.status_width)
     }
     fn tabs(self, session: &Session, state: &Workspace, cx: &mut Cx<Workspace>, kit: &Kit) -> El {
         let plus = IconButton::new(&PLUS)
@@ -204,10 +205,89 @@ impl Metrics {
             .variant(IconButtonVariant::Ghost)
     }
 
-    fn panel_buttons(self, state: &Workspace, kit: &Kit, preview: bool) -> El {
+    fn workspace_selector(
+        self,
+        session: &Session,
+        open: bool,
+        name: String,
+        width: f32,
+        kit: &Kit,
+        layer: &mut Vec<El>,
+    ) -> El {
+        let help = session.project_root().map_or_else(
+            || format!("Workspace: {name}"),
+            |root| format!("Workspace: {}", root.display()),
+        );
+        let trigger = row()
+            .size(width, self.line)
+            .items_center()
+            .px(6.)
+            .gap(4.)
+            .hover_fill(kit.c.layer_02)
+            .help(help)
+            .child(text(name).font(self.mono()).color(kit.c.text_base).shrink().truncate_fade())
+            .child(text("▴").font(self.mono()).color(kit.c.text_muted))
+            .on_press(|s: &mut Workspace| {
+                if !s.composing() {
+                    s.panels.workspace_menu = !s.panels.workspace_menu;
+                }
+            });
+        let mut menu = rune_kit::Menu::new("workspace-switcher")
+            .label("Workspace")
+            .trigger(trigger)
+            .open(open)
+            .placement(Placement::TopEnd)
+            .focus_return("workspace")
+            .min_width(200.)
+            .max_width(440.)
+            .on_close(|s: &mut Workspace| s.panels.workspace_menu = false);
+        if open {
+            let item = |label: String, action: WorkspaceAction| {
+                MenuItem::new(label).on_select_tx(move |s: &mut Workspace, tx| {
+                    s.panels.workspace_menu = false;
+                    s.focus_editor(tx);
+                    let session = s.session.get_mut();
+                    let result = match action {
+                        WorkspaceAction::Select(index) => session.select_workspace(index),
+                        WorkspaceAction::Open => {
+                            session.active().reading = false;
+                            session.prompt_open_folder();
+                            Ok(())
+                        }
+                        WorkspaceAction::Close => session.close_folder(),
+                    };
+                    if let Err(err) = result {
+                        session.active().msg = err.to_string();
+                    }
+                    s.changed(tx);
+                })
+            };
+            let active = session.active_workspace_index();
+            for (i, (label, detail)) in session.workspace_choices().into_iter().enumerate() {
+                let mut choice = item(label, WorkspaceAction::Select(i))
+                    .key(format!("workspace-{i}"))
+                    .radio(i == active);
+                if !detail.is_empty() {
+                    choice = choice.description(&detail).help(detail);
+                }
+                menu = menu.item(choice);
+            }
+            menu = menu
+                .separator()
+                .item(item("Open Folder…".into(), WorkspaceAction::Open).key("open-folder"));
+            if session.project_root().is_some() {
+                menu = menu.item(
+                    item("Close Folder".into(), WorkspaceAction::Close).key("close-folder"),
+                );
+            }
+        }
+        menu.build(kit, layer)
+    }
+
+    fn panel_buttons(self, state: &Workspace, kit: &Kit, preview: bool, files: bool) -> El {
         let mut bar = row().key("panel-buttons").w(PANEL_BUTTONS).gap(2.).items_center();
         for (key, label, icon, panel) in [
-            ("files", "Files", &FOLDER, Panel::Files),
+            ("files", "Explorer", &FOLDER, Panel::Files),
             ("toggle-outline", "Outline", &FILE_TEXT, Panel::Outline),
             ("native-preview", "Preview", &EYE, Panel::Preview),
             ("ed", "Ed", &SPARKLE, Panel::Ed),
@@ -218,7 +298,7 @@ impl Metrics {
                     .help(label)
                     .pressed(match panel {
                         Panel::Preview => preview,
-                        Panel::Files => state.panels.files,
+                        Panel::Files => files,
                         Panel::Outline => state.panels.outline,
                         Panel::Ed => state.panels.ed,
                     })
@@ -237,6 +317,13 @@ impl Metrics {
     }
 }
 
+#[derive(Clone, Copy)]
+enum WorkspaceAction {
+    Select(usize),
+    Open,
+    Close,
+}
+
 pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let mut session = s.session.borrow_mut();
     #[cfg(all(target_os = "macos", feature = "ime"))]
@@ -245,6 +332,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             && !s.terminal.borrow().focused()
             && s.preedit.is_empty()
             && s.editor_menu.is_none()
+            && !s.panels.workspace_menu
             && s.lightbox.is_none()
             && session.active().pending() != Pending::Reload,
     );
@@ -259,7 +347,10 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let font = 16. + 2. * f32::from(session.zoom_steps.clamp(MIN_ZOOM, MAX_ZOOM));
     let line = (font * (26. / 19.) * scale).round() / scale;
     let cell = font * (9. / 16.);
-    let m = Metrics { font, line, cell, theme };
+    let name = session.workspace_name();
+    let selector_width = ((name.width() + 1) as f32 * cell + 16.).min(width * 0.25);
+    let status_width = (width - PANEL_BUTTONS - selector_width).max(0.);
+    let m = Metrics { font, line, cell, theme, status_width };
     let mut kit = Kit::neutral(dark);
     kit.metrics.keybind = Some(KeybindMetrics {
         fill: Some(kit.c.layer_02),
@@ -268,7 +359,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let tabs = m.tabs(&session, s, cx, &kit);
     let h = (height - TITLE_HEIGHT - line).max(0.);
     let paper = Color::srgb(theme["ui.background"].bg.unwrap());
-    let files = s.panels.files && file_path(session.active()).is_some();
+    let files = s.panels.files && session.project_root().is_some();
     let outline = s.panels.outline && s.browser.has_headings(session.active());
     let widths = s.panels.layout(width, &session, files || outline);
     let main = widths.editor;
@@ -302,7 +393,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         let label = if s.previews.borrow().prefix { "Space …" } else { "Preview" };
         let bar = row()
             .key("status-bar")
-            .size(width, line)
+            .size(status_width, line)
             .items_center()
             .clip_soft(0.)
             .pl(5.)
@@ -402,7 +493,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .sidebar_padding(0., 0.)
             .grip_keys("sidebar-resize", "ed-resize");
         if left > 0. {
-            let files = s.browser.panel(s, session.active(), left, m, &kit);
+            let files = s.browser.panel(s, session.active(), files, left, m, &kit);
             split = split
                 .sidebar(
                     &s.panels.left.borrow(),
@@ -500,7 +591,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         && !s.terminal.borrow().focused()
     {
         build(session.active(), &s.preedit, &kit, m, width, h, &mut layer);
-    } else if m.compact().overflow_message(session.active(), width) {
+    } else if m.compact().overflow_message(session.active()) {
         let toast = Toast::new("editor-message", session.active().msg.clone())
             .width((width - 16.).clamp(1., 440.))
             .wrap_title(true)
@@ -513,6 +604,14 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 .build(&kit),
         );
     }
+    let selector = m.compact().workspace_selector(
+        &session,
+        s.panels.workspace_menu,
+        name,
+        selector_width,
+        &kit,
+        &mut layer,
+    );
     // Rune commits native preedit before dispatching pointer down. Keep that
     // first click on the composing target instead of activating another tab.
     if s.composing() {
@@ -542,9 +641,12 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .child(tabs)
         .child(body.size(width, h))
         .child(
-            status
-                .expect("focused pane")
-                .child(m.panel_buttons(s, &kit, preview))
+            row()
+                .size(width, line)
+                .items_center()
+                .child(status.expect("focused pane"))
+                .child(selector)
+                .child(m.panel_buttons(s, &kit, preview, files))
                 .fill(kit.c.bg_deep),
         )
         .children(layer)

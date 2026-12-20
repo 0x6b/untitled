@@ -45,10 +45,10 @@ use crate::tests::panel_key;
 #[cfg(test)]
 use crate::tests::repeat_key;
 use crate::{
-    GuiCommand, K, Mods, Workspace, markdown::MarkdownView, palette::prompt_edit, view::Metrics,
+    GuiCommand, K, Mods, Session, Workspace, markdown::MarkdownView, palette::prompt_edit, view::Metrics,
 };
 
-pub fn file_path(editor: &Editor) -> Option<&Path> {
+fn file_path(editor: &Editor) -> Option<&Path> {
     (!editor.path.as_os_str().is_empty()
         && editor.ghosttext_source.is_none()
         && !editor.ghosttext_connected)
@@ -175,7 +175,7 @@ fn files_preview_renders_only_markdown() {
         write(&path, "# 日本語\r\n\r\n**太字**").unwrap();
         let mut rt = editor("");
         rt.state.session.get_mut().add(Some(path)).unwrap();
-        panel_key(&mut rt, 'b');
+        crate::tests::focus_explorer(&mut rt, dir.path());
         rt.key(rune::KeyEvent { key: rune::Key::Text("p".into()), mods: rune::Mods::NONE });
         rt.frame(0.05);
         assert!(rt.find("file-overlay").unwrap().0 < rt.find("editor").unwrap().0);
@@ -283,40 +283,49 @@ impl Browser {
         changed
     }
 
-    pub fn follow(&mut self, path: Option<&Path>, order: FileOrder, focused: bool) {
-        if self.active.as_deref() == path {
-            return;
-        }
-        let Some(path) = path else {
-            self.active = None;
+    pub fn update(&mut self, session: &Session, visible: bool, focused: bool, tx: &mut Tx) {
+        let Some(root) = session.project_root().filter(|_| visible) else {
+            if !self.dir.as_os_str().is_empty() {
+                *self = Self { split: self.split, ..Self::default() };
+            }
             return;
         };
-        let dir = path.parent().unwrap();
-        if dir != self.dir || self.active.is_none() {
-            let open: Vec<_> = self
-                .entries
-                .iter()
-                .filter(|e| e.open && dir == self.dir)
-                .map(|e| e.path.clone())
-                .collect();
+        let path = file_path(&session.tabs[session.panes.active()]);
+        self.follow(root, path, session.file_browser_order, focused);
+        self.sync(tx);
+    }
+
+    fn follow(&mut self, root: &Path, path: Option<&Path>, order: FileOrder, focused: bool) {
+        self.focused = focused;
+        let path = path.filter(|path| path.starts_with(root));
+        if root != self.dir {
             let split = self.split;
-            *self = Self::read(dir, order);
+            *self = Self::read(root, order);
             self.split = split;
-            for folder in open {
-                if self.entries.iter().any(|e| e.path == folder && e.directory) {
-                    self.toggle_folder(&folder);
-                }
-            }
+            self.focused = focused;
+        } else if self.active.as_deref() == path {
+            return;
         } else {
             self.editing_filter = None;
             self.filter.clear();
-            if !self.entries.iter().any(|e| e.path == path) {
-                self.refresh(&[path.to_owned()].into());
-            }
             self.apply_filter();
         }
-        self.focused = focused;
-        self.active = Some(path.to_owned());
+        self.active = path.map(Path::to_owned);
+        let Some(path) = path else { return };
+        // Reveal nested files without changing the root or loading unrelated branches.
+        let mut folder = root.to_owned();
+        for part in path.strip_prefix(root).unwrap().iter() {
+            folder.push(part);
+            if folder == path {
+                break;
+            }
+            if self.entries.iter().any(|e| e.path == folder && e.directory && !e.open) {
+                self.toggle_folder(&folder);
+            }
+        }
+        if !self.entries.iter().any(|e| e.path == path) {
+            self.refresh(&[path.to_owned()].into());
+        }
         let id = self.id(path);
         if self.tree.visible_row(&id).is_some() {
             self.tree.select(&id);
@@ -359,22 +368,9 @@ impl Browser {
                 node.data = Some(i);
             }
         }
-        if self.dir.parent().is_some() {
-            self.tree.insert(
-                None,
-                "..",
-                FileNode {
-                    name: "../".into(),
-                    path: "..".into(),
-                    dir: true,
-                    data: None,
-                },
-            );
+        if !matches!(order, FileOrder::Name) {
+            self.tree.sort_by(|a, b| a.data.cmp(&b.data));
         }
-        self.tree.sort_by(|a, b| match order {
-            FileOrder::Name => a.data.is_some().cmp(&b.data.is_some()),
-            _ => a.data.cmp(&b.data),
-        });
         self.apply_filter();
         self.select_first();
     }
@@ -441,10 +437,7 @@ impl Browser {
 
     fn selected(&self) -> Option<(bool, &Path)> {
         let node = self.tree.get(self.tree.cursor()?)?;
-        match node.data {
-            Some(i) => Some((node.dir, &self.entries[i].path)),
-            None => Some((true, self.dir.parent()?)),
-        }
+        Some((node.dir, &self.entries[node.data?].path))
     }
 
     fn selected_folder(&self) -> Option<&Path> {
@@ -472,6 +465,58 @@ impl Browser {
 }
 
 #[test]
+fn workspace_menu_switches_projects_and_hides_explorer_outside_a_project() {
+    use rune::{Key, KeyEvent};
+
+    let dir = tempdir().unwrap();
+    let mut rt = editor("");
+    let mut roots = Vec::new();
+    for parent in ["one", "two"] {
+        let folder = dir.path().join(parent).join("notes");
+        std::fs::create_dir_all(&folder).unwrap();
+        rt.state.session.get_mut().open_folder(&folder).unwrap();
+        roots.push(folder.canonicalize().unwrap());
+    }
+    rt.update(|s, tx| s.changed(tx));
+    rt.frame(0.2);
+    assert!(rt.find("files-tree").is_some());
+    let click = |rt: &mut Runtime<Workspace>, key: &str| {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+        rt.pointer_down(x, y);
+        rt.frame(0.02);
+        rt.pointer_up(x, y);
+        rt.frame(0.2);
+    };
+    let trigger = "workspace-switcher-trigger";
+    click(&mut rt, trigger);
+    assert!(rt.find("close-folder").unwrap().1 < rt.find(trigger).unwrap().1);
+    for root in &roots {
+        let path = root.to_string_lossy();
+        assert!(rt.elements().iter().any(|e| {
+            e.text.as_deref().is_some_and(|t| t.contains(path.as_ref()))
+        }));
+    }
+    click(&mut rt, "close-folder");
+    assert!(rt.find("files-tree").is_none());
+    assert!(!rt.state.browser_focused);
+    click(&mut rt, trigger);
+    let choices = rt.state.session.get_mut().workspace_choices();
+    let recent = choices.iter().position(|(_, detail)| detail.starts_with("Recent")).unwrap();
+    click(&mut rt, &format!("workspace-{recent}"));
+    assert_eq!(rt.state.browser.dir, roots[1]);
+    assert!(rt.find("files-tree").is_some());
+    click(&mut rt, trigger);
+    click(&mut rt, "workspace-0");
+    assert!(rt.find("files-tree").is_none());
+    click(&mut rt, trigger);
+    rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
+    rt.frame(0.2);
+    assert!(!rt.state.panels.workspace_menu);
+    panel_key(&mut rt, 'b');
+    assert!(rt.state.session.get_mut().active().mode() == Mode::Command);
+}
+
+#[test]
 fn held_files_actions_only_repeat_as_filter_text() {
     use rune::{Key, KeyEvent};
     let mut rt = editor("");
@@ -482,8 +527,12 @@ fn held_files_actions_only_repeat_as_filter_text() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("note.md");
     write(&path, "note").unwrap();
-    rt.state.session.get_mut().add(Some(path)).unwrap();
+    rt.state.session.get_mut().open_folder(dir.path()).unwrap();
+    rt.update(|s, tx| s.changed(tx));
+    rt.frame(0.2);
     panel_key(&mut rt, 'b');
+    panel_key(&mut rt, 'b');
+    assert!(rt.state.browser_focused);
     press(&mut rt, Key::Text("p".into()));
     repeat_key(&mut rt, PhysicalKeyCode::KeyP, Key::Text("p".into()));
     assert!(rt.state.browser.expanded);
@@ -511,10 +560,9 @@ fn browser_expands_only_open_folders_and_refreshes_on_reopen() {
     write(&file, "猫").unwrap();
     let mut b = Browser::read(dir.path(), FileOrder::Name);
     assert_eq!(b.entries.len(), 1);
-    b.step(1);
     assert_eq!(b.selected_folder(), Some(folder.as_path()));
     b.toggle_folder(&folder);
-    assert_eq!(b.tree.row(2).unwrap().1.depth, 1);
+    assert_eq!(b.tree.row(1).unwrap().1.depth, 1);
     b.sort(FileOrder::Created);
     b.filter = "猫".into();
     b.sync(&mut Tx::default());
@@ -528,6 +576,25 @@ fn browser_expands_only_open_folders_and_refreshes_on_reopen() {
 }
 
 #[test]
+fn explorer_stays_at_project_root_for_nested_files_and_scratch() {
+    let dir = tempdir().unwrap();
+    let folder = dir.path().join("drafts");
+    create_dir(&folder).unwrap();
+    let path = folder.join("draft.md");
+    write(&path, "note").unwrap();
+    let mut b = Browser::default();
+    b.follow(dir.path(), Some(&path), FileOrder::Name, false);
+    assert_eq!(b.selected(), Some((false, path.as_path())));
+    b.follow(dir.path(), None, FileOrder::Name, false);
+    assert_eq!(b.dir, dir.path());
+    assert_eq!(b.folders().collect::<Vec<_>>(), [dir.path(), folder.as_path()]);
+    assert!(b.tree.get("..").is_none());
+    b.follow(&folder, Some(dir.path()), FileOrder::Name, false);
+    assert_eq!(b.dir, folder);
+    assert!(b.active.is_none());
+}
+
+#[test]
 fn files_follows_the_active_path_and_refreshes_open_folders_without_moving_selection() {
     let dir = tempdir().unwrap();
     let folder = dir.path().join("原稿");
@@ -536,7 +603,7 @@ fn files_follows_the_active_path_and_refreshes_open_folders_without_moving_selec
     for name in ["a.md", "b.md"] {
         let path = dir.path().join(name);
         write(&path, name).unwrap();
-        b.follow(Some(&path), FileOrder::Name, false);
+        b.follow(dir.path(), Some(&path), FileOrder::Name, false);
         assert_eq!(b.selected(), Some((false, path.as_path())));
         if name == "a.md" {
             b.toggle_folder(&folder);
@@ -565,10 +632,12 @@ fn browser_filters_names_before_inspecting_files() {
     let dir = tempdir().unwrap();
     let note = dir.path().join("Ａ猫.md");
     let other = dir.path().join("B.md");
+    let first = dir.path().join("drafts");
+    create_dir(&first).unwrap();
     write(&note, "猫").unwrap();
     write(&other, "\0").unwrap();
     let mut browser = Browser::read(dir.path(), FileOrder::Name);
-    assert_eq!(browser.selected(), Some((true, dir.path().parent().unwrap())));
+    assert_eq!(browser.selected(), Some((true, first.as_path())));
     browser.filter = "ａ猫".into();
     browser.sync(&mut Tx::default());
     assert_eq!(browser.selected(), Some((false, note.as_path())));
@@ -582,20 +651,32 @@ fn browser_filters_names_before_inspecting_files() {
 }
 
 impl Workspace {
+    pub(super) fn toggle_explorer(&mut self, tx: &mut Tx) {
+        if self.session.get_mut().project_root().is_none() {
+            self.focus_editor(tx);
+            self.session.get_mut().active().reading = false;
+            self.session.get_mut().prompt_open_folder();
+            return;
+        }
+        self.panels.files = !self.panels.files;
+        if self.panels.files {
+            self.focus_editor(tx);
+            self.session.get_mut().active().cancel_japanese();
+            self.browser_focused = true;
+        } else if self.browser_focused {
+            self.focus_editor(tx);
+        }
+    }
+
     fn open_browser_entry(&mut self, path: &Path, directory: bool) {
         let session = self.session.get_mut();
-        if directory && path.starts_with(&self.browser.dir) {
+        if directory {
             let b = &mut self.browser;
             b.toggle_folder(path);
             let id = b.id(path);
             if b.tree.visible_row(&id).is_some() {
                 b.tree.select(&id);
             }
-        } else if directory {
-            let mut parent = Browser::read(path, session.file_browser_order);
-            parent.active = self.browser.active.take();
-            parent.split = self.browser.split;
-            self.browser = parent;
         } else {
             match session.add(Some(path.to_owned())) {
                 Ok(()) => {
@@ -642,7 +723,7 @@ impl Workspace {
                             };
                             Some(b.entries[b.tree.get(folder)?.data?].path.as_path())
                         });
-                        folder.or_else(|| b.dir.parent()).map(|p| (true, p))
+                        folder.map(|p| (true, p))
                     } else {
                         b.selected()
                     };
@@ -677,7 +758,7 @@ impl Workspace {
                 if let Some(folder) = b.selected_folder()
                     && let Err(err) = open_external(folder)
                 {
-                    self.session.get_mut().active().msg = format!("Files: {err}");
+                    self.session.get_mut().active().msg = format!("Explorer: {err}");
                 }
             }
             GuiCommand::FilePreview => b.expanded = !b.expanded,
@@ -772,12 +853,12 @@ impl Browser {
         &self,
         state: &Workspace,
         editor: &mut Editor,
+        files: bool,
         width: f32,
         metrics: Metrics,
         kit: &Kit,
     ) -> El {
-        let files = (state.panels.files && file_path(editor).is_some())
-            .then(|| self.files(state, width, metrics, kit));
+        let files = files.then(|| self.files(state, width, metrics, kit));
         let cache = self.outline.borrow();
         let Some((version, headings)) = cache
             .as_ref()
@@ -940,7 +1021,7 @@ impl Browser {
             .build(kit)
             .key("file-sort")
             .help("Sort by (s)");
-        let header = SidebarHeader::new("Files")
+        let header = SidebarHeader::new("Explorer")
             .action(rune::row().items_center().child(sort).child(eye))
             .build(kit)
             .h(line)
@@ -973,7 +1054,7 @@ impl Browser {
             |s: &mut Workspace| &mut s.browser.tree,
             FileNode::label,
         )
-        .name("Files")
+        .name("Explorer")
         .style(style)
         .scroll_bar(true)
         .row(move |node, row| {

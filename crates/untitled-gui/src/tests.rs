@@ -34,6 +34,46 @@ fn add_file(session: &mut Session, dir: &Path) {
     let path = dir.join("draft.md");
     write(&path, "# Draft\n").unwrap();
     session.add(Some(path)).unwrap();
+    session.open_folder(dir).unwrap();
+}
+
+pub(super) fn focus_explorer(rt: &mut Runtime<Workspace>, dir: &Path) {
+    rt.update(|s, tx| {
+        s.session.get_mut().open_folder(dir).unwrap();
+        s.changed(tx);
+    });
+    panel_key(rt, 'b');
+    panel_key(rt, 'b');
+}
+
+#[test]
+fn quit_commands_close_only_the_tab_and_preserve_project_scratch() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("session.sqlite");
+    let session = Session::open_locked(&db, vec![dir.path().to_owned()], |_| {}).unwrap();
+    let mut rt = app(session, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
+    rt.frame(0.);
+    let command = |rt: &mut Runtime<Workspace>, text: &str| {
+        for key in [Key::Escape, Key::Text(text.into()), Key::Enter] {
+            rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+            rt.frame(0.1);
+        }
+    };
+    rt.state.session.get_mut().active().replace(0, 0, "unsaved");
+    command(&mut rt, ":q");
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), "unsaved");
+    command(&mut rt, ":q!");
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), "");
+    let path = dir.path().join("chapter.txt");
+    rt.state.session.get_mut().active().replace(0, 0, "saved");
+    command(&mut rt, &format!(":wq {}", path.display()));
+    assert_eq!(std::fs::read_to_string(path).unwrap().trim(), "saved");
+    command(&mut rt, ":q");
+    let s = rt.state.session.get_mut();
+    assert_eq!(s.tabs.len(), 1);
+    assert!(s.active().path.as_os_str().is_empty());
+    assert!(s.project_root().is_some());
+    assert!(rt.find("files-tree").is_some());
 }
 
 #[test]
@@ -44,7 +84,7 @@ fn panels_collapse_in_order_and_restore_without_reflowing_the_manuscript() {
     add_file(&mut session, dir.path());
     let mut rt = app(session, file, None).headless_runtime((1440., 900.), Env::new(true, 1.));
     rt.frame(0.);
-    for key in ['b', 'o', 'e'] {
+    for key in ['o', 'e'] {
         panel_key(&mut rt, key);
     }
     assert!(rt.state.panels.outline);
@@ -489,7 +529,8 @@ fn compact_editor_routes_input_to_the_focused_pane_and_panel() {
     rt.frame(0.);
     assert!(rt.find("preview").is_none());
     let status = rt.find("status-bar").unwrap();
-    assert_eq!(status, (380., 409.));
+    assert_eq!(status.1, 409.);
+    assert!(status.0 < 380.);
     let rows = rt.state.session.get_mut().active().rows;
     assert_eq!(rows, 16);
     rt.ime(Ime::Commit("本文".into()));
@@ -515,8 +556,9 @@ fn compact_editor_routes_input_to_the_focused_pane_and_panel() {
     panel_key(&mut rt, 'E');
     assert!(rt.find("prompt").is_none());
     panel_key(&mut rt, 'b');
-    assert!(rt.state.browser_focused);
-    panel_key(&mut rt, 'b');
+    assert!(!rt.state.browser_focused);
+    assert_eq!(rt.state.session.get_mut().active().cmd, "open-folder ");
+    rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
     rt.ime(Ime::Commit("dd".into()));
     assert_eq!(rt.state.session.get_mut().active().buffer.text(), "本文\n");
 }
@@ -747,10 +789,9 @@ fn file_picker_shortcuts_take_priority_over_save_and_paste() {
 }
 
 #[test]
-fn files_returns_on_save_as_and_reveals_the_active_tab() {
+fn explorer_requires_a_project_and_stays_visible_for_project_scratch() {
     let dir = tempdir().unwrap();
     let mut rt = editor("# 新規\n");
-    panel_key(&mut rt, 'b');
     panel_key(&mut rt, 'o');
     assert!(rt.find("files-tree").is_none() && rt.find("outline").is_some());
     for i in 0..40 {
@@ -763,6 +804,12 @@ fn files_returns_on_save_as_and_reveals_the_active_tab() {
     }
     assert!(path.is_file(), "{}", rt.state.session.get_mut().active().msg);
     rt.frame(0.2);
+    assert!(rt.find("files-tree").is_none());
+    rt.update(|s, tx| {
+        s.session.get_mut().open_folder(dir.path()).unwrap();
+        s.changed(tx);
+    });
+    rt.frame(0.2);
     assert!(rt.find("files-outline").is_some());
     let (_, y) = rt.find("\"z.md\"").unwrap();
     assert!((50.0..240.0).contains(&y), "active file at {y}");
@@ -771,7 +818,7 @@ fn files_returns_on_save_as_and_reveals_the_active_tab() {
         s.changed(tx);
     });
     rt.frame(0.2);
-    assert!(rt.find("sidebar-resize").is_none());
+    assert!(rt.find("files-tree").is_some());
     rt.key(KeyEvent { key: Key::Tab, mods: rune::Mods::CTRL });
     rt.frame(0.2);
     rt.frame(0.2);
@@ -788,7 +835,7 @@ fn files_returns_from_a_leaf_to_its_folder() {
     write(&root, "root").unwrap();
     let mut rt = editor("");
     rt.state.session.get_mut().add(Some(root)).unwrap();
-    panel_key(&mut rt, 'b');
+    focus_explorer(&mut rt, dir.path());
     let mut press = |key| {
         rt.key(KeyEvent { key, mods: rune::Mods::NONE });
         rt.frame(0.1);
@@ -817,7 +864,7 @@ fn files_reveals_keyboard_selection_and_previews_the_same_virtual_row() {
         .get_mut()
         .add(Some(dir.path().join("01.md")))
         .unwrap();
-    panel_key(&mut rt, 'b');
+    focus_explorer(&mut rt, dir.path());
     rt.frame(0.1);
     assert!(rt.find("files-tree").is_some());
     assert!(rt.find("\"30.md\"").is_none_or(|(_, y)| y > 420.));
@@ -839,6 +886,8 @@ fn palette_filters_before_tab_and_waits_for_enter_to_run() {
     let mut rt = editor("one two");
     let dir = tempdir().unwrap();
     add_file(rt.state.session.get_mut(), dir.path());
+    rt.update(|s, tx| s.changed(tx));
+    panel_key(&mut rt, 'b');
     for key in [Key::Escape, Key::Text(":toggle".into())] {
         rt.key(KeyEvent { key, mods: rune::Mods::NONE });
         rt.frame(0.2);
@@ -1444,7 +1493,7 @@ fn file_splitter_tracks_window_distance_across_redraws() {
     let mut rt = editor("abc");
     let dir = tempdir().unwrap();
     add_file(rt.state.session.get_mut(), dir.path());
-    panel_key(&mut rt, 'b');
+    rt.update(|s, tx| s.changed(tx));
     rt.frame(0.02);
     let (x, y) = rt.find("sidebar-resize").unwrap();
     rt.pointer_down(x, y);
@@ -1498,7 +1547,7 @@ fn kana_and_eisuu_route_to_the_active_prompt_and_click_confirms_only_conversion(
         };
         if name == "filter" {
             add_file(rt.state.session.get_mut(), dir.path());
-            panel_key(&mut rt, 'b');
+            focus_explorer(&mut rt, dir.path());
         } else if name == "chat" {
             panel_key(&mut rt, 'e');
         }

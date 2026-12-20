@@ -75,14 +75,14 @@ use rune::Key;
 use rune::KeyEvent;
 use rune::{App, AppHandle, AppSpec, PointerPress, QuitResponse, Titlebar, Tx};
 use rune_kit::shell::TabDragState;
-use sidebar::{Browser, file_path};
+use sidebar::Browser;
 use terminal::Terminal;
 use untitled_assistant::{definitions::Definitions, review::Review};
 use untitled_core::{
     editor::{
         DocumentId, Mode, Pending,
         named::{Builtin, ClipboardRequest, GuiCommand, Outcome, PrefixCommand, TabCommand},
-        session::{CheckpointSchedule, LastTab, Session, session_path},
+        session::{CheckpointSchedule, LastTab, Session, WorkspaceId, session_path},
     },
     watch::{refresh, save_on_leave, sync},
 };
@@ -104,7 +104,17 @@ enum Panel {
     Outline,
 }
 
+#[derive(Default)]
+struct InactiveView {
+    terminal: Terminal,
+    browser: Browser,
+    explorer: bool,
+    tabs: TabOrder,
+}
+
 struct Workspace {
+    current: WorkspaceId,
+    inactive: HashMap<WorkspaceId, InactiveView>,
     session: RefCell<Session>,
     last_focus: (DocumentId, bool),
     file: PathBuf,
@@ -154,7 +164,7 @@ impl Workspace {
             return;
         }
         let mut opened = false;
-        for path in paths.iter().filter(|path| path.is_file()) {
+        for path in paths.iter().filter(|path| path.is_file() || path.is_dir()) {
             match self.session.get_mut().open_argument(path.clone()) {
                 Ok(()) => opened = true,
                 Err(e) => {
@@ -204,7 +214,7 @@ impl Workspace {
         let (previous, was_in_chat) = &self.last_focus;
         if self.preedit.is_empty() && (previous != &current || (self.chat_focused && !was_in_chat))
         {
-            save_on_leave(&mut session.tabs, previous, failure);
+            save_on_leave(session.all_tabs_mut(), previous, failure);
         }
         self.last_focus = (current, self.chat_focused);
     }
@@ -216,12 +226,30 @@ impl Workspace {
         if session.tabs.is_empty() {
             return;
         }
-        let order = session.file_browser_order;
-        let path = file_path(session.active()).filter(|_| self.panels.files);
-        self.browser.follow(path, order, self.browser_focused);
-        if path.is_some() {
-            self.browser.sync(tx);
+        if &self.current != session.workspace_id() {
+            let previous = std::mem::replace(&mut self.current, session.workspace_id().clone());
+            let next = self.inactive.remove(&self.current).unwrap_or_else(|| InactiveView {
+                explorer: session.project_root().is_some(),
+                ..Default::default()
+            });
+            self.browser.blur();
+            self.terminal.get_mut().blur();
+            self.inactive.insert(
+                previous,
+                InactiveView {
+                    browser: std::mem::replace(&mut self.browser, next.browser),
+                    terminal: self.terminal.replace(next.terminal),
+                    tabs: std::mem::replace(&mut self.tab_order, next.tabs),
+                    explorer: std::mem::replace(&mut self.panels.files, next.explorer),
+                },
+            );
+            self.browser_focused = false;
+            self.panels.workspace_menu = false;
+            self.panels.reset();
+            self.nes.clear();
+            sync(&mut session.tabs, false, failure);
         }
+        self.browser.update(session, self.panels.files, self.browser_focused, tx);
         if self.preedit.is_empty()
             && let Some(path) = self.deferred_disk.take()
         {
@@ -244,6 +272,7 @@ impl Workspace {
         }
         if cfg!(feature = "ime")
             && self.editor_menu.is_none()
+            && !self.panels.workspace_menu
             && ed.pending() != Pending::Reload
             && !self.chat.renaming()
             && !self.terminal.get_mut().focused()
@@ -322,7 +351,7 @@ impl Workspace {
             return QuitResponse::Defer;
         }
         let session = self.session.get_mut();
-        for ed in &mut session.tabs {
+        for ed in session.all_tabs_mut() {
             ed.finish_image_label(false);
         }
         if let Err(e) = session.persist(&self.file) {
@@ -460,15 +489,19 @@ fn app(session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<Works
         include_bytes!("../../../assets/fonts/NotoColorEmoji.ttf"),
     ];
     spec.families = ("Warpnine Mono", "Warpnine Mono");
-    let app = App::new(spec).titlebar(
-        Titlebar::new(TITLE_HEIGHT)
-            .own_frame(true)
-            .controls(!cfg!(target_os = "linux")),
-    );
+    let app = App::new(spec)
+        .titlebar(Titlebar::new(TITLE_HEIGHT).own_frame(true).controls(!cfg!(target_os = "linux")));
     let handle = app.handle();
     let ready = handle.clone();
     app.args(Vec::new())
         .init(move || Workspace {
+            current: session.workspace_id().clone(),
+            inactive: Default::default(),
+            panels: {
+                let mut panels = Panels::default();
+                panels.files = session.project_root().is_some();
+                panels
+            },
             last_focus: (session.tabs[session.panes.active()].buffer.document_id().clone(), false),
             session: RefCell::new(session),
             file,
@@ -478,7 +511,6 @@ fn app(session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<Works
             clipboard: Default::default(),
             editor_menu: None,
             lightbox: None,
-            panels: Default::default(),
             chat: Default::default(),
             definitions: ed_dir.map(Definitions::open),
             chat_focused: false,

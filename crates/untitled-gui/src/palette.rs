@@ -35,18 +35,15 @@ pub fn prompt_edit(
     }
     let mut edit = TextEdit::new(&prompt[start..]);
     edit.set_caret(end - start);
-    let mut cursor = el()
-        .size(2., kit.ty.ui_compact.line_px())
-        .fill(caret_color(theme, ed.japanese_enabled()));
+    let mut cursor =
+        el().size(2., kit.ty.ui_compact.line_px()).fill(caret_color(theme, ed.japanese_enabled()));
     if !ed.japanese_enabled() {
         cursor = cursor.ime_cursor();
     }
     let caret = row()
         .a11y_hidden()
         .child(
-            text(prompt[start..end].to_owned())
-                .font(kit.ty.ui_compact)
-                .color(Color::TRANSPARENT),
+            text(prompt[start..end].to_owned()).font(kit.ty.ui_compact).color(Color::TRANSPARENT),
         )
         .child(cursor);
     (edit, caret)
@@ -67,10 +64,7 @@ pub fn build(
     let (edit, caret) = prompt_edit(ed, preedit, field, kit, m.theme);
     let close = |s: &mut Workspace| {
         if s.preedit.is_empty() {
-            s.session
-                .get_mut()
-                .active()
-                .key_with_register(K::Esc, &mut s.register);
+            s.session.get_mut().active().key_with_register(K::Esc, &mut s.register);
         }
     };
     let header = if search {
@@ -161,11 +155,7 @@ pub fn build(
                     break;
                 }
                 footer = footer.child(
-                    text(line)
-                        .h(18.)
-                        .font(kit.ty.ui_compact)
-                        .color(kit.c.text_muted)
-                        .truncate(),
+                    text(line).h(18.).font(kit.ty.ui_compact).color(kit.c.text_muted).truncate(),
                 );
                 available -= 18.;
             }
@@ -252,7 +242,7 @@ pub fn build(
         let (names, selected) = ed.palette_candidates(GuiCommand::NAMES);
         let args = ed.cmd.contains(' ');
         let empty = match ed.cmd.split_once(' ') {
-            Some(("open" | "w", _)) => "Tab to complete path",
+            Some(("open" | "open-folder" | "w" | "wq", _)) => "Tab to complete path",
             Some(_) => "Enter to run",
             None if Builtin::parse(&ed.cmd).is_some() => "Enter to run",
             None => "No matching commands",

@@ -36,7 +36,7 @@ use untitled_core::wsl::directory_args;
 use super::tests::editor;
 #[cfg(test)]
 use crate::tests::panel_key;
-use crate::{K, Mods, Workspace, ipc::Endpoint};
+use crate::{K, Mods, Workspace, WorkspaceId, ipc::Endpoint};
 
 #[derive(Clone)]
 struct Input(Sender<Vec<u8>>);
@@ -66,8 +66,13 @@ impl Workspace {
             {
                 terminal.visible = !terminal.visible;
             } else {
+                let dir = match session.project_root() {
+                    Some(root) => root.to_owned(),
+                    None => session.active().working_dir()?,
+                };
                 terminal.shell = Some(Shell::open(
-                    &session.active().working_dir()?,
+                    &dir,
+                    session.workspace_id().clone(),
                     self.endpoint.as_ref(),
                     self.handle.clone(),
                 )?);
@@ -214,7 +219,12 @@ struct Shell {
 }
 
 impl Shell {
-    fn open(dir: &Path, endpoint: Option<&Endpoint>, handle: AppHandle<Workspace>) -> Result<Self> {
+    fn open(
+        dir: &Path,
+        workspace: WorkspaceId,
+        endpoint: Option<&Endpoint>,
+        handle: AppHandle<Workspace>,
+    ) -> Result<Self> {
         #[cfg(windows)]
         let mut cmd = {
             let mut cmd = CommandBuilder::new("wsl.exe");
@@ -242,8 +252,16 @@ impl Shell {
             // The bounded queue belongs to the shell, so a delayed wake after
             // F12 restarts cannot feed the new grid any old output.
             let wake = || {
-                handle.update_if(|s, tx| {
-                    let terminal = s.terminal.get_mut();
+                let id = workspace.clone();
+                handle.update_if(move |s, tx| {
+                    let active = s.current == id;
+                    let terminal = if active {
+                        s.terminal.get_mut()
+                    } else if let Some(view) = s.inactive.get_mut(&id) {
+                        &mut view.terminal
+                    } else {
+                        return false;
+                    };
                     if let Some(shell) = &mut terminal.shell {
                         if shell.ended || (shell.output.is_empty() && !shell.output.is_closed()) {
                             return false;
@@ -257,7 +275,7 @@ impl Shell {
                         }
                         shell.ended = shell.output.is_closed() && shell.output.is_empty();
                     }
-                    terminal.visible
+                    active && terminal.visible
                 });
             };
             let mut buf = [0; 8192];
@@ -336,10 +354,7 @@ impl Shell {
         let cols = ((width - 16.) / cw).max(2.) as u16;
         let rows = (height / lh - 1.).max(1.) as u16;
         if (cols as usize, rows as usize) != (self.grid.columns(), self.grid.screen_lines())
-            && self
-                .master
-                .resize(PtySize { cols, rows, ..Default::default() })
-                .is_ok()
+            && self.master.resize(PtySize { cols, rows, ..Default::default() }).is_ok()
         {
             self.grid.resize(CrosswordsSize::new(cols.into(), rows.into()));
         }

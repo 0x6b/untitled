@@ -18,7 +18,7 @@ use untitled_core::editor::{Editor, InputOrigin, MenuRow, TextVersion};
 use untitled_host::startup;
 use untitled_layout::{candidate_panel, whitespace_mark};
 use untitled_presentation::{cursor_details, mode_badge, startup_clock_row};
-use view::{Metrics, PANEL_BUTTONS, caret_color, wheel_steps};
+use view::{Metrics, caret_color, wheel_steps};
 
 use super::*;
 
@@ -211,7 +211,7 @@ impl Workspace {
         m: Metrics,
         (origin_x, origin_y, width, height): (f32, f32, f32, f32),
     ) -> (El, Option<El>) {
-        let Metrics { font, cell: cw, line, theme } = m;
+        let Metrics { font, cell: cw, line, theme, status_width } = m;
         let focused = session.panes.focus() == p;
         let editing = focused
             && !self.chat_focused
@@ -911,12 +911,11 @@ impl Workspace {
         }
         // Keep the popover outside the editor's wheel and drag handlers.
         let page = col().size(width, height).child(page).children(help);
-        let width = cx.window_size().0;
         let m = m.compact();
-        let cols = ((width - PANEL_BUTTONS) / m.cell) as usize;
+        let cols = (status_width / m.cell) as usize;
         let style = theme["ui.statusline"];
-        let mut bar = row().key("status-bar").size(width, line).items_center().clip_soft(0.);
-        let overflow = m.overflow_message(ed, width);
+        let mut bar = row().key("status-bar").size(status_width, line).items_center().clip_soft(0.);
+        let overflow = m.overflow_message(ed);
         let mut caret = None;
         let mut status = if palette {
             String::new()
@@ -950,7 +949,7 @@ impl Workspace {
             if !ed.japanese_enabled() {
                 cursor = cursor.ime_cursor();
             }
-            bar = bar.child(cursor.absolute(x.min(width - PANEL_BUTTONS - 2.), 0.));
+            bar = bar.child(cursor.absolute(x.min((status_width - 2.).max(0.)), 0.));
         }
         let mut spans = Vec::new();
         if editing

@@ -8,7 +8,6 @@ use rune::{Clause, Ime, Key, KeyEvent, PhysicalKeyCode};
 use untitled_core::editor::InputOrigin;
 
 use super::*;
-use crate::sidebar::file_path;
 
 #[derive(Default, PartialEq)]
 pub(super) enum ShiftTap {
@@ -84,16 +83,7 @@ impl Workspace {
         self.panels.reset();
         match panel {
             Panel::Outline => self.panels.outline = !self.panels.outline,
-            Panel::Files => {
-                self.panels.files = !self.panels.files;
-                if self.panels.files && file_path(self.session.get_mut().active()).is_some() {
-                    self.focus_editor(tx);
-                    self.session.get_mut().active().cancel_japanese();
-                    self.browser_focused = true;
-                } else if self.browser_focused {
-                    self.focus_editor(tx);
-                }
-            }
+            Panel::Files => self.toggle_explorer(tx),
             Panel::Ed if self.panels.ed => {
                 self.panels.ed = false;
                 if self.chat_focused {
@@ -140,8 +130,8 @@ impl Workspace {
                 self.chat_command(command, tx);
             }
             SortFiles | FilePreview | FilterFiles | OpenFolder => {
-                if file_path(session.active()).is_none() {
-                    session.active().msg = "Files requires a file-backed tab".into();
+                if session.project_root().is_none() {
+                    session.active().msg = "Open a folder to use Explorer".into();
                     return;
                 }
                 self.focus_editor(tx);
@@ -358,7 +348,7 @@ impl Workspace {
         if self.shift_tap == ShiftTap::Armed {
             self.shift_tap = ShiftTap::Cancelled;
         }
-        if self.editor_menu.is_some() || self.composing() {
+        if self.editor_menu.is_some() || self.panels.workspace_menu || self.composing() {
             return false;
         }
         if self.session.get_mut().active().pending() == Pending::Reload {
@@ -661,13 +651,11 @@ impl Workspace {
             Outcome::Tab(cmd, index) => self.tab_command(cmd, index, tx),
             Outcome::CycleTab { forward, count } => {
                 let session = self.session.get_mut();
-                session
-                    .panes
-                    .select(self.tab_order.cycle_target(session, forward, count));
+                session.panes.select(self.tab_order.cycle_target(session, forward, count));
             }
-            Outcome::Close(last) => {
+            Outcome::Close(_) => {
                 let index = self.session.get_mut().panes.active();
-                self.close(index, last, tx);
+                self.close(index, LastTab::NewScratch, tx);
             }
             Outcome::QuitAll => tx.request_quit(),
             Outcome::OpenExternal(target) => {

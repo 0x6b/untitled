@@ -113,6 +113,7 @@ impl Workspace {
         if self.composing() {
             return;
         }
+        self.session.get_mut().switch_to_ghosttext();
         self.session.get_mut().panes.select(index);
         self.focus_editor(tx);
         self.handle.focus();
@@ -147,15 +148,14 @@ impl Workspace {
         let session = self.session.get_mut();
         let existing = field_id.and_then(|id| {
             session
-                .tabs
-                .iter()
+                .all_tabs()
                 .position(|e| e.ghosttext_source.as_ref().is_some_and(|s| s.field_id == Some(id)))
         });
         let attempt =
             resume_attempt.map_or_else(String::new, |n| format!(" ({n}/{MAX_RECONNECT_ATTEMPTS})"));
         let index = if resume {
             let Some(index) = existing else { return };
-            let editor = &mut session.tabs[index];
+            let editor = session.all_tabs_mut().nth(index).unwrap();
             if editor.ghosttext_connected
                 || editor.ghosttext_source.as_ref().unwrap().page_url != page_url
             {
@@ -174,10 +174,11 @@ impl Workspace {
             if existing.is_some() {
                 return;
             }
+            session.switch_to_ghosttext();
             session.add(None).unwrap();
             session.panes.active()
         };
-        let editor = &mut session.tabs[index];
+        let editor = session.all_tabs_mut().nth(index).unwrap();
         editor.ghosttext_connected = true;
         if !resume {
             editor.ghosttext_source = Some(GhostTextSource { host, page_url, field_id });
@@ -221,10 +222,7 @@ impl Workspace {
     pub(super) fn sync_ghosttext(&mut self) {
         let session = self.session.get_mut();
         self.ghosttext.fields.retain(|id, _| {
-            session
-                .tabs
-                .iter()
-                .any(|e| e.ghosttext_connected && e.buffer.document_id() == id)
+            session.all_tabs().any(|e| e.ghosttext_connected && e.buffer.document_id() == id)
         });
         if self.ghosttext.polling || self.ghosttext.fields.is_empty() {
             return;
@@ -247,7 +245,8 @@ impl Workspace {
         let mut changed = false;
         let mut draft_changed = false;
         let mut disconnected = false;
-        for (index, editor) in session.tabs.iter_mut().enumerate() {
+        let panes = session.panes;
+        for (index, editor) in session.all_tabs_mut().enumerate() {
             let document = editor.buffer.document_id();
             let Some(field) = self.ghosttext.fields.get_mut(document) else {
                 continue;
@@ -287,14 +286,14 @@ impl Workspace {
                         .into();
                     }
                     if update.activate {
-                        activate = Some(index);
+                        activate = Some(editor.buffer.document_id().clone());
                     }
                 }
                 Err(TryRecvError::Closed) => {
                     changed = true;
                     editor.ghosttext_connected = false;
                     editor.msg = "GhostText disconnected".into();
-                    disconnected |= !session.panes.tabs().contains(&index);
+                    disconnected |= !panes.tabs().contains(&index);
                     if editor.ghosttext_source.as_ref().is_some_and(|s| s.field_id.is_some()) {
                         let start = Instant::now();
                         self.ghosttext.reconnect.insert(document.clone(), start);
@@ -333,8 +332,16 @@ impl Workspace {
         if disconnected {
             session.active().msg = "GhostText disconnected".into();
         }
-        if let Some(index) = activate {
-            self.activate_ghosttext_tab(index, tx);
+        if let Some(document) = &activate
+            && !self.composing()
+        {
+            let session = self.session.get_mut();
+            session.switch_to_ghosttext();
+            if let Some(index) =
+                session.tabs.iter().position(|e| e.buffer.document_id() == document)
+            {
+                self.activate_ghosttext_tab(index, tx);
+            }
         }
         if draft_changed || activate.is_some() {
             self.changed(tx);

@@ -10,6 +10,7 @@ const MIN_ED: f32 = 240.;
 
 #[derive(Default)]
 pub struct Panels {
+    pub workspace_menu: bool,
     pub files: bool,
     pub outline: bool,
     pub ed: bool,
