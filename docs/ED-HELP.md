@@ -11,6 +11,9 @@ Ask in your own language. Ed can choose `$help` even if you leave out the name o
 | Example message | What to look for |
 |---|---|
 | `Markdown プレビューを開くには？` | [In-editor and browser preview](USAGE.md#markdown-preview-and-editing), and which frontend supports them. |
+| `$help Workspace って何？ Space W と Space b はどう使い分ける？` | [Workspaces](USAGE.md#workspaces) distinguishes switching sets of tabs from choosing a tab in the current set. |
+| `$help 章ごとにファイルを分けた小説で、同じ会話を続けるには？` | [Opening a project](USAGE.md#workspaces) lets chapters share a conversation. Opening the files individually leaves them in Files if no project is open. |
+| `$help Project 内の Scratch と普通の Scratch で Ed の会話はどう違う？` | [Workspaces](USAGE.md#workspaces) explains which drafts share a conversation. |
 | `$help macOS で Ed の提案を採用するには？` | [Review shortcuts](USAGE.md#review-and-lint) and which proposal the shortcut acts on. |
 | `Helix と同じように Space r でシンボル名を変更できる？` | The [Space mode table](KEYMAP.md#space-mode) distinguishes the Helix action from what untitled does on that key. |
 
@@ -18,7 +21,7 @@ If Ed answers from memory, retry with `$help`. Include the OS, desktop or termin
 
 ## Checking the answer
 
-Look for **Skill: $help · Auto** or **Manual** in the conversation. Click a citation to preview the highlighted line beside the answer. Line numbers start at 1 and count blank lines, not screen wraps. The read-only preview leaves your tab, conversation and unsent draft in place. It works even in a scratch tab with Files hidden. Scroll to read the surrounding text, click another citation to switch passages, or press <kbd>Esc</kbd> or click **×** to close the preview.
+Look for **Skill: $help · Auto** or **Manual** in the conversation. Click a citation to preview the highlighted line beside the answer. Line numbers start at 1 and count blank lines, not screen wraps. The read-only preview leaves your tab, conversation and unsent draft in place. It works even in the Scratch workspace without Explorer. Scroll to read the surrounding text, click another citation to switch passages, or press <kbd>Esc</kbd> or click **×** to close the preview.
 
 Each **Read** entry identifies a reference Ed requested. Click it to jump to the first line cited for that file, or to open the file from the start if there is no citation. Only references read for that request can be opened from the answer. Older chats open the current version of the reference, so the text at a line number may have changed.
 

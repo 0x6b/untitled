@@ -3,6 +3,7 @@
 For a key-by-key comparison with Helix, see [Helix keymap support](KEYMAP.md).
 
 - [Editor commands](#editor-commands)
+- [Workspaces](#workspaces)
 - [Pickers and project search](#pickers-and-project-search)
 - [Tabs](#tabs)
 - [Mouse controls](#mouse-controls)
@@ -54,6 +55,33 @@ Some actions have no separate `:` command. Use the pointer to resize panels, enl
 | `:only` | GUI or terminal | Keep only the current pane. |
 | `:qa` / `:qa!` | GUI or terminal | Both save the shared session and quit. Unsaved tabs are restored on the next launch. Neither quits if the session cannot be saved. |
 
+## Workspaces
+
+A workspace groups the tabs and split panes you see together in one window. Switch workspaces with `Space W` (`:switch-workspace`) in either editor or use the desktop status bar. The previous workspace keeps its tabs and layout. Use `Space b`, `gn` or `gp` to switch tabs within the current workspace.
+
+| Workspace | What belongs here | Ed on desktop |
+|---|---|---|
+| Scratch | Independent drafts without a file. This workspace is always available. | Each draft has its own conversation. Ed cannot read the neighboring drafts. |
+| Files | Individual files outside open projects, even if they share a folder. | Each file has its own conversation. Opening one file does not give Ed access to its folder. |
+| GhostText | Text fields connected from a browser. | Each tab has its own conversation. Ed cannot read other tabs. |
+| Project | Files under a folder you opened and scratch drafts you create there. Each project appears under its folder name. | Tabs share the selected conversation and unsent message. Ed can also [read unopened project files](#what-ed-can-read). |
+
+For example, open the `Novel` folder to discuss `01.md` and `02.md` in the same conversation. Press `Space n` in `Novel` to sketch a different ending in a project scratch draft. Ed can refer to both chapters while you work on the ending. If you ask for edits there and switch to `02.md` before Ed replies, the proposal still goes to the scratch draft.
+
+For an unrelated note, switch to **Scratch** with `Space W` first. Use the empty draft there or press `Space n` to create another. Switch back to `Novel` to resume the chapter discussion.
+
+Pass a directory to `untitled` or `ut`, or run `:open-folder PATH`, to open a project. Each project has its own tabs, splits and scratch drafts. Opening a folder brings existing tabs under that path into the project. Close an overlapping project first. Saving under a new path moves the tab to the workspace that owns the destination.
+
+Outside a project, `Space n` creates a draft in Scratch. `:close-folder` moves a project to Recent and returns to Files or Scratch. Open that project again to resume it.
+
+Switching keeps the project and its terminal running. **Close Folder** saves the project to the session database before releasing its tabs from memory. If saving fails, the project stays open. Finish pending Ed requests and reviews first. If the built-in shell is running, even in a hidden panel, the desktop editor asks before ending it. Cancel to keep the shell and its commands running. Reopening a project restores the drafts, splits, selections and undo history, but does not restart the shell. Renaming the folder outside untitled does not move its conversations.
+
+On desktop, `:q`, `:q!` and `:wq` close one tab. Closing the last tab in a project or Scratch leaves an empty draft there. An empty Files or GhostText workspace disappears and you return to another workspace. Use `:qa` to quit. In the terminal, `:q` and `:wq` still exit when they close the last visible tab.
+
+Both editors share session data. The upgrade separates existing drafts and files without guessing project folders. Before upgrading each existing database, untitled saves `session.pre-workspace.sqlite` or `chat.pre-workspace.sqlite` next to it. These one-time snapshots include committed changes from the SQLite write-ahead log. They contain private drafts and conversations. An existing snapshot is never overwritten. If a snapshot cannot be created, that database's upgrade stops.
+
+Older versions cannot open the upgraded databases. To roll back, quit both editors, move the upgraded databases and their `-wal` and `-shm` files aside, then copy each snapshot back under its original name (`session.sqlite` or `chat.sqlite`). **Snapshots do not include changes made after the upgrade.**
+
 ## Pickers and project search
 
 <kbd>Space</kbd> <kbd>b</kbd> shows the first nonblank line of each buffer, including unsaved drafts. It shows only enough parent directories to distinguish open files. Filtering searches the full path without changing the displayed name.
@@ -82,8 +110,8 @@ In either editor, `:reopen-closed-tab` reopens the most recently closed tab. Rep
 
 | Key or command | Where | Action |
 |---|---|---|
-| <kbd>Space</kbd> <kbd>n</kbd> / <kbd>Space</kbd> <kbd>q</kbd> | GUI and terminal, Normal or Select | Open an untitled tab in Insert mode / close the current tab without saving (`:q!`). Closing the last tab this way leaves a new untitled buffer. |
-| Middle-click a tab | GUI and terminal | Close that tab without saving, like <kbd>Space</kbd> <kbd>q</kbd>. If it was the last tab, leave a new untitled buffer. |
+| <kbd>Space</kbd> <kbd>n</kbd> / <kbd>Space</kbd> <kbd>q</kbd> | GUI and terminal, Normal or Select | Open an untitled tab in Insert mode / close the current tab without saving (`:q!`). |
+| Middle-click a tab | GUI and terminal | Close that tab without saving, like <kbd>Space</kbd> <kbd>q</kbd>. |
 | `:open PATH` / `:new` | GUI or terminal | Select or open a file tab / append an untitled tab. |
 
 | Where | Gesture | Action |
@@ -180,7 +208,7 @@ Run `:toggle-suggestions` in the desktop editor to turn suggestions on or off. T
 
 In Insert mode with one caret, pause for 200 ms after editing to request a short continuation. NES waits for IME input to be committed. Press <kbd>Tab</kbd> to insert the faint text and immediately request another suggestion, or <kbd>Esc</kbd> to dismiss it and stay in Insert mode. Without a suggestion both keys work as usual. Moving the caret, starting composition, switching tabs or changing any open text invalidates the suggestion. Each acceptance takes one Undo step.
 
-NES sends up to 8 KiB from other tabs, most recently visited first, then up to 4 KiB before and 1 KiB after the caret. These limits count UTF-8 text before JSON encoding. On Luna and Terra, NES marks the end of the other tabs as the prompt cache boundary. An unchanged prefix of at least 1,024 tokens can be reused while you edit the current tab. NES runs one request at a time, limits output to 256 tokens and sends no chat or document history.
+NES sends up to 8 KiB from other open tabs in the same project, most recently visited first, then up to 4 KiB before and 1 KiB after the caret. Outside projects it uses only the active tab. These limits count UTF-8 text before JSON encoding. On Luna and Terra, NES marks the end of the other tabs as the prompt cache boundary. An unchanged prefix of at least 1,024 tokens can be reused while you edit the current tab. NES runs one request at a time, limits output to 256 tokens and sends no chat or document history.
 
 **NES always saves request and response JSON in plaintext** in `suggestions.sqlite` beside the session database. This includes the draft excerpts above. NES omits authorization headers and HTTP error bodies. Turning NES off does not erase earlier records. To clear them, quit the editor and delete `suggestions.sqlite` and its `-wal` and `-shm` files if present.
 
@@ -271,11 +299,13 @@ In `/ed skills`, click a skill or use ↑, ↓ and Enter to edit its `SKILL.md` 
 
 ### What Ed can read
 
-**Ed can send unsaved text from any open tab to OpenAI.** Ed reads tabs as they were when you sent the message. Try “List the headings and find every mention of ‘river’ in this draft.” Ed can read by line number or follow a match into the surrounding paragraphs. The sidebar shows what Ed read for the latest request.
+**In a project, Ed can send unsaved text from its tabs and text from unopened project files to OpenAI.** Open tabs reflect the moment you send. Ed can search and read unopened UTF-8 files up to 2 MiB on demand, skipping hidden and ignored paths, symbolic links and binary files. Outside a project, Ed can read only the current document, its history and its chats.
 
-Try “Take the last sentence from the notes tab and insert it after the introduction here.” Ed sends the insertion to [Review](#review-decisions-and-storage) for you to accept or decline. Only the tab active when you sent the request can receive proposals. **A selection limits edits, not reading.** Ed can read multiple selections in document order and check the text between them, but each edit must stay within one selection. Ed can propose up to 100 non-overlapping edits in one batch.
+Try “List the headings and find every mention of ‘river’ in this draft.” Ed can read by line number or follow a match into the surrounding paragraphs. The sidebar shows what Ed read for the latest request.
 
-**Ed searches saved files and scratch drafts by default, including their past chats.** Ask for a specific kind or say “include GhostText” to search browser drafts too. This search filter does not hide GhostText from the document list or prevent Ed from reading an open tab. GhostText entries appear as `GhostText` without the browser host, page URL or field ID. Asking Ed to open one creates a scratch copy without reconnecting to the browser.
+In a project, try “Take the last sentence from the notes tab and insert it after the introduction here.” Ed sends the insertion to [Review](#review-decisions-and-storage) for you to accept or decline. Only the tab active when you sent the request can receive proposals, even if you switch workspaces. **A selection limits edits, not reading.** Ed can read multiple selections in document order and check the text between them, but each edit must stay within one selection. Ed can propose up to 100 non-overlapping edits in one batch.
+
+In a project, Ed can search project conversations, revisions of open drafts and saved history for files still visible in the project. Your own History search covers all workspaces. GhostText entries omit the browser host, page URL and field ID.
 
 Ed sends the results it retrieves to OpenAI without asking again, including document titles, saved versions, differences, and matching messages. It does not upload the entire archive on each send. The archive includes closed drafts and undo branches.
 
@@ -326,36 +356,36 @@ Drafts and the message reader use the editor's Markdown syntax colors. While you
 | <kbd>Tab</kbd> or <kbd>Esc</kbd> while reading | Return to the draft. |
 | <kbd>Esc</kbd> in the draft | Focus the manuscript without hiding Ed. Use <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> to hide Ed directly. |
 
-Ed follows the active tab. Returning to a document restores its selected conversation and unsent draft. After a restart, Ed opens that document’s most recently updated conversation, or a blank one if none exists. Replies in progress continue in their original conversations. Opening a conversation from History, search or a handoff link selects or reopens its document. If the document is unavailable, the conversation is read-only. An empty scratch survives closing if it has a message or unsent draft. Saving a scratch for the first time keeps its conversations. Saving an existing file under another name starts a separate document.
+Project tabs, including scratch drafts, share the selected conversation and unsent draft. Other tabs keep individual conversations. After a restart, Ed opens the most recently updated conversation for the project or document, or a blank one if none exists. Replies in progress continue in their original conversations. Opening a conversation from History, search or a handoff link selects or reopens its project or document. Earlier individual conversations remain separate and are read-only while their files belong to a project.
 
 Ed saves messages and drafts unencrypted in `chat.sqlite` next to the session database. Each send includes the entire current conversation, including earlier quotes and replies. Ed only sends tool results during the current turn and disables response storage (`store: false`). A turn can use up to 32 API requests including the final reply. Start a new conversation to reset the context.
 
 ## Desktop file browser
 
-Use `:cycle-file-sort`, `:toggle-file-preview`, `:filter-files` or `:open-files-folder` to focus Files and change the sort order, preview the selected file, edit the filter or open the selected folder in the system file manager.
+Use `:cycle-file-sort`, `:toggle-file-preview`, `:filter-files` or `:open-files-folder` to focus Explorer and change the sort order, preview the selected file, edit the filter or open the selected folder in the system file manager.
 
-Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> or run `:toggle-file-browser` to toggle Files. The tree follows the active file’s folder when you switch tabs or save under a new name. When you move the selection to another row, the current file’s icon changes color. Expanded folders update when files appear, disappear or change names. Files hides names starting with `.` and lists files that look like UTF-8 text in the first 512 bytes.
+Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> or run `:toggle-file-browser` to toggle Explorer or prompt for a folder outside a project. The tree stays rooted at the project folder, even for scratch tabs. Expanded folders update when files appear, disappear or change names. Explorer hides names starting with `.` and lists files that look like UTF-8 text in the first 512 bytes.
 
 Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> or run `:toggle-outline` to toggle Outline. It includes unsaved headings and follows the cursor, or the top of the page when scrolling or reading. It keeps two headings on either side of the current section when space permits. Click a heading to jump there without leaving the editor or preview.
 
-Files hides on Scratch and GhostText tabs. Outline hides when there are no headings. If both are visible, drag the divider between them to adjust their heights. A single panel uses the full height. If neither is visible, the manuscript gets the space back. Narrowing the window collapses the left column first, then Ed. Widening it restores them in reverse order. Panels you turned off stay off.
+Outline hides when there are no headings. If both panels are visible, drag the divider between them to adjust their heights. A single panel uses the full height. If neither is visible, the manuscript gets the space back. Narrowing the window collapses the left column first, then Ed. Widening it restores them in reverse order. Panels you turned off stay off.
 
 | Key or gesture | Action |
 |---|---|
 | <kbd>j</kbd> / <kbd>k</kbd> or ↓ / ↑ | Move the selection down / up. |
 | <kbd>l</kbd>, → or <kbd>Enter</kbd> | Expand or collapse the folder, or open the file in an editor tab. |
 | Click an entry | Toggle a folder or open a file. While preview is on, clicking a file only selects it for preview. Press <kbd>Enter</kbd> or <kbd>l</kbd> to open it. |
-| <kbd>h</kbd> or ← | Collapse the selected folder if expanded, otherwise collapse its parent. At the top level, move up one directory. |
+| <kbd>h</kbd> or ← | Collapse the selected folder if expanded, otherwise collapse its parent up to the project root. |
 | <kbd>o</kbd> | Open the selected folder or the selected file’s parent in the system file manager. |
 | <kbd>/</kbd> | Filter names as you type by case-insensitive substring. Use <kbd>F2</kbd> to toggle built-in Japanese input. <kbd>Enter</kbd> applies the filter after any pending composition is confirmed; <kbd>Esc</kbd> cancels filter editing. |
 | <kbd>p</kbd> outside filter editing | Toggle the read-only preview. |
 | <kbd>Esc</kbd> outside filter editing | Close the preview first, leaving the filter in place. If the preview is closed, clear the filter or close the sidebar when there is no filter. |
 | <kbd>s</kbd> | Cycle from name order to newest modified, then newest created, then back to name. Folders always come first in name order. |
-| Drag the sidebar's right divider | Resize Files. The editor remembers the widths of Files and Ed separately across restarts. |
+| Drag the sidebar's right divider | Resize Explorer. The editor remembers the widths of Explorer and Ed separately across restarts. |
 
 The preview follows the <kbd>j</kbd> / <kbd>k</kbd> selection and shows up to the first 8 KiB of the file. Like Ed’s reference preview, it renders `.md` and `.markdown` files as Markdown and shows other files as plain text. Folders have no preview.
 
-Scroll with the mouse wheel over the preview. It opens next to Files and covers the leftmost 70% of the editor without changing the document's wrapping or scroll position. The preview closes when focus leaves the sidebar.
+Scroll with the mouse wheel over the preview. It opens next to Explorer and covers the leftmost 70% of the editor without changing the document's wrapping or scroll position. The preview closes when focus leaves the sidebar.
 
 ## Markdown display
 
@@ -381,7 +411,7 @@ With a single cursor, paste starts Insert mode inside `[]`. Type alt text and pr
 
 In either frontend, `:format-table` and `:collapse-table` affect only the table at the cursor. `:copy-image-path`, `:copy-link-address` and `:copy-code-block` copy plain text at the source cursor. Copying code omits the fences. On desktop, `:copy-image` copies the image itself. In the preview, the button or menu targets the clicked block or link instead.
 
-Press <kbd>Space</kbd> <kbd>v</kbd> or run `:toggle-preview` to switch the center between source and preview at the current reading position. Each tab remembers its own view. Files, Outline and Ed stay independent. In either view, use <kbd>Alt</kbd>+<kbd>N</kbd> / <kbd>Alt</kbd>+<kbd>P</kbd> to visit the next or previous proposal and <kbd>Alt</kbd>+<kbd>A</kbd> / <kbd>Alt</kbd>+<kbd>D</kbd> to accept or decline it.
+Press <kbd>Space</kbd> <kbd>v</kbd> or run `:toggle-preview` to switch the center between source and preview at the current reading position. Each tab remembers its own view. Explorer, Outline and Ed stay independent. In either view, use <kbd>Alt</kbd>+<kbd>N</kbd> / <kbd>Alt</kbd>+<kbd>P</kbd> to visit the next or previous proposal and <kbd>Alt</kbd>+<kbd>A</kbd> / <kbd>Alt</kbd>+<kbd>D</kbd> to accept or decline it.
 
 In the live preview, click a task checkbox to edit the original Markdown. Undo it in the editor with <kbd>u</kbd>. Click a link to follow it, or right-click to copy its address. The copy button beside a code block copies the code without the fences.
 
