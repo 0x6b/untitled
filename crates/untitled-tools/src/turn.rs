@@ -3,13 +3,14 @@ use std::{collections::BTreeMap, ops::Range, path::PathBuf, rc::Rc, sync::Arc};
 use serde_json::{Value, json};
 use unicode_segmentation::GraphemeCursor;
 use untitled_core::editor::{
-    DocumentId, Editor, InputOrigin, TrackedRanges,
+    DocumentId, Editor, TrackedRanges,
     archive::{Kind, describe},
     session::Session,
 };
 
 use super::{
     lines::{Lines, Matches, Outline, SelectionPage, TextPage},
+    project::Project,
     tools::{
         self, CreateScratch, Cursor, Find, GetOutline, GitRequest, ProposeEdits, ReadDocument, Tool,
     },
@@ -31,6 +32,7 @@ pub enum Receipt {
 pub struct Target {
     document: DocumentId,
     path: PathBuf,
+    project: Option<PathBuf>,
     scopes: Rc<TrackedRanges>,
     snapshot: Arc<String>,
     original: Arc<[Range<usize>]>,
@@ -51,6 +53,9 @@ pub(super) struct Tab {
 pub struct Document {
     text: Arc<String>,
     pub(super) tabs: BTreeMap<String, Tab>,
+    pub(super) project: Option<Project>,
+    pub(super) chat_scope: Option<String>,
+    pub(super) legacy_chat: bool,
     scopes: Arc<[Range<usize>]>,
     selected: bool,
     pub(super) current: Option<String>,
@@ -88,7 +93,11 @@ impl Document {
     }
 
     pub fn tools(&self) -> Vec<Tool> {
-        tools::tools(self.selected, self.git)
+        let mut tools = tools::tools(self.selected, self.git);
+        if self.project.is_none() {
+            tools.retain(|tool| !matches!(tool.name, "search_project" | "read_project_file"));
+        }
+        tools
     }
 
     pub fn current_id(&self) -> Option<&str> {
@@ -96,10 +105,28 @@ impl Document {
     }
 
     pub fn capture_tabs(session: &mut Session, history: PathBuf, thread: i64) -> (Target, Self) {
-        let (target, mut doc) = Self::capture(session.active(), history, thread);
+        let (mut target, mut doc) = Self::capture(session.active(), history, thread);
+        target.project = session.project_root().map(PathBuf::from);
+        doc.chat_scope = session.conversation_scope();
+        doc.legacy_chat = !session.workspace_enabled();
+        doc.project = session.project_root().map(|root| Project {
+            root: root.to_owned(),
+            open: session
+                .tabs
+                .iter()
+                .filter(|e| e.path.starts_with(root))
+                .map(|e| (e.path.clone(), e.buffer.snapshot()))
+                .collect(),
+        });
         doc.tabs = session
             .tabs
             .iter()
+            .filter(|e| {
+                target.matches_tab(e)
+                    || doc.project.as_ref().is_some_and(|project| {
+                        e.path.as_os_str().is_empty() || e.path.starts_with(&project.root)
+                    })
+            })
             .filter_map(|e| {
                 let (kind, title) = describe(e);
                 Some((
@@ -122,6 +149,7 @@ impl Document {
         let target = Target {
             document: editor.buffer.document_id().clone(),
             path: editor.path.clone(),
+            project: None,
             original: scopes.clone(),
             snapshot: text.clone(),
             scopes: editor.buffer.track_ranges(scopes.iter().cloned().map(Some).collect()),
@@ -131,6 +159,9 @@ impl Document {
             Self {
                 text,
                 tabs: Default::default(),
+                project: None,
+                chat_scope: editor.persistent_document_id().map(str::to_owned),
+                legacy_chat: false,
                 scopes,
                 selected,
                 current: editor.persistent_document_id().map(str::to_owned),
@@ -245,6 +276,12 @@ impl Action {
         session: &mut Session,
         propose: impl FnOnce(&mut Editor, Vec<ChangeSet>) -> ToolResult<()>,
     ) -> ToolResult<Receipt> {
+        if matches!(self, Action::Scratch(_) | Action::Open(_))
+            && (target.project.as_deref() != session.project_root()
+                || !session.tabs.iter().any(|editor| target.matches_tab(editor)))
+        {
+            return Err("Original tab is no longer in the active workspace.");
+        }
         match self {
             Action::GitDiff | Action::CommitMessage(_) => Err("Git confirmation is unavailable"),
             Action::Open(id) => {
@@ -261,19 +298,10 @@ impl Action {
                 session.panes = panes;
                 result.map_err(|_| "Could not reopen this document.")
             }
-            Action::Scratch(text) => {
-                let panes = session.panes;
-                session.add(None).map_err(|_| "Could not create a scratch tab.")?;
-                let editor = session.active();
-                editor.replace_with_origin(0, 0, &text, Some(InputOrigin::Review));
-                let title = editor.title();
-                session.panes = panes;
-                Ok(Receipt::Created(title))
-            }
+            Action::Scratch(text) => Ok(Receipt::Created(session.background_scratch(&text))),
             Action::Edits { edits, reasons } => {
                 let Some(editor) = session
-                    .tabs
-                    .iter_mut()
+                    .all_tabs_mut()
                     .find(|e| *e.buffer.document_id() == target.document)
                 else {
                     return Err("Tab closed. No edit proposed.");
@@ -513,11 +541,168 @@ mod tests {
     }
 
     #[test]
+    fn project_search_and_read_share_filters_and_prefer_snapshots() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir_all(root.join("notes")).unwrap();
+        write(root.join("notes/open"), "disk").unwrap();
+        write(root.join(".gitignore"), "ignored\n!.hidden\n").unwrap();
+        write(root.join(".ignore"), "ignored2\n").unwrap();
+        for name in ["ignored", "ignored2", ".hidden", "../external"] {
+            write(root.join(name), "secret").unwrap();
+        }
+        write(root.join("binary"), b"secret\0").unwrap();
+        write(root.join("invalid"), [0xff]).unwrap();
+        write(root.join("big"), vec![b'x'; 2 * 1024 * 1024 + 1]).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("../external", root.join("link")).unwrap();
+        let mut session = Session::default();
+        session.open_folder(&root).unwrap();
+        session.add(Some(root.join("notes/open"))).unwrap();
+        session.active().set_mode(Mode::Insert);
+        session.active().set_external_selection(0..4);
+        session.active().replace(0, 4, "雨の日");
+        let (_, mut doc) = Document::capture_tabs(&mut session, PathBuf::new(), 1);
+        assert!(doc.tools().iter().any(|tool| tool.name == "search_project"));
+        session.active().replace(0, 3, "晴");
+        write(root.join("unopened"), "一\n雨の夜\n三").unwrap();
+        let count = session.tabs.len();
+        assert_eq!(
+            doc.call("search_project", &json!({"query":null}))["results"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            doc.call("search_project", &json!({"query":"雨"}))["results"],
+            json!([
+                {"path":"notes/open", "line":1, "excerpt":"雨の日"},
+                {"path":"unopened", "line":2, "excerpt":"雨の夜"}
+            ])
+        );
+        assert_eq!(doc.call("read_project_file", &json!({"path":"notes/open"}))["text"], "雨の日");
+        assert_eq!(
+            doc.call("read_project_file", &json!({"path":"unopened","start_line":2,"end_line":2}))
+                ["text"],
+            "雨の夜\n"
+        );
+        for name in [
+            "ignored",
+            "ignored2",
+            ".hidden",
+            "../external",
+            "binary",
+            "invalid",
+            "big",
+            "link",
+            "notes/../unopened",
+            root.join("unopened").to_str().unwrap(),
+        ] {
+            assert!(
+                doc.call("read_project_file", &json!({"path":name}))["error"].is_string(),
+                "{name}"
+            );
+        }
+        assert_eq!(session.tabs.len(), count);
+    }
+
+    #[test]
+    fn guessed_document_and_chat_ids_cannot_escape_the_turn_scope() {
+        use untitled_store::chat::{self, Message, Role, Store, Thread};
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("session.sqlite");
+        let mut session = Session::open_locked(&db, vec![], |_| {}).unwrap();
+        let mut store = Store::open(&chat::path(&db)).unwrap();
+        session.active().replace(0, 0, "secret");
+        let outside = session.conversation_scope().unwrap();
+        let mut foreign = Thread {
+            document: Some(outside.clone()),
+            messages: vec![Message::new(Role::User, "secret")],
+            ..Default::default()
+        };
+        store.save(&mut foreign).unwrap();
+        session.persist(&db).unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir(&root).unwrap();
+        for project in [false, true] {
+            if project {
+                session.open_folder(&root).unwrap();
+            } else {
+                session.add(None).unwrap();
+            }
+            let mut past = Thread {
+                document: session.conversation_scope(),
+                messages: vec![Message::new(Role::User, "secret in scope")],
+                ..Default::default()
+            };
+            store.save(&mut past).unwrap();
+            let (_, mut doc) = Document::capture_tabs(&mut session, db.clone(), foreign.id);
+            assert_eq!(doc.tools().iter().any(|t| t.name == "search_project"), project);
+            if !project {
+                assert!(doc.call("search_project", &json!({}))["error"].is_string());
+            }
+            let list = doc.call("list_documents", &json!({}));
+            assert_eq!(list["results"].as_array().unwrap().len(), 1);
+            assert_eq!(
+                doc.call("search_history", &json!({"query":"secret"}))["results"],
+                json!([])
+            );
+            for (name, args) in [
+                ("read_document", json!({"document_id":outside})),
+                ("open_document", json!({"document_id":outside})),
+                ("list_revisions", json!({"document_id":outside})),
+                ("read_revision", json!({"document_id":outside,"revision":1})),
+                ("restore_revision", json!({"document_id":outside,"revision":1})),
+                ("diff_revisions", json!({"document_id":outside,"from":0,"to":1})),
+                ("search_conversations", json!({"query":"secret","scope":"lineage"})),
+            ] {
+                assert!(doc.call(name, &args)["error"].is_string(), "{name}");
+            }
+            let (_, mut doc) = Document::capture_tabs(&mut session, db.clone(), 999);
+            let hits = doc.call("search_conversations", &json!({"query":"secret","scope":"all"}));
+            assert_eq!(hits["results"].as_array().unwrap().len(), 1);
+            assert_eq!(hits["results"][0]["conversation_id"], past.id);
+            let mut args = json!({"conversation_id":foreign.id,"position":0,"context":0});
+            assert!(doc.call("read_conversation", &args)["error"].is_string());
+            args["conversation_id"] = json!(past.id);
+            assert_eq!(
+                doc.call("read_conversation", &args)["messages"][0]["text"],
+                "secret in scope"
+            );
+        }
+    }
+
+    #[test]
+    fn proposals_follow_the_original_tab_but_scratch_actions_do_not_change_workspaces() {
+        let dir = tempdir().unwrap();
+        let mut session = draft();
+        let (target, mut doc) = Document::capture_tabs(&mut session, PathBuf::new(), 1);
+        session.open_folder(dir.path()).unwrap();
+        let count = session.tabs.len();
+        assert!(
+            Action::Scratch("案".into())
+                .apply(&target, &mut session, |_, _| panic!())
+                .is_err()
+        );
+        let args = json!({"changes":[{"reason":"朝","edits":[{"operation":"replace","selection_id":1,"original":"雨","replacement":"雪"}]}]});
+        let result = doc.invoke("propose_edits", &args, |action| {
+            action.apply(&target, &mut session, |editor, _| {
+                assert!(target.matches_tab(editor));
+                Ok(())
+            })
+        });
+        assert_eq!(result, json!({"proposed":1}));
+        assert_eq!(session.tabs.len(), count);
+        assert!(session.project_root().is_some());
+    }
+
+    #[test]
     fn read_another_tab_at_send_time_without_changing_the_edit_target() {
         let dir = tempdir().unwrap();
         let db = dir.path().join("session.sqlite");
         let mut session = Session::restore(&db).unwrap();
-        session.add(None).unwrap();
+        session.open_folder(dir.path()).unwrap();
         let i = session.panes.active();
         session.active().replace(0, 0, "保存済み");
         session.persist(&db).unwrap();
@@ -657,17 +842,10 @@ mod tests {
         session.persist(&db).unwrap();
         let (target, mut doc) = Document::capture(session.active(), db, 1);
         let defaults = doc.call("search_history", &json!({"query":"雨","kinds":null}));
-        let mut kinds = defaults["results"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|h| h["kind"].as_str().unwrap())
-            .collect::<Vec<_>>();
-        kinds.sort_unstable();
-        assert_eq!(kinds, ["saved", "scratch"]);
+        assert_eq!(defaults["results"], json!([]));
         assert_eq!(
-            doc.call("search_history", &json!({"query":"雨","kinds":["saved"]}))["results"][0]["excerpt"],
-            "雨の原稿"
+            doc.call("search_history", &json!({"query":"雨","kinds":["saved"]}))["results"],
+            json!([])
         );
         assert!(doc.call("search_history", &json!({"query":"雨","kinds":[]}))["error"].is_string());
         let mut query = json!({"query":"雨","kinds":["ghosttext"]});

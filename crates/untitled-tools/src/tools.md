@@ -12,6 +12,14 @@ After `read_git_diff` in this turn, suggest a one-line subject in the writer's l
 
 Read an open tab as of send time, including unsaved text, by inclusive line range. Other tabs are read-only. Returns `{output}`. Up to 200 lines or 32 KiB. If more text is needed, use a non-null `next_line` as `start_line`.
 
+## search_project
+
+List Project text files with null `query`, or find the first line per file containing a case-sensitive literal. Returns `{output}`. Follow `next_cursor` even on empty pages: each page scans 20 files. Skips hidden, ignored, linked, binary and over-2-MiB files.
+
+## read_project_file
+
+Read an inclusive line range without opening a tab. Use the exact relative `path` from `search_project`. Returns `{output}` as in `read_document`. Open files reflect send time; others are read from disk on demand.
+
 ## read_selection
 
 Read all selected passages in document order, excluding gaps. Returns `{output}` with absolute document lines. Follow `next_cursor` until null to read all passages. Pages split at 200 lines or 32 KiB; a passage keeps its `selection_id` across pages.
@@ -36,7 +44,7 @@ Create a separate draft in a background tab. Returns `{created:title}`.
 
 ## search_conversations
 
-Find a literal, case-sensitive phrase in sent messages. `lineage` also searches original and replacement text in Review, starting with this conversation (generation 0), then ancestors as of each handoff, excluding briefs. Use null `kinds` for lineage. Review matches give the item and decision instead of an excerpt. `current_document` and `all` search only message bodies in other chats by last update and respect `kinds`. Returns up to 10 matches: `{output}`. Position is zero-based. A null `next_cursor` ends the search.
+Find a literal, case-sensitive phrase in sent messages. `lineage` also searches original and replacement text in Review, starting with this conversation (generation 0), then ancestors as of each handoff, excluding briefs. Review matches give the item and decision instead of an excerpt. `current_document` and `all` search message bodies in other chats for this document or shared Project by last update. Use null `kinds` for lineage and Projects. Returns up to 10 matches: `{output}`. Position is zero-based. A null `next_cursor` ends the search.
 
 ## read_conversation
 
@@ -44,7 +52,7 @@ Read a message with `context` neighbors on each side (`review_item`: null). Use 
 
 ## list_documents
 
-List open tabs then closed drafts of all kinds. Returns `{output}`. Saved revision number `current` and Unix milliseconds `updated_at` are null before the first checkpoint. Use `read_document` when `closed` is false. Only the active tab accepts edits.
+List accessible documents with editor history or open tabs. Returns `{output}`. Saved revision number `current` and Unix milliseconds `updated_at` are null before the first checkpoint. Use `read_document` when `closed` is false. Only the active tab accepts edits.
 
 ## search_history
 

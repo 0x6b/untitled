@@ -8215,6 +8215,7 @@ dependencies = [
 name = "untitled-tools"
 version = "0.12.0"
 dependencies = [
+ "ignore",
  "imara-diff",
  "jiff",
  "pulldown-cmark 0.13.6",

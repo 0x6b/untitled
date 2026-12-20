@@ -1,11 +1,14 @@
-use std::collections::HashSet;
+use std::{cmp::Reverse, collections::HashSet};
 
 use imara_diff::{Algorithm, BasicLineDiffPrinter, Diff, InternedInput};
 use jiff::Timestamp;
 use schemars::JsonSchema;
 use serde::Serialize;
-use untitled_core::editor::archive::{Kind, documents, read, revisions, visit};
-use untitled_store::chat::{Role, context, review_detail, search, search_lineage};
+use untitled_core::editor::{
+    Editor,
+    archive::{Entry, Kind, describe, read, revisions, visit},
+};
+use untitled_store::chat::{self, Role, context, review_detail, search, search_lineage};
 
 use super::{
     Action, Document, ToolResult,
@@ -116,6 +119,49 @@ fn kinds(filter: Option<&[Kind]>) -> ToolResult<&[Kind]> {
 }
 
 impl Document {
+    fn documents(&self) -> ToolResult<Vec<Entry>> {
+        // A closed tab has no live workspace. Only a saved path still visible
+        // in the Project can establish membership; never infer it from a title.
+        let paths = self.project.as_ref().map(|p| p.files().collect::<HashSet<_>>());
+        let entries = untitled_store::documents(&self.history, |doc| {
+            let open = self.current.as_ref() == Some(&doc.id) || self.tabs.contains_key(&doc.id);
+            if !open && paths.is_none() {
+                return Ok(None);
+            }
+            let editor: Editor = serde_json::from_slice(&doc.state)?;
+            let (kind, title) = describe(&editor);
+            if !open
+                && !(kind == Kind::Saved
+                    && paths.as_ref().is_some_and(|p| p.contains(&editor.path)))
+            {
+                return Ok(None);
+            }
+            Ok(Some(Entry {
+                id: doc.id,
+                title,
+                kind,
+                current: doc.current,
+                updated_at: doc.updated_at,
+                closed: !open,
+            }))
+        })
+        .map_err(|_| UNAVAILABLE)?;
+        let mut docs: Vec<_> = entries.into_iter().flatten().collect();
+        docs.sort_by_key(|d| Reverse(d.updated_at));
+        Ok(docs)
+    }
+
+    fn check_document(&self, id: &str) -> ToolResult<()> {
+        if self.current.as_deref() == Some(id)
+            || self.tabs.contains_key(id)
+            || (self.project.is_some() && self.documents()?.iter().any(|doc| doc.id == id))
+        {
+            Ok(())
+        } else {
+            Err(UNAVAILABLE)
+        }
+    }
+
     pub(super) fn search_history(&self, args: &SearchHistory) -> ToolResult<Page<HistoryHit>> {
         let kinds = kinds(args.kinds.as_deref())?;
         let query = args.query.as_str();
@@ -130,7 +176,7 @@ impl Document {
         let cursor = args.cursor.unwrap_or_default();
         let mut results = Vec::new();
         let mut skip = cursor;
-        for doc in documents(&self.history).map_err(|_| UNAVAILABLE)? {
+        for doc in self.documents()? {
             if !kinds.contains(&doc.kind)
                 || args.document_id.as_ref().is_some_and(|id| id != &doc.id)
             {
@@ -174,26 +220,20 @@ impl Document {
         Ok(Page::new(results, cursor, PAGE))
     }
 
-    fn search_ids(&self, kinds: &[Kind], scope: Scope) -> ToolResult<Vec<String>> {
-        if let Scope::CurrentDocument = scope {
-            let id = self.current.as_ref().ok_or("No document ID")?;
-            let tab = self.tabs.get(id).ok_or(UNAVAILABLE)?;
-            return Ok(kinds.contains(&tab.kind).then(|| id.clone()).into_iter().collect());
+    // Handoffs inherit the parent's immutable document key. Check it even
+    // for direct reads that did not come from search_conversations.
+    fn check_chat(&self, id: i64) -> ToolResult<()> {
+        let path = chat::path(&self.history);
+        if (self.chat_scope.is_some() || self.legacy_chat)
+            && path.is_file()
+            && chat::Store::open(&path)
+                .and_then(|store| store.load(id))
+                .is_ok_and(|thread| thread.document == self.chat_scope)
+        {
+            Ok(())
+        } else {
+            Err("Conversation unavailable")
         }
-        let mut ids: Vec<_> = self
-            .tabs
-            .iter()
-            .filter(|(_, tab)| kinds.contains(&tab.kind))
-            .map(|(id, _)| id.clone())
-            .collect();
-        ids.extend(
-            documents(&self.history)
-                .map_err(|_| UNAVAILABLE)?
-                .into_iter()
-                .filter(|d| !self.tabs.contains_key(&d.id) && kinds.contains(&d.kind))
-                .map(|d| d.id),
-        );
-        Ok(ids)
     }
 
     pub(super) fn search_conversations(
@@ -210,10 +250,24 @@ impl Document {
         }
         const LIMIT: usize = 10;
         let rows = if matches!(args.scope, Scope::Lineage) {
+            self.check_chat(self.thread)?;
             search_lineage(&self.history, self.thread, query, cursor, LIMIT as i64 + 1)
         } else {
-            let ids = self.search_ids(kinds(args.kinds.as_deref())?, args.scope)?;
-            search(&self.history, self.thread, &ids, query, cursor, LIMIT as i64 + 1)
+            let scope = self.chat_scope.as_ref().ok_or("No conversation scope")?;
+            let kinds = kinds(args.kinds.as_deref())?;
+            if self.project.is_none()
+                && !self.tabs.get(scope).is_some_and(|t| kinds.contains(&t.kind))
+            {
+                return Ok(Page::new(Vec::new(), 0, LIMIT));
+            }
+            search(
+                &self.history,
+                self.thread,
+                std::slice::from_ref(scope),
+                query,
+                cursor,
+                LIMIT as i64 + 1,
+            )
         }
         .map_err(|_| "Cannot search past chats")?
         .into_iter()
@@ -252,6 +306,7 @@ impl Document {
         }
         const SIZE: i64 = 8192;
         const MISSING: &str = "Past message unavailable; search_conversations again";
+        self.check_chat(id)?;
         let radius = if cursor == 0 { args.context } else { 0 };
         let rows = if let Some(item) = args.review_item {
             if lineage.is_none() || item < 1 {
@@ -280,7 +335,7 @@ impl Document {
     }
 
     pub(super) fn list_documents(&self, args: &Cursor) -> ToolResult<Page<DocumentInfo>> {
-        let docs = documents(&self.history).map_err(|_| UNAVAILABLE)?;
+        let docs = self.documents()?;
         let open = self.tabs.iter().map(|(id, tab)| {
             let saved = docs.iter().find(|d| &d.id == id);
             DocumentInfo {
@@ -314,6 +369,7 @@ impl Document {
             .as_ref()
             .or(self.current.as_ref())
             .ok_or(UNAVAILABLE)?;
+        self.check_document(id)?;
         let rows = revisions(&self.history, id).map_err(|_| UNAVAILABLE)?;
         Ok(Page::from_rows(
             rows.into_iter().map(|(revision, parent, updated_at)| RevisionInfo {
@@ -327,6 +383,7 @@ impl Document {
 
     fn revision(&self, id: Option<&str>, revision: i64) -> ToolResult<String> {
         let id = id.or(self.current.as_deref()).ok_or(UNAVAILABLE)?;
+        self.check_document(id)?;
         read(&self.history, id, revision).map_err(|_| UNAVAILABLE)
     }
 
@@ -359,8 +416,8 @@ impl Document {
     }
 
     pub(super) fn open_document(&self, args: OpenDocument) -> ToolResult<Action> {
-        let doc = documents(&self.history)
-            .map_err(|_| UNAVAILABLE)?
+        let doc = self
+            .documents()?
             .into_iter()
             .find(|d| d.id == args.document_id)
             .ok_or(UNAVAILABLE)?;

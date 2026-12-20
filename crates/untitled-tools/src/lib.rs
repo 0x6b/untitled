@@ -3,6 +3,7 @@
 
 mod history;
 mod lines;
+mod project;
 mod tools;
 mod turn;
 

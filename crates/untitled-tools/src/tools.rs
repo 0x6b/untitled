@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use untitled_core::editor::archive::Kind;
 
-use super::{Action, Document, Receipt, ToolResult, history::*, lines::*};
+use super::{Action, Document, Receipt, ToolResult, history::*, lines::*, project::ProjectFile};
 
 const DOCUMENT: &str = "Document UUID from list_documents, or null for the current tab.";
 const LINE: &str = "1-based document line; null leaves this bound open.";
@@ -90,6 +90,24 @@ impl Document {
 pub(super) struct ReadDocument {
     #[schemars(description = DOCUMENT)]
     pub document_id: Option<String>,
+    #[schemars(description = LINE, range(min = 1))]
+    pub start_line: Option<usize>,
+    #[schemars(description = LINE, range(min = 1))]
+    pub end_line: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SearchProject {
+    pub query: Option<String>,
+    #[schemars(description = CURSOR)]
+    pub cursor: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ReadProjectFile {
+    pub path: String,
     #[schemars(description = LINE, range(min = 1))]
     pub start_line: Option<usize>,
     #[schemars(description = LINE, range(min = 1))]
@@ -381,6 +399,8 @@ macro_rules! tools {
 tools! {
     reads {
         read_document(ReadDocument) -> TextPage,
+        search_project(SearchProject) -> Page<ProjectFile>,
+        read_project_file(ReadProjectFile) -> TextPage,
         read_selection(Cursor) -> SelectionPage,
         get_outline(GetOutline) -> Outline,
         find(Find) -> Matches,

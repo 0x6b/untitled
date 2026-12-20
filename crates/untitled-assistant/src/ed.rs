@@ -628,13 +628,10 @@ mod tests {
         assert_eq!(hit["truncated"], true);
         assert_eq!(hit["excerpt"], format!("{}雨音", "橋".repeat(398)));
         args["scope"] = json!("all");
-        let first = call(&mut doc, name, &args);
-        assert_eq!(first["next_cursor"], 10);
-        assert_eq!(first["results"][0]["conversation_id"], other.id);
-        assert_eq!(first["results"][0]["position"], 9);
+        assert_eq!(call(&mut doc, name, &args), one);
         let ghost_hits =
             call(&mut doc, name, &json!({"query":"雨","scope":"all","kinds":["ghosttext"]}));
-        assert_eq!(ghost_hits["results"][0]["conversation_id"], ghost.id);
+        assert_eq!(ghost_hits["results"], json!([]));
         assert_eq!(ghost_hits["next_cursor"], Value::Null);
         assert_eq!(
             call(
@@ -645,6 +642,21 @@ mod tests {
             json!([])
         );
         let mut read = json!({"conversation_id":other.id,"position":8,"context":1});
+        assert!(call(&mut doc, "read_conversation", &read)["error"].is_string());
+        read["conversation_id"] = json!(ghost.id);
+        assert!(call(&mut doc, "read_conversation", &read)["error"].is_string());
+
+        let mut related = Thread {
+            document: past.document.clone(),
+            messages: other.messages.clone(),
+            ..Default::default()
+        };
+        store.save(&mut related).unwrap();
+        let first = call(&mut doc, name, &args);
+        assert_eq!(first["next_cursor"], 10);
+        assert_eq!(first["results"][0]["conversation_id"], related.id);
+        assert_eq!(first["results"][0]["position"], 9);
+        read["conversation_id"] = json!(related.id);
         let context = call(&mut doc, "read_conversation", &read);
         let messages = context["messages"].as_array().unwrap();
         assert_eq!(
