@@ -371,6 +371,7 @@ impl Session {
     }
 
     pub fn new_scratch(&mut self) {
+        self.prepare_scratch();
         self.add(None).unwrap();
         self.active().set_mode(Mode::Insert);
     }

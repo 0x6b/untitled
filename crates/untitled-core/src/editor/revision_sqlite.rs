@@ -4,7 +4,7 @@ use std::{
     cell::RefCell,
     collections::{BTreeMap, VecDeque},
     io::{Error, Result},
-    mem::{replace, take},
+    mem::replace,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -198,8 +198,7 @@ pub(super) fn prepare_session(
         None => (None, None),
     };
     let documents = session
-        .tabs
-        .iter()
+        .all_tabs()
         .chain(closed)
         .map(|editor| {
             editor
@@ -210,14 +209,9 @@ pub(super) fn prepare_session(
                 .ok_or_else(|| Error::other("Tab has no SQLite revision history"))
         })
         .collect::<Result<Vec<_>>>()?;
-    let tabs = documents[..session.tabs.len()]
-        .iter()
-        .map(|(_, j)| j.document.clone())
-        .collect();
-    let mut workspace = Workspace {
-        session: session.with_tabs(tabs),
-        positions: BTreeMap::new(),
-    };
+    let count = documents.len() - usize::from(closed.is_some());
+    let tabs = documents[..count].iter().map(|(_, j)| j.document.clone()).collect();
+    let mut workspace = Workspace { session: session.with_tabs(tabs), positions: BTreeMap::new() };
     let committed = Arc::new(AtomicBool::new(false));
     let mut archived = Vec::new();
     let documents = documents
@@ -225,7 +219,7 @@ pub(super) fn prepare_session(
         .enumerate()
         .filter_map(|(index, (e, j))| {
             let b = &e.buffer;
-            let closed = index >= session.tabs.len();
+            let closed = index >= count;
             let state = CheckpointKind::Sqlite.capture(e);
             let mut prepared = j.prepared.borrow_mut();
             if !closed
@@ -283,9 +277,8 @@ pub(super) fn prepare_session(
     sequence.set(ticket);
     let writer = writer.clone();
     Ok(move || {
-        let mut latest = writer
-            .lock()
-            .map_err(|_| Error::other("SQLite checkpoint worker stopped"))?;
+        let mut latest =
+            writer.lock().map_err(|_| Error::other("SQLite checkpoint worker stopped"))?;
         if ticket <= *latest {
             return Ok(());
         }
@@ -402,7 +395,8 @@ pub(super) fn reopen_file(path: &Path, mut editor: Editor) -> Result<Editor> {
 }
 
 pub(super) fn load_session(path: &Path) -> Result<Session> {
-    let loaded = load(path, |w: &mut Workspace| take(&mut w.session.tabs), restore_editor)?;
+    let loaded =
+        load(path, |w: &mut Workspace| w.session.all_tabs().cloned().collect(), restore_editor)?;
     let mut session = loaded.map_or_else(Session::default, |(mut w, mut editors)| {
         for editor in &mut editors {
             if let Some(position) = w.positions.remove(document_id(editor).unwrap()) {
@@ -451,10 +445,7 @@ pub(super) fn recover_document(path: &Path, id: &str) -> Result<Editor> {
 /// List revision IDs and parent IDs for manual inspection (root is 0).
 #[cfg(test)]
 fn revision_parents(path: &Path, document: &str) -> Result<Vec<(i64, i64)>> {
-    Ok(store::revisions(path, document)?
-        .into_values()
-        .map(|r| r.ids)
-        .collect())
+    Ok(store::revisions(path, document)?.into_values().map(|r| r.ids).collect())
 }
 
 /// Read the text of an archived revision without changing ordinary Redo.

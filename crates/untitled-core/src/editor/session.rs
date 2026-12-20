@@ -39,9 +39,12 @@ use crate::theme::Appearance;
 
 mod checkpoint;
 mod save;
+mod workspaces;
 #[cfg(test)]
 use std::time;
 use std::{cell::Cell, sync::Mutex};
+use workspaces::Parked;
+pub use workspaces::WorkspaceId;
 
 pub use checkpoint::CheckpointSchedule;
 use named::TabCommand;
@@ -95,9 +98,7 @@ fn persist_document(path: &Path, text: &str, existed: bool) -> Result<()> {
     #[cfg(unix)]
     let mut temp = if !existed {
         use std::os::unix::fs::PermissionsExt;
-        Builder::new()
-            .permissions(fs::Permissions::from_mode(0o666))
-            .tempfile_in(dir)?
+        Builder::new().permissions(fs::Permissions::from_mode(0o666)).tempfile_in(dir)?
     } else {
         NamedTempFile::new_in(dir)?
     };
@@ -198,10 +199,7 @@ impl Editor {
     }
     pub fn title(&self) -> String {
         if let Some(source) = &self.ghosttext_source {
-            return source
-                .host
-                .as_ref()
-                .map_or_else(|| "👻".into(), |host| format!("👻{host}"));
+            return source.host.as_ref().map_or_else(|| "👻".into(), |host| format!("👻{host}"));
         }
         self.path.file_name().map_or_else(
             || match self.scratch_number {
@@ -248,13 +246,8 @@ impl Editor {
             if !self.buffer.dirty && self.buffer.baseline.as_ref() == Some(&self.buffer.text) {
                 self.buffer.baseline = Some(self.buffer.text.clone());
             }
-            self.buffer.history_bytes = self
-                .buffer
-                .undo
-                .iter()
-                .chain(&self.buffer.redo)
-                .map(Revision::bytes)
-                .sum();
+            self.buffer.history_bytes =
+                self.buffer.undo.iter().chain(&self.buffer.redo).map(Revision::bytes).sum();
             self.buffer.trim_history();
         }
         valid
@@ -356,6 +349,10 @@ pub struct Session<T = Editor> {
     pub terminal_height: Option<f32>,
     #[serde(default)]
     pub appearance: Appearance,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) workspace: Option<WorkspaceId>,
+    #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
+    pub(super) parked: Vec<Parked<T>>,
     pub tabs: Vec<T>,
     #[serde(flatten)]
     pub panes: Panes,
@@ -363,6 +360,8 @@ pub struct Session<T = Editor> {
     pub(super) closed_tabs: Vec<T>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) closed_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub(super) closed_projects: std::collections::HashMap<String, PathBuf>,
     #[serde(skip)]
     pub(super) sqlite_history: Option<PathBuf>,
     #[serde(skip)]
@@ -487,6 +486,7 @@ impl Session {
             ))
         })?;
         debug("session.restore_complete");
+        session.enable_workspaces();
         for path in paths {
             session.open_argument(path)?;
         }
@@ -532,14 +532,26 @@ impl Session {
         &self,
         path: PathBuf,
     ) -> impl FnOnce() -> Result<NamedTempFile> + Send + use<> {
-        let tabs = self.tabs.iter().map(|e| CheckpointKind::Json.capture(e)).collect();
+        let tabs = self.all_tabs().map(|e| CheckpointKind::Json.capture(e)).collect();
         let snapshot = self.with_tabs(tabs);
         move || stage_json(&path, &snapshot)
     }
 }
 impl<T> Session<T> {
-    pub(super) fn with_tabs<U>(&self, tabs: Vec<U>) -> Session<U> {
+    pub(super) fn with_tabs<U>(&self, mut tabs: Vec<U>) -> Session<U> {
+        let mut tail = tabs.split_off(self.tabs.len()).into_iter();
         Session {
+            workspace: self.workspace.clone(),
+            parked: self
+                .parked
+                .iter()
+                .map(|w| Parked {
+                    id: w.id.clone(),
+                    panes: w.panes,
+                    closed: w.closed,
+                    tabs: tail.by_ref().take(w.tabs.len()).collect(),
+                })
+                .collect(),
             last_scratch_number: self.last_scratch_number,
             tabs,
             zoom_steps: self.zoom_steps,
@@ -554,6 +566,7 @@ impl<T> Session<T> {
             panes: self.panes,
             closed_tabs: Vec::new(),
             closed_ids: self.closed_ids.clone(),
+            closed_projects: self.closed_projects.clone(),
             sqlite_history: self.sqlite_history.clone(),
             sqlite_writer: Default::default(),
         }
@@ -645,6 +658,10 @@ impl Session {
         let Some(path) = self.active().picked_path() else {
             return true;
         };
+        if self.workspace_enabled() && self.destination(&path) != *self.workspace_id() {
+            self.active().msg = "Use Enter to open in another workspace".into();
+            return true;
+        }
         let old = self.panes.active();
         if let Err(err) = self.add(Some(path)) {
             self.active().msg = err.to_string();
@@ -667,12 +684,15 @@ impl Session {
         } else {
             load_session(path)?
         };
-        if !s.tabs.iter_mut().all(Editor::validate_history)
+        if !s.all_tabs_mut().all(Editor::validate_history)
+            || !s.valid_workspaces()
             || (!s.tabs.is_empty() && s.panes.tabs().iter().any(|&p| p >= s.tabs.len()))
         {
             return Err(Error::other("Invalid session; original preserved"));
         }
-        for (index, e) in s.tabs.iter_mut().enumerate() {
+        let mut number = s.last_scratch_number;
+        let panes = s.panes;
+        for (index, e) in s.all_tabs_mut().enumerate() {
             if !e.path.as_os_str().is_empty() {
                 let current = disk(&e.path);
                 if current.as_ref().ok() != Some(&e.buffer.baseline) {
@@ -707,15 +727,15 @@ impl Session {
                 }
             }
             if e.path.as_os_str().is_empty() && e.scratch_number == 0 {
-                s.last_scratch_number += 1;
-                e.scratch_number = s.last_scratch_number;
+                number += 1;
+                e.scratch_number = number;
             }
             e.set_mode(Mode::Normal);
             e.cmd.clear();
             // A validated single cursor needs only its block width. Leave the
             // background tab's Rope unbuilt until the first editing operation.
             let b = &mut e.buffer;
-            if !s.panes.tabs().contains(&index)
+            if !panes.tabs().contains(&index)
                 && let [(anchor, end)] = b.spans.ranges.as_mut_slice()
                 && *anchor == b.head
             {
@@ -727,6 +747,7 @@ impl Session {
             }
             b.normalize();
         }
+        s.last_scratch_number = number;
         Ok(s)
     }
     pub fn persist(&self, path: &Path) -> Result<()> {
@@ -751,17 +772,27 @@ impl Session {
         if *from != path
             && let Some(history) = &self.sqlite_history
         {
-            if self.tabs.iter().any(|tab| tab.path == path) {
+            if self.all_tabs().any(|tab| tab.path == path) {
                 return Err(Error::other("Destination already has an open tab"));
             }
             if !from.as_os_str().is_empty() {
                 self.persist(history)?;
             }
         }
-        self.active().save_to(path)
+        self.active().save_to(path)?;
+        self.route_saved_tab();
+        Ok(())
     }
     pub fn active(&mut self) -> &mut Editor {
-        &mut self.tabs[self.panes.active()]
+        let editor = &mut self.tabs[self.panes.active()];
+        match &self.workspace {
+            Some(WorkspaceId::Project(path)) if editor.workspace_root.as_ref() != Some(path) => {
+                editor.workspace_root = Some(path.clone());
+            }
+            Some(WorkspaceId::Project(_)) => (),
+            _ => editor.workspace_root = None,
+        }
+        editor
     }
     #[cfg(feature = "ime")]
     pub(super) fn register_word(
@@ -770,7 +801,7 @@ impl Session {
         reading: &str,
         spelling: &str,
     ) -> Result<()> {
-        let tab = self.tabs.iter_mut().find(|e| e.path == path);
+        let tab = self.all_tabs_mut().find(|e| e.path == path);
         if tab.as_ref().is_some_and(|e| e.buffer.dirty) {
             return Err(Error::other("Save the user dictionary tab before registering"));
         }
@@ -816,35 +847,38 @@ impl Session {
 
     /// Conversation navigation must never substitute a different scratch for a missing file.
     pub fn open_conversation_document(&mut self, id: &str) -> Result<()> {
+        if let Some(path) = id.strip_prefix("project:") {
+            return self.open_folder(Path::new(path));
+        }
+        self.follow_document(id)?;
         self.open_document_id(id, true)
     }
 
     fn open_document_id(&mut self, id: &str, from_chat: bool) -> Result<()> {
         // Only explicit navigation can select GhostText, just like reopening a closed tab.
-        let check = |editor: &Editor| if from_chat { Ok(()) } else { check_editor(editor) };
+        let check = |editor: &Editor| {
+            if from_chat { Ok(()) } else { check_editor(editor) }
+        };
         if let Some(index) = self.tabs.iter().position(|e| e.persistent_document_id() == Some(id)) {
             check(&self.tabs[index])?;
             self.panes.select(index);
             return Ok(());
         }
-        let db = self
-            .sqlite_history
-            .as_deref()
-            .ok_or_else(|| Error::other("No SQLite history"))?;
+        let db = self.sqlite_history.as_deref().ok_or_else(|| Error::other("No SQLite history"))?;
         let doc = untitled_store::checkpoint(db, id)?;
         let editor = decode_editor(&doc.state)?;
         check(&editor)?;
         if editor.path.as_os_str().is_empty() {
             let recovered = recover_document(db, id)?;
             check(&recovered)?;
+            self.restore_scratch_workspace(id)?;
             self.add_recovered_tab(recovered);
             return Ok(());
         }
         match editor.path.metadata() {
             Err(error) if !from_chat && error.kind() == ErrorKind::NotFound => {
                 self.add(None)?;
-                self.active()
-                    .replace_with_origin(0, 0, editor.buffer.text.as_str(), None);
+                self.active().replace_with_origin(0, 0, editor.buffer.text.as_str(), None);
                 return Ok(());
             }
             Err(error) => return Err(error),
@@ -861,11 +895,18 @@ impl Session {
         let sqlite = self.sqlite_history.is_some();
         let idx = if let Some(path) = path {
             let path = absolute(&path)?;
-            if let Some(i) = self.tabs.iter().position(|e| e.path == path) {
+            if path.is_dir() && expected_id.is_none() {
+                return self.open_folder(&path);
+            }
+            if self.all_tabs().any(|e| e.path == path) {
                 if expected_id.is_some() {
                     return Err(Error::other("File is already open under a different identity"));
                 }
-                i
+                self.route_file(&path);
+                self.tabs
+                    .iter()
+                    .position(|e| e.path == path)
+                    .ok_or_else(|| Error::other("File belongs to another workspace"))?
             } else {
                 let editor = open_document(&path, !sqlite)?;
                 if expected_id.is_some() && editor.buffer.baseline.is_none() {
@@ -879,6 +920,7 @@ impl Session {
                 if expected_id.is_some() && editor.persistent_document_id() != expected_id {
                     return Err(Error::other("Archived file binding changed"));
                 }
+                self.route_file(&path);
                 self.tabs.push(editor);
                 self.tabs.len() - 1
             }
@@ -912,6 +954,7 @@ impl Session {
             };
             let editor = recover_document(db, &id)?;
             if editor.path.as_os_str().is_empty() {
+                self.restore_scratch_workspace(&id)?;
                 self.add_recovered_tab(editor);
             } else {
                 self.add(Some(editor.path))?;
@@ -934,6 +977,7 @@ impl Session {
     pub(super) fn add_recovered_tab(&mut self, mut editor: Editor) {
         if let Some(id) = document_id(&editor) {
             self.closed_ids.retain(|closed| closed != id);
+            self.closed_projects.remove(id);
         }
         self.last_scratch_number += 1;
         editor.scratch_number = self.last_scratch_number;
@@ -946,6 +990,12 @@ impl Session {
     pub fn close_tab_at(&mut self, index: usize, file: &Path, last: LastTab) -> Result<()> {
         self.tabs[index].cache()?;
         let panes = self.panes;
+        let action = if matches!(self.workspace, Some(WorkspaceId::Files | WorkspaceId::GhostText))
+        {
+            LastTab::Exit
+        } else {
+            last
+        };
         let closed = self.close(index);
         PendingClose {
             index,
@@ -956,7 +1006,14 @@ impl Session {
             closed: Some(closed),
             session: self,
         }
-        .persist(file, last)
+        .persist(file, action)?;
+        if last == LastTab::NewScratch && self.tabs.is_empty() {
+            self.leave_empty_workspace();
+            if self.tabs.is_empty() {
+                self.new_scratch();
+            }
+        }
+        Ok(())
     }
     fn close(&mut self, index: usize) -> Editor {
         let closed = self.tabs.remove(index);
@@ -987,7 +1044,9 @@ impl PendingClose<'_> {
 
         let session = &mut *self.session;
         if session.tabs.is_empty() {
-            session.last_scratch_number = 0;
+            if session.parked.is_empty() {
+                session.last_scratch_number = 0;
+            }
             if last == LastTab::NewScratch {
                 session.add(None)?;
             }
@@ -998,6 +1057,11 @@ impl PendingClose<'_> {
                 && let Some(id) = document_id(editor)
             {
                 session.closed_ids.push(id.to_owned());
+                if editor.path.as_os_str().is_empty()
+                    && let Some(root) = session.project_root()
+                {
+                    session.closed_projects.insert(id.to_owned(), root.to_owned());
+                }
             }
             save_session(session, file, Some(tab))?;
             self.closed.take();
@@ -1011,8 +1075,12 @@ impl PendingClose<'_> {
 
 impl Drop for PendingClose<'_> {
     fn drop(&mut self) {
-        let Some(closed) = self.closed.take() else { return };
-        self.session.closed_ids.truncate(self.archived);
+        let Some(closed) = self.closed.take() else {
+            return;
+        };
+        for id in self.session.closed_ids.drain(self.archived..) {
+            self.session.closed_projects.remove(&id);
+        }
         self.session.tabs.truncate(self.remaining);
         self.session.tabs.insert(self.index, closed);
         self.session.last_scratch_number = self.scratch_number;
@@ -1299,9 +1367,7 @@ fn open_link_reuses_tabs_and_jumps_to_decoded_headings() -> Result<()> {
     assert_eq!(s.active().path, notes.canonicalize()?);
     assert_eq!(s.active().buffer.head, title.find("##").unwrap());
     let mut external = Session::default();
-    external
-        .tabs
-        .push(Editor::from_text("[site](https://example.org/a)".into()));
+    external.tabs.push(Editor::from_text("[site](https://example.org/a)".into()));
     assert!(external.active().space_key(K::Char(' '), |_| unreachable!()));
     assert_eq!(
         external.workspace_key(K::Char('o'), KeyModifiers::NONE),
@@ -1407,11 +1473,8 @@ fn path_completion_keeps_directory_and_cycles_unicode_names() -> Result<()> {
     }
     for command in ["open", "w"] {
         let prefix = format!("{command} {}/", dir.path().display());
-        let mut e = Editor {
-            input: Mode::Command.into(),
-            cmd: prefix.clone(),
-            ..Default::default()
-        };
+        let mut e =
+            Editor { input: Mode::Command.into(), cmd: prefix.clone(), ..Default::default() };
         e.key(K::Tab);
         assert_eq!(e.cmd, format!("{prefix}犬.md"));
         assert_eq!(e.candidates(8).find(|(_, selected)| *selected), Some(("犬.md", true)));

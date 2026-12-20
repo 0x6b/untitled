@@ -164,12 +164,7 @@ impl KeyHelp {
         use helix_core::movement::Direction;
 
         let instruction = |description| {
-            vec![KeyHint {
-                keys: Vec::new(),
-                description,
-                submenu: false,
-                command: None,
-            }]
+            vec![KeyHint { keys: Vec::new(), description, submenu: false, command: None }]
         };
         let actions: &[(Action, &str)] = match self.pending {
             Pending::Goto => &[
@@ -411,6 +406,8 @@ pub struct Editor {
     #[serde(skip)]
     previous_commit: Option<PreviousCommit>,
     pub path: PathBuf,
+    #[serde(skip)]
+    workspace_root: Option<PathBuf>,
     #[serde(skip)]
     pub ghosttext_connected: bool,
     #[serde(default, skip_serializing)]

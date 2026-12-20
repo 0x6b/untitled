@@ -27,8 +27,12 @@ pub fn sync<'a>(
     result
 }
 
-pub fn save_on_leave(tabs: &mut [Editor], id: &DocumentId, failure: fn(&'static str, &Error)) {
-    if let Some(ed) = tabs.iter_mut().find(|ed| ed.buffer.document_id() == id)
+pub fn save_on_leave<'a>(
+    tabs: impl IntoIterator<Item = &'a mut Editor>,
+    id: &DocumentId,
+    failure: fn(&'static str, &Error),
+) {
+    if let Some(ed) = tabs.into_iter().find(|ed| ed.buffer.document_id() == id)
         && ed.buffer.is_dirty()
         && !ed.has_japanese_preedit()
     {

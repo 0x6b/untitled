@@ -1,0 +1,458 @@
+use super::*;
+use WorkspaceId::*;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum WorkspaceId {
+    Scratch,
+    Files,
+    GhostText,
+    Project(PathBuf),
+}
+
+impl WorkspaceId {
+    fn label(&self) -> String {
+        match self {
+            Scratch => "Scratch".into(),
+            Files => "Files".into(),
+            GhostText => "GhostText".into(),
+            Project(root) => {
+                root.file_name().unwrap_or(root.as_os_str()).to_string_lossy().into_owned()
+            }
+        }
+    }
+}
+
+// Inactive tabs keep the same Editor and document identity. Switching is not a close.
+#[derive(Serialize, Deserialize)]
+pub(in crate::editor) struct Parked<T> {
+    pub(super) id: WorkspaceId,
+    pub(super) tabs: Vec<T>,
+    pub(super) panes: Panes,
+    pub(super) closed: bool,
+}
+
+impl<T> Session<T> {
+    pub fn all_tabs(&self) -> impl Iterator<Item = &T> {
+        self.tabs.iter().chain(self.parked.iter().flat_map(|w| &w.tabs))
+    }
+
+    pub fn all_tabs_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.tabs.iter_mut().chain(self.parked.iter_mut().flat_map(|w| &mut w.tabs))
+    }
+
+    pub(super) fn valid_workspaces(&self) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        if let Some(id) = &self.workspace {
+            seen.insert(id);
+        }
+        self.parked.iter().all(|w| {
+            seen.insert(&w.id)
+                && (w.tabs.is_empty() || w.panes.tabs().iter().all(|&i| i < w.tabs.len()))
+        })
+    }
+}
+
+impl Session {
+    pub fn workspace_id(&self) -> &WorkspaceId {
+        self.workspace.as_ref().unwrap_or(&Scratch)
+    }
+
+    pub fn workspace_enabled(&self) -> bool {
+        self.workspace.is_some()
+    }
+
+    pub fn workspace_name(&self) -> String {
+        self.workspace_id().label()
+    }
+
+    pub fn project_root(&self) -> Option<&Path> {
+        match self.workspace_id() {
+            Project(root) => Some(root),
+            _ => None,
+        }
+    }
+
+    pub fn conversation_scope(&self) -> Option<String> {
+        if let Some(root) = self.project_root() {
+            return Some(format!("project:{}", root.display()));
+        }
+        self.tabs.get(self.panes.active())?.persistent_document_id().map(str::to_owned)
+    }
+
+    pub(super) fn enable_workspaces(&mut self) {
+        if self.workspace.is_none() {
+            // Old checkpoints have a single tab list. Partition it without reopening files.
+            let active_file =
+                self.tabs.get(self.panes.active()).is_some_and(|e| !e.path.as_os_str().is_empty());
+            self.workspace = Some(if active_file { Files } else { Scratch });
+            let other = if active_file { Scratch } else { Files };
+            let mut moved = Vec::new();
+            for i in (0..self.tabs.len()).rev() {
+                if self.tabs[i].path.as_os_str().is_empty() == active_file {
+                    moved.push(self.close(i));
+                }
+            }
+            if !moved.is_empty() {
+                moved.reverse();
+                self.parked.push(Parked {
+                    id: other,
+                    tabs: moved,
+                    panes: Panes::default(),
+                    closed: false,
+                });
+            }
+        }
+        // A restored browser draft is never a live connection.
+        if let Some(i) = self.parked.iter().position(|w| w.id == GhostText) {
+            let ghost = self.parked.remove(i);
+            if self.workspace_id() == &Scratch {
+                self.tabs.extend(ghost.tabs);
+            } else if let Some(w) = self.parked.iter_mut().find(|w| w.id == Scratch) {
+                w.tabs.extend(ghost.tabs);
+            } else {
+                self.parked.push(Parked { id: Scratch, ..ghost });
+            }
+        }
+        if self.workspace_id() == &GhostText {
+            self.workspace = Some(Scratch);
+            if let Some(i) = self.parked.iter().position(|w| w.id == Scratch) {
+                self.tabs.extend(self.parked.remove(i).tabs);
+            }
+        }
+        if self.project_root().is_some_and(|root| !root.is_dir()) {
+            self.switch_to_workspace(Scratch);
+            self.parked[0].closed = true;
+        }
+        self.leave_empty_workspace();
+    }
+
+    fn choices(&self) -> Vec<WorkspaceId> {
+        let mut ids = vec![Scratch];
+        for id in [GhostText, Files] {
+            if self.workspace_id() == &id || self.parked.iter().any(|w| w.id == id) {
+                ids.push(id);
+            }
+        }
+        if let Some(root) = self.project_root() {
+            ids.push(Project(root.to_owned()));
+        }
+        for closed in [false, true] {
+            ids.extend(
+                self.parked
+                    .iter()
+                    .filter(|w| matches!(w.id, Project(_)) && w.closed == closed)
+                    .map(|w| w.id.clone()),
+            );
+        }
+        ids
+    }
+
+    pub fn workspace_choices(&self) -> Vec<(String, String)> {
+        self.choices()
+            .into_iter()
+            .map(|id| {
+                let parked = self.parked.iter().find(|w| w.id == id);
+                let count = if &id == self.workspace_id() {
+                    self.tabs.len()
+                } else {
+                    parked.map_or(0, |w| w.tabs.len())
+                };
+                let mut detail = if parked.is_some_and(|w| w.closed) {
+                    "Recent".into()
+                } else if count == 1 {
+                    "1 tab".into()
+                } else {
+                    format!("{count} tabs")
+                };
+                if let Project(path) = &id {
+                    detail.push_str(&format!(" · {}", path.display()));
+                }
+                (id.label(), detail)
+            })
+            .collect()
+    }
+
+    pub fn active_workspace_index(&self) -> usize {
+        self.choices().iter().position(|id| id == self.workspace_id()).unwrap_or(0)
+    }
+
+    pub fn select_workspace(&mut self, index: usize) -> Result<()> {
+        let id = self
+            .choices()
+            .into_iter()
+            .nth(index)
+            .ok_or_else(|| Error::other("Workspace no longer available"))?;
+        self.activate_workspace(id)
+    }
+
+    fn activate_workspace(&mut self, id: WorkspaceId) -> Result<()> {
+        if let Project(root) = id {
+            return self.open_folder(&root);
+        }
+        self.switch_to_workspace(id);
+        if self.tabs.is_empty() {
+            self.new_scratch();
+        }
+        Ok(())
+    }
+
+    pub fn prompt_open_folder(&mut self) {
+        let e = self.active();
+        e.set_mode(Mode::Command);
+        e.cmd = "open-folder ".into();
+        e.prompt_cursor = None;
+    }
+
+    fn switch_to_workspace(&mut self, id: WorkspaceId) {
+        if self.workspace.as_ref() == Some(&id) {
+            return;
+        }
+        let next = self.parked.iter().position(|w| w.id == id).map(|i| self.parked.remove(i));
+        let previous = self.workspace.replace(id).unwrap_or(Scratch);
+        if !self.tabs.is_empty() || matches!(previous, Project(_)) {
+            self.parked.insert(
+                0,
+                Parked {
+                    id: previous,
+                    tabs: take(&mut self.tabs),
+                    panes: take(&mut self.panes),
+                    closed: false,
+                },
+            );
+        }
+        self.panes = Panes::default();
+        if let Some(w) = next {
+            self.tabs = w.tabs;
+            self.panes = w.panes;
+        }
+    }
+
+    pub fn switch_to_ghosttext(&mut self) {
+        if self.workspace_enabled() {
+            self.switch_to_workspace(GhostText);
+        }
+    }
+
+    pub(super) fn leave_empty_workspace(&mut self) {
+        if self.tabs.is_empty() && matches!(self.workspace_id(), Files | GhostText) {
+            let id = self.parked.iter().find(|w| !w.closed).map_or(Scratch, |w| w.id.clone());
+            self.switch_to_workspace(id);
+        }
+    }
+
+    pub fn close_folder(&mut self) -> Result<()> {
+        if self.project_root().is_none() {
+            return Err(Error::other("No folder open"));
+        }
+        let next = if self.parked.iter().any(|w| w.id == Files) { Files } else { Scratch };
+        self.activate_workspace(next)?;
+        self.parked[0].closed = true;
+        Ok(())
+    }
+
+    pub fn open_folder(&mut self, path: &Path) -> Result<()> {
+        let root = path.canonicalize()?;
+        fs::read_dir(&root)?;
+        if root.to_str().is_none() {
+            return Err(Error::other("Folder path must be UTF-8"));
+        }
+        if self.project_root() == Some(&root) {
+            return Ok(());
+        }
+        if self.choices().iter().any(|id| {
+            matches!(id, Project(p) if p != &root && (p.starts_with(&root) || root.starts_with(p)))
+                && !self.parked.iter().any(|w| &w.id == id && w.closed)
+        }) {
+            return Err(Error::other("Close the overlapping project first"));
+        }
+        self.switch_to_workspace(Project(root.clone()));
+        for w in &mut self.parked {
+            let start = self.tabs.len();
+            for i in (0..w.tabs.len()).rev() {
+                if w.tabs[i].path.starts_with(&root) {
+                    self.tabs.insert(start, w.tabs.remove(i));
+                    w.panes.closed(i, w.tabs.len());
+                }
+            }
+        }
+        self.parked.retain(|w| !w.tabs.is_empty() || matches!(w.id, Project(_)));
+        if self.tabs.is_empty() {
+            self.new_scratch();
+        }
+        Ok(())
+    }
+
+    pub(super) fn destination(&self, path: &Path) -> WorkspaceId {
+        if self.project_root().is_some_and(|root| path.starts_with(root)) {
+            return self.workspace_id().clone();
+        }
+        self.parked
+            .iter()
+            .find(|w| !w.closed && matches!(&w.id, Project(root) if path.starts_with(root)))
+            .map_or(Files, |w| w.id.clone())
+    }
+
+    pub(super) fn route_file(&mut self, path: &Path) {
+        if !self.workspace_enabled() {
+            return;
+        }
+        let dest = self.destination(path);
+        self.switch_to_workspace(dest);
+        for w in &mut self.parked {
+            if w.closed
+                && let Some(i) = w.tabs.iter().position(|t| t.path == path)
+            {
+                self.tabs.push(w.tabs.remove(i));
+                w.panes.closed(i, w.tabs.len());
+                break;
+            }
+        }
+    }
+
+    pub(super) fn restore_scratch_workspace(&mut self, id: &str) -> Result<()> {
+        if let Some(root) = self.closed_projects.get(id).cloned() {
+            self.open_folder(&root)?;
+        } else if self.workspace_enabled() {
+            self.switch_to_workspace(Scratch);
+        }
+        Ok(())
+    }
+
+    pub fn background_scratch(&mut self, text: &str) -> String {
+        let previous = self.workspace.clone();
+        self.prepare_scratch();
+        let panes = self.panes;
+        self.add(None).unwrap();
+        let editor = self.active();
+        editor.replace_with_origin(0, 0, text, Some(InputOrigin::Review));
+        let title = editor.title();
+        self.panes = panes;
+        if let Some(id) = previous {
+            self.switch_to_workspace(id);
+        }
+        title
+    }
+
+    pub(in crate::editor) fn prepare_scratch(&mut self) {
+        if matches!(self.workspace_id(), Files | GhostText) {
+            self.switch_to_workspace(Scratch);
+        }
+    }
+
+    pub(super) fn route_saved_tab(&mut self) {
+        if !self.workspace_enabled() {
+            return;
+        }
+        let dest = self.destination(&self.tabs[self.panes.active()].path);
+        if &dest == self.workspace_id() {
+            return;
+        }
+        let tab = self.close(self.panes.active());
+        if self.tabs.is_empty() && self.project_root().is_some() {
+            self.new_scratch();
+        }
+        self.switch_to_workspace(dest);
+        self.panes.select(self.tabs.len());
+        self.tabs.push(tab);
+    }
+
+    pub(super) fn follow_document(&mut self, id: &str) -> Result<()> {
+        if let Some(w) = self
+            .parked
+            .iter()
+            .find(|w| w.tabs.iter().any(|e| e.persistent_document_id() == Some(id)))
+        {
+            self.activate_workspace(w.id.clone())?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_session_partitions_once_and_keeps_live_tabs_and_split() -> Result<()> {
+        let dir = tempdir()?;
+        let db = dir.path().join("session.sqlite");
+        let book = dir.path().join("book");
+        fs::create_dir(&book)?;
+        let chapter = book.join("chapter.md");
+        write(&chapter, "original")?;
+        let mut old = Session::restore(&db)?;
+        old.new_scratch();
+        old.active().replace(0, 0, "私用");
+        let note = old.conversation_scope();
+        old.add(Some(chapter.clone()))?;
+        old.active().set_mode(Mode::Insert);
+        old.active().set_external_selection(0..0);
+        old.active().replace(0, 0, "new ");
+        let id = old.conversation_scope();
+        old.persist(&db)?;
+        let mut s = Session::open_locked(&db, vec![], |_| {})?;
+        assert_eq!(s.workspace_id(), &Files);
+        assert_eq!(s.conversation_scope(), id);
+        assert_eq!(s.tabs.len(), 1);
+        s.open_argument(book.clone())?;
+        assert_eq!(s.active().buffer.text(), "new original");
+        let scope = s.conversation_scope();
+        s.new_scratch();
+        assert_eq!(scope, s.conversation_scope());
+        s.active().replace(0, 0, "別案");
+        s.panes.split_to(0, Axis::Vertical);
+        s.select_workspace(0)?;
+        assert_eq!(s.conversation_scope(), note);
+        assert_eq!(s.active().buffer.text(), "私用");
+        s.persist(&db)?;
+        let mut s = Session::open_locked(&db, vec![chapter.clone()], |_| {})?;
+        assert_eq!(s.conversation_scope(), scope);
+        assert_eq!(s.panes.tabs(), &[1, 0]);
+        assert_eq!(s.tabs[1].buffer.text(), "別案");
+        assert_eq!(s.all_tabs().count(), 3);
+        s.close_folder()?;
+        s.open_argument(chapter)?;
+        assert_eq!(s.conversation_scope(), id);
+        s.open_folder(&book)?;
+        assert_eq!(s.tabs.len(), 2);
+        assert_eq!(s.all_tabs().count(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn closed_scratch_returns_to_its_own_project() -> Result<()> {
+        let dir = tempdir()?;
+        let db = dir.path().join("session.sqlite");
+        let mut s = Session::open_locked(&db, vec![dir.path().to_owned()], |_| {})?;
+        s.active().replace(0, 0, "別案");
+        s.close_tab(&db, LastTab::NewScratch)?;
+        s.close_folder()?;
+        s.persist(&db)?;
+        let mut s = Session::open_locked(&db, vec![], |_| {})?;
+        assert!(s.reopen_closed_tab()?);
+        assert_eq!(s.project_root(), Some(dir.path().canonicalize()?.as_path()));
+        assert_eq!(s.active().buffer.text(), "別案");
+        Ok(())
+    }
+
+    #[test]
+    fn failed_open_preserves_focus_and_last_file_returns_to_project() -> Result<()> {
+        let dir = tempdir()?;
+        let db = dir.path().join("session.sqlite");
+        let root = dir.path().join("project");
+        fs::create_dir(&root)?;
+        let mut s = Session::open_locked(&db, vec![root.clone()], |_| {})?;
+        let bad = dir.path().join("bad");
+        write(&bad, [255])?;
+        assert!(s.open_argument(bad).is_err());
+        assert!(s.open_folder(dir.path()).is_err());
+        let original = s.conversation_scope();
+        s.active().replace(0, 0, "notes");
+        s.save_as(dir.path().join("notes.txt").to_str().unwrap())?;
+        assert_eq!(s.workspace_id(), &Files);
+        s.close_tab(&db, LastTab::NewScratch)?;
+        assert_eq!(s.conversation_scope(), original);
+        assert_eq!(s.active().buffer.text(), "");
+        Ok(())
+    }
+}
