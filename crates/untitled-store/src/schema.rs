@@ -1,3 +1,6 @@
+use std::{io, path::Path};
+
+use tempfile::NamedTempFile;
 use toasty::{
     Db, Error, Result,
     schema::Load,
@@ -14,6 +17,42 @@ pub(super) fn scalar<T: Load<Output = T>>(rows: Vec<Value>) -> Result<T> {
         .next()
         .ok_or_else(|| Error::invalid_statement("Missing result"))?;
     T::load(row.into_record()[0].take())
+}
+
+// VACUUM must run outside the migration transaction. Unlike copying the main file,
+// it takes a consistent snapshot including committed pages still in the WAL.
+pub(super) async fn backup_before_workspace(
+    db: &mut Db,
+    destination: &Path,
+    last_legacy: i64,
+) -> io::Result<()> {
+    let legacy = query(
+        "SELECT 1 FROM pragma_user_version WHERE user_version BETWEEN 0 AND ?1
+         AND EXISTS (SELECT 1 FROM sqlite_schema)",
+    )
+    .bind(last_legacy)
+    .exec(&mut *db)
+    .await
+    .map_err(io::Error::other)?;
+    if legacy.is_empty() {
+        return Ok(());
+    }
+    match destination.symlink_metadata() {
+        Ok(meta) if meta.is_file() && meta.len() > 0 => return Ok(()),
+        Ok(_) => return Err(io::Error::other(format!("Invalid backup: {}", destination.display()))),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err),
+    }
+    let temp = NamedTempFile::new_in(destination.parent().unwrap())?;
+    let path = temp.path().to_str().ok_or_else(|| io::Error::other("Invalid backup path"))?;
+    statement("VACUUM INTO ?1")
+        .bind(path)
+        .exec(db)
+        .await
+        .map_err(io::Error::other)?;
+    temp.as_file().sync_all()?;
+    temp.persist_noclobber(destination).map_err(|err| err.error)?;
+    Ok(())
 }
 
 // Each database owns its list. Step 1 checks the unversioned layout without reading any rows.

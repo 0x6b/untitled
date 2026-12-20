@@ -20,7 +20,7 @@ use tokio::runtime::{Builder, Runtime};
 use url::Url;
 
 use super::{
-    schema::{migrate_wal, scalar},
+    schema::{backup_before_workspace, migrate_wal, scalar},
     session::run,
 };
 
@@ -95,9 +95,17 @@ pub struct Thread {
     pub document: Option<String>,
     pub draft: String,
     pub messages: Vec<Message>,
+    /// Project-relative document names keyed by request position, separate from copied text.
+    pub targets: HashMap<usize, String>,
 }
 
 impl Thread {
+    pub fn target(&self, position: usize) -> Option<&str> {
+        let message = self.messages.get(position)?;
+        let request = if message.review.is_empty() { position } else { position.checked_sub(1)? };
+        self.targets.get(&request).map(String::as_str)
+    }
+
     pub fn decision_count(&self) -> usize {
         self.messages
             .iter()
@@ -189,6 +197,15 @@ impl ThreadRow {
                 accepted: accepted.map(|v| v != 0),
             });
         }
+        let mut targets = HashMap::new();
+        for row in sql::query("SELECT position, name FROM message_targets WHERE thread_id = ?1")
+            .bind(self.id)
+            .exec(&mut *db)
+            .await?
+        {
+            let (position, name) = <(i64, String)>::load(row)?;
+            targets.insert(position as usize, name);
+        }
         for row in sql::query("SELECT position, metadata FROM skill_uses WHERE thread_id = ?1")
             .bind(self.id)
             .exec(db)
@@ -204,6 +221,7 @@ impl ThreadRow {
             document: self.document,
             draft: self.draft,
             messages,
+            targets,
         })
     }
 }
@@ -227,6 +245,12 @@ const SKILL_USES: &str = "CREATE TABLE skill_uses (
     FOREIGN KEY (thread_id, position) REFERENCES messages(thread_id, position) ON DELETE CASCADE
 )";
 
+const MESSAGE_TARGETS: &str = "CREATE TABLE IF NOT EXISTS message_targets (
+    thread_id INTEGER NOT NULL, position INTEGER NOT NULL, name TEXT NOT NULL,
+    PRIMARY KEY (thread_id, position),
+    FOREIGN KEY (thread_id, position) REFERENCES messages(thread_id, position) ON DELETE CASCADE
+)";
+
 // Preserve the existing constraints for new and pre-Toasty databases.
 const CREATE: &[&str] = &[
     "CREATE TABLE threads (
@@ -246,6 +270,7 @@ const CREATE: &[&str] = &[
     )",
     REVIEWS,
     SKILL_USES,
+    MESSAGE_TARGETS,
 ];
 const MIGRATIONS: &[&[&str]] = &[
     &[
@@ -265,22 +290,24 @@ const MIGRATIONS: &[&[&str]] = &[
     ],
     &[REVIEWS, "ALTER TABLE threads ADD COLUMN parent_decisions INTEGER NOT NULL DEFAULT 0"],
     &[SKILL_USES],
+    &[MESSAGE_TARGETS],
 ];
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         let runtime = Builder::new_current_thread().enable_all().build()?;
-        let db = runtime
-            .block_on(async {
-                let mut db = Db::builder()
-                    .models(models!(ThreadRow, MessageRow))
-                    .max_pool_size(1)
-                    .build(Sqlite::open(path))
-                    .await?;
-                migrate_wal(&mut db, "chat", CREATE, MIGRATIONS).await?;
-                Ok::<_, toasty::Error>(db)
-            })
-            .map_err(Error::other)?;
+        let db = runtime.block_on(async {
+            let mut db = Db::builder()
+                .models(models!(ThreadRow, MessageRow))
+                .max_pool_size(1)
+                .build(Sqlite::open(path))
+                .await
+                .map_err(Error::other)?;
+            let backup = path.with_file_name("chat.pre-workspace.sqlite");
+            backup_before_workspace(&mut db, &backup, 6).await?;
+            migrate_wal(&mut db, "chat", CREATE, MIGRATIONS).await.map_err(Error::other)?;
+            Ok::<_, Error>(db)
+        })?;
         Ok(Self { db, runtime })
     }
 
@@ -414,6 +441,7 @@ impl Store {
             id,
             document: parent.document.clone(),
             draft: String::new(),
+            targets: HashMap::new(),
             messages: vec![Message {
                 role: Role::Assistant,
                 content,
@@ -589,6 +617,11 @@ impl Store {
                         .created_at(m.created_at)
                         .exec(&mut tx)
                         .await?;
+                    if let Some(target) = thread.targets.get(&position) {
+                        sql::query("INSERT INTO message_targets (thread_id, position, name) VALUES (?1, ?2, ?3)")
+                            .bind(id).bind(position as i64).bind(target)
+                            .exec(&mut tx).await?;
+                    }
                 }
                 // A tool call may arrive after the first chunk of the assistant's reply.
                 for (position, m) in thread.messages.iter().enumerate().skip(start.saturating_sub(1)) {

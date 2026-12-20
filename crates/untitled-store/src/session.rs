@@ -22,7 +22,7 @@ use toasty_driver_sqlite::Sqlite;
 use tokio::runtime::Builder;
 use untitled_history::Revision;
 
-use super::schema::{migrate, scalar};
+use super::schema::{backup_before_workspace, migrate, scalar};
 
 #[derive(Model)]
 struct Workspace {
@@ -81,22 +81,25 @@ pub(super) fn run<T>(future: impl Future<Output = Result<T>>) -> Result<T> {
     Builder::new_current_thread().enable_all().build()?.block_on(future)
 }
 
-const SESSION_MIGRATIONS: &[&[&str]] = &[&[
-    "SELECT id, state, created_at, updated_at FROM workspaces LIMIT 0",
-    "SELECT id, current, active_tip, undo_len, disk, disk_undo_len, last, closed, state,
+const SESSION_MIGRATIONS: &[&[&str]] = &[
+    &[
+        "SELECT id, state, created_at, updated_at FROM workspaces LIMIT 0",
+        "SELECT id, current, active_tip, undo_len, disk, disk_undo_len, last, closed, state,
         created_at, updated_at FROM documents LIMIT 0",
-    "SELECT document, id, parent, delta, created_at, updated_at FROM nodes LIMIT 0",
-    "SELECT path, document, created_at, updated_at FROM file_bindings LIMIT 0",
-]];
+        "SELECT document, id, parent, delta, created_at, updated_at FROM nodes LIMIT 0",
+        "SELECT path, document, created_at, updated_at FROM file_bindings LIMIT 0",
+    ],
+    // Older writers would drop inactive tabs when reserializing the workspace JSON.
+    &[],
+];
 
 async fn connect(path: &Path) -> Result<Db> {
     if !path.try_exists()? {
         return Err(Error::new(ErrorKind::NotFound, "Session database is missing"));
     }
     let mut db = open_database(path).await?;
-    migrate(&mut db, "session", &[], SESSION_MIGRATIONS)
-        .await
-        .map_err(Error::other)?;
+    backup_before_workspace(&mut db, &path.with_file_name("session.pre-workspace.sqlite"), 1).await?;
+    migrate(&mut db, "session", &[], SESSION_MIGRATIONS).await.map_err(Error::other)?;
     Ok(db)
 }
 

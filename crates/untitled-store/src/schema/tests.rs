@@ -49,7 +49,11 @@ fn stores_adopt_unversioned_data_and_refuse_newer_versions() -> Result<()> {
             _ => unreachable!(),
         };
         open()?;
-        let version = if name == "chat" { 6 } else { 1 };
+        let version = match name {
+            "session" => 2,
+            "chat" => 7,
+            _ => 1,
+        };
         assert_eq!(sql(&path, &["PRAGMA user_version"])?, version);
         if name == "chat" {
             sql(
@@ -58,6 +62,7 @@ fn stores_adopt_unversioned_data_and_refuse_newer_versions() -> Result<()> {
                     "DROP TABLE review_items",
                     "ALTER TABLE threads DROP COLUMN parent_decisions",
                     "DROP TABLE skill_uses",
+                    "DROP TABLE message_targets",
                     "ALTER TABLE threads DROP COLUMN parent_message_count",
                     "ALTER TABLE threads DROP COLUMN parent_thread_id",
                     "ALTER TABLE threads DROP COLUMN title_source",
@@ -97,6 +102,53 @@ fn stores_adopt_unversioned_data_and_refuse_newer_versions() -> Result<()> {
         let before = fs::read(&path)?;
         assert!(open().unwrap_err().to_string().contains("version 99"));
         assert_eq!(fs::read(&path)?, before);
+    }
+    Ok(())
+}
+
+#[test]
+fn workspace_backups_are_required_once_before_upgrading() -> Result<()> {
+    let dir = tempdir()?;
+    let parent = dir.path().join("user's data");
+    fs::create_dir(&parent)?;
+    for (name, version) in [("session", 1), ("chat", 6)] {
+        let path = parent.join(format!("{name}.sqlite"));
+        let backup = parent.join(format!("{name}.pre-workspace.sqlite"));
+        let open = || match name {
+            "session" => session(&path),
+            _ => chat::Store::open(&path).map(drop),
+        };
+        open()?;
+        open()?;
+        assert!(!backup.exists());
+        sql(&path, &["PRAGMA user_version=99", "PRAGMA user_version"])?;
+        assert!(open().is_err());
+        assert!(!backup.exists());
+
+        let downgrade = |change: &str| {
+            let stamp = format!("PRAGMA user_version={version}");
+            let mut setup = vec![change];
+            if name == "chat" {
+                setup.push("DROP TABLE message_targets");
+            }
+            setup.extend([stamp.as_str(), "PRAGMA user_version"]);
+            sql(&path, &setup)
+        };
+        downgrade("CREATE TABLE marker AS SELECT 42 AS value")?;
+        fs::create_dir(&backup)?;
+        assert!(open().is_err());
+        assert_eq!(sql(&path, &["PRAGMA user_version"])?, version);
+        fs::remove_dir(&backup)?;
+        open()?;
+        assert_eq!(sql(&path, &["PRAGMA user_version"])?, version + 1);
+        assert_eq!(sql(&backup, &["PRAGMA user_version"])?, version);
+        assert_eq!(sql(&backup, &["SELECT value FROM marker"])?, 42);
+
+        // A retry after publication must keep the original snapshot.
+        let before = fs::read(&backup)?;
+        downgrade("UPDATE marker SET value=43")?;
+        open()?;
+        assert_eq!(fs::read(&backup)?, before);
     }
     Ok(())
 }
@@ -168,6 +220,9 @@ fn legacy_move_recovers_committed_rows_from_wal() -> Result<()> {
     })?;
     session(&db)?;
     assert_eq!(sql(&db, &["SELECT updated_at FROM workspaces WHERE id=0"])?, 18);
+    let backup = dir.path().join("session.pre-workspace.sqlite");
+    assert_eq!(sql(&backup, &["PRAGMA user_version"])?, 0);
+    assert_eq!(sql(&backup, &["SELECT updated_at FROM workspaces WHERE id=0"])?, 18);
     Ok(())
 }
 
