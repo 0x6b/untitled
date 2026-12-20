@@ -90,7 +90,17 @@ Older versions cannot open the upgraded databases. To roll back, quit both edito
 
 In either file picker, <kbd>Ctrl</kbd>+<kbd>s</kbd> opens the selection below the current pane and <kbd>Ctrl</kbd>+<kbd>v</kbd> opens it to the right. <kbd>Ctrl</kbd>+<kbd>t</kbd> toggles the preview in both frontends. The desktop editor also accepts <kbd>Ctrl</kbd>+<kbd>p</kbd>. Plain <kbd>p</kbd> filters the file list.
 
-<kbd>Space</kbd> <kbd>/</kbd> searches project files from the same root as <kbd>Space</kbd> <kbd>f</kbd> and respects ignore files. The query is literal and smart-case. Use <kbd>↑</kbd>/<kbd>↓</kbd> to select a result and <kbd>Enter</kbd> to jump to it.
+<kbd>Space</kbd> <kbd>/</kbd> (`:global-search`) searches files from the same root as <kbd>Space</kbd> <kbd>f</kbd>, plus drafts, closed scratch tabs, saved revisions and Ed conversations in the current workspace. File discovery respects ignore files. Search uses unsaved tab text and excludes GhostText. Matches are literal, with smart case for documents and exact case for conversations. Ed's `search` tool only searches sources Ed already has permission to read.
+
+Use <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> to change sources without retyping. **All scratch** includes other workspaces. Results arrive independently. An ellipsis marks a running source, and `+` means moving near the end asks for another page.
+
+Select a result with <kbd>↑</kbd>/<kbd>↓</kbd> or a click, then press <kbd>p</kbd> to toggle its read-only preview, as in Explorer. Press <kbd>←</kbd> or <kbd>→</kbd> to return to the query, where `p` types a letter. <kbd>Ctrl</kbd>+<kbd>t</kbd> works in either place.
+
+With a result selected, `y` copies a Markdown link to the current document and `Y` copies a permalink to the matched revision. Neither includes a quote. On desktop, `q` adds the matching line or chat excerpt to your Ed draft with a permalink when available. For unopened files it uses a live link. Search keeps focus so you can collect more quotes. Nothing is sent until you send the draft. Check excerpts before sending, especially from **All scratch**: the text you quote can come from outside Ed’s normal scope.
+
+Ask Ed to “show results for rain in the Search panel” to start the same local search. For that query, the panel skips the message you just sent, even when you switch to Chat. The panel sends no results back to Ed. If you switch tabs or start a new draft in chat before Ed opens the panel, the request leaves your work in place.
+
+Press <kbd>Enter</kbd> to jump to a match. Scratch tabs open in their original workspace. A historical revision opens as a new scratch copy, leaving the original untouched. A conversation opens at the message in Ed on desktop; in the terminal, Enter toggles expanded context. Press <kbd>Space</kbd> <kbd>/</kbd> again in the same workspace and search root to return to the results, or <kbd>Esc</kbd> in search to dismiss them.
 
 ## Tabs
 
@@ -404,6 +414,31 @@ The preview follows the <kbd>j</kbd> / <kbd>k</kbd> selection and shows up to th
 
 Scroll with the mouse wheel over the preview. It opens next to Explorer and covers the leftmost 70% of the editor without changing the document's wrapping or scroll position. The preview closes when focus leaves the sidebar.
 
+## Links between documents
+
+Use `:copy-link` to follow the latest version or `:copy-permalink` to preserve the version you see now. Both copy Markdown. With just a cursor you get a link to the current line. With a selection you also get the selected text as a block quote. For example:
+
+```markdown
+[第一章.md › 雨の朝](untitled://doc/UUID/rev/12#L5-L6)
+
+> 雨の匂いで目が覚めた。
+> 窓を開けると、まだ街は眠っていた。
+```
+
+The label uses the file name and the nearest preceding heading at the start of the selection. A scratch uses the first H1 as its title, or a heading or the first nonblank line if it has no H1. Paste links into another document, for example a scratch index. Press `Space o` on a link or a bare URI, or run `:open-uri URI`. To extract the address from a Markdown link, use `:copy-link-address`.
+
+On desktop, right-click a tab for the whole document, the editor for the current lines or a file in Explorer for the file. In Explorer, `y` and `Y` also copy a link and a permalink respectively. Open a file before creating a permalink. In Ed, Ctrl+Shift+M copies a Markdown link to the conversation, the message in the reader or the file in a Read preview, depending on focus.
+
+| Address | Opens |
+|---|---|
+| `untitled://doc/UUID#L2-L4` | Lines 2 through 4 of the current document, including a closed scratch in its own workspace |
+| `untitled://doc/UUID/rev/12#L3` | A new scratch copy of stored revision 12 at line 3 |
+| `untitled://chat/7/msg/2` | The second message in chat 7. Omit `/msg/2` for the conversation. The terminal shows read-only context. |
+| `file:///path/to/notes.md#L3` | A local file at its current path |
+| `untitled://project/KEY/notes.md#L3` | A file relative to the original active project, without its absolute directory in the citation |
+
+Document and chat addresses depend on the local session and chat databases. Line numbers in live links do not track edits. Creating a permalink saves the revision in local history without writing the source file. Further typing in Insert starts a new undo group. A blank scratch with no revision cannot have a permalink. Ed can read linked sources only within its existing read permissions. A link alone never grants access.
+
 ## Markdown display
 
 <kbd>Space</kbd> <kbd>o</kbd> supports links with a heading fragment such as `notes.md#決定事項`.
@@ -418,7 +453,7 @@ An image on its own line in a file-backed Markdown buffer, such as `![Diagram](a
 
 Copy formatted text from a browser or chat app and press <kbd>Space</kbd> <kbd>p</kbd> (`:paste-as-markdown`). When the clipboard includes HTML, untitled converts headings, emphasis, links, lists, quotes, code and simple tables to Markdown. Otherwise it pastes plain text. This works on desktop and in a local terminal with clipboard access. Over SSH, use the terminal's paste shortcut for plain text.
 
-Select plain text on one line in Normal or Select mode and paste a single HTTP or HTTPS URL to turn the selection into a link. This works in Markdown files and unnamed drafts. Code, existing links and images keep ordinary paste behavior. Use <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> on desktop or your terminal's paste shortcut.
+Select plain text on one line in Normal or Select mode and paste a single HTTP, HTTPS or local untitled URI to turn the selection into a link. This works in Markdown files and unnamed drafts. Code, existing links and images keep ordinary paste behavior. Use <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> on desktop or your terminal's paste shortcut.
 
 On desktop, paste a screenshot with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> in a saved Markdown file. The editor creates `images` beside the document and inserts a link such as `![](./images/2026-12-13_14-32-05.png)`. The name uses local time at paste. If it already exists, the editor adds `-2`, `-3`, and so on. Undo removes the link and leaves the PNG on disk.
 
