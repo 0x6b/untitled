@@ -2,6 +2,7 @@ use super::*;
 
 pub(super) const COMMANDS: &[(&str, &str)] = &[
     ("/new", "Start a new chat"),
+    ("/btw", "Ask a side question using this conversation"),
     ("/handoff", "Continue in a new chat"),
     ("/history", "Browse conversations"),
     ("/search", "Search all chats"),
@@ -36,7 +37,7 @@ impl Completion {
         self.selected = None;
     }
 
-    pub(super) fn update(&mut self, input: &Editor, definitions: Option<&Definitions>) {
+    pub(super) fn update(&mut self, input: &Editor, definitions: Option<&Definitions>, btw: bool) {
         let cmd = &input.cmd;
         if !cmd.starts_with(['/', '$']) || input.prompt_pos() != cmd.len() || cmd.contains('\n') {
             *self = Self::default();
@@ -64,7 +65,16 @@ impl Completion {
                 });
             }
         };
-        if cmd.starts_with('$') {
+        if btw && cmd.starts_with('/') {
+            add("/", "back", "Return to the main chat", None);
+            for &(name, description) in COMMANDS {
+                if matches!(name, "/history" | "/search" | "/quote" | "/copy" | "/new") {
+                    add("/", &name[1..], description, None);
+                }
+            }
+        } else if btw {
+            return;
+        } else if cmd.starts_with('$') {
             if let Some(definitions) = definitions {
                 for (name, description, hint) in definitions.skill_descriptions() {
                     add("$", name, description, hint);
@@ -82,7 +92,7 @@ impl Completion {
     fn accept(&mut self, input: &mut Editor, index: usize) {
         let name = &self.items[index].name;
         let mut value = name.clone();
-        if name == "/search" || name == "/ed" || name.starts_with('$') {
+        if name == "/search" || name == "/btw" || name == "/ed" || name.starts_with('$') {
             value.push(' ');
         }
         input.prompt_replace(0..input.cmd.len(), &value);

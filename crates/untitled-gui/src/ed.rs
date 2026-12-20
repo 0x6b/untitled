@@ -42,8 +42,7 @@ enum Update {
 }
 
 fn run(
-    document: Document,
-    turn: Turn,
+    tools: Option<(Document, Turn)>,
     messages: &[ed::Message],
     tx: &async_channel::Sender<Update>,
     confirmations: &mpsc::Receiver<ToolResult<Receipt>>,
@@ -55,6 +54,9 @@ fn run(
         reply.upgrade().is_some_and(|tx| {
             !tx.is_closed() && (text.is_empty() || tx.try_send(Update::Text(text.to_owned())).is_ok())
         })
+    };
+    let Some((document, turn)) = tools else {
+        return ed::run_btw(messages, delta);
     };
     ed::run(
         document,
@@ -86,7 +88,7 @@ pub struct Conversation {
 }
 
 struct Request {
-    target: Target,
+    target: Option<Target>,
     document: DocumentId,
     message: (i64, usize),
     receipt: bool,
@@ -154,22 +156,24 @@ impl Conversation {
 
     pub fn start(
         &mut self,
-        turn: Turn,
+        turn: Option<Turn>,
         session: &mut Session,
         db: &Path,
         handle: AppHandle<Workspace>,
     ) {
         let id = self.thread.id;
         let messages = ed::messages(&self.thread);
-        self.sent_selection = session.active().external_selections().next().is_some();
+        self.sent_selection = turn.is_some() && session.active().external_selections().next().is_some();
         let count = self.thread.messages.len();
         self.research.remove(&(count - 1));
         self.sources.clear();
         self.notice.clear();
-        let (target, document) = Document::capture_tabs(session, db.to_owned(), id);
-        // Git access depends only on the writer's exact words, not the project target label.
-        let prompt = &self.thread.messages.last().unwrap().content;
-        let document = document.with_git_request(ed::GitRequest::from_prompt(prompt));
+        let (target, tools) = turn.map(|turn| {
+            let (target, doc) = Document::capture_tabs(session, db.to_owned(), id);
+            // Git access depends only on the writer's exact words, not the project target label.
+            let prompt = &self.thread.messages.last().unwrap().content;
+            (target, (doc.with_git_request(ed::GitRequest::from_prompt(prompt)), turn))
+        }).unzip();
         let (tx, rx) = unbounded();
         let (confirm, confirmations) = channel();
         let token = Arc::new(());
@@ -185,7 +189,7 @@ impl Conversation {
         // Keep the target and tracked ranges on the UI thread. Batch stream updates so
         // the UI only needs to save and lay out Markdown once per batch.
         spawn(move || {
-            let worker = spawn(move || run(document, turn, &messages, &tx, &confirmations));
+            let worker = spawn(move || run(tools, &messages, &tx, &confirmations));
             while let Ok(first) = rx.recv_blocking() {
                 sleep(Duration::from_millis(40));
                 let mut updates = vec![first];
@@ -249,7 +253,7 @@ impl Conversation {
                 }
                 Update::Apply(Action::GitDiff) => {
                     let editor = session.active();
-                    if !request.target.matches_tab(editor) || self.commit.is_some() {
+                    if !request.target.as_ref().is_some_and(|t| t.matches_tab(editor)) || self.commit.is_some() {
                         let _ =
                             request.confirm.send(Err("Return to the original tab and try again"));
                         continue;
@@ -299,8 +303,9 @@ impl Conversation {
                     }
                 }
                 Update::Apply(action) => {
-                    let result =
-                        ed::apply(action, &request.target, session, reviews, request.message);
+                    let result = request.target.as_ref().ok_or("No edit target").and_then(|target| {
+                        ed::apply(action, target, session, reviews, request.message)
+                    });
                     let _ = request.confirm.send(result.map(|(value, title)| {
                         let notice = match &value {
                             Receipt::Diff(_) | Receipt::Pending => unreachable!(),
@@ -371,7 +376,7 @@ fn agent_spinners_finish_independently_of_ed() {
         id = chat.thread.id;
         let session = s.session.get_mut();
         chat.request = Some(Request {
-            target: Document::capture_tabs(session, s.file.clone(), id).0,
+            target: Some(Document::capture_tabs(session, s.file.clone(), id).0),
             document: session.active().buffer.document_id().clone(),
             message: (id, 1),
             receipt: false,
@@ -422,7 +427,7 @@ fn streaming_reply_completes_an_alert_without_formatting_the_prompt() {
         id = chat.thread.id;
         let session = s.session.get_mut();
         chat.request = Some(Request {
-            target: Document::capture_tabs(session, s.file.clone(), id).0,
+            target: Some(Document::capture_tabs(session, s.file.clone(), id).0),
             document: session.active().buffer.document_id().clone(),
             message: (id, 1),
             receipt: false,
@@ -508,7 +513,7 @@ fn check_git_approval(dirty: bool) {
     let mut doc =
         doc.with_git_request(ed::GitRequest::from_prompt(&chat.thread.messages[0].content));
     chat.request = Some(Request {
-        target,
+        target: Some(target),
         document: session.active().buffer.document_id().clone(),
         message: (id, 1),
         receipt: false,
@@ -579,7 +584,7 @@ fn automatic_skill_and_late_resource_link_to_the_original_request() {
         let session = s.session.get_mut();
         let token = Arc::new(());
         chat.request = Some(Request {
-            target: Document::capture_tabs(session, s.file.clone(), id).0,
+            target: Some(Document::capture_tabs(session, s.file.clone(), id).0),
             document: session.active().buffer.document_id().clone(),
             message: (id, 1),
             receipt: false,
@@ -678,7 +683,7 @@ fn only_a_proposal_for_the_focused_prompt_returns_to_the_editor() {
         let (confirm, replies) = channel();
         let token = Arc::new(());
         chat.request = Some(Request {
-            target,
+            target: Some(target),
             document: session.active().buffer.document_id().clone(),
             message: (id, 1),
             receipt: false,

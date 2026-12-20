@@ -96,7 +96,7 @@ impl Sidebar {
 
     pub(super) fn refresh_links(&mut self) {
         self.links.clear();
-        let id = self.active.thread.id;
+        let id = self.main_chat().thread.id;
         if id == 0 {
             return;
         }
@@ -116,22 +116,35 @@ impl Sidebar {
                     Link {
                         at: 0,
                         target: parent.thread,
-                        via: Some(child),
+                        kind: Kind::Handoff(Some(child)),
                         label: "↩ Open original conversation".into(),
                     },
                 );
-            } else if parent.count <= self.active.thread.messages.len() {
+            } else if parent.count <= self.main_chat().thread.messages.len() {
                 if let Some(n) = numbers.get(&child) {
                     write!(title, " ({n})").unwrap();
                 }
                 self.links.push(Link {
                     at: parent.count,
                     target: child,
-                    via: None,
+                    kind: Kind::Handoff(None),
                     label: format!("Handoff to {title} ↗"),
                 });
             }
         }
+        let Ok(chats) = self.store.side_chats(id) else {
+            self.active.notice = "Cannot read side chats".into();
+            return;
+        };
+        for (target, at, label, replies) in chats {
+            self.links.push(Link { at, target, label, kind: Kind::Btw(replies) });
+        }
+        if let Some(aside) = &self.active.thread.btw && self.active.thread.id == 0 {
+            self.links.push(Link {
+                at: aside.snapshot.len(), target: 0, label: String::new(), kind: Kind::Btw(0),
+            });
+        }
+        self.links.sort_by_key(|l| l.at);
     }
 
     // Each separator has its own virtual row, even after a very long message.
@@ -163,12 +176,12 @@ impl Sidebar {
             return;
         };
         self.navigate(session, thread);
-        let scope = format!("history-{id}");
+        let scope = format!("history-{}", self.main_chat().thread.id);
         if let Some(child) = via {
             tx.release_stick_bottom(&scope);
             tx.scroll_center_in_instant(scope, format!("handoff-{child}"));
         } else {
-            tx.scroll_to_bottom_instant(scope);
+            self.reveal_input(tx);
         }
     }
 }
@@ -191,17 +204,30 @@ pub(super) fn numbers<'a>(
 pub(super) struct Link {
     at: usize,
     target: i64,
-    via: Option<i64>,
+    kind: Kind,
     label: String,
+}
+
+enum Kind {
+    Handoff(Option<i64>),
+    Btw(usize),
 }
 
 impl Link {
     pub(super) fn key(&self) -> String {
-        format!("handoff-{}", self.target)
+        match self.kind {
+            Kind::Handoff(_) => format!("handoff-{}", self.target),
+            Kind::Btw(_) => format!("btw-{}", self.target),
+        }
     }
 
-    pub(super) fn view(&self, kit: &Kit, source: i64) -> El {
-        let (id, via) = (self.target, self.via);
+    pub(super) fn view(&self, side: &Sidebar, kit: &Kit, width: f32, font: f32) -> El {
+        let id = self.target;
+        let source = side.active.thread.id;
+        let via = match self.kind {
+            Kind::Btw(replies) => return side.btw_view(id, &self.label, replies, kit, width, font),
+            Kind::Handoff(via) => via,
+        };
         text(self.label.clone())
             .font(kit.ty.ui)
             .color(kit.c.border_focus)

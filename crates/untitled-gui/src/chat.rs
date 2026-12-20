@@ -36,6 +36,7 @@ use crate::{
 };
 
 pub(crate) mod agents;
+mod btw;
 mod completion;
 pub(crate) mod git;
 mod handoff;
@@ -123,7 +124,7 @@ struct Sidebar {
     handoff: Option<Arc<Pending>>,
     links: Vec<Link>,
     active: Conversation,
-    replies: RefCell<HashMap<usize, Vec<Section>>>,
+    replies: RefCell<HashMap<(i64, usize), Vec<Section>>>,
     background: HashMap<i64, Conversation>,
     document: Option<String>,
     target: Option<String>,
@@ -142,17 +143,26 @@ struct Sidebar {
 
 impl Sidebar {
     fn resume(&mut self, thread: Thread) {
+        let parent = thread.btw.as_ref().map(|aside| aside.parent);
+        if let Some(id) = parent && self.active.thread.id != id && !self.background.contains_key(&id) {
+            let Ok(main) = self.store.load(id) else {
+                self.active.notice = "Cannot open main chat".into();
+                return;
+            };
+            self.background.insert(id, Conversation::resume(main));
+        }
         self.handoff = None;
         self.reference = None;
         self.history.close();
         self.replies.get_mut().clear();
-        if self.active.running() {
+        if self.active.running() || Some(self.active.thread.id) == parent {
             self.background.insert(self.active.thread.id, take(&mut self.active));
         }
         self.active = self
             .background
             .remove(&thread.id)
             .unwrap_or_else(|| Conversation::resume(thread));
+        self.background.retain(|id, chat| Some(*id) == parent || chat.running() || chat.unsaved);
         self.screen = Screen::Compose;
         self.completion = Default::default();
         self.prompt = Editor::default();
@@ -241,7 +251,11 @@ impl Sidebar {
         let draft = if local { "" } else { &self.prompt.cmd };
         if self.active.thread.draft != draft {
             self.active.thread.draft = draft.to_owned();
+            let new_aside = self.active.thread.btw.is_some() && self.active.thread.id == 0;
             self.active.persist(&mut self.store);
+            if new_aside {
+                self.refresh_links();
+            }
         }
     }
 
@@ -257,6 +271,10 @@ impl Sidebar {
 
     fn quote(&mut self, editor: &Editor) {
         let selection = &editor.buffer.text()[editor.external_selection()];
+        self.insert_quote(selection);
+    }
+
+    fn insert_quote(&mut self, selection: &str) {
         if selection.is_empty() {
             self.active.notice = "Select text in the editor first".into();
             return;
@@ -517,7 +535,8 @@ impl Workspace {
             chat.handoff = None;
             chat.reference = None;
         }
-        chat.completion.update(&chat.prompt, self.definitions.as_ref());
+        let btw = chat.active.thread.btw.is_some();
+        chat.completion.update(&chat.prompt, self.definitions.as_ref(), btw);
         // Ctrl+Enter submits even when the slash menu is still open. Esc must stop the worker.
         if chat.handoff.is_some() {
             chat.completion.dismiss();
@@ -531,14 +550,14 @@ impl Workspace {
         }
         if self.panels.ed && !chat.detached() && matches!(chat.screen, Screen::Compose) {
             let messages = ed::messages(&chat.active.thread);
-            let draft = if matches!(local_command(&chat.prompt.cmd), Some(("handoff", _))) {
+            let draft = if matches!(local_command(&chat.prompt.cmd), Some(("handoff" | "btw" | "back", _))) {
                 ""
             } else {
                 &chat.prompt.cmd
             };
             let manual = manual_skill(draft);
-            let turn = self.definitions.as_ref().and_then(|defs| defs.turn(manual).ok());
-            chat.usage.update(messages, draft, chat.has_selection, turn);
+            let turn = self.definitions.as_ref().filter(|_| !btw).and_then(|defs| defs.turn(manual).ok());
+            chat.usage.update(messages, draft, chat.has_selection, turn, btw);
         }
     }
 
@@ -610,8 +629,23 @@ impl Workspace {
         if chat.handoff.is_some() {
             return;
         }
-        if let Some((name, arg)) = local_command(&chat.prompt.cmd) {
+        if let Some(("btw", question)) = local_command(&chat.prompt.cmd) {
+            let question = question.to_owned();
+            if !chat.begin_btw(question) {
+                return;
+            }
+            if !chat.active.awaiting_reply() {
+                chat.reveal_input(tx);
+                return;
+            }
+        } else if let Some((name, arg)) = local_command(&chat.prompt.cmd) {
             let result = match name {
+                "back" if arg.is_empty() && chat.active.thread.btw.is_some() => {
+                    return chat.back_to_main(None);
+                }
+                "handoff" | "commit" | "ed" if chat.active.thread.btw.is_some() => {
+                    Err("Return to the main chat first".into())
+                }
                 "" => Ok(COMMANDS.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(" · ")),
                 "ed" if arg == "restore-defaults" => return self.preview_ed_restore(),
                 "ed" if arg == "skills" => return self.list_skills(),
@@ -674,10 +708,6 @@ impl Workspace {
         if chat.active.running() {
             return;
         }
-        let Some(definitions) = &self.definitions else {
-            chat.active.notice = "Cannot locate Ed directory".into();
-            return;
-        };
         let sending = !chat.prompt.cmd.trim().is_empty();
         let manual = if sending {
             manual_skill(&chat.prompt.cmd)
@@ -693,11 +723,23 @@ impl Workspace {
         } else {
             return;
         };
-        let turn = match definitions.turn(manual) {
-            Ok(turn) => turn,
-            Err(error) => {
-                chat.active.notice = error;
+        let turn = if chat.active.thread.btw.is_some() {
+            if manual.is_some() && sending {
+                chat.active.notice = "Use skills in the main chat".into();
                 return;
+            }
+            None
+        } else {
+            let Some(definitions) = &self.definitions else {
+                chat.active.notice = "Cannot locate Ed directory".into();
+                return;
+            };
+            match definitions.turn(manual) {
+                Ok(turn) => Some(turn),
+                Err(error) => {
+                    chat.active.notice = error;
+                    return;
+                }
             }
         };
         if sending {
@@ -708,7 +750,7 @@ impl Workspace {
                 resources: Vec::new(),
             });
             let thread = &mut chat.active.thread;
-            if let Some(target) = &chat.target {
+            if let Some(target) = &chat.target && thread.btw.is_none() {
                 thread.targets.insert(thread.messages.len(), target.clone());
             }
             thread.messages.push(message);
@@ -719,14 +761,18 @@ impl Workspace {
         if chat.active.unsaved || !chat.active.awaiting_reply() {
             return;
         }
-        tx.scroll_to_bottom_instant(format!("history-{}", chat.active.thread.id));
+        chat.reveal_input(tx);
         let session = self.session.get_mut();
         chat.active.start(turn, session, &self.file, self.handle.clone());
     }
 
-    fn copy_chat(&mut self, position: Option<usize>, tx: &mut Tx) {
+    fn copy_chat(&mut self, id: i64, position: Option<usize>, tx: &mut Tx) {
         let Some(side) = &mut self.chat.0 else { return };
-        let messages = &side.active.thread.messages;
+        let chat = if id == side.active.thread.id { &side.active } else { side.main_chat() };
+        if chat.thread.id != id {
+            return;
+        }
+        let messages = &chat.thread.messages;
         if messages.is_empty() {
             side.active.notice = "No messages".into();
             return;
@@ -748,12 +794,13 @@ impl Workspace {
             return;
         }
         let latest = chat.active.thread.messages.len().saturating_sub(1);
+        let id = chat.active.thread.id;
         match command {
-            CopyChat => self.copy_chat(None, tx),
+            CopyChat => self.copy_chat(id, None, tx),
             CopyMessage => {
                 let i =
                     if let Screen::Read { position, .. } = chat.screen { position } else { latest };
-                self.copy_chat(Some(i), tx);
+                self.copy_chat(id, Some(i), tx);
             }
             ReadChat => chat.read(latest),
             FindChat | FindChats => chat.find(command == FindChats),
@@ -877,6 +924,12 @@ impl Workspace {
                     chat.screen = Screen::Find(search.take().unwrap());
                 }
                 K::Esc | K::Tab => chat.screen = Screen::Compose,
+                K::Char('q') if chat.active.thread.btw.is_some() && chat.document == chat.active.thread.document => {
+                    let quote = editor.buffer.text()[editor.buffer.primary_range()].to_owned();
+                    if !quote.is_empty() {
+                        chat.back_to_main(Some(quote));
+                    }
+                }
                 K::Char('n' | 'N') if search.is_some() => {
                     let query = &search.as_ref().unwrap().input.cmd;
                     let text = editor.buffer.text();
@@ -944,6 +997,10 @@ impl Workspace {
                     (K::Esc, _) if chat.reference.take().is_some() => (),
                     (K::Esc, _) if chat.handoff.take().is_some() => {
                         chat.active.notice = "Stopped".into();
+                    }
+                    (K::Esc, _) if chat.active.thread.btw.is_some() => {
+                        chat.back_to_main(None);
+                        return true;
                     }
                     (K::Esc, _) => {
                         self.chat_focused = false;
@@ -1055,12 +1112,7 @@ fn copy_button(kit: &Kit, button: IconButton, id: i64, position: Option<usize>) 
             "Copy conversation as Markdown"
         })
         .on_press(move |s: &mut Workspace, tx: &mut Tx| {
-            let Some(side) = &mut s.chat.0 else { return };
-            let thread = &side.active.thread;
-            if thread.id != id {
-                return;
-            }
-            s.copy_chat(position, tx);
+            s.copy_chat(id, position, tx);
         })
         .build(kit)
         .key(position.map_or_else(|| "copy-chat".to_owned(), |i| format!("copy-message-{i}")))
@@ -1081,8 +1133,8 @@ fn message_time(time: &ZonedDateTime, now: &ZonedDateTime) -> String {
 }
 
 impl Sidebar {
-    fn message(&self, i: usize, kit: &Kit, markdown: &MarkdownView, width: f32, font: f32) -> El {
-        let chat = &self.active;
+    fn message(&self, chat: &Conversation, i: usize, kit: &Kit, markdown: &MarkdownView, width: f32, font: f32) -> El {
+        let id = chat.thread.id;
         let messages = &chat.thread.messages;
         let m = &messages[i];
         let content = m.content.trim_matches(['\r', '\n']);
@@ -1133,7 +1185,9 @@ impl Sidebar {
                             font * 1.4,
                             |_: &Workspace, line| line.to_string().into(),
                             move |s: &Workspace, line| {
-                                let messages = &s.chat.0.as_ref().unwrap().active.thread.messages;
+                                let side = s.chat.0.as_ref().unwrap();
+                                let chat = if id == side.active.thread.id { &side.active } else { side.main_chat() };
+                                let messages = &chat.thread.messages;
                                 plain(&messages[i].content[lines[line].clone()])
                                     .w_full()
                                     .min_h(font * 1.4)
@@ -1155,7 +1209,7 @@ impl Sidebar {
             let blocks = if streaming {
                 &reply_sections(content)
             } else {
-                replies.entry(i).or_insert_with(|| reply_sections(content))
+                replies.entry((id, i)).or_insert_with(|| reply_sections(content))
             };
             let skill = messages[..i].last().and_then(|request| request.skill.as_ref());
             let reply = markdown.render(col().w_full(), blocks, |md, last| {
@@ -1259,6 +1313,7 @@ impl Workspace {
             return panel.body(label("Cannot open chat.sqlite".into())).build(kit);
         };
         let chat = &side.active;
+        let btw = chat.thread.btw.is_some();
         let messages = &chat.thread.messages;
         let cell = font * (9. / 16.);
         let indicators = if matches!(side.screen, Screen::Compose) && chat.commit.is_none() {
@@ -1448,12 +1503,19 @@ impl Workspace {
                 if search.is_some() && notice.is_empty() {
                     notice = "n/N match · Esc results · Tab chat".into();
                 }
+                if btw && !side.detached() {
+                    notice.push_str("  q quote selection in main chat");
+                }
                 notice = format!("{}/{}  {notice}", position + 1, messages.len());
             }
             Screen::Compose => {
                 let selection =
                     if chat.running() { chat.sent_selection } else { side.has_selection };
-                let mut actions = row()
+                let mut actions = row().items_center();
+                if !side.detached() && side.handoff.is_none() {
+                    actions = actions.child(btw::button(kit, metrics, btw));
+                }
+                actions = actions
                     .child(action(&CLOCK, "History (Ctrl+L)", K::Char('l'), Mods::CONTROL))
                     .child(action(
                         &SEARCH,
@@ -1466,7 +1528,7 @@ impl Workspace {
                     actions = actions.child(copy_button(kit, copy, chat.thread.id, None));
                 }
                 panel = panel.header(
-                    SidebarHeader::new(if selection && !side.detached() {
+                    SidebarHeader::new(if !btw && selection && !side.detached() {
                         "Ed · Selection"
                     } else {
                         "Ed"
@@ -1478,14 +1540,16 @@ impl Workspace {
                     .radius(0.)
                     .fill(kit.c.layer_02),
                 );
+                let main = side.main_chat();
+                let count = main.thread.messages.len() + side.links.len();
                 body = body
-                    .key(format!("history-{}", chat.thread.id))
+                    .key(format!("history-{}", main.thread.id))
                     .pt(line)
                     // The last message already reserves its hover footer.
                     .pb(6.)
                     .scroll(ScrollSpec { stick_bottom: true });
-                if !messages.is_empty() {
-                    let ticking = chat.running() && chat.research.values().any(agents::Research::running);
+                if count > 0 {
+                    let ticking = main.running() && main.research.values().any(agents::Research::running);
                     cx.wake_at_wall_time(SystemTime::now() + Duration::from_secs(if ticking { 1 } else { 60 }));
                     let markdown = MarkdownView::new(kit, width - 24., Some(font));
                     let kit = kit.clone();
@@ -1496,7 +1560,7 @@ impl Workspace {
                             .gap(6.)
                             .growth(GrowthSpec::default())
                             .virtual_rows(
-                                messages.len() + side.links.len(),
+                                count,
                                 line * 4.,
                                 |s: &Workspace, i| {
                                     s.chat
@@ -1511,9 +1575,9 @@ impl Workspace {
                                     let side = s.chat.0.as_ref().unwrap();
                                     match side.row_at(i) {
                                         Ok(index) => {
-                                            side.message(index, &kit, &markdown, width, font)
+                                            side.message(side.main_chat(), index, &kit, &markdown, width, font)
                                         }
-                                        Err(link) => link.view(&kit, side.active.thread.id),
+                                        Err(link) => link.view(side, &kit, width, font),
                                     }
                                 },
                             ),
@@ -1554,6 +1618,8 @@ impl Workspace {
                     "Local commit field"
                 } else if finding {
                     "Search chats"
+                } else if btw {
+                    "Reply to BTW"
                 } else {
                     "Message Ed"
                 })
@@ -1561,7 +1627,7 @@ impl Workspace {
                 .px(8.)
                 .py(5.)
                 .radius(8.)
-                .fill(kit.c.layer_01)
+                .fill(if btw && !finding { side_background(kit) } else { kit.c.layer_01 })
                 .border(1., if side.focused { kit.c.border_focus } else { kit.c.border_muted })
                 .on_press(|s: &mut Workspace, tx: &mut Tx| {
                     if s.composing() {
@@ -1579,6 +1645,8 @@ impl Workspace {
                         "Type here…"
                     } else if finding {
                         "Search messages and drafts…"
+                    } else if btw && !chat.running() {
+                        "Reply to BTW… · Esc to return"
                     } else if !chat.running() {
                         "Ctrl+Enter to send"
                     } else if chat.awaiting_reply() {
@@ -1608,7 +1676,7 @@ impl Workspace {
                 content = content.child(field.pt(6.).child(prompt));
             } else {
                 let mut field = field.pb(4.).gap(4.);
-                if let Some(target) = &side.target {
+                if let Some(target) = &side.target && !btw {
                     field = field.child(
                         text(format!("Project · Target: {target}"))
                             .font(kit.ty.ui)

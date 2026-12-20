@@ -15,6 +15,7 @@ struct Input {
     draft: String,
     selected: bool,
     turn: Option<Turn>,
+    btw: bool,
 }
 
 pub(super) struct Meter {
@@ -39,12 +40,13 @@ impl Meter {
             let mut estimate = None;
             while let Ok(input) = rx.recv_blocking() {
                 let git = GitRequest::from_prompt(&input.draft);
-                let key = (input.selected, git, input.turn.clone());
+                let key = (input.selected, git, input.turn.clone(), input.btw);
                 if cached.as_ref() != Some(&key) {
-                    estimate = input
-                        .turn
-                        .as_ref()
-                        .and_then(|turn| chat_usage(input.selected, git, turn));
+                    estimate = if input.btw {
+                        untitled_assistant::ed::btw_usage()
+                    } else {
+                        input.turn.as_ref().and_then(|turn| chat_usage(input.selected, git, turn))
+                    };
                     cached = Some(key);
                 }
                 let fraction = estimate.as_mut().map(|e| e.fraction(&input.messages, &input.draft));
@@ -68,13 +70,18 @@ impl Meter {
         draft: &str,
         selected: bool,
         turn: Option<Turn>,
+        btw: bool,
     ) {
         if self.current.as_ref().is_some_and(|c| {
-            c.selected == selected && c.turn == turn && c.draft == draft && c.messages == messages
+            c.btw == btw
+                && c.selected == selected
+                && c.turn == turn
+                && c.draft == draft
+                && c.messages == messages
         }) {
             return;
         }
-        let input = Arc::new(Input { messages, draft: draft.into(), selected, turn });
+        let input = Arc::new(Input { messages, draft: draft.into(), selected, turn, btw });
         self.reading = Reading::Pending;
         self.current = Some(input.clone());
         let _ = self.queue.force_send(input);
@@ -82,6 +89,7 @@ impl Meter {
 
     fn handoff(&self) -> bool {
         matches!(self.reading, Reading::Estimate(f) if f >= 0.8)
+            && !self.current.as_ref().is_some_and(|c| c.btw)
     }
 
     pub fn width(&self, kit: &Kit) -> f32 {

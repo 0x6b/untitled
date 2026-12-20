@@ -50,7 +50,7 @@ impl History {
                 .filter_map(|t| Some((t.id, t.parent?.thread, t.title.as_str()))),
         );
         let row = |t: &ThreadSummary, via| Row::Thread(t.clone(), via, numbers.get(&t.id).copied());
-        for thread in &threads {
+        for thread in threads.iter().filter(|t| t.btw_parent.is_none()) {
             let group = if !related(thread) {
                 "Other conversations"
             } else if document.is_some_and(|id| id.starts_with("project:")) {
@@ -74,6 +74,16 @@ impl History {
                 child = parent;
             }
             if select {
+                self.tree.select(&id);
+            }
+        }
+        for thread in &threads {
+            let Some(parent) = thread.btw_parent else { continue };
+            let key = parent.to_string();
+            let id = thread.id.to_string();
+            self.tree.insert(Some(&key), &id, row(thread, None));
+            self.tree.set_expanded(&key, true);
+            if thread.id == active {
                 self.tree.select(&id);
             }
         }
@@ -344,14 +354,15 @@ pub(super) fn tree(state: &Workspace, kit: &Kit, metrics: Metrics) -> El {
     .name("History")
     .style(style)
     .scroll_bar(true)
-    .row(|node, _| match node {
+    .row(move |node, _| match node {
         Row::Group(name) => TreeItem::new(*name),
         Row::Thread(t, _, number) => {
             let mut label = if t.has_draft { format!("• {}", t.title) } else { t.title.clone() };
             if let Some(n) = number {
                 write!(label, " ({n})").unwrap();
             }
-            TreeItem::new(label)
+            let item = TreeItem::new(label);
+            if t.btw_parent.is_some() { item.leading(btw::marker(muted)) } else { item }
         }
     })
     .row_el(move |_, node, row, item| match node {
