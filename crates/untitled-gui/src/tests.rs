@@ -4,7 +4,7 @@ use std::fs::create_dir;
 use std::fs::write;
 use std::path::Path;
 #[cfg(test)]
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 #[cfg(test)]
 use rune::PointerButton;

@@ -1,3 +1,8 @@
+use std::{
+    thread::{sleep, spawn},
+    time::Duration,
+};
+
 use rune::{El, Key, KeyEvent, Mods, TextHighlight, Tx, col, row, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, Kit, SidebarHeader, TextInput,
@@ -12,6 +17,24 @@ use crate::{
     palette::prompt_edit,
     view::{Metrics, wheel_steps},
 };
+
+impl Workspace {
+    pub(super) fn schedule_search_poll(&mut self) {
+        if self.searching || !self.session.get_mut().project_search_running() {
+            return;
+        }
+        self.searching = true;
+        let handle = self.handle.clone();
+        spawn(move || {
+            sleep(Duration::from_millis(25));
+            handle.update(|s, tx| {
+                s.searching = false;
+                s.session.get_mut().poll_project_search();
+                s.changed(tx);
+            });
+        });
+    }
+}
 
 fn dispatch(s: &mut Workspace, key: Key, mods: Mods, tx: &mut Tx) {
     if !s.composing() && !s.session.get_mut().active().has_japanese_preedit() {

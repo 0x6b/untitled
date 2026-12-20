@@ -47,7 +47,7 @@ use std::{
     rc::Rc,
     thread,
     thread::{sleep, spawn},
-    time::{Duration, Instant, SystemTime},
+    time::{Instant, SystemTime},
 };
 
 use chat::Chat;
@@ -224,11 +224,24 @@ impl Workspace {
 
     fn changed(&mut self, tx: &mut Tx) {
         tx.instant();
-        self.save_on_focus_change();
-        let session = self.session.get_mut();
-        if session.tabs.is_empty() {
+        if self.session.get_mut().tabs.is_empty() {
             return;
         }
+        self.save_on_focus_change();
+        self.sync_workspace(tx);
+        self.sync_editor(tx);
+        self.schedule_search_poll();
+        self.chat_follow();
+        self.sync_ghosttext();
+        self.update_suggestions();
+        if !self.file.as_os_str().is_empty() {
+            self.schedule.schedule(Instant::now());
+            self.save_later();
+        }
+    }
+
+    fn sync_workspace(&mut self, tx: &mut Tx) {
+        let session = self.session.get_mut();
         if &self.current != session.workspace_id() {
             let previous = replace(&mut self.current, session.workspace_id().clone());
             let next = self.inactive.remove(&self.current).unwrap_or_else(|| InactiveView {
@@ -254,6 +267,10 @@ impl Workspace {
         }
         self.browser
             .update(session, self.panels.files, self.browser_focused, tx);
+    }
+
+    fn sync_editor(&mut self, tx: &mut Tx) {
+        let session = self.session.get_mut();
         if self.preedit.is_empty()
             && let Some(path) = self.deferred_disk.take()
         {
@@ -298,25 +315,6 @@ impl Workspace {
         if let Some(watch) = &mut self.watch {
             let folders = self.browser.folders().filter(|_| self.panels.files);
             watch.track(session.tabs.iter().filter_map(|e| e.path.parent()).chain(folders));
-        }
-        if session.project_search_running() && !self.searching {
-            self.searching = true;
-            let handle = self.handle.clone();
-            spawn(move || {
-                sleep(Duration::from_millis(25));
-                handle.update(|s, tx| {
-                    s.searching = false;
-                    s.session.get_mut().poll_project_search();
-                    s.changed(tx);
-                });
-            });
-        }
-        self.chat_follow();
-        self.sync_ghosttext();
-        self.update_suggestions();
-        if !self.file.as_os_str().is_empty() {
-            self.schedule.schedule(Instant::now());
-            self.save_later();
         }
     }
 

@@ -1,4 +1,7 @@
-use std::{collections::HashSet, fmt::Write, iter::once, rc::Rc, time::SystemTime};
+use std::{
+    collections::HashSet, fmt::Write, iter::once, rc::Rc,
+    time::{Duration, SystemTime},
+};
 
 use context::Menu;
 use inline_images::{HEIGHT, ImageRows, InlineImage};
