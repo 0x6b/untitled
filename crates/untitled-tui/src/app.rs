@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     io::Result,
     path::PathBuf,
     sync::mpsc::channel,
@@ -16,7 +17,7 @@ use untitled_core::{
         named::Outcome,
         session::{LastTab, Session},
     },
-    watch::{refresh, save_on_leave},
+    watch::{refresh, save_on_leave, sync},
 };
 use untitled_host::{
     open_external, runtime_log,
@@ -41,6 +42,8 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
     );
     let mut checkpoint = Checkpoint::new();
     let mut input = Input::default();
+    let mut workspace = session.workspace_id().clone();
+    let mut inactive_orders = HashMap::new();
     let (_screen, mut out) = Screen::enter()?;
     let mut renderer = Renderer::default();
     let mut title_path = None;
@@ -51,6 +54,13 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
     });
     runtime_log::event("ut.terminal_ready");
     'screen: loop {
+        if &workspace != session.workspace_id() {
+            inactive_orders.insert(workspace, std::mem::take(&mut input.tab_order));
+            workspace = session.workspace_id().clone();
+            input.tab_order = inactive_orders.remove(&workspace).unwrap_or_default();
+            sync(&mut session.tabs, false, failure);
+            renderer.invalidate_layout();
+        }
         watch.track(session.tabs.iter().filter_map(|ed| ed.path.parent()));
         let paths = rx.try_iter().flatten().collect();
         if refresh(&mut session.tabs, &paths, failure) {
@@ -67,11 +77,7 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
             weather = Weather::Fetching(spawn(fetch_weather));
         }
         let timeout = checkpoint.timeout();
-        let until = timeout
-            .map(|t| Instant::now() + t)
-            .into_iter()
-            .chain(clock_deadline)
-            .min();
+        let until = timeout.map(|t| Instant::now() + t).into_iter().chain(clock_deadline).min();
         let event = loop {
             let tick =
                 Duration::from_millis(if session.project_search_running() { 25 } else { 100 });
@@ -106,7 +112,7 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
         let previous = session.active().buffer.document_id().clone();
         let action = input.handle(event, &mut session, frame, &mut out, &mut checkpoint);
         if session.active().buffer.document_id() != &previous {
-            save_on_leave(&mut session.tabs, &previous, failure);
+            save_on_leave(session.all_tabs_mut(), &previous, failure);
         }
         match action {
             Action::None | Action::Command(Outcome::Done | Outcome::Gui(_)) => (),
