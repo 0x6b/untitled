@@ -618,9 +618,11 @@ mod tests {
         for (i, (row, source)) in numbered.lines().zip(original.lines()).enumerate() {
             assert_eq!(row, format!("{}: {source}", i + 1));
         }
-        create_dir_all(root.join("references")).unwrap();
-        write(root.join("references/USAGE.md"), "stale").unwrap();
-        assert!(defs.reload().unwrap_err().contains("references/USAGE.md"));
+        let references = root.join("references");
+        create_dir_all(&references).unwrap();
+        let stale = references.join("USAGE.md");
+        write(&stale, "stale").unwrap();
+        assert!(defs.reload().unwrap_err().contains(stale.to_str().unwrap()));
         assert_eq!(read(&mut defs.turn(Some("help")).unwrap()), response);
         remove_dir_all(&root).unwrap();
         defs.reload().unwrap();
