@@ -231,7 +231,7 @@ If Ed reports `recorded …, but index update failed` or `recorded …, but HEAD
 
 Send `/handoff` alone to continue in a new conversation for the same document. The ring suggests it at 80% usage. Nothing switches automatically. Finish any reply and linked Review first. Ed sends the conversation and available Review decisions to the chat model without tools. It generates an **Editorial brief** and titles for both conversations, keeping manual titles. The latest comparison stays intact. Press Esc or Ctrl+C to discard a pending result. Editing the command or leaving the prompt also cancels it. An API call already in progress may still incur charges.
 
-In History (Ctrl+L), press → or `l` to expand the selected conversation, then again to select its parent. Ancestors appear nearest first. Press ← or `h` to return and again to collapse. Enter on an ancestor opens the original at that branch; Enter on a top-level conversation opens the latest message. The brief and the original link to each other. Sending in the original always appends to the end. `Read: chat & Review history` means Ed consulted this conversation or its ancestors. This search excludes generated briefs and stops at each branch, including for decisions recorded later on earlier proposals. Ordinary searches still include later messages.
+In History (Ctrl+L), press → or `l` to expand the selected conversation, then again to select its parent. Ancestors appear nearest first. Press ← or `h` to return and again to collapse. Enter on an ancestor opens the original at that branch; Enter on a top-level conversation opens the latest message. The brief and the original link to each other. Sending in the original always appends to the end. See [what Ed can search across handoffs](#what-ed-can-read).
 
 Ed suggests a title in the background after the first completed reply. It sends that exchange without tools, using the chat model unless you set `OPENAI_TITLE_MODEL`. If there’s no clear topic or the request fails, History keeps showing the first line. Opening History, editing drafts and switching conversations never request titles.
 
@@ -271,17 +271,28 @@ In `/ed skills`, click a skill or use ↑, ↓ and Enter to edit its `SKILL.md` 
 
 ### What Ed can read
 
-**Ed can send unsaved text from any open tab to OpenAI.** Ed reads tabs as they were when you sent the message. Only the active tab at that point can receive proposals. With multiple selections, Ed can read all selected passages in document order. Each proposed edit must stay within one selected passage. Ed can still read surrounding text, Markdown headings, literal matches, or pages of text by line number. The sidebar shows what Ed read for the latest request.
+**Ed can send unsaved text from any open tab to OpenAI.** Ed reads tabs as they were when you sent the message. Try “List the headings and find every mention of ‘river’ in this draft.” Ed can read by line number or follow a match into the surrounding paragraphs. The sidebar shows what Ed read for the latest request.
 
-Try “Take the last sentence from the notes tab and insert it after the introduction here.” Ed can propose inserting text before or after a passage without replacing it. You can review each insertion separately.
+Try “Take the last sentence from the notes tab and insert it after the introduction here.” Ed sends the insertion to [Review](#review-decisions-and-storage) for you to accept or decline. Only the tab active when you sent the request can receive proposals. **A selection limits edits, not reading.** Ed can read multiple selections in document order and check the text between them, but each edit must stay within one selection. Ed can propose up to 100 non-overlapping edits in one batch.
 
 **Ed searches saved files and scratch drafts by default, including their past chats.** Ask for a specific kind or say “include GhostText” to search browser drafts too. This search filter does not hide GhostText from the document list or prevent Ed from reading an open tab. GhostText entries appear as `GhostText` without the browser host, page URL or field ID. Asking Ed to open one creates a scratch copy without reconnecting to the browser.
 
 Ed sends the results it retrieves to OpenAI without asking again, including document titles, saved versions, differences, and matching messages. It does not upload the entire archive on each send. The archive includes closed drafts and undo branches.
 
-Try “What titles did you suggest for my rainy walk in our earlier chats?” Ed can search for literal text and read up to five messages on either side of a match. These tools exclude the current conversation and unsent chat drafts. The sidebar shows `Read: past chats` when Ed uses them.
+Try “Compare the last two saved versions of this draft. What changed in the ending?” For a missing passage, ask “Find the paragraph about the river I deleted and recover that version in a scratch tab.” Ed searches saved checkpoints, so very recent edits may be missing. Restoring a version leaves the original untouched.
 
-Try “Find the paragraph about the river I deleted and recover that version in a scratch tab.” Ed searches saved checkpoints, so very recent edits may be missing. Restoring a revision creates a separate draft. Asking to reopen a document uses its existing tab, bound file on disk, or closed scratch. If the file is gone, Ed opens its last checkpoint in a new scratch tab without recreating the file. Ed cannot choose an arbitrary file path.
+Asking Ed to reopen a document uses its existing tab, bound file on disk, or closed scratch. If the file is gone, Ed opens its last checkpoint in a new scratch tab without recreating the file. Ed cannot choose an arbitrary file path. Ask for one action per message: for example, reopen a draft first, then switch to it and ask for edits.
+
+#### Asking Ed to search conversations
+
+Give Ed a phrase you remember. Both searches match literal, case-sensitive text and exclude unsent chat drafts. Ed can read up to five messages on either side of a matching message.
+
+| Try asking | What Ed searches | Sidebar |
+| --- | --- | --- |
+| “In other chats about this draft, what titles did you suggest for ‘rainy walk’?” | Message text in other conversations, for this document or across documents. This excludes the current chat and stored Review items, but can find messages added to an earlier chat after a handoff. | `Read: past chats` |
+| “In this chat or its handoff history, what did you propose instead of ‘rainy walk’? Did I accept it?” | Messages and both the original and proposed wording of Review edits, only in this conversation and its direct chain of predecessors. Ed can report accepted, declined or no recorded decision. | `Read: chat & Review history` |
+
+The second search skips generated briefs and stops at each handoff. If you returned to an earlier chat and accepted a proposal **after** the handoff, Ed can still find the proposal here, but sees no recorded decision for it. Open the original chat to ask about that later decision.
 
 ### Review decisions and storage
 
