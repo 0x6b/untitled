@@ -1,7 +1,7 @@
 untitled built-in Japanese input — third-party notices
 
 Shizuku kana-kanji conversion engine
-  GPL-3.0-or-later (../../../LICENSE).
+  GPL-3.0-or-later (see LICENSE at the source root or in the Windows ZIP's licenses folder).
   Source: https://ampcode.com/@kaoru/shizuku-android
   Revision: 65ba5c64051578f4c74db8ed34ca00fe4ea12147
   Imported src/kkc components and test fixtures are in

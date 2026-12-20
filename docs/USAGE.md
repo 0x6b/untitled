@@ -487,7 +487,7 @@ Each tab keeps its own review, including your place and whether the card is visi
 
 Editing the buffer while linting discards the result. Afterward, edits, including Undo and Redo, remove only findings they touch; the remaining findings follow the text. Removed findings do not return on Undo.
 
-**Lint.** The GUI enables the embedded textlint rules by default. Lint checks unsaved text without sending it to OpenAI; it needs no API key, Node.js, or configuration file. The card includes the rule ID. The Windows ZIP includes the embedded dependency notices in `docs/licenses/windows-arm64/THIRD_PARTY_NOTICES.txt`. Build with `--no-default-features --features ime` to omit textlint and keep Japanese input.
+**Lint.** The GUI enables the embedded textlint rules by default. Lint checks unsaved text without sending it to OpenAI; it needs no API key, Node.js, or configuration file. The card includes the rule ID. In the Windows ZIP, see `licenses/README.md` for the license guide and `licenses/THIRD_PARTY_NOTICES.txt` for the embedded linter's notices. Build with `--no-default-features --features ime` to omit textlint and keep Japanese input.
 
 ## Desktop panels and input origins
 

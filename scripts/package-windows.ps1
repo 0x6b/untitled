@@ -25,26 +25,36 @@ foreach ($marker in @('V8 prebuilt target: aarch64-pc-windows-msvc', 'EMBEDDED N
 $stage = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid()))
 try {
     Copy-Item -LiteralPath $executables[0] -Destination (Join-Path $stage 'untitled.exe')
-    foreach ($path in @(
-        'LICENSE', 'LICENSE-MPL-2.0',
-        'assets/fonts/LICENSE-Warpnine', 'assets/fonts/LICENSE-Emoji',
-        'assets/preview/LICENSE-gh-mdp', 'assets/preview/LICENSE-github-markdown-css', 'assets/preview/LICENSE-octicons',
-        'crates/untitled-assistant/src/defaults/yomiyasu/LICENSE',
-        'crates/untitled-ime/assets/NOTICE', 'crates/untitled-ime/assets/LICENSE-AzooKey', 'crates/untitled-ime/assets/LICENSE-Mozc',
-        'vendor/simdutf/LICENSE', 'vendor/simdutf/cpp/LICENSE-MIT', 'vendor/simdutf/cpp/LICENSE-APACHE',
-        'docs/licenses/windows-arm64'
-    )) {
-        $destination = Join-Path $stage $path
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
-        Copy-Item -LiteralPath $path -Destination $destination -Recurse
+    $licenses = New-Item -ItemType Directory -Path (Join-Path $stage 'licenses')
+    $notices = @{
+        'LICENSE' = 'LICENSE'
+        'LICENSE-MPL-2.0' = 'LICENSE-MPL-2.0'
+        'LICENSE-Warpnine' = 'assets/fonts/LICENSE-Warpnine'
+        'LICENSE-Emoji' = 'assets/fonts/LICENSE-Emoji'
+        'LICENSE-gh-mdp' = 'assets/preview/LICENSE-gh-mdp'
+        'LICENSE-github-markdown-css' = 'assets/preview/LICENSE-github-markdown-css'
+        'LICENSE-octicons' = 'assets/preview/LICENSE-octicons'
+        'LICENSE-yomiyasu' = 'crates/untitled-assistant/src/defaults/yomiyasu/LICENSE'
+        'NOTICE-Shizuku' = 'crates/untitled-ime/assets/NOTICE'
+        'LICENSE-AzooKey' = 'crates/untitled-ime/assets/LICENSE-AzooKey'
+        'LICENSE-Mozc' = 'crates/untitled-ime/assets/LICENSE-Mozc'
+        'LICENSE-simdutf' = 'vendor/simdutf/LICENSE'
+        'LICENSE-simdutf-cpp-MIT' = 'vendor/simdutf/cpp/LICENSE-MIT'
+        'LICENSE-simdutf-cpp-APACHE' = 'vendor/simdutf/cpp/LICENSE-APACHE'
+        'README.md' = 'docs/licenses/windows-arm64/README.md'
+        'textlint-v8-sources.md' = 'docs/licenses/windows-arm64/textlint-v8-sources.md'
+        'THIRD_PARTY_NOTICES.txt' = $notice
     }
-    Copy-Item -LiteralPath $notice -Destination (Join-Path $stage 'docs/licenses/windows-arm64/THIRD_PARTY_NOTICES.txt')
+    foreach ($name in $notices.Keys) {
+        Copy-Item -LiteralPath $notices[$name] -Destination (Join-Path $licenses $name)
+    }
 
     # Keep the license files from the exact packages Cargo compiled, including cached ones.
-    $rust = New-Item -ItemType Directory -Path (Join-Path $stage 'docs/licenses/rust')
+    $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $names.UnionWith([string[]]$notices.Keys)
     $packages = $messages | Where-Object { $_.reason -eq 'compiler-artifact' } |
-        Sort-Object -Property package_id -Unique
-    $packages | ForEach-Object {
+        Sort-Object -Property package_id -CaseSensitive -Unique
+    $inventory = $packages | ForEach-Object {
         $source = Split-Path -Parent $_.manifest_path
         $files = @(Get-ChildItem -LiteralPath $source -File | Where-Object { $_.Name -match '^(licen[cs]e|copying|notice|copyright)' })
         if ($_.target.name -eq 'rune') {
@@ -55,11 +65,25 @@ try {
         if ($files.Count -eq 0) {
             "$($_.package_id) (no top-level notice in Cargo source)"
         } else {
-            $directory = New-Item -ItemType Directory -Path (Join-Path $rust (Split-Path -Leaf $source))
-            $files | Copy-Item -Destination $directory.FullName
-            "$($_.package_id) ($($directory.Name)/)"
+            $_.package_id
+            $prefix = Split-Path -Leaf $source
+            foreach ($file in ($files | Sort-Object FullName -CaseSensitive)) {
+                $original = [IO.Path]::GetRelativePath($source, $file.FullName).Replace('\', '/')
+                $name = "$prefix-$($file.Name)"
+                for ($i = 2; -not $names.Add($name); $i++) {
+                    $name = "$prefix-$i-$($file.Name)"
+                }
+                Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $licenses $name)
+                "  $original -> $name"
+            }
         }
-    } | Set-Content -LiteralPath (Join-Path $rust 'INDEX.txt')
+    }
+    Add-Content -LiteralPath (Join-Path $licenses 'README.md') -Value @(
+        ''
+        '```text'
+        $inventory
+        '```'
+    )
 
     @"
 Untitled for Windows ARM64
@@ -68,14 +92,15 @@ Before running untitled.exe, install the Microsoft Visual C++ v14 Redistributabl
 for ARM64 if it is not already installed: https://aka.ms/vc14/vc_redist.arm64.exe
 The ZIP does not include the installer or its DLLs.
 
-License: GPL-3.0-or-later (see LICENSE).
-Third-party notices: docs/licenses/, assets/, crates/untitled-ime/assets/, and vendor/simdutf/.
+License: GPL-3.0-or-later (see licenses/LICENSE).
+Keep licenses/ with untitled.exe. See licenses/README.md for third-party notices,
+including the dictionary disclaimer in licenses/THIRD_PARTY_NOTICES.txt.
 
 The application source for this exact build is available at no extra charge:
 $SourceRepository/archive/$SourceCommit.zip
 
 Build recipe: .github/workflows/windows.yml at the same commit.
-For additional dependency sources and build inputs, see docs/licenses/windows-arm64/textlint-v8-sources.md in this ZIP.
+For additional dependency sources and build inputs, see licenses/textlint-v8-sources.md in this ZIP.
 "@ | Set-Content -LiteralPath (Join-Path $stage 'SOURCE.txt')
 
     New-Item -ItemType Directory -Force -Path 'target/dist' | Out-Null

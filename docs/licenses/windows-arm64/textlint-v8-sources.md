@@ -1,7 +1,7 @@
 # Windows ARM64 distribution notices
 
 For the default `aarch64-pc-windows-msvc` prebuilt V8, ship the generated
-`THIRD_PARTY_NOTICES.txt` beside the executable. It includes the licenses for
+`licenses/THIRD_PARTY_NOTICES.txt` in the same ZIP as the executable. It includes the licenses for
 the bundled npm modules and Kuromojin's analyzer and dictionary, including the
 NAIST copyright and disclaimer and ICOT's full `NO WARRANTY` terms. Ship the
 textlint-v8 `LICENSE` separately. The application does not need a CLI flag.
@@ -61,7 +61,7 @@ For the dictionary, retain the [Kuromojin 3.1.0 source and conversion scripts](h
 [kuromoji.js 0.1.2 source](https://github.com/takuyaa/kuromoji.js/tree/d0357c1427acb912815fc8ab59f284dd08bad0fa)
 and the [mecab-ipadic 2.7.0-20070801 data sources with notices](https://deb.debian.org/debian/pool/main/m/mecab-ipadic/mecab-ipadic_2.7.0-20070801+main.orig.tar.gz).
 Untitled's separate Shizuku dictionary uses the source revision and packing
-script listed in `crates/untitled-ime/assets/NOTICE`.
+script listed in `licenses/NOTICE-Shizuku` in the ZIP.
 
 For V8, preserve both the [published `v8 158.0.0` crate](https://static.crates.io/crates/v8/v8-158.0.0.crate) and the tagged
 rusty_v8 source with its pinned recursive submodules, preserving Chromium
@@ -83,5 +83,5 @@ permissive license individually requires source distribution.
   the finished ZIP and audit other app dependencies separately.
 - The upstream recipe and pins are visible, but no byte-for-byte rebuild was
   performed. Retain the actual GN args and toolchain inputs if rebuilding V8.
-- See [NOTICE.md](NOTICE.md) for the Node.js, Chrome DevTools Protocol and `prh`
+- See `licenses/THIRD_PARTY_NOTICES.txt` for the Node.js, Chrome DevTools Protocol and `prh`
   notices. The exact Chrome DevTools Protocol commit used upstream is not known.
