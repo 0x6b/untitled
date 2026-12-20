@@ -29,6 +29,7 @@ try {
         'LICENSE', 'LICENSE-MPL-2.0',
         'assets/fonts/LICENSE-Warpnine', 'assets/fonts/LICENSE-Emoji',
         'assets/preview/LICENSE-gh-mdp', 'assets/preview/LICENSE-github-markdown-css', 'assets/preview/LICENSE-octicons',
+        'crates/untitled-assistant/src/defaults/yomiyasu/LICENSE',
         'crates/untitled-ime/assets/NOTICE', 'crates/untitled-ime/assets/LICENSE-AzooKey', 'crates/untitled-ime/assets/LICENSE-Mozc',
         'vendor/simdutf/LICENSE', 'vendor/simdutf/cpp/LICENSE-MIT', 'vendor/simdutf/cpp/LICENSE-APACHE',
         'docs/licenses/windows-arm64'
