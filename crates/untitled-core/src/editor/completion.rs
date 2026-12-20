@@ -102,7 +102,8 @@ impl Editor {
             self.apply_candidates(0, names, backward);
             return;
         }
-        let Some(("open" | "w", arg)) = self.cmd.split_once(' ') else {
+        let Some((verb @ ("open" | "open-folder" | "w" | "wq"), arg)) = self.cmd.split_once(' ')
+        else {
             return;
         };
         let leaf = arg.rsplit(is_separator).next().unwrap();
@@ -125,6 +126,8 @@ impl Editor {
                 }
                 if entry.path().is_dir() {
                     name.push(MAIN_SEPARATOR);
+                } else if verb == "open-folder" {
+                    return None;
                 }
                 let score = atom.score(Utf32Str::new(&name, &mut buf), &mut matcher)?;
                 Some((!name.starts_with(leaf), Reverse(score), name))

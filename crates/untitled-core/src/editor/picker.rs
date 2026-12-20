@@ -57,6 +57,7 @@ struct Files {
 enum Source {
     Files(Files),
     Buffers,
+    Workspaces,
     Headings { offsets: Vec<Heading>, version: TextVersion, top: usize },
     Search(Search),
 }
@@ -193,11 +194,7 @@ impl Picker {
         }
         let selected = offsets.partition_point(|h| h.offset <= buffer.head).saturating_sub(1);
         Self::new(
-            Source::Headings {
-                offsets,
-                version: buffer.text_version.clone(),
-                top: 0,
-            },
+            Source::Headings { offsets, version: buffer.text_version.clone(), top: 0 },
             names,
             previous,
             selected,
@@ -230,6 +227,7 @@ impl Picker {
         match self.source {
             Source::Files(_) => "Files: ",
             Source::Buffers => "Buffers: ",
+            Source::Workspaces => "Workspaces: ",
             Source::Headings { .. } => "TOC: ",
             Source::Search(_) => "Search: ",
         }
@@ -243,7 +241,7 @@ impl Picker {
                 files.next = 0;
                 &mut files.ranked
             }
-            Source::Buffers | Source::Headings { .. } => &mut self.hits,
+            Source::Workspaces | Source::Buffers | Source::Headings { .. } => &mut self.hits,
         };
         let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
         ranked.clear();
@@ -273,11 +271,7 @@ impl Picker {
             self.fill(self.selected + 1);
         }
         let Source::Files(files) = &mut self.source else { return "".lines().take(4) };
-        let id = self
-            .hits
-            .get(self.selected)
-            .map(|&(_, i)| i)
-            .filter(|_| files.preview);
+        let id = self.hits.get(self.selected).map(|&(_, i)| i).filter(|_| files.preview);
         if files.cached.as_ref().map(|c| c.0) != id {
             files.cached = id.map(|i| {
                 let path = files.root.join(&self.names[i]);
@@ -345,6 +339,7 @@ impl Picker {
         match &self.source {
             Source::Files(_) => "No matching files",
             Source::Buffers => "No matching buffers",
+            Source::Workspaces => "No matching workspaces",
             Source::Headings { .. } => "No matching headings",
             Source::Search(search) => search.status(),
         }
@@ -384,11 +379,8 @@ fn picker_label(name: &str, text: &str) -> (String, String) {
     let Some(line) = text.lines().map(str::trim).find(|line| !line.is_empty()) else {
         return (name.to_owned(), String::new());
     };
-    let preview: String = line
-        .chars()
-        .take(120)
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
+    let preview: String =
+        line.chars().take(120).map(|c| if c.is_control() { ' ' } else { c }).collect();
     (name.to_owned(), preview)
 }
 
@@ -509,11 +501,7 @@ fn picker_respects_ignore_rules_and_preserves_dirty_buffer() -> Result<()> {
     write(root.join("binary.md"), b"\x00binary")?;
     let mut e = Editor {
         path: root.join("docs/note.md"),
-        buffer: Buffer {
-            text: "draft".to_owned().into(),
-            dirty: true,
-            ..Default::default()
-        },
+        buffer: Buffer { text: "draft".to_owned().into(), dirty: true, ..Default::default() },
         ..Default::default()
     };
     e.start_picker(false)?;
@@ -522,11 +510,7 @@ fn picker_respects_ignore_rules_and_preserves_dirty_buffer() -> Result<()> {
     assert_eq!(rows.len(), 5);
     assert!(rows.contains(&PickerRow::File { path: "README", preview: "notes" }));
     assert!(rows.contains(&PickerRow::File { path: "memo.json", preview: "{}" }));
-    assert!(
-        !rows
-            .iter()
-            .any(|r| matches!(r, PickerRow::File { path: "binary.md", .. }))
-    );
+    assert!(!rows.iter().any(|r| matches!(r, PickerRow::File { path: "binary.md", .. })));
     assert!(rows.contains(&PickerRow::File { path: "memo.TXT", preview: "初稿 です" }));
     e.clipboard_paste("設計".into());
     e.key(K::Tab);
@@ -591,6 +575,22 @@ fn buffer_labels_stay_distinct_when_filtering_by_a_hidden_parent() {
 }
 
 impl Session {
+    pub(super) fn start_workspace_picker(&mut self) {
+        let choices = self.workspace_choices();
+        let names = choices.iter().map(|(label, detail)| format!("{label} {detail}")).collect();
+        let mut picker = Picker::new(
+            Source::Workspaces,
+            names,
+            self.active().mode(),
+            self.active_workspace_index(),
+            Config::DEFAULT.match_paths(),
+        );
+        for (index, pair) in choices.into_iter().enumerate() {
+            picker.labels.insert(index, Some(pair));
+        }
+        self.active().show_picker(picker);
+    }
+
     pub(super) fn start_buffer_picker(&mut self) {
         let names = self
             .tabs
@@ -652,6 +652,14 @@ impl Session {
                     self.active().close_picker();
                     if let Err(err) = self.add(Some(path)) {
                         self.active().msg = err.to_string();
+                    }
+                }
+                Source::Workspaces => {
+                    if let Some(&(_, i)) = p.hits.get(p.selected) {
+                        self.active().close_picker();
+                        if let Err(err) = self.select_workspace(i) {
+                            self.active().msg = err.to_string();
+                        }
                     }
                 }
                 Source::Buffers => {
@@ -748,7 +756,7 @@ impl Editor {
                     parents.reverse();
                     PickerRow::Heading { parents, title: &h.title, line: h.line }
                 }
-                Source::Files(_) | Source::Buffers => {
+                Source::Files(_) | Source::Buffers | Source::Workspaces => {
                     let (path, preview) = p.labels[&p.hits[i].1].as_ref().unwrap();
                     PickerRow::File { path, preview }
                 }
@@ -791,6 +799,9 @@ impl Editor {
         Ok(())
     }
     pub fn project_root<'a>(&'a self, current: &'a Path) -> &'a Path {
+        if let Some(root) = &self.workspace_root {
+            return root;
+        }
         let base = self.path.parent().filter(|p| p.is_absolute()).unwrap_or(current);
         base.ancestors().find(|p| p.join(".git").exists()).unwrap_or(base)
     }

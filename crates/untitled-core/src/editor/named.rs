@@ -21,6 +21,7 @@ macro_rules! commands {
 }
 commands!(Builtin {
     Open: "open",
+    OpenProject: "open-folder",
     Line: "goto",
     Theme: "theme",
     Version: "show-version",
@@ -50,6 +51,8 @@ commands!(WorkspaceCommand {
     ShrinkPane: "shrink-pane",
     EqualizePanes: "equalize-panes",
     Buffers: "buffer-picker",
+    Workspaces: "workspace-picker" | "switch-workspace",
+    CloseFolder: "close-folder",
     GlobalSearch: "global-search",
     OpenLink: "open-link",
 });
@@ -190,16 +193,14 @@ impl PrefixCommand {
         {
             return Some(Self::TabNumber(digit as u8 - b'0'));
         }
-        Self::SHORTCUTS
-            .iter()
-            .find(|b| b.0 == key && b.1 == mods)
-            .map(|b| b.2)
+        Self::SHORTCUTS.iter().find(|b| b.0 == key && b.1 == mods).map(|b| b.2)
     }
 
     fn bindings(prefix: Pending) -> &'static [(char, Self, &'static str)] {
         match prefix {
             Pending::Space => &[
                 ('b', Self::Workspace(WorkspaceCommand::Buffers), "Buffers"),
+                ('W', Self::Workspace(WorkspaceCommand::Workspaces), "Workspaces"),
                 ('/', Self::Workspace(WorkspaceCommand::GlobalSearch), "Search project text"),
                 ('o', Self::Workspace(WorkspaceCommand::OpenLink), "Open link"),
                 ('f', Self::Editor(SpaceCommand::Files), "Project files"),
@@ -237,14 +238,12 @@ impl PrefixCommand {
         Self::bindings(prefix).iter().find(|b| b.0 == key).map(|b| b.1)
     }
     pub(super) fn hints(prefix: Pending) -> impl Iterator<Item = KeyHint> {
-        Self::bindings(prefix)
-            .iter()
-            .map(|&(key, command, description)| KeyHint {
-                keys: vec![key.to_string()],
-                description,
-                submenu: command == Self::WindowMenu,
-                command: Some(command),
-            })
+        Self::bindings(prefix).iter().map(|&(key, command, description)| KeyHint {
+            keys: vec![key.to_string()],
+            description,
+            submenu: command == Self::WindowMenu,
+            command: Some(command),
+        })
     }
 }
 
@@ -255,8 +254,17 @@ impl Builtin {
             return Some((Self::Line, name));
         }
         let command = Self::lookup(name)?;
-        (arg.is_empty() || matches!(command, Self::Open | Self::Write | Self::Line | Self::Theme))
-            .then_some((command, arg.trim()))
+        (arg.is_empty()
+            || matches!(
+                command,
+                Self::Open
+                    | Self::OpenProject
+                    | Self::Write
+                    | Self::WriteQuit
+                    | Self::Line
+                    | Self::Theme
+            ))
+        .then_some((command, arg.trim()))
     }
 }
 
@@ -406,6 +414,12 @@ impl Session {
                     self.active().msg = err.to_string();
                 }
             }
+            Builtin::OpenProject if arg.is_empty() => self.prompt_open_folder(),
+            Builtin::OpenProject => {
+                if let Err(err) = self.open_folder(arg.as_ref()) {
+                    self.active().msg = err.to_string();
+                }
+            }
             Builtin::Only => self.panes = Panes::Single(self.panes.active()),
             Builtin::QuitAll => return Outcome::QuitAll,
             Builtin::Write | Builtin::WriteQuit if !arg.is_empty() => {
@@ -476,6 +490,12 @@ impl Session {
             ShrinkPane => self.panes.resize_focused(-0.05),
             EqualizePanes => self.panes.resize(0.5),
             Buffers => self.start_buffer_picker(),
+            Workspaces => self.start_workspace_picker(),
+            CloseFolder => {
+                if let Err(err) = self.close_folder() {
+                    self.active().msg = err.to_string();
+                }
+            }
             GlobalSearch => {
                 if let Err(err) = self.active().start_global_search() {
                     self.active().msg = err.to_string();
@@ -539,7 +559,9 @@ impl Editor {
             }
             #[cfg(feature = "ime")]
             UserDictionary => self.msg = "Command requires a workspace".into(),
-            New | QuitAll | Only | Theme => self.msg = "Command requires a workspace".into(),
+            New | QuitAll | Only | Theme | OpenProject => {
+                self.msg = "Command requires a workspace".into()
+            }
         }
         Outcome::Done
     }
