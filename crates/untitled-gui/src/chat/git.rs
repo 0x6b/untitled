@@ -6,7 +6,7 @@ use untitled_core::editor::DocumentId;
 use untitled_git::{Error, Identity, Proposal, Requirement, inspect};
 
 use super::*;
-use crate::review::change_colors;
+use crate::{ed::stop, review::change_colors};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Step {
@@ -192,7 +192,7 @@ impl Commit {
                 .control_size(ControlSize::Small)
                 .on_press(|s: &mut Workspace, tx: &mut Tx| {
                     if let Some(side) = &mut s.chat.0 {
-                        crate::ed::stop(&mut side.chats.active, &mut side.chats.store);
+                        stop(&mut side.chats.active, &mut side.chats.store);
                     }
                     s.changed(tx);
                 })
@@ -249,7 +249,7 @@ impl Workspace {
             Ok(None) => (),
             Err(Error::InvalidInput) => chat.notice = Error::InvalidInput.to_string(),
             Err(error) => {
-                crate::ed::stop(chat, &mut side.chats.store);
+                stop(chat, &mut side.chats.store);
                 chat.notice = error.to_string();
             }
         }
@@ -266,11 +266,16 @@ impl Workspace {
             }
         }
         match (key, mods) {
-            (K::Esc, _) | (K::Char('c'), Mods::CONTROL) => crate::ed::stop(&mut side.chats.active, &mut side.chats.store),
+            (K::Esc, _) | (K::Char('c'), Mods::CONTROL) => {
+                stop(&mut side.chats.active, &mut side.chats.store)
+            }
             (K::Char('v'), Mods::CONTROL | Mods::SUPER) => {
                 tx.read_clipboard(|s: &mut Workspace, value, _| {
-                    if let Some(commit) =
-                        s.chat.0.as_mut().and_then(|side| side.chats.active.view.commit.as_mut())
+                    if let Some(commit) = s
+                        .chat
+                        .0
+                        .as_mut()
+                        .and_then(|side| side.chats.active.view.commit.as_mut())
                     {
                         commit.paste(value.text());
                     }

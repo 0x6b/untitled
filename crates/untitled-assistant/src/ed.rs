@@ -7,7 +7,7 @@ use std::{
     sync::{Arc, atomic::AtomicUsize},
 };
 
-use agents::{Agents, NAMESPACE};
+use agents::{Agents, NAMESPACE, namespace};
 use serde_json::{Value, json};
 use untitled_core::editor::{DocumentId, session::Session};
 use untitled_markdown::link_destinations;
@@ -159,7 +159,10 @@ fn missing_citations(reply: &str, sources: &[String]) -> String {
 
 const BTW: &str = "You are Ed in a side conversation. Answer the latest question in the writer's language using only this conversation and explicit quotes. Messages before the side conversation are background, not tasks to resume. Distinguish possibilities from decisions. If a passage is missing, ask the writer to quote it.";
 
-pub fn run_btw(messages: &[Message], delta: impl FnMut(&str) -> bool) -> Result<Option<f32>, String> {
+pub fn run_btw(
+    messages: &[Message],
+    delta: impl FnMut(&str) -> bool,
+) -> Result<Option<f32>, String> {
     stream(messages, BTW, json!([]), &AtomicUsize::new(1), |_, _, _| Value::Null, delta)
 }
 
@@ -169,7 +172,7 @@ fn definitions(tools: Vec<Tool>, delegate: bool) -> Value {
         .map(|tool| function(tool.name, &tool.description, tool.input_schema))
         .collect();
     if delegate {
-        functions.push(agents::namespace());
+        functions.push(namespace());
     }
     Value::Array(functions)
 }
@@ -409,11 +412,9 @@ mod tests {
         let args = json!({"uri": "untitled://chat/1/msg/1"});
         let denied = call(&mut doc, "read_uri", &args);
         assert_eq!(read_source(&doc, "read_uri", &args, &denied), None);
-        for (source, expected) in [
-            ("all", Some("search")),
-            ("tabs", Some("tab search")),
-            ("project", None),
-        ] {
+        for (source, expected) in
+            [("all", Some("search")), ("tabs", Some("tab search")), ("project", None)]
+        {
             let args = json!({"query":"雨", "source": source, "cursor":null});
             let result = call(&mut doc, "search", &args);
             assert_eq!(read_source(&doc, "search", &args, &result), expected);

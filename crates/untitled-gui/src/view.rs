@@ -22,7 +22,7 @@ use untitled_core::{
 use untitled_presentation::tab_title;
 
 use super::*;
-use crate::sidebar::FilePreview;
+use crate::{chat::search_preview, sidebar::FilePreview};
 
 const DIVIDER: f32 = 1.;
 pub const PANEL_BUTTONS: f32 = 90.;
@@ -367,7 +367,9 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let files = s.panels.files && session.project_root().is_some();
     let outline = s.panels.outline && s.browser.has_headings(session.active());
     let search = session.active().global_search()
-        && !s.chat_focused && !s.browser_focused && !s.terminal.borrow().focused();
+        && !s.chat_focused
+        && !s.browser_focused
+        && !s.terminal.borrow().focused();
     let widths = s.panels.layout(width, session.display, files || outline, search);
     let main = widths.editor;
     let left = widths.files;
@@ -442,16 +444,25 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .size(main, pane_h);
         (content, bar.or(other))
     };
-    let search_panel = search.then(|| search::panel(session.active(), &s.preedit, left, h, m, &kit));
+    let search_panel =
+        search.then(|| search::panel(session.active(), &s.preedit, left, h, m, &kit));
     let visible = (main * 0.3).round();
     let preview_width = main - visible;
     let overlay = if let Some(results) = &search_panel {
         let ed = session.active();
         let key = format!("search-preview-{}", results.selected);
         let close = |s: &mut Workspace| s.session.get_mut().active().toggle_preview();
-        if let Some(body) = crate::chat::search_preview(ed, preview_width - 24., m.font, &kit, &key) {
+        if let Some(body) = search_preview(ed, preview_width - 24., m.font, &kit, &key) {
             let (title, _, _) = ed.search_preview().unwrap();
-            Some(FilePreview::frame(title.into(), body, key, (preview_width, pane_h), m, &kit, close))
+            Some(FilePreview::frame(
+                title.into(),
+                body,
+                key,
+                (preview_width, pane_h),
+                m,
+                &kit,
+                close,
+            ))
         } else {
             FilePreview::search(ed, &results.matched).map(|file| {
                 FilePreview::overlay(Some(&file), key, preview_width, pane_h, m, &kit, close)
@@ -619,7 +630,8 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .max_height((h - 2. * line - 12.).max(line))
             .build(&kit, &mut layer);
     }
-    if !search && matches!(session.active().mode(), Mode::Command | Mode::Files | Mode::Search)
+    if !search
+        && matches!(session.active().mode(), Mode::Command | Mode::Files | Mode::Search)
         && !s.chat_focused
         && !s.browser_focused
         && !s.terminal.borrow().focused()

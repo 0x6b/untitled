@@ -1,5 +1,8 @@
 use std::{
-    collections::HashSet, fmt::Write, iter::once, rc::Rc,
+    collections::HashSet,
+    fmt::Write,
+    iter::once,
+    rc::Rc,
     time::{Duration, SystemTime},
 };
 
@@ -168,11 +171,7 @@ pub fn candidates(items: Vec<MenuRow>, kit: &Kit, m: Metrics) -> (PopupList<Work
                 .leading(Keybind::new(&[&digit]).build(kit))
                 .label_with(
                     text(word)
-                        .font(if selected {
-                            TextStyle::new(m.font, 700.).mono()
-                        } else {
-                            m.mono()
-                        })
+                        .font(if selected { TextStyle::new(m.font, 700.).mono() } else { m.mono() })
                         .color(kit.c.text_base)
                         .truncate(),
                 )

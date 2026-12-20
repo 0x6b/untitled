@@ -199,16 +199,28 @@ fn inline_btw_switches_one_composer_at_the_original_fork() {
         s.file = dir.path().join("session.sqlite");
         s.toggle(Panel::Ed, tx);
         let side = s.chat.0.as_mut().unwrap();
-        side.chats.active.thread.messages.push(Message::new(Role::User, "本筋"));
+        side.chats
+            .active
+            .thread
+            .messages
+            .push(Message::new(Role::User, "本筋"));
         side.insert("本筋の下書き");
         side.save();
         assert!(side.begin_btw(String::new()));
         side.insert("別の下書き");
         side.save();
-        side.chats.active.thread.messages.push(Message::new(Role::User, "別相談"));
+        side.chats
+            .active
+            .thread
+            .messages
+            .push(Message::new(Role::User, "別相談"));
         side.chats.active.persist(&mut side.chats.store);
         side.back_to_main(None);
-        side.chats.active.thread.messages.push(Message::new(Role::User, "続き"));
+        side.chats
+            .active
+            .thread
+            .messages
+            .push(Message::new(Role::User, "続き"));
         side.chats.active.persist(&mut side.chats.store);
     });
     rt.frame(0.02);
@@ -256,7 +268,8 @@ fn side_chat_reopens_with_frozen_context_and_quotes_only_selected_text() {
         assert!(side.begin_btw("伏線にする？".into()));
         let child = side.chats.active.thread.id;
         assert_ne!(child, parent);
-        side.chats.active
+        side.chats
+            .active
             .thread
             .messages
             .push(Message::new(Role::Assistant, "緑の表紙を見せる"));
@@ -266,9 +279,14 @@ fn side_chat_reopens_with_frozen_context_and_quotes_only_selected_text() {
         assert_eq!(side.prompt.cmd, "本筋の下書き");
         assert_eq!(ed::messages(&side.chats.active.thread).len(), 1);
         assert_eq!(side.chats.active.thread.messages[0].review[0].accepted, None);
-        side.chats.active.thread.messages.push(Message::new(Role::User, "後の決定"));
+        side.chats
+            .active
+            .thread
+            .messages
+            .push(Message::new(Role::User, "後の決定"));
         side.chats.active.persist(&mut side.chats.store);
-        side.chats.store
+        side.chats
+            .store
             .decide(Decision {
                 thread: parent,
                 position: 0,

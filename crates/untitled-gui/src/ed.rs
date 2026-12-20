@@ -20,6 +20,7 @@ use rune::{AppHandle, Tx};
 #[cfg(test)]
 use tempfile::tempdir;
 use untitled_assistant::{
+    conversations,
     definitions::Turn,
     ed::{self, Action, Document, Receipt, Source, Target, ToolResult},
     review::Review,
@@ -79,8 +80,8 @@ fn run(
     )
 }
 
-pub type Conversation = untitled_assistant::conversations::Conversation<Request, ChatView>;
-pub type Conversations = untitled_assistant::conversations::Conversations<Request, ChatView>;
+pub type Conversation = conversations::Conversation<Request, ChatView>;
+pub type Conversations = conversations::Conversations<Request, ChatView>;
 
 #[derive(Default)]
 pub struct ChatView {
@@ -108,7 +109,9 @@ impl Drop for Request {
 
 impl Workspace {
     fn ed_updates(&mut self, id: i64, token: &Arc<()>, updates: Vec<Update>, tx: &mut Tx) {
-        let can_focus = self.panels.ed && self.chat_focused && self.preedit.is_empty()
+        let can_focus = self.panels.ed
+            && self.chat_focused
+            && self.preedit.is_empty()
             && self.chat.can_leave_prompt(id);
         let can_search = can_focus && self.chat.prompt().is_some_and(|p| p.cmd.is_empty());
         let Some((chat, store)) = self.chat.conversation(id) else {
@@ -118,7 +121,14 @@ impl Workspace {
             return;
         }
         let applied = updates.iter().any(|u| matches!(u, Update::Apply(_)));
-        let focus = receive(chat, updates, self.session.get_mut(), self.reviews.get_mut(), store, can_search);
+        let focus = receive(
+            chat,
+            updates,
+            self.session.get_mut(),
+            self.reviews.get_mut(),
+            store,
+            can_search,
+        );
         if focus && can_focus {
             self.focus_editor(tx);
         }
@@ -206,7 +216,9 @@ pub fn start(
                 match result {
                     Err(error) => chat.notice = error,
                     Ok(usage) => {
-                        if !request.receipt && !chat.unsaved && !chat.awaiting_reply()
+                        if !request.receipt
+                            && !chat.unsaved
+                            && !chat.awaiting_reply()
                             && store.claim_initial_title(id).unwrap_or(false)
                         {
                             s.chat.name_after_reply(id, s.handle.clone());
@@ -241,7 +253,11 @@ fn receive(
             Update::Read(Source::Agent(id, event)) => {
                 let position = request.message.1 - 1;
                 let records = chat.thread.research.entry(position).or_default();
-                chat.view.research.entry(position).or_default().update(records, id, event);
+                chat.view
+                    .research
+                    .entry(position)
+                    .or_default()
+                    .update(records, id, event);
                 chat.mark_research(position);
                 changed = true;
             }
@@ -252,12 +268,14 @@ fn receive(
             }
             Update::Apply(Action::ShowSearch(query)) => {
                 let editor = session.active();
-                let result = if can_search && editor.mode().is_editing()
+                let result = if can_search
+                    && editor.mode().is_editing()
                     && !editor.has_japanese_preedit()
                     && request.target.as_ref().is_some_and(|t| t.matches_tab(editor))
                 {
                     let (thread, count) = request.message;
-                    session.show_search(&query, thread, count - 1)
+                    session
+                        .show_search(&query, thread, count - 1)
                         .map(|()| Receipt::Searching)
                         .map_err(|_| "Could not open Search")
                 } else {
@@ -271,8 +289,7 @@ fn receive(
                 if !request.target.as_ref().is_some_and(|t| t.matches_tab(editor))
                     || chat.view.commit.is_some()
                 {
-                    let _ =
-                        request.confirm.send(Err("Return to the original tab and try again"));
+                    let _ = request.confirm.send(Err("Return to the original tab and try again"));
                     continue;
                 }
                 match Commit::start(editor, Some(request.confirm.clone())) {
@@ -296,7 +313,8 @@ fn receive(
             }
             Update::Apply(Action::CommitMessage(message)) => {
                 let result = chat
-                    .view.commit
+                    .view
+                    .commit
                     .as_mut()
                     .filter(|c| c.waiting())
                     .ok_or("First request a Git diff this turn")
@@ -320,10 +338,9 @@ fn receive(
                 }
             }
             Update::Apply(action) => {
-                let result =
-                    request.target.as_ref().ok_or("No edit target").and_then(|target| {
-                        ed::apply(action, target, session, reviews, request.message)
-                    });
+                let result = request.target.as_ref().ok_or("No edit target").and_then(|target| {
+                    ed::apply(action, target, session, reviews, request.message)
+                });
                 let _ = request.confirm.send(result.map(|(value, title)| {
                     let notice = match &value {
                         Receipt::Diff(_) | Receipt::Pending | Receipt::Searching => unreachable!(),
@@ -753,16 +770,24 @@ fn proposals_and_search_respect_the_focused_prompt() {
         assert!(s.chat_focused);
         match case {
             "show search" | "search during draft" => {
-                let read = doc.invoke("search", &json!({"query":"雨", "source":"tabs"}), |_| unreachable!());
+                let read = doc.invoke(
+                    "search",
+                    &json!({"query":"雨", "source":"tabs"}),
+                    |_| unreachable!(),
+                );
                 assert!(read["tabs"]["results"].is_array());
                 assert!(!s.session.get_mut().active().global_search());
                 if case == "search during draft" {
                     s.chat_paste("pending");
                 }
-                let result = doc.invoke("search", &json!({"query":"雨", "source":"panel", "cursor":null}), |action| {
-                    s.ed_updates(id, &token, vec![Update::Apply(action)], tx);
-                    replies.try_recv().unwrap()
-                });
+                let result = doc.invoke(
+                    "search",
+                    &json!({"query":"雨", "source":"panel", "cursor":null}),
+                    |action| {
+                        s.ed_updates(id, &token, vec![Update::Apply(action)], tx);
+                        replies.try_recv().unwrap()
+                    },
+                );
                 let ed = s.session.get_mut().active();
                 if case == "show search" {
                     assert_eq!(result, json!("searching"));

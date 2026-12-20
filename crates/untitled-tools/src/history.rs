@@ -4,8 +4,10 @@ use imara_diff::{Algorithm, BasicLineDiffPrinter, Diff, InternedInput};
 use jiff::Timestamp;
 use schemars::JsonSchema;
 use serde::Serialize;
-use untitled_core::editor::archive::{Entry, Kind, read, revisions, visit, workspace_documents};
-use untitled_core::uri::Uri;
+use untitled_core::{
+    editor::archive::{Entry, Kind, read, revisions, visit, workspace_documents},
+    uri::Uri,
+};
 use untitled_store::chat::{self, Role, Store, context, review_detail, search, search_lineage};
 
 use super::{
@@ -328,9 +330,10 @@ impl Document {
         .map_err(|_| "Cannot search past chats")?
         .into_iter()
         .map(|row| ConversationHit {
-            uri: row.generation.is_none().then(|| {
-                Uri::Chat(row.conversation_id, Some(row.position as usize)).to_string()
-            }),
+            uri: row
+                .generation
+                .is_none()
+                .then(|| Uri::Chat(row.conversation_id, Some(row.position as usize)).to_string()),
             conversation_id: row.conversation_id,
             side_conversation: row.side_conversation,
             review_item: row.review_item,

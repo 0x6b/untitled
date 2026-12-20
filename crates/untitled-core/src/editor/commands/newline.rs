@@ -1,6 +1,6 @@
 use tree_sitter::{InputEdit, Node, Point, Tree};
-use untitled_text::ByteEdit;
 use untitled_syntax::MarkdownTree;
+use untitled_text::ByteEdit;
 
 use super::*;
 

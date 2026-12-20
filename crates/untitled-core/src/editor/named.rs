@@ -1,6 +1,7 @@
 use std::{ffi::OsString, io::Result, mem::take, num::NonZeroUsize};
 
 use helix_core::line_ending::auto_detect_line_ending;
+use io::Error;
 #[cfg(feature = "ime")]
 use session::user_dictionary_path;
 use session::{LastTab, absolute};
@@ -66,10 +67,7 @@ commands!(SpaceCommand {
     PasteMarkdown: "paste-as-markdown",
     ReplaceClipboard: "replace-selections-with-clipboard",
 });
-commands!(LinkCommand {
-    Link: "copy-link",
-    Permalink: "copy-permalink",
-});
+commands!(LinkCommand { Link: "copy-link", Permalink: "copy-permalink" });
 commands!(CopyCommand {
     CopyPath: "copy-file-path",
     CopyRelative: "copy-relative-path",
@@ -384,7 +382,8 @@ impl Session {
             let result = self
                 .search_link(c == 'Y')
                 .and_then(|text| clipboard(ClipboardRequest::WriteText(text)));
-            self.active().msg = result.map_or_else(|e| e.to_string(), |_| "Copied to clipboard".into());
+            self.active().msg =
+                result.map_or_else(|e| e.to_string(), |_| "Copied to clipboard".into());
             return Some(Outcome::Done);
         }
         if key == K::Enter && ed.mode() == Mode::Command {
@@ -473,15 +472,17 @@ impl Session {
             return self.run_workspace(command);
         } else if let Some(command) = SpaceCommand::lookup(name) {
             e.run_space(command, clipboard);
-        } else if let Some(result) = LinkCommand::lookup(name).map(|cmd| {
-            // A one-character Select range and a Normal block cursor look alike after `:`.
-            if from_select {
-                self.active().set_mode(Mode::Select);
-            }
-            self.copy_link(self.panes.active(), true, cmd == LinkCommand::Permalink)
-        }).or_else(|| {
-            CopyCommand::lookup(name).map(|cmd| cmd.text(self.active()).map_err(io::Error::other))
-        })
+        } else if let Some(result) = LinkCommand::lookup(name)
+            .map(|cmd| {
+                // A one-character Select range and a Normal block cursor look alike after `:`.
+                if from_select {
+                    self.active().set_mode(Mode::Select);
+                }
+                self.copy_link(self.panes.active(), true, cmd == LinkCommand::Permalink)
+            })
+            .or_else(|| {
+                CopyCommand::lookup(name).map(|cmd| cmd.text(self.active()).map_err(Error::other))
+            })
         {
             self.active().msg = match result {
                 Err(msg) => msg.to_string(),

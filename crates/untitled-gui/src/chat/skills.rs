@@ -1,3 +1,5 @@
+use std::path::absolute;
+
 use rune::Link;
 use rune_kit::Markdown;
 use untitled_assistant::definitions::Restore;
@@ -152,7 +154,7 @@ impl Workspace {
             Ok(file) => {
                 chat.screen = Screen::Compose;
                 let label = resource.unwrap_or("SKILL.md");
-                let uri = file.path.and_then(|p| std::path::absolute(p).ok()).map(|path| match line {
+                let uri = file.path.and_then(|p| absolute(p).ok()).map(|path| match line {
                     Some(n) => Uri::Lines(Box::new(Uri::File(path)), n, n),
                     None => Uri::File(path),
                 });

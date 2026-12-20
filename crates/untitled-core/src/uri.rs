@@ -1,12 +1,16 @@
 //! Addresses shared by the editor, search and Ed. Resolving an address still
 //! requires the caller's usual document access checks.
 use std::{
-    fmt, io,
+    fmt,
+    fmt::{Display, Formatter},
+    io,
+    io::ErrorKind,
     path::{Component, Path, PathBuf},
     str::FromStr,
 };
 
-use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
+use blake3::hash;
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd};
 use unicode_segmentation::UnicodeSegmentation;
 use url::Url;
@@ -58,7 +62,11 @@ pub fn document_label(file_name: Option<&str>, text: &str, line: Option<usize>) 
         (Some(name), _) => name.to_owned(),
         (None, Some(section)) => section,
         (None, None) => first.unwrap_or_else(|| {
-            let line = text.lines().map(str::trim).find(|s| !s.is_empty()).unwrap_or("scratch");
+            let line = text
+                .lines()
+                .map(str::trim)
+                .find(|s| !s.is_empty())
+                .unwrap_or("scratch");
             let mut graphemes = line.grapheme_indices(true);
             let Some((limit, next)) = graphemes.nth(35) else { return line.to_owned() };
             if graphemes.next().is_none() {
@@ -67,7 +75,10 @@ pub fn document_label(file_name: Option<&str>, text: &str, line: Option<usize>) 
             let cut = if next.starts_with(char::is_whitespace) {
                 limit
             } else {
-                line[..limit].rfind(char::is_whitespace).filter(|&i| i > limit / 2).unwrap_or(limit)
+                line[..limit]
+                    .rfind(char::is_whitespace)
+                    .filter(|&i| i > limit / 2)
+                    .unwrap_or(limit)
             };
             format!("{}…", line[..cut].trim_end())
         }),
@@ -104,7 +115,7 @@ pub enum Uri {
 impl Uri {
     // Ed can cite a project file without including the user's home directory.
     pub fn project_key(root: &Path) -> String {
-        blake3::hash(root.as_os_str().as_encoded_bytes()).to_hex()[..24].to_owned()
+        hash(root.as_os_str().as_encoded_bytes()).to_hex()[..24].to_owned()
     }
 
     pub fn project(root: &Path, relative: &Path) -> Self {
@@ -123,8 +134,8 @@ impl Uri {
     }
 }
 
-impl fmt::Display for Uri {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for Uri {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::Doc(id, rev) => {
                 write!(f, "untitled://doc/{id}")?;
@@ -133,7 +144,7 @@ impl fmt::Display for Uri {
                 }
             }
             Self::Project(key, path) => {
-                const ENCODE: &percent_encoding::AsciiSet =
+                const ENCODE: &AsciiSet =
                     &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'/');
                 write!(
                     f,
@@ -142,7 +153,7 @@ impl fmt::Display for Uri {
                 )?;
             }
             Self::File(path) => {
-                let url = Url::from_file_path(path).map_err(|_| fmt::Error)?;
+                let url = Url::from_file_path(path).map_err(|()| fmt::Error)?;
                 f.write_str(&url.as_str().replace('(', "%28").replace(')', "%29"))?;
             }
             Self::Chat(id, position) => {
@@ -163,7 +174,7 @@ impl fmt::Display for Uri {
 }
 
 fn invalid() -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidInput, "Invalid untitled or local file URI")
+    io::Error::new(ErrorKind::InvalidInput, "Invalid untitled or local file URI")
 }
 
 impl FromStr for Uri {
@@ -203,7 +214,7 @@ impl FromStr for Uri {
             if url.query().is_some() || url.host().is_some() || url.path().starts_with("//") {
                 return Err(invalid());
             }
-            Self::File(url.to_file_path().map_err(|_| invalid())?)
+            Self::File(url.to_file_path().map_err(|()| invalid())?)
         } else {
             return Err(invalid());
         };
@@ -225,6 +236,9 @@ impl FromStr for Uri {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(test)]
+    use std::env::current_dir;
+
     use super::*;
 
     #[test]
@@ -265,7 +279,7 @@ mod tests {
 
     #[test]
     fn addresses_round_trip() {
-        let file = std::env::current_dir().unwrap().join("草 稿(#1).md");
+        let file = current_dir().unwrap().join("草 稿(#1).md");
         for uri in [
             Uri::Chat(9, Some(0)),
             Uri::Chat(1, None),

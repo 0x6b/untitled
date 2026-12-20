@@ -2,7 +2,7 @@ mod archive_search;
 
 use std::{
     collections::HashMap,
-    fs,
+    fs::read_to_string,
     io::{Error, Result},
     ops::Range,
     path::PathBuf,
@@ -15,15 +15,18 @@ use std::{
     time::{Duration, Instant},
 };
 
+use archive_search::{archived, conversations};
 use helix_core::Position;
-use untitled_search::{Hit, Literal};
-use untitled_store::chat;
-use crate::uri::{Uri, document_label, quoted};
+use untitled_search::{Hit, Literal, scan};
+use untitled_store::{chat, checkpoint};
 
 use super::{
-    PickerStatus, archive, revision_sqlite,
+    PickerStatus,
+    archive::{check_editor, read},
+    revision_sqlite::decode_editor,
     session::{Session, WorkspaceId},
 };
+use crate::uri::{Uri, document_label, quoted};
 
 const PAGE: usize = 32;
 
@@ -94,7 +97,10 @@ impl Entry {
     pub fn link(&self, session: &mut Session, permanent: bool, quote: bool) -> Result<String> {
         let stale = || Error::other("Match changed; search again");
         let query = session.active().cmd.clone();
-        let db = session.sqlite_history.as_deref().ok_or_else(|| Error::other("No history"));
+        let db = session
+            .sqlite_history
+            .as_deref()
+            .ok_or_else(|| Error::other("No history"));
         let (base, path, text) = match &self.target {
             Target::Chat(id, pos) => {
                 let title = chat::link_title(db?, *id)?;
@@ -103,46 +109,61 @@ impl Entry {
             }
             Target::Live(id, index, snapshot) => {
                 let index = match id {
-                    Some(id) => session.all_tabs().position(|ed| ed.persistent_document_id() == Some(id)).ok_or_else(stale)?,
+                    Some(id) => session
+                        .all_tabs()
+                        .position(|ed| ed.persistent_document_id() == Some(id))
+                        .ok_or_else(stale)?,
                     None => *index,
                 };
                 let ed = session.all_tabs().nth(index).ok_or_else(stale)?;
-                if ed.buffer.text() != snapshot.as_str() { return Err(stale()); }
+                if ed.buffer.text() != snapshot.as_str() {
+                    return Err(stale());
+                }
                 let path = ed.path.clone();
                 let uri = session.tab_uri(index, permanent && (!quote || ed.can_permalink()))?;
                 (uri, path, snapshot.clone())
             }
             Target::File(path) => {
                 if permanent && !quote {
-                    return Err(Error::other("Open the file and search again to create a permalink"));
+                    return Err(Error::other(
+                        "Open the file and search again to create a permalink",
+                    ));
                 }
-                let uri = if quote && let Some(root) = session.project_root()
-                    && let Ok(relative) = path.strip_prefix(root) {
+                let uri = if quote
+                    && let Some(root) = session.project_root()
+                    && let Ok(relative) = path.strip_prefix(root)
+                {
                     Uri::project(root, relative)
-                } else { Uri::File(path.clone()) };
-                (uri, path.clone(), Arc::new(fs::read_to_string(path)?))
+                } else {
+                    Uri::File(path.clone())
+                };
+                (uri, path.clone(), Arc::new(read_to_string(path)?))
             }
             Target::Closed(id) | Target::Revision(id, _) => {
                 let db = db?.to_owned();
-                let doc = untitled_store::checkpoint(&db, id)?;
-                let editor = revision_sqlite::decode_editor(&doc.state)?;
-                archive::check_editor(&editor)?;
+                let doc = checkpoint(&db, id)?;
+                let editor = decode_editor(&doc.state)?;
+                check_editor(&editor)?;
                 let rev = match self.target {
                     Target::Revision(_, rev) => rev,
                     _ => doc.current,
                 };
-                let live = session.all_tabs().position(|ed| ed.persistent_document_id() == Some(id)
-                    && ed.buffer.journal.as_ref().is_some_and(|j| j.current == rev));
+                let live = session.all_tabs().position(|ed| {
+                    ed.persistent_document_id() == Some(id)
+                        && ed.buffer.journal.as_ref().is_some_and(|j| j.current == rev)
+                });
                 if permanent && let Some(index) = live {
                     session.tab_uri(index, true)?;
                 }
-                let text = archive::read(&db, id, rev)?;
+                let text = read(&db, id, rev)?;
                 (Uri::Doc(id.clone(), permanent.then_some(rev)), editor.path, Arc::new(text))
             }
         };
         let content = text.lines().nth(self.line).ok_or_else(stale)?;
         let at = Literal::new(&query)?.find(content).ok_or_else(stale)?;
-        if Hit::matched(Arc::from(self.label.as_path()), self.line, content, at).snippet != self.snippet {
+        if Hit::matched(Arc::from(self.label.as_path()), self.line, content, at).snippet
+            != self.snippet
+        {
             return Err(stale());
         }
         let line = self.line + 1;
@@ -173,13 +194,9 @@ impl Entry {
     fn preview(&self, db: PathBuf) -> Result<Preview> {
         let text = match &self.target {
             Target::Live(_, _, text) => text.clone(),
-            Target::File(path) => Arc::new(fs::read_to_string(path)?),
-            Target::Closed(id) => {
-                revision_sqlite::decode_editor(&untitled_store::checkpoint(&db, id)?.state)?
-                    .buffer
-                    .snapshot()
-            }
-            Target::Revision(id, rev) => Arc::new(archive::read(&db, id, *rev)?),
+            Target::File(path) => Arc::new(read_to_string(path)?),
+            Target::Closed(id) => decode_editor(&checkpoint(&db, id)?.state)?.buffer.snapshot(),
+            Target::Revision(id, rev) => Arc::new(read(&db, id, *rev)?),
             Target::Chat(thread, position) => {
                 let mut text = String::new();
                 let mut line = 1;
@@ -202,7 +219,11 @@ impl Entry {
         };
         let start = self.line.saturating_sub(8);
         let lines = text.lines().skip(start).take(17).collect::<Vec<_>>();
-        Ok(Preview { text: lines.join("\n"), line: self.line - start + 1, messages: Vec::new() })
+        Ok(Preview {
+            text: lines.join("\n"),
+            line: self.line - start + 1,
+            messages: Vec::new(),
+        })
     }
 
     pub fn open(self, session: &mut Session, query: &str) -> Result<()> {
@@ -222,7 +243,7 @@ impl Entry {
                 if let Some(tab) = session.all_tabs().find(|e| e.path == path) {
                     locate(tab.buffer.text())?;
                 } else {
-                    locate(&fs::read_to_string(&path)?)?;
+                    locate(&read_to_string(&path)?)?;
                 }
                 session.add(Some(path))?;
             }
@@ -236,17 +257,18 @@ impl Entry {
                 session.open_archived(&id)?;
             }
             Target::Live(None, index, text) => {
-                if !session.tabs.get(index).is_some_and(|e| Arc::ptr_eq(&text, &e.buffer.text)) {
+                if !session
+                    .tabs
+                    .get(index)
+                    .is_some_and(|e| Arc::ptr_eq(&text, &e.buffer.text))
+                {
                     return Err(stale());
                 }
                 session.panes.select(index);
             }
             Target::Revision(id, revision) => {
-                let text = archive::read(
-                    session.sqlite_history.as_deref().ok_or_else(stale)?,
-                    &id,
-                    revision,
-                )?;
+                let text =
+                    read(session.sqlite_history.as_deref().ok_or_else(stale)?, &id, revision)?;
                 locate(&text)?;
                 session.prepare_scratch();
                 session.add(None)?;
@@ -335,7 +357,10 @@ impl Search {
         self.expanded = true;
         self.results.push(Entry::matched(
             format!("Chat · #{id} · message {}", pos + 1).into(),
-            Target::Chat(id, pos), 0, text, 0..0,
+            Target::Chat(id, pos),
+            0,
+            text,
+            0..0,
         ));
     }
 
@@ -386,7 +411,7 @@ impl Search {
         let mut indices = HashMap::new();
         let mut open = HashMap::new();
         for (i, e) in session.tabs.iter().enumerate() {
-            if archive::check_editor(e).is_err() {
+            if check_editor(e).is_err() {
                 continue;
             }
             if let Some(id) = e.persistent_document_id() {
@@ -406,7 +431,7 @@ impl Search {
             for w in &session.parked {
                 for (i, e) in w.tabs.iter().enumerate() {
                     if e.path.as_os_str().is_empty()
-                        && archive::check_editor(e).is_ok()
+                        && check_editor(e).is_ok()
                         && e.persistent_document_id().is_some()
                     {
                         live.push((w.id.label(), i, e));
@@ -464,7 +489,7 @@ impl Search {
             let root = self.root.clone();
             let q = query.to_owned();
             workers.spawn(SearchSource::Files, move |stop, send| {
-                untitled_search::scan(&root, &q, &paths, stop, |hit| {
+                scan(&root, &q, &paths, stop, |hit| {
                     let path = hit.path.to_path_buf();
                     let target = if let Some(text) = paths.get(&path) {
                         let (index, id) = &indices[&path];
@@ -518,20 +543,20 @@ impl Search {
             let scope = scope.clone();
             let q = query.to_owned();
             workers.spawn(SearchSource::Scratch, move |stop, send| {
-                archive_search::archived(&scope, &q, false, stop, send)
+                archived(&scope, &q, false, stop, send)
             });
         }
         if matches!(self.filter, All | History) {
             let scope = scope.clone();
             let q = query.to_owned();
             workers.spawn(SearchSource::History, move |stop, send| {
-                archive_search::archived(&scope, &q, true, stop, send)
+                archived(&scope, &q, true, stop, send)
             });
         }
         if matches!(self.filter, All | Chat) {
             let q = query.to_owned();
             workers.spawn(SearchSource::Chat, move |stop, send| {
-                archive_search::conversations(&scope, &q, excluded, stop, send)
+                conversations(&scope, &q, excluded, stop, send)
             });
         }
         workers
@@ -543,7 +568,11 @@ impl Search {
 
     pub fn running(&self, selected: usize) -> bool {
         self.due.is_some()
-            || self.workers.streams.iter().any(|s| s.remaining > 0 || self.near_end(selected))
+            || self
+                .workers
+                .streams
+                .iter()
+                .any(|s| s.remaining > 0 || self.near_end(selected))
             || (self.preview
                 && selected < self.results.len()
                 && (self.requested != Some(selected) || self.loading.is_some()))
@@ -640,7 +669,7 @@ impl Search {
                         text: "Preview unavailable".into(),
                         line: 1,
                         messages: Vec::new(),
-                    })
+                    });
                 }
             }
             self.loading = None;
@@ -666,6 +695,10 @@ impl SearchProgress<'_> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(test)]
+    use std::fs::create_dir;
+    #[cfg(test)]
+    use std::fs::write;
     use std::thread::sleep;
 
     use super::*;
@@ -688,7 +721,7 @@ mod tests {
         let dir = tempdir()?;
         let mut s = Session::default();
         s.add(Some(dir.path().join("new.md")))?;
-        fs::write(dir.path().join("big.md"), "rain\n".repeat(100))?;
+        write(dir.path().join("big.md"), "rain\n".repeat(100))?;
         s.new_scratch();
         s.active().replace(0, 0, "rain in a note");
         s.panes.select(0);
@@ -770,7 +803,7 @@ mod tests {
         let dir = tempdir()?;
         let db = dir.path().join("session.sqlite");
         let project = dir.path().join("Novel");
-        fs::create_dir(&project)?;
+        create_dir(&project)?;
         let mut s = Session::open_locked(&db, vec![project.clone()], |_| {})?;
         s.active().replace(0, 0, "old rain");
         s.active().key(K::Esc);
@@ -818,7 +851,9 @@ mod tests {
     fn pending_history_does_not_block_other_sources_or_erase_them_on_failure() -> Result<()> {
         let (tx, rx) = sync_channel(1);
         let mut workers = Workers::default();
-        workers.streams.push(Stream { source: SearchSource::History, rx, remaining: PAGE });
+        workers
+            .streams
+            .push(Stream { source: SearchSource::History, rx, remaining: PAGE });
         let mut search = Search::new(PathBuf::new());
         search.query("rain");
         let text = Arc::new(String::from("rain"));
@@ -830,7 +865,9 @@ mod tests {
         let (notes, rx) = sync_channel(1);
         notes.send(Ok(entry)).unwrap();
         drop(notes);
-        workers.streams.push(Stream { source: SearchSource::Tabs, rx, remaining: PAGE });
+        workers
+            .streams
+            .push(Stream { source: SearchSource::Tabs, rx, remaining: PAGE });
         search.poll(0, Some((workers, PathBuf::new())));
         assert!(search.progress().pending().eq([(SearchSource::History, false)]));
         search.results[0].clone().open(&mut s, "rain")?;

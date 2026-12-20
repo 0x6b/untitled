@@ -1248,9 +1248,11 @@ impl FilePreview {
                         TextHighlight::new(at..at + hit.len(), kit.c.border_focus.alpha(0.45))
                     }));
                     let scroll = key.clone();
-                    body = body.key(format!("{key}-target")).on_mount(move |_: &mut Workspace, tx| {
-                        tx.scroll_center_in_instant(scroll.clone(), "cited-line");
-                    });
+                    body =
+                        body.key(format!("{key}-target"))
+                            .on_mount(move |_: &mut Workspace, tx| {
+                                tx.scroll_center_in_instant(scroll.clone(), "cited-line");
+                            });
                 }
                 body
             };

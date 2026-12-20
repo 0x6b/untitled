@@ -8,6 +8,7 @@ use untitled_core::editor::{
     action::Action,
     context::EditContext,
     named::{CopyCommand, WorkspaceCommand},
+    session::absolute,
 };
 
 use super::*;
@@ -173,23 +174,22 @@ impl Menu {
             Self::Tab(point, i) => Self::tab_menu(session, point, i),
             Self::ExplorerFile(point, ref path) => {
                 let mut menu = context_menu("explorer-file", el(), Some(point)).label("File");
-                let can_permalink = untitled_core::editor::session::absolute(path)
-                    .is_ok_and(|path| session.all_tabs().any(|ed| ed.path == path && ed.can_permalink()));
+                let can_permalink = absolute(path).is_ok_and(|path| {
+                    session.all_tabs().any(|ed| ed.path == path && ed.can_permalink())
+                });
                 for (label, shortcut, permanent) in LINKS {
                     if permanent && !can_permalink {
                         continue;
                     }
                     let path = path.clone();
-                    menu = menu.item(
-                        MenuItem::new(label)
-                            .key(label)
-                            .shortcut(shortcut)
-                            .on_select_tx(move |s: &mut Workspace, tx| {
+                    menu =
+                        menu.item(MenuItem::new(label).key(label).shortcut(shortcut).on_select_tx(
+                            move |s: &mut Workspace, tx| {
                                 s.editor_menu = None;
                                 s.copy_browser_file(&path, permanent);
                                 s.changed(tx);
-                            }),
-                    );
+                            },
+                        ));
                 }
                 menu
             }
@@ -326,7 +326,11 @@ impl Menu {
         menu
     }
 
-    fn editing_items(mut menu: rune_kit::Menu, selected: bool, session: &Session) -> rune_kit::Menu {
+    fn editing_items(
+        mut menu: rune_kit::Menu,
+        selected: bool,
+        session: &Session,
+    ) -> rune_kit::Menu {
         let copy = |s: &mut Workspace, tx: &mut Tx| {
             s.session.get_mut().active().copy_selections(|text| {
                 input::copy(&mut s.clipboard, text, tx);

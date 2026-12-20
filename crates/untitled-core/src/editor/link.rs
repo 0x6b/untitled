@@ -1,17 +1,25 @@
+#[cfg(test)]
+use std::fs::write;
 use std::{
     borrow::Cow,
     collections::HashSet,
     env::current_dir,
     io::{Error, ErrorKind, Result},
-    path::{Path, PathBuf},
+    path::{Path, PathBuf, absolute},
 };
 
 use helix_core::{Rope, Selection};
 use percent_encoding::percent_decode_str;
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+use untitled_store::checkpoint;
 use url::Url;
 
-use super::{Editor, InputState, InsertState, named::Outcome, session::Session};
+use super::{
+    Editor, InputState, InsertState, archive::check_editor, named::Outcome,
+    revision_sqlite::decode_editor, session::Session,
+};
+#[cfg(test)]
+use crate::test_support::tempdir;
 use crate::uri::{Uri, document_label, quoted};
 
 pub(super) fn paste_destination(
@@ -31,8 +39,10 @@ pub(super) fn paste_destination(
     {
         return None;
     }
-    let ranges: Vec<_> =
-        sel.iter().map(|r| doc.char_to_byte(r.from())..doc.char_to_byte(r.to())).collect();
+    let ranges: Vec<_> = sel
+        .iter()
+        .map(|r| doc.char_to_byte(r.from())..doc.char_to_byte(r.to()))
+        .collect();
     for range in &ranges {
         let label = &text[range.clone()];
         if label.trim().is_empty()
@@ -113,17 +123,26 @@ fn parse_target(raw: &str, source: &Path) -> Result<Target> {
     if !Path::new(raw).is_absolute()
         && let Some((scheme, _)) = raw.split_once(':')
         && scheme.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
-        && scheme.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        && scheme
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
     {
-        return if ["http", "https", "mailto"].iter().any(|s| scheme.eq_ignore_ascii_case(s)) {
+        return if ["http", "https", "mailto"]
+            .iter()
+            .any(|s| scheme.eq_ignore_ascii_case(s))
+        {
             Ok(Target::External(raw.to_owned()))
         } else {
             Err(Error::new(ErrorKind::Unsupported, format!("Unsupported link scheme: {scheme}")))
         };
     }
     let (path, fragment) = raw.split_once('#').map_or((raw, None), |(p, f)| (p, Some(f)));
-    let decode =
-        |s: &str| percent_decode_str(s).decode_utf8().map(Cow::into_owned).map_err(Error::other);
+    let decode = |s: &str| {
+        percent_decode_str(s)
+            .decode_utf8()
+            .map(Cow::into_owned)
+            .map_err(Error::other)
+    };
     let fragment = fragment.filter(|f| !f.is_empty()).map(decode).transpose()?;
     if path.is_empty() {
         return Ok(Target::Here(fragment.unwrap_or_default()));
@@ -151,15 +170,14 @@ fn parse_target(raw: &str, source: &Path) -> Result<Target> {
 
 impl Editor {
     pub fn document_uri(&self) -> Option<Uri> {
-        super::archive::check_editor(self).ok()?;
+        check_editor(self).ok()?;
         self.persistent_document_id()
             .map(|id| Uri::Doc(id.to_owned(), None))
             .or_else(|| self.path.is_absolute().then(|| Uri::File(self.path.clone())))
     }
 
     pub fn can_permalink(&self) -> bool {
-        self.buffer.journal.as_ref().is_some_and(|j| j.current > 0)
-            && super::archive::check_editor(self).is_ok()
+        self.buffer.journal.as_ref().is_some_and(|j| j.current > 0) && check_editor(self).is_ok()
     }
 
     fn markdown_link(&self, base: Uri, selection: bool) -> String {
@@ -236,7 +254,9 @@ impl Editor {
 impl Session {
     pub(super) fn tab_uri(&mut self, index: usize, permanent: bool) -> Result<Uri> {
         let ed = self.all_tabs().nth(index).ok_or_else(|| Error::other("Tab closed"))?;
-        let uri = ed.document_uri().ok_or_else(|| Error::other("No local link for this tab"))?;
+        let uri = ed
+            .document_uri()
+            .ok_or_else(|| Error::other("No local link for this tab"))?;
         if !permanent {
             return Ok(uri);
         }
@@ -268,7 +288,7 @@ impl Session {
             return Err(Error::other("Open the file first to create a permalink"));
         }
         let name = path.file_name().ok_or_else(|| Error::other("No file selected"))?;
-        Ok(Uri::File(std::path::absolute(path)?).markdown(&name.to_string_lossy()))
+        Ok(Uri::File(absolute(path)?).markdown(&name.to_string_lossy()))
     }
 
     pub(super) fn open_link(&mut self) -> Result<Outcome> {
@@ -323,10 +343,12 @@ impl Session {
                 self.open_archived(&id)?;
             }
             Uri::Doc(id, Some(rev)) => {
-                let db =
-                    self.sqlite_history.as_deref().ok_or_else(|| Error::other("No history"))?;
-                let state = untitled_store::checkpoint(db, &id)?.state;
-                super::archive::check_editor(&super::revision_sqlite::decode_editor(&state)?)?;
+                let db = self
+                    .sqlite_history
+                    .as_deref()
+                    .ok_or_else(|| Error::other("No history"))?;
+                let state = checkpoint(db, &id)?.state;
+                check_editor(&decode_editor(&state)?)?;
                 let text = super::archive::read(db, &id, rev)?;
                 self.prepare_scratch();
                 self.add(None)?;
@@ -369,7 +391,7 @@ impl Session {
 #[test]
 fn permalink_seals_only_the_target_group_and_survives_later_edits() -> Result<()> {
     use super::{Mode, archive};
-    let dir = crate::test_support::tempdir()?;
+    let dir = tempdir()?;
     let db = dir.path().join("session.sqlite");
     let mut s = Session::open_locked(&db, vec![], |_| {})?;
     let index = s.panes.active();
@@ -398,9 +420,9 @@ fn permalink_seals_only_the_target_group_and_survives_later_edits() -> Result<()
 #[test]
 fn link_commands_distinguish_selected_grapheme_from_block_cursor() -> Result<()> {
     use super::{Mode, named::ClipboardRequest};
-    let dir = crate::test_support::tempdir()?;
+    let dir = tempdir()?;
     let file = dir.path().join("第一章.md");
-    std::fs::write(&file, "# 本文\n## 雨の朝\n鳥の声")?;
+    write(&file, "# 本文\n## 雨の朝\n鳥の声")?;
     let mut s = Session::open_locked(&dir.path().join("session.sqlite"), vec![file], |_| {})?;
     let id = s.active().persistent_document_id().unwrap().to_owned();
     for (mode, name, suffix, quote) in [
@@ -427,7 +449,7 @@ fn link_commands_distinguish_selected_grapheme_from_block_cursor() -> Result<()>
 #[test]
 fn copied_links_follow_the_document_and_preserve_line_ranges() -> Result<()> {
     use super::named::Builtin;
-    let dir = crate::test_support::tempdir()?;
+    let dir = tempdir()?;
     let db = dir.path().join("session.sqlite");
     let mut s = Session::open_locked(&db, vec![dir.path().to_owned()], |_| {})?;
     let ed = s.active();
@@ -446,13 +468,14 @@ fn copied_links_follow_the_document_and_preserve_line_ranges() -> Result<()> {
     );
     let relative = Path::new("原稿 #1.md");
     let file = dir.path().join(relative);
-    std::fs::write(&file, "one\ntwo")?;
+    write(&file, "one\ntwo")?;
     let uri = Uri::project(dir.path(), relative);
     s.open_destination(&format!("{uri}#L2"))?;
     assert_eq!(s.active().buffer.head(), 4);
     assert_eq!(s.active().path, file);
     assert!(
-        s.open_destination(&Uri::project(Path::new("elsewhere"), relative).to_string()).is_err()
+        s.open_destination(&Uri::project(Path::new("elsewhere"), relative).to_string())
+            .is_err()
     );
     Ok(())
 }

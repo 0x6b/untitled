@@ -85,7 +85,8 @@ impl Sidebar {
             return;
         }
         match result.and_then(|brief| {
-            self.chats.store
+            self.chats
+                .store
                 .handoff(parent, &brief.parent_title, brief.content)
                 .map_err(|_| "Cannot save handoff. Check chat.sqlite.".to_owned())
         }) {
@@ -304,7 +305,8 @@ mod tests {
             s.file = dir.path().join("session.sqlite");
             s.toggle(Panel::Ed, tx);
             let side = s.chat.0.as_mut().unwrap();
-            side.chats.active
+            side.chats
+                .active
                 .thread
                 .messages
                 .push(Message::new(Role::Assistant, "回答"));

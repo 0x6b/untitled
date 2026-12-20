@@ -125,7 +125,9 @@ impl Editor {
 impl InlineDisplay {
     /// Translate the preedit-local clause to byte offsets in the primary display insertion.
     pub fn primary_clause(&self) -> Option<Range<usize>> {
-        self.clause.as_ref().map(|r| self.primary.start + r.start..self.primary.start + r.end)
+        self.clause
+            .as_ref()
+            .map(|r| self.primary.start + r.start..self.primary.start + r.end)
     }
 
     /// Keep the caret at the end of the actual preedit, before the virtual suffix.
@@ -225,7 +227,9 @@ impl Editor {
 
         match self.mode() {
             Mode::Pattern | Mode::Keep | Mode::Remove | Mode::Search | Mode::Files => true,
-            Mode::Command if matches!(self.input, super::InputState::Command { palette: true, .. }) => {
+            Mode::Command
+                if matches!(self.input, super::InputState::Command { palette: true, .. }) =>
+            {
                 true
             }
             Mode::Command => self.cmd.split_once(' ').is_some_and(|(name, _)| {

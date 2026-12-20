@@ -8,7 +8,7 @@ use std::{
     slice::from_mut,
 };
 
-use untitled_store::{self as store, invalid_graph};
+use untitled_store::{self as store, Document, invalid_graph};
 
 pub use super::revision_sqlite::read;
 use super::{Editor, HistoryDirection, Revision, revision_sqlite::decode_editor};
@@ -49,7 +49,7 @@ pub(super) fn check_editor(editor: &Editor) -> Result<()> {
 }
 
 impl Entry {
-    pub(super) fn decode(doc: store::Document, visible: &HashSet<PathBuf>) -> Result<(Self, bool)> {
+    pub(super) fn decode(doc: Document, visible: &HashSet<PathBuf>) -> Result<(Self, bool)> {
         let editor = decode_editor(&doc.state)?;
         let (kind, title) = describe(&editor);
         let in_project = kind == Kind::Saved && visible.contains(&editor.path);

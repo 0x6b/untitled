@@ -106,16 +106,21 @@ pub(super) fn panel(
     if ed.search_results_focused() {
         status.push_str(" · q Ed · y/Y links");
     }
-    let mut panel = col().key("global-search").clip_soft(0.).child(header).child(field).child(
-        row().h(28.).items_center().px(4.).gap(4.).child(filter).child(
-            text(status.clone())
-                .help(format!("{status}\ny Copy Link · Y Copy Permalink · q Quote in Ed"))
-                .font(kit.ty.ui_compact)
-                .color(kit.c.text_muted)
-                .truncate()
-                .shrink(),
-        ),
-    );
+    let mut panel = col()
+        .key("global-search")
+        .clip_soft(0.)
+        .child(header)
+        .child(field)
+        .child(
+            row().h(28.).items_center().px(4.).gap(4.).child(filter).child(
+                text(status.clone())
+                    .help(format!("{status}\ny Copy Link · Y Copy Permalink · q Quote in Ed"))
+                    .font(kit.ty.ui_compact)
+                    .color(kit.c.text_muted)
+                    .truncate()
+                    .shrink(),
+            ),
+        );
     let mut matched = ed.cmd.clone();
     // Reserve the whole picker page so late rows cannot move a pointer target.
     let available = (height - 2. * m.line - 36.) / ed.rows.clamp(1, 8) as f32;

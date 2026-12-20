@@ -1,13 +1,16 @@
-use std::{collections::BTreeMap, ops::Range, path::PathBuf, rc::Rc, sync::Arc};
+use std::{collections::BTreeMap, iter::once, ops::Range, path::PathBuf, rc::Rc, sync::Arc};
 
+use serde::Serialize;
 use serde_json::{Value, json};
 use unicode_segmentation::GraphemeCursor;
-use untitled_core::editor::{
-    DocumentId, Editor, TrackedRanges,
-    archive::{Kind, describe},
-    session::Session,
+use untitled_core::{
+    editor::{
+        DocumentId, Editor, TrackedRanges,
+        archive::{Kind, describe},
+        session::Session,
+    },
+    uri::Uri,
 };
-use untitled_core::uri::Uri;
 
 use super::{
     lines::{Lines, Matches, Outline, SelectionPage, TextPage, excerpt},
@@ -243,10 +246,7 @@ impl Document {
             Uri::Chat(conversation_id, position) => {
                 let page = self.read_conversation(&ReadConversation {
                     conversation_id,
-                    position: position
-                        .unwrap_or(0)
-                        .try_into()
-                        .map_err(|_| "Invalid position")?,
+                    position: position.unwrap_or(0).try_into().map_err(|_| "Invalid position")?,
                     context: if position.is_some() { 0 } else { 5 },
                     lineage: None,
                     review_item: None,
@@ -267,7 +267,7 @@ impl Document {
         Lines::new(&self.active.text).find(args)
     }
 
-    fn search_tabs(&self, query: &str, cursor: Option<usize>) -> Page<impl serde::Serialize> {
+    fn search_tabs(&self, query: &str, cursor: Option<usize>) -> Page<impl Serialize> {
         #[derive(serde::Serialize)]
         struct TabHit<'a> {
             uri: Option<String>,
@@ -282,7 +282,7 @@ impl Document {
         let others = self.tabs.iter().filter_map(|(id, tab)| {
             (Some(id) != self.current.as_ref()).then_some((Some(id.as_str()), tab))
         });
-        let rows = std::iter::once((None, &self.active))
+        let rows = once((None, &self.active))
             .chain(others)
             .filter(|(_, tab)| tab.kind != Kind::GhostText)
             .flat_map(|(id, tab)| {
@@ -305,7 +305,7 @@ impl Document {
     }
 
     pub(super) fn search(&self, args: &Search) -> ToolResult<Value> {
-        fn page<T: serde::Serialize>(result: ToolResult<Page<T>>) -> Value {
+        fn page<T: Serialize>(result: ToolResult<Page<T>>) -> Value {
             match result {
                 Ok(page) => json!(page),
                 Err(error) => json!({"error": error}),
@@ -774,9 +774,9 @@ mod tests {
         assert_eq!(doc.call("read_uri", &json!({"uri":file}))["text"], "雨の日");
         let line = Uri::Lines(Box::new(Uri::File(root.join("unopened"))), 2, 2).to_string();
         assert_eq!(doc.call("read_uri", &json!({"uri":line}))["text"], "雨の夜\n");
-        for name in [
-            "ignored", "ignored2", ".hidden", "../external", "binary", "invalid", "big", "link",
-        ] {
+        for name in
+            ["ignored", "ignored2", ".hidden", "../external", "binary", "invalid", "big", "link"]
+        {
             for uri in [Uri::File(root.join(name)), Uri::project(&root, name.as_ref())] {
                 let result = doc.call("read_uri", &json!({"uri":uri.to_string()}));
                 assert!(result["error"].is_string(), "{name}");

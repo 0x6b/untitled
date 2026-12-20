@@ -45,7 +45,7 @@ mod handoff;
 mod history;
 mod skills;
 mod usage;
-use std::sync::Arc;
+use std::{io::Error, sync::Arc};
 
 use agents::{running, spinner};
 use btw::button;
@@ -56,6 +56,7 @@ use history::{History, tree};
 use skills::{links, reference_links};
 use untitled_assistant::ed;
 use untitled_host::open_external;
+use untitled_store::chat::link_title;
 use usage::Meter;
 
 #[derive(Default)]
@@ -498,7 +499,8 @@ impl Workspace {
     pub fn project_chat_busy(&self) -> bool {
         let Some(chat) = &self.chat.0 else { return false };
         let scope = self.session.borrow().conversation_scope();
-        chat.chats.iter()
+        chat.chats
+            .iter()
             .any(|c| c.thread.document == scope && (c.running() || c.view.commit.is_some()))
             || chat.handoff.is_some()
     }
@@ -559,24 +561,24 @@ impl Workspace {
     }
 
     pub(super) fn chat_link(&self) -> io::Result<String> {
-        let chat = self.chat.0.as_ref().ok_or_else(|| io::Error::other("No chat open"))?;
+        let chat = self.chat.0.as_ref().ok_or_else(|| Error::other("No chat open"))?;
         if let Some(reference) = &chat.reference {
             let uri = reference
                 .uri
                 .as_ref()
-                .ok_or_else(|| io::Error::other("No local file for this reference"))?;
+                .ok_or_else(|| Error::other("No local file for this reference"))?;
             return Ok(uri.markdown(&reference.label));
         }
         let id = chat.chats.active.thread.id;
         if id == 0 || chat.chats.active.unsaved {
-            return Err(io::Error::other("Chat not saved"));
+            return Err(Error::other("Chat not saved"));
         }
         let position = match chat.screen {
             Screen::Compose => None,
             Screen::Read { position, .. } => Some(position),
-            _ => return Err(io::Error::other("Open a conversation or message first")),
+            _ => return Err(Error::other("Open a conversation or message first")),
         };
-        let title = untitled_store::chat::link_title(&self.file, id)?;
+        let title = link_title(&self.file, id)?;
         Ok(Uri::Chat(id, position).markdown(&format!("Ed › {title}")))
     }
 
@@ -591,7 +593,9 @@ impl Workspace {
         // Keep keyboard focus and the current result in the global picker.
         self.ensure_ed();
         let Some(chat) = &mut self.chat.0 else { return };
-        if chat.chats.detached() || chat.chats.document != self.session.get_mut().conversation_scope() {
+        if chat.chats.detached()
+            || chat.chats.document != self.session.get_mut().conversation_scope()
+        {
             self.session.get_mut().active().msg = "Open an editable conversation first".into();
             return;
         }
@@ -814,7 +818,8 @@ impl Workspace {
 
     fn copy_chat(&mut self, id: i64, position: Option<usize>, tx: &mut Tx) {
         let Some(side) = &mut self.chat.0 else { return };
-        let chat = if id == side.chats.active.thread.id { &side.chats.active } else { side.main_chat() };
+        let chat =
+            if id == side.chats.active.thread.id { &side.chats.active } else { side.main_chat() };
         if chat.thread.id != id {
             return;
         }
@@ -850,7 +855,9 @@ impl Workspace {
             }
             ReadChat => chat.read(latest),
             FindChat | FindChats => chat.find(command == FindChats),
-            StopChat if chat.handoff.take().is_some() => chat.chats.active.notice = "Stopped".into(),
+            StopChat if chat.handoff.take().is_some() => {
+                chat.chats.active.notice = "Stopped".into()
+            }
             StopChat => crate::ed::stop(&mut chat.chats.active, &mut chat.chats.store),
             SendChat => {
                 chat.screen = Screen::Compose;
@@ -1056,7 +1063,9 @@ impl Workspace {
                         chat.focused = false;
                         tx.blur();
                     }
-                    (K::Tab, _) => chat.read(chat.chats.active.thread.messages.len().saturating_sub(1)),
+                    (K::Tab, _) => {
+                        chat.read(chat.chats.active.thread.messages.len().saturating_sub(1))
+                    }
                     (K::Enter, Mods::CONTROL) => {
                         if !tx.key_repeat() {
                             self.chat_command(GuiCommand::SendChat, tx);
@@ -1190,7 +1199,13 @@ fn user_bubble(kit: &Kit, width: f32) -> El {
         .fill(kit.c.layer_01.mix(kit.c.layer_03, 0.4))
 }
 
-pub(super) fn search_preview(ed: &Editor, width: f32, font: f32, kit: &Kit, key: &str) -> Option<El> {
+pub(super) fn search_preview(
+    ed: &Editor,
+    width: f32,
+    font: f32,
+    kit: &Kit,
+    key: &str,
+) -> Option<El> {
     use rune::TextHighlight;
     use rune_kit::{Markdown, markdown::Highlight};
 
@@ -1204,12 +1219,17 @@ pub(super) fn search_preview(ed: &Editor, width: f32, font: f32, kit: &Kit, key:
         let content = message.text.trim_matches(['\r', '\n']);
         let hits = content.match_indices(&ed.cmd).map(|(i, value)| i..i + value.len());
         let mut item = if message.role == Role::User {
-            let plain = text(content.to_owned()).font(kit.ty.ui).color(kit.c.text_base)
-                .wrap_anywhere().selectable(true)
+            let plain = text(content.to_owned())
+                .font(kit.ty.ui)
+                .color(kit.c.text_base)
+                .wrap_anywhere()
+                .selectable(true)
                 .text_highlights(hits.map(|range| TextHighlight::new(range, mark)));
             user_bubble(kit, width).child(plain).self_end()
         } else {
-            Markdown::new(content).selectable(true).missing_image(MissingImage::AltText)
+            Markdown::new(content)
+                .selectable(true)
+                .missing_image(MissingImage::AltText)
                 .highlights(hits.map(|range| (range, Highlight::new().bg(mark))))
                 .render(&markdown.style)
         };
@@ -1371,8 +1391,14 @@ impl Sidebar {
         }
         if let Some(records) = chat.thread.research.get(&i) {
             let group = chat.view.research.get(&i).cloned().unwrap_or_default();
-            let research =
-                group.view((id, i), records, kit, markdown, detail, id == self.chats.active.thread.id);
+            let research = group.view(
+                (id, i),
+                records,
+                kit,
+                markdown,
+                detail,
+                id == self.chats.active.thread.id,
+            );
             item = item.child(
                 research
                     .mt(6.)
@@ -1462,7 +1488,9 @@ impl Workspace {
         let mut bottom = None;
         let mut notice = if side.chats.unsaved() {
             "Chat not saved".to_owned()
-        } else if side.chats.detached() && matches!(side.screen, Screen::Compose | Screen::Read { .. }) {
+        } else if side.chats.detached()
+            && matches!(side.screen, Screen::Compose | Screen::Read { .. })
+        {
             "Outside current chat scope · Read only · Ctrl+L for history".into()
         } else if side.handoff.is_some() {
             "Preparing handoff… · Esc or Ctrl+C to stop".into()
@@ -1923,7 +1951,8 @@ mod tests {
                 .0
                 .as_ref()
                 .unwrap()
-                .chats.active
+                .chats
+                .active
                 .notice
                 .contains("public question")
         );
@@ -2063,7 +2092,8 @@ mod tests {
                     .0
                     .as_ref()
                     .unwrap()
-                    .chats.active
+                    .chats
+                    .active
                     .notice
                     .contains("skills/yomiyasu/SKILL.md")
             );
@@ -2117,7 +2147,8 @@ mod tests {
                 .0
                 .as_mut()
                 .unwrap()
-                .chats.store
+                .chats
+                .store
                 .save(&mut Thread {
                     messages: vec![Message::new(Role::Assistant, "第三章  結び")],
                     ..Default::default()
@@ -2156,7 +2187,9 @@ mod tests {
                 s.chat_key(K::Enter, Mods::CONTROL, tx);
                 let side = s.chat.0.as_ref().unwrap();
                 assert_eq!(side.prompt.cmd, input);
-                assert!(side.chats.active.thread.messages.is_empty() && !side.chats.active.running());
+                assert!(
+                    side.chats.active.thread.messages.is_empty() && !side.chats.active.running()
+                );
                 assert!(!side.chats.active.notice.is_empty());
             }
         });
@@ -2172,11 +2205,17 @@ mod tests {
         rt.update(|s, tx| {
             s.show_ed(tx);
             let chat = s.chat.0.as_mut().unwrap();
-            chat.chats.store.save(&mut Thread {
-                document: chat.chats.document.clone(),
-                messages: vec![Message::new(Role::User, "question"), Message::new(Role::Assistant, "a needle")],
-                ..Default::default()
-            }).unwrap();
+            chat.chats
+                .store
+                .save(&mut Thread {
+                    document: chat.chats.document.clone(),
+                    messages: vec![
+                        Message::new(Role::User, "question"),
+                        Message::new(Role::Assistant, "a needle"),
+                    ],
+                    ..Default::default()
+                })
+                .unwrap();
             chat.insert("pending");
             chat.save();
             s.focus_editor(tx);
@@ -2185,10 +2224,19 @@ mod tests {
         for key in [Key::Escape, Key::Text(" /".into())] {
             rt.key(KeyEvent { key, mods: rune::Mods::NONE });
         }
-        rt.key(KeyEvent { key: Key::Tab, mods: rune::Mods { shift: true, ..rune::Mods::NONE } });
+        rt.key(KeyEvent {
+            key: Key::Tab,
+            mods: rune::Mods { shift: true, ..rune::Mods::NONE },
+        });
         rt.frame(0.1);
-        assert_eq!(untitled_presentation::search_filter(rt.state.session.get_mut().active()), "Chat");
-        rt.key(KeyEvent { key: Key::Text("needle".into()), mods: rune::Mods::NONE });
+        assert_eq!(
+            untitled_presentation::search_filter(rt.state.session.get_mut().active()),
+            "Chat"
+        );
+        rt.key(KeyEvent {
+            key: Key::Text("needle".into()),
+            mods: rune::Mods::NONE,
+        });
         tests::finish_search(&mut rt);
         assert!(!rt.state.chat_focused);
         assert_eq!(rt.state.chat.prompt().unwrap().cmd, "pending");
@@ -2213,7 +2261,10 @@ mod tests {
         rt.frame(0.1);
         assert!(rt.state.chat_focused);
         assert!(!rt.state.session.get_mut().active().global_search());
-        let Screen::Read { position, editor, .. } = &rt.state.chat.0.as_ref().unwrap().screen else { panic!() };
+        let Screen::Read { position, editor, .. } = &rt.state.chat.0.as_ref().unwrap().screen
+        else {
+            panic!()
+        };
         assert_eq!(*position, 1);
         assert_eq!(editor.buffer.primary_range(), 2..8);
     }
@@ -2233,12 +2284,23 @@ mod tests {
             let conversation = Uri::Chat(id, None);
             assert_eq!(s.chat_link().unwrap(), conversation.markdown(&format!("Ed › Chat {id}")));
             let chat = s.chat.0.as_mut().unwrap();
-            chat.chats.active.thread.messages.push(Message::new(Role::User, "question\nmore"));
+            chat.chats
+                .active
+                .thread
+                .messages
+                .push(Message::new(Role::User, "question\nmore"));
             chat.chats.active.persist(&mut chat.chats.store);
             let message = Uri::Chat(id, Some(0));
             s.open_uri_chat(id, Some(0), tx);
             assert_eq!(s.chat_link().unwrap(), message.markdown("Ed › question"));
-            s.chat.0.as_mut().unwrap().chats.store.set_title(id, "New title", true).unwrap();
+            s.chat
+                .0
+                .as_mut()
+                .unwrap()
+                .chats
+                .store
+                .set_title(id, "New title", true)
+                .unwrap();
             s.open_uri_chat(id, Some(1), tx);
             assert_eq!(s.chat.0.as_ref().unwrap().chats.active.notice, "Message not found");
             assert_eq!(s.chat_link().unwrap(), message.markdown("Ed › New title"));
@@ -2246,14 +2308,21 @@ mod tests {
             assert_eq!(s.chat_link().unwrap(), conversation.markdown("Ed › New title"));
             assert_eq!(s.chat.prompt().unwrap().cmd, "pending");
             let chat = s.chat.0.as_mut().unwrap();
-            chat.chats.active.thread.messages.push(Message::new(Role::Assistant, message.markdown("Source")));
+            chat.chats
+                .active
+                .thread
+                .messages
+                .push(Message::new(Role::Assistant, message.markdown("Source")));
             s.changed(tx);
         });
         rt.frame(0.05);
         rt.frame(0.3);
         rt.click_by_role("link", "Source");
         rt.frame(0.05);
-        assert!(matches!(rt.state.chat.0.as_ref().unwrap().screen, Screen::Read { position: 0, .. }));
+        assert!(matches!(
+            rt.state.chat.0.as_ref().unwrap().screen,
+            Screen::Read { position: 0, .. }
+        ));
     }
 
     #[test]
@@ -2269,11 +2338,17 @@ mod tests {
             side.chats.record_usage(side.chats.active.thread.id, Some(0.8));
         });
         rt.frame(0.02);
-        rt.key(KeyEvent { key: Key::Text("続き".into()), mods: rune::Mods::NONE });
+        rt.key(KeyEvent {
+            key: Key::Text("続き".into()),
+            mods: rune::Mods::NONE,
+        });
         rt.frame(0.02);
         assert_eq!(rt.state.chat.0.as_ref().unwrap().chats.active.thread.draft, "draft続き");
         let elements = rt.elements();
-        let meter = elements.iter().find(|e| e.key.as_deref() == Some("chat-usage")).unwrap();
+        let meter = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("chat-usage"))
+            .unwrap();
         assert_eq!(meter.label.as_deref(), Some("Last response: ≈80% of context"));
     }
 
@@ -2285,13 +2360,18 @@ mod tests {
             s.file = dir.path().join("session.sqlite");
             s.toggle(Panel::Ed, tx);
             let chat = s.chat.0.as_mut().unwrap();
-            chat.chats.store
+            chat.chats
+                .store
                 .save(&mut Thread {
                     messages: vec![Message::new(Role::Assistant, "古い猫")],
                     ..Default::default()
                 })
                 .unwrap();
-            chat.chats.active.thread.messages.push(Message::new(Role::User, "猫と猫"));
+            chat.chats
+                .active
+                .thread
+                .messages
+                .push(Message::new(Role::User, "猫と猫"));
             chat.insert("pending");
             chat.save();
             tx.instant();

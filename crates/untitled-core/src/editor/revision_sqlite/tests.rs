@@ -14,6 +14,8 @@ use helix_core::{Range, Selection, Transaction};
 #[cfg(test)]
 use jiff::Timestamp;
 #[cfg(test)]
+use serde_json::to_value;
+#[cfg(test)]
 use store::inspection::timestamps;
 #[cfg(test)]
 use untitled_store::chat::Store;
@@ -189,7 +191,7 @@ fn panel_sizes_survive_checkpoints_and_session_restarts() -> Result<()> {
     assert_eq!(session.display.sidebar_width, Some(312.5));
     assert_eq!(session.display.files_width, Some(218.));
     assert_eq!(session.display.terminal_height, Some(256.));
-    let state = serde_json::to_value(&session)?;
+    let state = to_value(&session)?;
     assert_eq!(state["sidebar_width"], 312.5);
     assert!(state.get("display").is_none());
     Ok(())

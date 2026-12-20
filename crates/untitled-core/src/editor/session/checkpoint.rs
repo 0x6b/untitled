@@ -35,7 +35,8 @@ impl CheckpointSchedule {
         session: &Session,
         file: &Path,
     ) -> Option<Result<impl FnOnce() -> Result<()> + Send + use<>>> {
-        self.take_due(Instant::now()).then(|| session.prepare_sqlite_checkpoint(file))
+        self.take_due(Instant::now())
+            .then(|| session.prepare_sqlite_checkpoint(file))
     }
 
     pub fn clear(&mut self) {

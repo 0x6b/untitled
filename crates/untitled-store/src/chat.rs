@@ -885,7 +885,9 @@ pub fn link_title(session: &Path, id: i64) -> Result<String> {
                         ORDER BY position LIMIT 1) FROM threads t WHERE id = ?1",
     )
     .bind(id);
-    let row = read_rows(session, query)?.pop().ok_or_else(|| Error::other("Chat not found"))?;
+    let row = read_rows(session, query)?
+        .pop()
+        .ok_or_else(|| Error::other("Chat not found"))?;
     let (title, first) = <(Option<String>, Option<String>)>::load(row).map_err(Error::other)?;
     Ok(title
         .or_else(|| first?.trim().lines().next().map(str::to_owned))

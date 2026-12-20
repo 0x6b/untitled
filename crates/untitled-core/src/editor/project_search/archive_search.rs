@@ -1,16 +1,24 @@
 use std::{
     collections::HashSet,
-    fs,
+    fs::read_to_string,
     io::{ErrorKind, Result},
     sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
 
 use ignore::WalkBuilder;
 use untitled_search::Literal;
-use untitled_store::{self as store, chat};
+use untitled_store::{
+    self as store,
+    chat::{path, search},
+    checkpoint,
+};
 
 use super::{Entry, Scope, Target};
-use crate::editor::{archive, revision_sqlite::decode_editor};
+use crate::editor::{
+    archive,
+    archive::{Kind, describe, visit},
+    revision_sqlite::decode_editor,
+};
 
 // The close list also contains saved files and disconnected browser tabs. Never use
 // it directly as a list of chat permissions.
@@ -53,9 +61,9 @@ fn documents(
         }
         let (entry, in_project) = archive::Entry::decode(doc, &visible)?;
         let allowed = match entry.kind {
-            archive::Kind::Scratch => closed || history && open,
-            archive::Kind::Saved => history && (open || in_project),
-            archive::Kind::GhostText => false,
+            Kind::Scratch => closed || history && open,
+            Kind::Saved => history && (open || in_project),
+            Kind::GhostText => false,
         };
         Ok(allowed.then_some(entry.id))
     });
@@ -77,19 +85,19 @@ pub(super) fn archived(
         if cancelled.load(Relaxed) {
             break;
         }
-        let doc = store::checkpoint(&scope.db, &id)?;
+        let doc = checkpoint(&scope.db, &id)?;
         let editor = decode_editor(&doc.state)?;
-        let (kind, title) = archive::describe(&editor);
-        if kind == archive::Kind::GhostText {
+        let (kind, title) = describe(&editor);
+        if kind == Kind::GhostText {
             continue;
         }
-        let workspace = if kind == archive::Kind::Scratch {
+        let workspace = if kind == Kind::Scratch {
             scope.closed.get(&id).unwrap_or(&scope.workspace)
         } else {
             &scope.workspace
         };
         if !history {
-            if (!doc.closed && !scope.all_scratch) || kind != archive::Kind::Scratch {
+            if (!doc.closed && !scope.all_scratch) || kind != Kind::Scratch {
                 continue;
             }
             for (line, content) in editor.buffer.text.lines().enumerate() {
@@ -114,8 +122,8 @@ pub(super) fn archived(
         // The stored head can lag unsaved edits or an external change on disk.
         let current = if let Some(live) = scope.open.get(&id) {
             live.clone()
-        } else if kind == archive::Kind::Saved {
-            let Ok(text) = fs::read_to_string(&editor.path) else {
+        } else if kind == Kind::Saved {
+            let Ok(text) = read_to_string(&editor.path) else {
                 continue;
             };
             text.into()
@@ -132,7 +140,7 @@ pub(super) fn archived(
             }
         }
         let mut running = true;
-        archive::visit(&scope.db, &id, |revision, _, text| {
+        visit(&scope.db, &id, |revision, _, text| {
             if cancelled.load(Relaxed) {
                 return false;
             }
@@ -172,7 +180,7 @@ pub(super) fn conversations(
     mut send: impl FnMut(Entry) -> bool,
 ) -> Result<()> {
     const PAGE: i64 = 64;
-    if cancelled.load(Relaxed) || !chat::path(&scope.db).try_exists()? {
+    if cancelled.load(Relaxed) || !path(&scope.db).try_exists()? {
         return Ok(());
     }
     let ids = if let Some(root) = &scope.project {
@@ -184,7 +192,7 @@ pub(super) fn conversations(
     };
     let mut cursor = 0;
     while !ids.is_empty() && !cancelled.load(Relaxed) {
-        let page = chat::search(&scope.db, 0, &ids, query, cursor, PAGE)?;
+        let page = search(&scope.db, 0, &ids, query, cursor, PAGE)?;
         let count = page.len() as i64;
         for hit in page {
             if cancelled.load(Relaxed) {
@@ -220,6 +228,17 @@ pub(super) fn conversations(
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    #[cfg(test)]
+    use untitled_store::chat::Message;
+    #[cfg(test)]
+    use untitled_store::chat::Role;
+    #[cfg(test)]
+    use untitled_store::chat::Store;
+    #[cfg(test)]
+    use untitled_store::chat::Thread;
+    #[cfg(test)]
+    use untitled_store::chat::path;
 
     use super::*;
     use crate::{
@@ -274,14 +293,14 @@ mod tests {
         let mut scope = scope(dir.path());
         scope.project = Some(dir.path().into());
         scope.open.insert("other".into(), Default::default());
-        let mut store = chat::Store::open(&chat::path(&scope.db))?;
-        let message = chat::Message::new(chat::Role::User, "猫 Match");
-        store.save(&mut chat::Thread {
+        let mut store = Store::open(&path(&scope.db))?;
+        let message = Message::new(Role::User, "猫 Match");
+        store.save(&mut Thread {
             document: Some("other".into()),
             messages: vec![message.clone()],
             ..Default::default()
         })?;
-        let mut thread = chat::Thread {
+        let mut thread = Thread {
             document: Some(format!("project:{}", dir.path().display())),
             messages: vec![message; 70],
             ..Default::default()

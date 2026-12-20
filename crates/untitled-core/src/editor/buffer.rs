@@ -113,14 +113,19 @@ impl Buffer {
     pub fn cursors<'a>(&self, layout: &Layout<'a>) -> impl Iterator<Item = (Cell<'a>, bool)> {
         let spans = &self.spans;
         let fallback = spans.ranges.is_empty().then_some(&(0, 0));
-        spans.ranges.iter().chain(fallback).enumerate().map(move |(index, &(anchor, head))| {
-            let at = if anchor < head {
-                layout.text[..head].grapheme_indices(true).next_back().unwrap().0
-            } else {
-                head
-            };
-            (layout.at(at), index == spans.primary)
-        })
+        spans
+            .ranges
+            .iter()
+            .chain(fallback)
+            .enumerate()
+            .map(move |(index, &(anchor, head))| {
+                let at = if anchor < head {
+                    layout.text[..head].grapheme_indices(true).next_back().unwrap().0
+                } else {
+                    head
+                };
+                (layout.at(at), index == spans.primary)
+            })
     }
 
     pub fn configure_layout(&mut self, wide: &'static [(char, char)], indent: usize) {

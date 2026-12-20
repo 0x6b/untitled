@@ -3,7 +3,7 @@ use std::{env::var, mem::take};
 use arboard::Clipboard;
 use crossterm::event::ModifierKeyCode;
 use inline_images::paste;
-use io::Error;
+use io::{Error, Result};
 use rune::{Clause, Ime, Key, KeyEvent, PhysicalKeyCode};
 use untitled_core::editor::InputOrigin;
 
@@ -709,7 +709,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn copy_link_result(&mut self, result: io::Result<String>, tx: &mut Tx) {
+    pub(super) fn copy_link_result(&mut self, result: Result<String>, tx: &mut Tx) {
         self.session.get_mut().active().msg = match result {
             Ok(text) => {
                 tx.copy(text);

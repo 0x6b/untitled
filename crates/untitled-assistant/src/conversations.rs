@@ -1,5 +1,12 @@
 //! Keep a running reply and its client state together when switching documents.
-use std::{collections::HashMap, iter::once, mem::replace};
+#[cfg(test)]
+use std::path::Path;
+use std::{
+    collections::HashMap,
+    io::{Error, Result},
+    iter::once,
+    mem::replace,
+};
 
 use untitled_store::chat::{Decision, Role, Store, Thread};
 
@@ -39,7 +46,9 @@ impl<R, V: Default> Conversation<R, V> {
     }
 
     pub fn persist(&mut self, store: &mut Store) {
-        self.unsaved = store.save_with_research(&mut self.thread, &self.dirty_research).is_err();
+        self.unsaved = store
+            .save_with_research(&mut self.thread, &self.dirty_research)
+            .is_err();
         if !self.unsaved {
             self.dirty_research.clear();
         }
@@ -57,7 +66,7 @@ pub struct Conversations<R, V> {
 }
 
 impl<R, V: Default> Conversations<R, V> {
-    pub fn new(store: Store, document: Option<String>) -> std::io::Result<Self> {
+    pub fn new(store: Store, document: Option<String>) -> Result<Self> {
         let thread = store
             .latest(document.as_deref())?
             .unwrap_or_else(|| Thread { document: document.clone(), ..Default::default() });
@@ -103,14 +112,17 @@ impl<R, V: Default> Conversations<R, V> {
             self.background.insert(id, Conversation::resume(main));
         }
         if thread.id != self.active.thread.id || !self.active.running() {
-            let next =
-                self.background.remove(&thread.id).unwrap_or_else(|| Conversation::resume(thread));
+            let next = self
+                .background
+                .remove(&thread.id)
+                .unwrap_or_else(|| Conversation::resume(thread));
             let previous = replace(&mut self.active, next);
             if previous.running() || Some(previous.thread.id) == parent {
                 self.background.insert(previous.thread.id, previous);
             }
         }
-        self.background.retain(|id, chat| Some(*id) == parent || chat.running() || chat.unsaved);
+        self.background
+            .retain(|id, chat| Some(*id) == parent || chat.running() || chat.unsaved);
         true
     }
 
@@ -169,12 +181,12 @@ impl<R, V: Default> Conversations<R, V> {
     }
 
     /// Return whether the client needs to reset its prompt and scroll state.
-    pub fn follow(&mut self, doc: Option<&str>) -> std::io::Result<bool> {
+    pub fn follow(&mut self, doc: Option<&str>) -> Result<bool> {
         if self.document.as_deref() == doc {
             return Ok(false);
         }
         if !self.flush() {
-            return Err(std::io::Error::other("Chat not saved"));
+            return Err(Error::other("Chat not saved"));
         }
         self.remember();
         let thread = match doc.and_then(|id| self.selected.get(id)) {
@@ -183,12 +195,10 @@ impl<R, V: Default> Conversations<R, V> {
             None => self.store.latest(doc)?,
         };
         self.document = doc.map(str::to_owned);
-        Ok(self.resume(
-            thread.unwrap_or_else(|| Thread {
-                document: self.document.clone(),
-                ..Default::default()
-            }),
-        ))
+        Ok(self.resume(thread.unwrap_or_else(|| Thread {
+            document: self.document.clone(),
+            ..Default::default()
+        })))
     }
 
     pub fn save_draft(&mut self, draft: &str) -> bool {
@@ -204,7 +214,7 @@ impl<R, V: Default> Conversations<R, V> {
 
 #[test]
 fn switching_documents_preserves_pending_replies_and_selected_drafts() {
-    let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let store = Store::open(Path::new(":memory:")).unwrap();
     let mut chats = Conversations::<u32, ()>::new(store, Some("a".into())).unwrap();
     chats.save_draft("first");
     let first = chats.active.thread.id;

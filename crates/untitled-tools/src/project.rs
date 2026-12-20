@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
 };
 
-use ignore::WalkBuilder;
+use ignore::{DirEntry, WalkBuilder};
 use schemars::JsonSchema;
 use serde::Serialize;
 use untitled_core::uri::Uri;
@@ -47,7 +47,7 @@ impl Project {
             .build()
             .flatten()
             .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
-            .map(ignore::DirEntry::into_path)
+            .map(DirEntry::into_path)
             .filter(|path| path.to_str().is_some() && path.canonicalize().is_ok_and(|p| p == *path))
     }
 

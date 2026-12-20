@@ -936,7 +936,11 @@ fn global_search_replaces_explorer_and_navigates_without_opening_on_single_click
     assert!(rt.find("files-tree").is_none());
     assert!(rt.find("picker").is_none());
     assert!(rt.find("search-input").unwrap().0 < rt.find("editor").unwrap().0);
-    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Type text to search")));
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Type text to search"))
+    );
     let (x, y) = rt.find("search-filter").unwrap();
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
@@ -950,16 +954,29 @@ fn global_search_replaces_explorer_and_navigates_without_opening_on_single_click
     rt.pointer_up(x, y);
     finish_search(&mut rt);
     assert_eq!(rt.state.session.get_mut().active().search_preview().unwrap().2, 3);
-    let width = |key: &str| rt.elements().iter().find(|e| e.key.as_deref() == Some(key)).unwrap().rect[2];
+    let width = |key: &str| {
+        rt.elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap()
+            .rect[2]
+    };
     assert!((width("file-overlay") - width("editor") * 0.7).abs() <= 1.);
-    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("# 猫\nother\n**猫**")));
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("# 猫\nother\n**猫**"))
+    );
     for visible in [false, true] {
         rt.key(KeyEvent { key: Key::Text("p".into()), mods: rune::Mods::NONE });
         rt.frame(0.1);
         assert_eq!(rt.find("file-overlay").is_some(), visible);
         assert_eq!(rt.state.session.get_mut().active().cmd, "猫");
     }
-    rt.key(KeyEvent { key: Key::Command('t'), mods: rune::Mods { ctrl: true, ..rune::Mods::NONE } });
+    rt.key(KeyEvent {
+        key: Key::Command('t'),
+        mods: rune::Mods { ctrl: true, ..rune::Mods::NONE },
+    });
     rt.frame(0.1);
     assert!(rt.find("file-overlay").is_none());
     rt.key(KeyEvent { key: Key::Up, mods: rune::Mods::NONE });
@@ -969,7 +986,10 @@ fn global_search_replaces_explorer_and_navigates_without_opening_on_single_click
     rt.frame(0.1);
     assert!(rt.state.session.get_mut().active().path.ends_with("notes.md"));
     assert!(rt.find("files-tree").is_some());
-    rt.key(KeyEvent { key: Key::Text(" /".into()), mods: rune::Mods::NONE });
+    rt.key(KeyEvent {
+        key: Key::Text(" /".into()),
+        mods: rune::Mods::NONE,
+    });
     finish_search(&mut rt);
     let ed = rt.state.session.get_mut().active();
     assert_eq!(untitled_presentation::search_filter(ed), "Files");

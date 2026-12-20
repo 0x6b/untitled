@@ -1,7 +1,6 @@
 use std::cell::{Cell, RefCell};
 
 use rune_kit::shell::PaneState;
-
 use untitled_core::editor::session::DisplaySettings;
 
 use crate::Panel;

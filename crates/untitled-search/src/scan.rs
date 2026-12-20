@@ -51,8 +51,11 @@ impl Literal {
 impl Hit {
     pub fn matched(path: Arc<Path>, line: usize, content: &str, range: Range<usize>) -> Self {
         let at = range.start;
-        let column =
-            content.grapheme_indices(true).take_while(|&(i, _)| i <= at).count().saturating_sub(1);
+        let column = content
+            .grapheme_indices(true)
+            .take_while(|&(i, _)| i <= at)
+            .count()
+            .saturating_sub(1);
         let context = &content[content.floor_char_boundary(at.saturating_sub(48))..];
         let start = content.len() - context.trim_start().len();
         let mut snippet = String::new();
@@ -86,8 +89,11 @@ pub fn scan(
     let mut running = true;
     let mut remaining: Vec<_> = open.keys().filter(|p| p.starts_with(root)).collect();
     root.read_dir()?;
-    for entry in
-        WalkBuilder::new(root).require_git(false).sort_by_file_path(Path::cmp).build().flatten()
+    for entry in WalkBuilder::new(root)
+        .require_git(false)
+        .sort_by_file_path(Path::cmp)
+        .build()
+        .flatten()
     {
         if !running || cancelled.load(Relaxed) {
             break;

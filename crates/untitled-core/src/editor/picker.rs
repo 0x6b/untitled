@@ -5,8 +5,8 @@ use std::{
     collections::HashMap,
     env::current_dir,
     fs::{File, read_dir},
-    io::{Read, Result},
-    mem::take,
+    io::{Error, Read, Result},
+    mem::{replace, take},
     ops::Range,
     path::Path,
 };
@@ -17,6 +17,8 @@ use nucleo_matcher::{
     Config, Matcher, Utf32Str,
     pattern::{CaseMatching, Normalization, Pattern},
 };
+use project_search::{Entry, Previous};
+use untitled_store::chat::{Excerpt, context};
 
 use super::{named::Outcome, project_search::Search, session::Session, *};
 #[cfg(test)]
@@ -94,8 +96,15 @@ pub enum PickerStatus {
 
 #[derive(Debug, PartialEq)]
 pub enum PickerRow<'a> {
-    File { path: &'a str, preview: &'a str },
-    Heading { parents: Vec<&'a str>, title: &'a str, line: usize },
+    File {
+        path: &'a str,
+        preview: &'a str,
+    },
+    Heading {
+        parents: Vec<&'a str>,
+        title: &'a str,
+        line: usize,
+    },
     Search {
         path: &'a Path,
         chat: bool,
@@ -742,11 +751,11 @@ impl Session {
         let workspace = self.workspace_id().clone();
         let ed = self.active();
         let InputState::Picker(p) = &mut ed.input else { unreachable!() };
-        let Source::Search(search) = std::mem::replace(&mut p.source, Source::Buffers) else {
+        let Source::Search(search) = replace(&mut p.source, Source::Buffers) else {
             unreachable!()
         };
         let query = ed.cmd.clone();
-        let previous = project_search::Previous {
+        let previous = Previous {
             workspace,
             query: query.clone(),
             selected: p.selected,
@@ -758,10 +767,13 @@ impl Session {
     }
 
     pub fn show_chat_context(&mut self, id: i64, position: Option<usize>) -> Result<()> {
-        let db = self.sqlite_history.clone().ok_or_else(|| std::io::Error::other("No chat history"))?;
+        let db = self
+            .sqlite_history
+            .clone()
+            .ok_or_else(|| Error::other("No chat history"))?;
         let pos = position.unwrap_or(0);
-        let messages = untitled_store::chat::context(&db, None, id, pos as i64, 0, 0, 400)?;
-        let message = messages.first().ok_or_else(|| std::io::Error::other("Message not found"))?;
+        let messages = context(&db, None, id, pos as i64, 0, 0, 400)?;
+        let message = messages.first().ok_or_else(|| Error::other("Message not found"))?;
         self.previous_search = None;
         self.start_global_search()?;
         let InputState::Picker(p) = &mut self.active().input else { unreachable!() };
@@ -841,9 +853,10 @@ impl Editor {
     pub fn global_search(&self) -> bool {
         self.search_picker().is_some()
     }
-    fn search_hit(&self) -> Result<project_search::Entry> {
-        self.search_picker().and_then(|(s, i)| s.results.get(i).cloned())
-            .ok_or_else(|| std::io::Error::other("No search result selected"))
+    fn search_hit(&self) -> Result<Entry> {
+        self.search_picker()
+            .and_then(|(s, i)| s.results.get(i).cloned())
+            .ok_or_else(|| Error::other("No search result selected"))
     }
     pub fn search_filter(&self) -> SearchFilter {
         self.search_picker().map_or(SearchFilter::All, |(s, _)| s.filter)
@@ -858,7 +871,7 @@ impl Editor {
         let (s, i) = self.search_picker()?;
         s.context(i)
     }
-    pub fn search_messages(&self) -> Option<&[untitled_store::chat::Excerpt]> {
+    pub fn search_messages(&self) -> Option<&[Excerpt]> {
         let (s, i) = self.search_picker()?;
         s.messages(i)
     }

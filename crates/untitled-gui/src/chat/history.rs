@@ -432,7 +432,8 @@ mod tests {
             side.chats.active.thread.messages = vec![Message::new(Role::User, "最初の依頼")];
             side.insert("下書き");
             side.save();
-            side.chats.store
+            side.chats
+                .store
                 .save(&mut Thread { draft: "別の会話".into(), ..Default::default() })
                 .unwrap();
             side.history();

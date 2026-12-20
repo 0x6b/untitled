@@ -48,6 +48,7 @@ use std::{cell::Cell, collections::HashMap, sync::Mutex};
 
 pub use checkpoint::CheckpointSchedule;
 use named::TabCommand;
+use project_search::Previous;
 use workspaces::Parked;
 pub use workspaces::WorkspaceId;
 
@@ -378,7 +379,7 @@ pub struct Session<T = Editor> {
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub(super) closed_projects: HashMap<String, PathBuf>,
     #[serde(skip)]
-    pub(super) previous_search: Option<project_search::Previous>,
+    pub(super) previous_search: Option<Previous>,
     #[serde(skip)]
     pub(super) sqlite_history: Option<PathBuf>,
     #[serde(skip)]
@@ -595,7 +596,8 @@ impl Session {
             && self.active().global_search()
             && !self.active().has_japanese_preedit()
         {
-            self.active().cycle_search_filter(key == K::BackTab || mods == KeyModifiers::SHIFT);
+            self.active()
+                .cycle_search_filter(key == K::BackTab || mods == KeyModifiers::SHIFT);
             return Some(Outcome::Done);
         }
         self.window_key(key, mods).or_else(|| {

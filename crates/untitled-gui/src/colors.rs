@@ -1,10 +1,10 @@
 use std::{mem::take, ops::Range, thread::spawn};
 
+use cache::PaneColors;
 use untitled_core::editor::Editor;
 use untitled_presentation::HighlightRequest;
 
 use super::Workspace;
-use cache::PaneColors;
 
 mod cache;
 

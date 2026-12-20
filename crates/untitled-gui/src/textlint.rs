@@ -1,6 +1,9 @@
 use std::{
     result,
-    sync::{LazyLock, mpsc},
+    sync::{
+        LazyLock, mpsc,
+        mpsc::{RecvTimeoutError, SendError, channel},
+    },
     thread::spawn,
     time::Duration,
 };
@@ -14,17 +17,17 @@ type Request = (String, Sender<(String, Result)>);
 
 // Create, reuse and drop the V8 isolate on the same thread.
 static WORKER: LazyLock<mpsc::Sender<Request>> = LazyLock::new(|| {
-    let (send, receive) = mpsc::channel::<Request>();
+    let (send, receive) = channel::<Request>();
     spawn(move || {
         let mut cached = None;
         loop {
             let (text, reply) = match receive.recv_timeout(Duration::from_mins(5)) {
                 Ok(request) => request,
-                Err(mpsc::RecvTimeoutError::Timeout) => {
+                Err(RecvTimeoutError::Timeout) => {
                     cached = None;
                     continue;
                 }
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Disconnected) => break,
             };
             if reply.is_closed() {
                 continue;
@@ -51,7 +54,7 @@ static WORKER: LazyLock<mpsc::Sender<Request>> = LazyLock::new(|| {
 
 pub async fn lint(text: String) -> (String, Result) {
     let (reply, response) = bounded(1);
-    if let Err(mpsc::SendError((text, _))) = WORKER.send((text, reply)) {
+    if let Err(SendError((text, _))) = WORKER.send((text, reply)) {
         return (text, Err("textlint worker stopped.".into()));
     }
     response

@@ -23,6 +23,8 @@ use crossterm::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
+#[cfg(test)]
+use untitled_core::editor::PickerStatus;
 use untitled_core::{
     editor::{
         Editor, KeyHelp, MenuRow, Mode, Pending, PickerPage, PickerRow,
@@ -201,7 +203,11 @@ fn picker_rows(page: PickerPage<'_>, height: usize) -> Vec<TerminalRow> {
             }
             PickerRow::Search { path, chat, line, column, snippet, .. } => {
                 let path = path.to_string_lossy().replace(char::is_control, "�");
-                if chat { format!("{path}  ·  {snippet}") } else { format!("{path}:{line}:{column}  ·  {snippet}") }
+                if chat {
+                    format!("{path}  ·  {snippet}")
+                } else {
+                    format!("{path}:{line}:{column}  ·  {snippet}")
+                }
             }
         };
         lines.push(TerminalRow {
@@ -222,7 +228,7 @@ fn heading_markers_indicate_hidden_rows() {
             selected: start,
             start,
             count: 3,
-            status: untitled_core::editor::PickerStatus::NoHeadings,
+            status: PickerStatus::NoHeadings,
         };
         let rows = picker_rows(page, 1);
         assert_eq!(rows[0].label, format!("{marker} 本 › 章"));
@@ -320,8 +326,16 @@ fn draw(
             let mut context = vec![];
             if list.len() < rows {
                 context.push(TerminalRow {
-                    label: format!("{} (Tab) · {}{}", search_filter(ed), search_status(ed),
-                        if ed.search_results_focused() { " · p preview · y link · Y permalink" } else { "" }),
+                    label: format!(
+                        "{} (Tab) · {}{}",
+                        search_filter(ed),
+                        search_status(ed),
+                        if ed.search_results_focused() {
+                            " · p preview · y link · Y permalink"
+                        } else {
+                            ""
+                        }
+                    ),
                     selected: false,
                     binding: None,
                 });
@@ -355,8 +369,7 @@ fn draw(
     ed.wrap_cols = w - margin;
     let original = ed.buffer.layout(ed.wrap_cols);
     let head = &original.at(ed.buffer.head());
-    let cursorlines: HashSet<_> =
-        ed.buffer.cursors(&original).map(|(c, _)| c.line).collect();
+    let cursorlines: HashSet<_> = ed.buffer.cursors(&original).map(|(c, _)| c.line).collect();
     let display = ime.then(|| ed.japanese_display(&original)).flatten();
     let primary = display
         .as_ref()
@@ -379,7 +392,10 @@ fn draw(
     let visible = source(visible.start).0..source(visible.end).0;
     let request = HighlightRequest::new(ed, visible);
     if colors.requested.as_ref() != Some(&request) {
-        colors.spans = colors.cache.highlight(ed.buffer.text(), request.visible.clone(), request.json);
+        colors.spans =
+            colors
+                .cache
+                .highlight(ed.buffer.text(), request.visible.clone(), request.json);
         colors.requested = Some(request);
     }
     let spans = &colors.spans;
