@@ -5,6 +5,7 @@ use rune_kit::{
 };
 use unicode_width::UnicodeWidthStr;
 use untitled_core::editor::{Editor, PickerRow};
+use untitled_presentation::{search_filter, search_status};
 
 use crate::{
     Workspace,
@@ -71,14 +72,14 @@ pub(super) fn panel(
     if !ed.search_results_focused() {
         field = field.child(caret.absolute(8., (m.line + 8. - kit.ty.ui_compact.line_px()) / 2.));
     }
-    let filter = Button::new(ed.search_filter())
+    let filter = Button::new(search_filter(ed))
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Small)
         .on_press(|s: &mut Workspace, tx: &mut Tx| dispatch(s, Key::Tab, Mods::NONE, tx))
         .build(kit)
         .key("search-filter")
         .help("Change source (Tab / Shift+Tab)");
-    let mut status = ed.search_status();
+    let mut status = search_status(ed);
     if ed.search_results_focused() {
         status.push_str(" · q Ed · y/Y links");
     }

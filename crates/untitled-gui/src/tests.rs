@@ -936,13 +936,15 @@ fn global_search_replaces_explorer_and_navigates_without_opening_on_single_click
     assert!(rt.find("files-tree").is_none());
     assert!(rt.find("picker").is_none());
     assert!(rt.find("search-input").unwrap().0 < rt.find("editor").unwrap().0);
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Type text to search")));
     let (x, y) = rt.find("search-filter").unwrap();
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.1);
-    assert_eq!(rt.state.session.get_mut().active().search_filter(), "Files");
+    assert_eq!(untitled_presentation::search_filter(rt.state.session.get_mut().active()), "Files");
     rt.ime(Ime::Commit("猫".into()));
     finish_search(&mut rt);
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("2 matches")));
     let (x, y) = rt.find("search-hit-1").unwrap();
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
@@ -970,7 +972,7 @@ fn global_search_replaces_explorer_and_navigates_without_opening_on_single_click
     rt.key(KeyEvent { key: Key::Text(" /".into()), mods: rune::Mods::NONE });
     finish_search(&mut rt);
     let ed = rt.state.session.get_mut().active();
-    assert_eq!(ed.search_filter(), "Files");
+    assert_eq!(untitled_presentation::search_filter(ed), "Files");
     assert_eq!(ed.cmd, "猫");
     assert_eq!(ed.picker_page().unwrap().count, 2);
     for key in [Key::Right, Key::Text("p".into())] {

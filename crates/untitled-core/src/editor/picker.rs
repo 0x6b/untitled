@@ -76,7 +76,20 @@ pub struct PickerPage<'a> {
     pub selected: usize,
     pub start: usize,
     pub count: usize,
-    pub status: &'static str,
+    pub status: PickerStatus,
+}
+
+/// Reason to show when the picker has no visible rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickerStatus {
+    NoFiles,
+    NoBuffers,
+    NoWorkspaces,
+    NoHeadings,
+    EmptyQuery,
+    Searching,
+    Incomplete,
+    NoLines,
 }
 
 #[derive(Debug, PartialEq)]
@@ -350,12 +363,12 @@ impl Picker {
         self.fill(start + max);
         start
     }
-    fn status(&self) -> &'static str {
+    fn status(&self) -> PickerStatus {
         match &self.source {
-            Source::Files(_) => "No matching files",
-            Source::Buffers => "No matching buffers",
-            Source::Workspaces => "No matching workspaces",
-            Source::Headings { .. } => "No matching headings",
+            Source::Files(_) => PickerStatus::NoFiles,
+            Source::Buffers => PickerStatus::NoBuffers,
+            Source::Workspaces => PickerStatus::NoWorkspaces,
+            Source::Headings { .. } => PickerStatus::NoHeadings,
             Source::Search(search) => search.status(),
         }
     }
@@ -832,14 +845,13 @@ impl Editor {
         self.search_picker().and_then(|(s, i)| s.results.get(i).cloned())
             .ok_or_else(|| std::io::Error::other("No search result selected"))
     }
-    pub fn search_filter(&self) -> &'static str {
-        self.search_picker().map_or("All", |(s, _)| project_search::FILTERS[s.filter])
+    pub fn search_filter(&self) -> SearchFilter {
+        self.search_picker().map_or(SearchFilter::All, |(s, _)| s.filter)
     }
     pub fn cycle_search_filter(&mut self, backwards: bool) {
         let InputState::Picker(p) = &mut self.input else { return };
         let Source::Search(s) = &mut p.source else { return };
-        let n = project_search::FILTERS.len();
-        s.filter = (s.filter + if backwards { n - 1 } else { 1 }) % n;
+        s.filter = s.filter.cycle(backwards);
         p.filter(&self.cmd);
     }
     pub fn search_preview(&self) -> Option<(&str, &str, usize)> {
@@ -857,8 +869,8 @@ impl Editor {
             _ => None,
         }
     }
-    pub fn search_status(&self) -> String {
-        self.search_picker().map_or_else(String::new, |(s, _)| s.summary())
+    pub fn search_progress(&self) -> Option<SearchProgress<'_>> {
+        self.search_picker().map(|(s, _)| s.progress())
     }
     pub fn search_chat_expanded(&self) -> bool {
         self.search_chat().is_some() && self.search_picker().is_some_and(|(s, _)| s.expanded)

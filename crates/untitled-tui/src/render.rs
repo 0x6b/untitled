@@ -34,7 +34,10 @@ use untitled_core::{
 };
 use untitled_host::startup;
 use untitled_layout::{candidate_panel, whitespace_mark};
-use untitled_presentation::{TabOrder, cursor_details, mode_badge, startup_clock_row, tab_title};
+use untitled_presentation::{
+    TabOrder, cursor_details, mode_badge, picker_message, search_filter, search_status,
+    startup_clock_row, tab_title,
+};
 
 #[derive(Default)]
 struct Colors {
@@ -183,7 +186,7 @@ fn picker_rows(page: PickerPage<'_>, height: usize) -> Vec<TerminalRow> {
     let len = page.rows.len();
     if len == 0 {
         lines.push(TerminalRow {
-            label: page.status.into(),
+            label: picker_message(page.status).into(),
             selected: false,
             binding: None,
         });
@@ -227,7 +230,7 @@ fn heading_markers_indicate_hidden_rows() {
             selected: start,
             start,
             count: 3,
-            status: "",
+            status: untitled_core::editor::PickerStatus::NoHeadings,
         };
         let rows = picker_rows(page, 1);
         assert_eq!(rows[0].label, format!("{marker} 本 › 章"));
@@ -325,7 +328,7 @@ fn draw(
             let mut context = vec![];
             if list.len() < rows {
                 context.push(TerminalRow {
-                    label: format!("{} (Tab) · {}{}", ed.search_filter(), ed.search_status(),
+                    label: format!("{} (Tab) · {}{}", search_filter(ed), search_status(ed),
                         if ed.search_results_focused() { " · p preview · y link · Y permalink" } else { "" }),
                     selected: false,
                     binding: None,

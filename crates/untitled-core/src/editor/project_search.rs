@@ -21,12 +21,40 @@ use untitled_store::chat;
 use crate::uri::{Uri, document_label, quoted};
 
 use super::{
-    archive, revision_sqlite,
+    PickerStatus, archive, revision_sqlite,
     session::{Session, WorkspaceId},
 };
 
 const PAGE: usize = 32;
-pub(super) const FILTERS: [&str; 6] = ["All", "Files", "Scratch", "All scratch", "History", "Chat"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchFilter {
+    All,
+    Files,
+    Scratch,
+    AllScratch,
+    History,
+    Chat,
+}
+
+impl SearchFilter {
+    pub(super) fn cycle(self, backwards: bool) -> Self {
+        use SearchFilter::*;
+        const ORDER: [SearchFilter; 6] = [All, Files, Scratch, AllScratch, History, Chat];
+        let index = ORDER.iter().position(|&filter| filter == self).unwrap();
+        let step = if backwards { ORDER.len() - 1 } else { 1 };
+        ORDER[(index + step) % ORDER.len()]
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchSource {
+    Tabs,
+    Files,
+    Scratch,
+    History,
+    Chat,
+}
 
 struct Scope {
     db: PathBuf,
@@ -233,7 +261,7 @@ impl Entry {
 }
 
 struct Stream {
-    source: &'static str,
+    source: SearchSource,
     rx: Receiver<Result<Entry>>,
     remaining: usize,
 }
@@ -242,7 +270,7 @@ struct Stream {
 pub(super) struct Workers {
     stop: Arc<AtomicBool>,
     streams: Vec<Stream>,
-    failed: Vec<&'static str>,
+    failed: Vec<SearchSource>,
 }
 
 impl Drop for Workers {
@@ -254,7 +282,7 @@ impl Drop for Workers {
 impl Workers {
     fn spawn(
         &mut self,
-        source: &'static str,
+        source: SearchSource,
         run: impl FnOnce(&AtomicBool, &mut dyn FnMut(Entry) -> bool) -> Result<()> + Send + 'static,
     ) {
         let (tx, rx) = sync_channel(PAGE);
@@ -284,7 +312,7 @@ pub(super) struct Previous {
 pub(super) struct Search {
     pub root: PathBuf,
     pub request: Option<(String, i64, usize)>,
-    pub filter: usize,
+    pub filter: SearchFilter,
     pub results: Vec<Entry>,
     pub preview: bool,
     pub results_focused: bool,
@@ -301,7 +329,7 @@ pub(super) struct Search {
 impl Search {
     pub fn show_message(&mut self, db: PathBuf, id: i64, pos: usize, text: &str) {
         self.db = db;
-        self.filter = FILTERS.len() - 1;
+        self.filter = SearchFilter::Chat;
         self.empty = false;
         self.results_focused = true;
         self.expanded = true;
@@ -315,7 +343,7 @@ impl Search {
         Self {
             root,
             request: None,
-            filter: 0,
+            filter: SearchFilter::All,
             results: vec![],
             preview: true,
             results_focused: false,
@@ -349,11 +377,10 @@ impl Search {
 
     pub fn start(&self, session: &Session, query: &str) -> Workers {
         let mut workers = Workers::default();
-        let mode = FILTERS[self.filter];
-        let all = mode == "All";
-        let all_scratch = mode == "All scratch";
-        let files = all || mode == "Files";
-        let scratch = all || mode == "Scratch" || all_scratch;
+        use SearchFilter::*;
+        let all_scratch = self.filter == AllScratch;
+        let files = matches!(self.filter, All | Files);
+        let scratch = matches!(self.filter, All | Scratch | AllScratch);
         let mut live = vec![];
         let mut paths = HashMap::new();
         let mut indices = HashMap::new();
@@ -410,7 +437,7 @@ impl Search {
                 })
                 .collect();
             let q = query.to_owned();
-            workers.spawn("Tabs", move |stop, send| {
+            workers.spawn(SearchSource::Tabs, move |stop, send| {
                 let literal = Literal::new(&q)?;
                 for (label, id, i, text) in tabs {
                     for (line, l) in text.lines().enumerate() {
@@ -436,7 +463,7 @@ impl Search {
         if files {
             let root = self.root.clone();
             let q = query.to_owned();
-            workers.spawn("Files", move |stop, send| {
+            workers.spawn(SearchSource::Files, move |stop, send| {
                 untitled_search::scan(&root, &q, &paths, stop, |hit| {
                     let path = hit.path.to_path_buf();
                     let target = if let Some(text) = paths.get(&path) {
@@ -487,19 +514,25 @@ impl Search {
         let excluded = self.request.as_ref().and_then(|(original, thread, position)| {
             (original == query).then_some((*thread, *position))
         });
-        for (enabled, source) in [
-            (scratch, "Scratch"),
-            (all || mode == "History", "History"),
-            (all || mode == "Chat", "Chat"),
-        ] {
-            if enabled {
-                let scope = scope.clone();
-                let q = query.to_owned();
-                workers.spawn(source, move |stop, send| match source {
-                    "Chat" => archive_search::conversations(&scope, &q, excluded, stop, send),
-                    _ => archive_search::archived(&scope, &q, source == "History", stop, send),
-                });
-            }
+        if scratch {
+            let scope = scope.clone();
+            let q = query.to_owned();
+            workers.spawn(SearchSource::Scratch, move |stop, send| {
+                archive_search::archived(&scope, &q, false, stop, send)
+            });
+        }
+        if matches!(self.filter, All | History) {
+            let scope = scope.clone();
+            let q = query.to_owned();
+            workers.spawn(SearchSource::History, move |stop, send| {
+                archive_search::archived(&scope, &q, true, stop, send)
+            });
+        }
+        if matches!(self.filter, All | Chat) {
+            let q = query.to_owned();
+            workers.spawn(SearchSource::Chat, move |stop, send| {
+                archive_search::conversations(&scope, &q, excluded, stop, send)
+            });
         }
         workers
     }
@@ -516,41 +549,25 @@ impl Search {
                 && (self.requested != Some(selected) || self.loading.is_some()))
     }
 
-    pub fn status(&self) -> &'static str {
+    pub fn status(&self) -> PickerStatus {
         if !self.workers.failed.is_empty() {
-            "Search incomplete"
+            PickerStatus::Incomplete
         } else if self.due.is_some() || !self.workers.streams.is_empty() {
-            "Searching…"
+            PickerStatus::Searching
         } else if self.empty {
-            "Type text to search"
+            PickerStatus::EmptyQuery
         } else {
-            "No matching lines"
+            PickerStatus::NoLines
         }
     }
 
-    pub fn summary(&self) -> String {
-        if self.empty || self.due.is_some() {
-            return self.status().into();
+    pub fn progress(&self) -> SearchProgress<'_> {
+        SearchProgress {
+            matches: self.results.len(),
+            status: self.status(),
+            streams: &self.workers.streams,
+            failed: &self.workers.failed,
         }
-        let mut text = match self.results.len() {
-            0 if self.workers.failed.is_empty() && self.workers.streams.is_empty() => {
-                self.status().into()
-            }
-            0 => String::new(),
-            1 => "1 match".to_owned(),
-            n => format!("{n} matches"),
-        };
-        for stream in &self.workers.streams {
-            text.push_str(&format!(
-                " · {}{}",
-                stream.source,
-                if stream.remaining == 0 { "+" } else { "…" }
-            ));
-        }
-        if !self.workers.failed.is_empty() {
-            text.push_str(&format!(" · Failed: {}", self.workers.failed.join(", ")));
-        }
-        text.trim_start_matches(" · ").to_owned()
     }
 
     pub fn context(&self, selected: usize) -> Option<(&str, &str, usize)> {
@@ -630,6 +647,20 @@ impl Search {
             changed = true;
         }
         changed
+    }
+}
+
+pub struct SearchProgress<'a> {
+    pub matches: usize,
+    pub status: PickerStatus,
+    streams: &'a [Stream],
+    pub failed: &'a [SearchSource],
+}
+
+impl SearchProgress<'_> {
+    /// A paused source resumes when the selection approaches the last loaded row.
+    pub fn pending(&self) -> impl Iterator<Item = (SearchSource, bool)> {
+        self.streams.iter().map(|s| (s.source, s.remaining == 0))
     }
 }
 
@@ -753,7 +784,7 @@ mod tests {
         s.active().prompt_replace(0..0, "rain");
         finish(&mut s);
         let ed = s.active();
-        assert_eq!(ed.search_preview().map(|p| p.1), Some("old rain"), "{}", ed.search_status());
+        assert_eq!(ed.search_preview().map(|p| p.1), Some("old rain"));
         let link = s.search_link(true)?;
         assert!(link.ends_with("/rev/1#L1)"));
         assert!(!s.search_link(false)?.contains("/rev/"));
@@ -774,7 +805,7 @@ mod tests {
         }
         s.active().prompt_replace(0..0, "new rain");
         finish(&mut s);
-        assert_eq!(s.active().search_filter(), "All scratch");
+        assert_eq!(s.active().search_filter(), SearchFilter::AllScratch);
         assert_eq!(s.active().cmd, "new rain");
         assert_eq!(s.active().picker_page().unwrap().count, 1);
         s.workspace_picker_key(K::Enter);
@@ -787,7 +818,7 @@ mod tests {
     fn pending_history_does_not_block_other_sources_or_erase_them_on_failure() -> Result<()> {
         let (tx, rx) = sync_channel(1);
         let mut workers = Workers::default();
-        workers.streams.push(Stream { source: "History", rx, remaining: PAGE });
+        workers.streams.push(Stream { source: SearchSource::History, rx, remaining: PAGE });
         let mut search = Search::new(PathBuf::new());
         search.query("rain");
         let text = Arc::new(String::from("rain"));
@@ -799,14 +830,14 @@ mod tests {
         let (notes, rx) = sync_channel(1);
         notes.send(Ok(entry)).unwrap();
         drop(notes);
-        workers.streams.push(Stream { source: "Tabs", rx, remaining: PAGE });
+        workers.streams.push(Stream { source: SearchSource::Tabs, rx, remaining: PAGE });
         search.poll(0, Some((workers, PathBuf::new())));
-        assert!(search.summary().contains("History…"));
+        assert!(search.progress().pending().eq([(SearchSource::History, false)]));
         search.results[0].clone().open(&mut s, "rain")?;
         tx.send(Err(Error::other("unavailable"))).unwrap();
         search.poll(0, None);
         assert_eq!(search.results.len(), 1);
-        assert!(search.summary().contains("Failed: History"));
+        assert_eq!(search.progress().failed, [SearchSource::History]);
         Ok(())
     }
 }

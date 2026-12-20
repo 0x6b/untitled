@@ -2288,7 +2288,7 @@ mod tests {
         }
         rt.key(KeyEvent { key: Key::Tab, mods: rune::Mods { shift: true, ..rune::Mods::NONE } });
         rt.frame(0.1);
-        assert_eq!(rt.state.session.get_mut().active().search_filter(), "Chat");
+        assert_eq!(untitled_presentation::search_filter(rt.state.session.get_mut().active()), "Chat");
         rt.key(KeyEvent { key: Key::Text("needle".into()), mods: rune::Mods::NONE });
         tests::finish_search(&mut rt);
         assert!(!rt.state.chat_focused);

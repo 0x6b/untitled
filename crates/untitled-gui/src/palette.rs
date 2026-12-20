@@ -172,7 +172,7 @@ pub fn build(
             list = list.footer(footer).max_height((available - 9.).clamp(22., 176.));
         }
         list = list
-            .empty_message(page.status)
+            .empty_message(untitled_presentation::picker_message(page.status))
             .active((!page.rows.is_empty()).then_some(page.selected - page.start))
             .items(page.rows.into_iter().enumerate().map(|(i, entry)| {
                 let id = (page.start + i).to_string();
