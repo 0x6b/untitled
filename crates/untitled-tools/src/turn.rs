@@ -44,12 +44,14 @@ impl Target {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Tab {
     pub(super) title: String,
     pub(super) kind: Kind,
     text: Arc<String>,
 }
 
+#[derive(Clone)]
 pub struct Document {
     text: Arc<String>,
     pub(super) tabs: BTreeMap<String, Tab>,

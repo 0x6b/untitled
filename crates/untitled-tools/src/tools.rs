@@ -335,6 +335,58 @@ pub struct Tool {
     pub input_schema: Value,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SpawnAgent {
+    /// Initial plain-text task for the new agent. Use either message or items.
+    pub message: Option<String>,
+    /// Structured text input instead of message.
+    pub items: Option<Vec<AgentItem>>,
+    /// Both roles research the manuscript and history without editing.
+    #[serde(rename = "agent_type")]
+    _agent_type: Option<AgentType>,
+    /// True forks the current thread history into the new agent; false or omitted starts with only the initial prompt.
+    #[serde(default)]
+    pub fork_context: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum AgentType {
+    Default,
+    Explorer,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
+pub enum AgentItem {
+    Text { text: String },
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WaitAgent {
+    /// Agent ids to wait on. Pass multiple ids to wait for whichever finishes first.
+    pub targets: Vec<String>,
+    /// Timeout in milliseconds. Defaults to 30000, min 10000, max 3600000.
+    pub timeout_ms: Option<u64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CloseAgent {
+    /// Agent id to close.
+    pub target: String,
+}
+
+pub fn agent_tools() -> [Tool; 3] {
+    [
+        definition::<SpawnAgent>("spawn_agent", false, ""),
+        definition::<WaitAgent>("wait_agent", false, ""),
+        definition::<CloseAgent>("close_agent", false, ""),
+    ]
+}
+
 fn definition<I: JsonSchema>(name: &'static str, selected: bool, output: &str) -> Tool {
     let scope = if selected { "selected passages" } else { "current tab" };
     let description = DESCRIPTIONS
@@ -368,6 +420,10 @@ macro_rules! tools {
         }
 
         impl Document {
+            pub fn is_read(name: &str) -> bool {
+                matches!(name, $(stringify!($read))|*)
+            }
+
             pub fn dispatch(&mut self, name: &str, args: &Value, apply: impl FnOnce(Action) -> ToolResult<Receipt>) -> ToolResult<Value> {
                 if !self.git.allows(name) { return Err("Git was not requested for this turn"); }
                 if !args.is_object() { return Err("Expected a JSON object"); }
@@ -429,7 +485,7 @@ mod tests {
     fn descriptions_match_the_registered_tools() {
         let all = tools(true, GitRequest::Commit);
         let mut names = Vec::new();
-        for tool in &all {
+        for tool in all.iter().chain(&agent_tools()) {
             let description = &tool.description;
             assert!(
                 !description.is_empty()

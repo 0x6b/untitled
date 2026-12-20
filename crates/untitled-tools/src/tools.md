@@ -77,3 +77,15 @@ Copy a saved version into a new scratch tab without changing the source. Returns
 ## open_document
 
 Open or reuse a background tab. Returns `{opened:title}`. For missing files and GhostText, create a scratch copy from the last checkpoint without recreating the file or connecting to the browser; returns `{created:title}`. The current turn still reads its original snapshots.
+
+## spawn_agent
+
+Spawn a read-only agent for a separate research task. The writer sees the task, so state the question and evidence needed without repeating the agent's permissions. Returns `{agent_id,nickname}` immediately. Use direct tools for simple lookups. Start independent investigations before waiting. Up to two agents can be open this turn. Verify sources before relying on a report.
+
+## wait_agent
+
+Wait for agents to reach a final status. Returns `{status,timed_out}` with statuses keyed by agent id. Completed statuses include the final message. A timeout returns empty status without stopping the agents. Reports are delivered only here.
+
+## close_agent
+
+Close an agent and return its `previous_status` without its report. Completed agents remain open and count toward the concurrency limit until closed.
