@@ -229,7 +229,8 @@ impl Document {
             Uri::File(_) | Uri::Project(..) => {
                 let project = self.project.as_ref().ok_or("No active Project")?;
                 let path = match &source {
-                    Uri::File(file) => file.strip_prefix(&project.root).ok(),
+                    // File URLs omit the Windows verbatim prefix on canonical drive paths.
+                    Uri::File(file) => file.strip_prefix(dunce::simplified(&project.root)).ok(),
                     Uri::Project(key, path) if *key == Uri::project_key(&project.root) => {
                         Some(path.as_path())
                     }
@@ -739,6 +740,7 @@ mod tests {
         symlink("../external", root.join("link")).unwrap();
         let mut session = Session::default();
         session.open_folder(&root).unwrap();
+        let root = session.project_root().unwrap().to_owned();
         session.add(Some(root.join(&relative))).unwrap();
         session.active().set_mode(Mode::Insert);
         session.active().set_external_selection(0..4);

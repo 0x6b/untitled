@@ -8204,6 +8204,7 @@ version = "0.13.0"
 name = "untitled-tools"
 version = "0.13.0"
 dependencies = [
+ "dunce",
  "ignore",
  "imara-diff",
  "jiff",

@@ -5,6 +5,7 @@ edition = "2024"
 license.workspace = true
 
 [dependencies]
+dunce.workspace = true
 ignore.workspace = true
 imara-diff.workspace = true
 jiff.workspace = true
