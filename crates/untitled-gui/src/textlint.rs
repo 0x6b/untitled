@@ -1,21 +1,35 @@
-use std::{result, sync::LazyLock, thread::spawn};
+use std::{
+    result,
+    sync::{LazyLock, mpsc},
+    thread::spawn,
+    time::Duration,
+};
 
-use async_channel::{Sender, bounded, unbounded};
+use async_channel::{Sender, bounded};
 use textlint_v8::{LintMessage, Textlint};
 use untitled_assistant::review::{Finding, Graphemes};
 
 type Result = result::Result<Vec<Finding>, String>;
 type Request = (String, Sender<(String, Result)>);
 
-// An isolate is thread-affine. Keep it warm on one thread, off the UI executor.
-static WORKER: LazyLock<Sender<Request>> = LazyLock::new(|| {
-    let (send, receive) = unbounded::<Request>();
+// Create, reuse and drop the V8 isolate on the same thread.
+static WORKER: LazyLock<mpsc::Sender<Request>> = LazyLock::new(|| {
+    let (send, receive) = mpsc::channel::<Request>();
     spawn(move || {
-        let mut engine = Textlint::new();
-        while let Ok((text, reply)) = receive.recv_blocking() {
+        let mut cached = None;
+        loop {
+            let (text, reply) = match receive.recv_timeout(Duration::from_mins(5)) {
+                Ok(request) => request,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    cached = None;
+                    continue;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            };
             if reply.is_closed() {
                 continue;
             }
+            let engine = cached.get_or_insert_with(Textlint::new);
             let result = engine
                 .as_mut()
                 .map_err(|_| "Could not initialize textlint.")
@@ -27,7 +41,7 @@ static WORKER: LazyLock<Sender<Request>> = LazyLock::new(|| {
                 .map(|result| resolve(&text, result.messages))
                 .map_err(str::to_owned);
             let _ = reply.try_send((text, result));
-            if let Ok(engine) = &mut engine {
+            if let Ok(engine) = engine {
                 engine.request_gc();
             }
         }
@@ -37,8 +51,8 @@ static WORKER: LazyLock<Sender<Request>> = LazyLock::new(|| {
 
 pub async fn lint(text: String) -> (String, Result) {
     let (reply, response) = bounded(1);
-    if let Err(err) = WORKER.try_send((text, reply)) {
-        return (err.into_inner().0, Err("textlint worker stopped.".into()));
+    if let Err(mpsc::SendError((text, _))) = WORKER.send((text, reply)) {
+        return (text, Err("textlint worker stopped.".into()));
     }
     response
         .recv()
