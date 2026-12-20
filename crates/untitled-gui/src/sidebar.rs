@@ -318,7 +318,7 @@ impl Browser {
             return;
         };
         let path = file_path(&session.tabs[session.panes.active()]);
-        self.follow(root, path, session.file_browser_order, focused);
+        self.follow(root, path, session.display.file_browser_order, focused);
         self.sync(tx);
     }
 
@@ -821,7 +821,7 @@ impl Workspace {
                     FileOrder::Modified => FileOrder::Created,
                     FileOrder::Created => FileOrder::Name,
                 });
-                self.session.get_mut().file_browser_order = b.order;
+                self.session.get_mut().display.file_browser_order = b.order;
             }
             GuiCommand::FilterFiles => {
                 let mut prompt = Box::<Editor>::default();

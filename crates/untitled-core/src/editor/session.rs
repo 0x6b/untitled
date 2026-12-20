@@ -339,6 +339,15 @@ pub enum FileOrder {
     Created,
 }
 
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DisplaySettings {
+    pub file_browser_order: FileOrder,
+    pub sidebar_width: Option<f32>,
+    pub files_width: Option<f32>,
+    pub terminal_height: Option<f32>,
+}
+
 #[derive(Default, Serialize, Deserialize)]
 pub struct Session<T = Editor> {
     #[serde(default)]
@@ -351,14 +360,8 @@ pub struct Session<T = Editor> {
     pub ime_decisions: bool,
     #[serde(default)]
     pub nes_enabled: bool,
-    #[serde(default)]
-    pub file_browser_order: FileOrder,
-    #[serde(default)]
-    pub sidebar_width: Option<f32>,
-    #[serde(default)]
-    pub files_width: Option<f32>,
-    #[serde(default)]
-    pub terminal_height: Option<f32>,
+    #[serde(flatten)]
+    pub display: DisplaySettings,
     #[serde(default)]
     pub appearance: Appearance,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -573,10 +576,7 @@ impl<T> Session<T> {
             show_input_origins: self.show_input_origins,
             ime_decisions: self.ime_decisions,
             nes_enabled: self.nes_enabled,
-            file_browser_order: self.file_browser_order,
-            sidebar_width: self.sidebar_width,
-            files_width: self.files_width,
-            terminal_height: self.terminal_height,
+            display: self.display,
             appearance: self.appearance,
             panes: self.panes,
             closed_tabs: Vec::new(),

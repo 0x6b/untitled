@@ -2,7 +2,9 @@ use std::cell::{Cell, RefCell};
 
 use rune_kit::shell::PaneState;
 
-use crate::{Panel, Session};
+use untitled_core::editor::session::DisplaySettings;
+
+use crate::Panel;
 
 const FILES: f32 = 220.;
 const MIN_FILES: f32 = 120.;
@@ -57,7 +59,7 @@ impl Panels {
         self.reference.set(None);
     }
 
-    pub fn layout(&self, width: f32, session: &Session, left: bool, search: bool) -> Widths {
+    pub fn layout(&self, width: f32, display: DisplaySettings, left: bool, search: bool) -> Widths {
         let default_ed = (width / 3.).round().clamp(420., 640.);
         let base = self.reference.get().unwrap_or_else(|| {
             let mut w = Widths::default();
@@ -65,14 +67,14 @@ impl Panels {
             let budget = width - reserve;
             if self.ed {
                 let files = if self.files || self.outline { MIN_FILES } else { 0. };
-                w.ed = session
+                w.ed = display
                     .sidebar_width
                     .unwrap_or(default_ed)
                     .round()
                     .clamp(MIN_ED, (budget - files).max(MIN_ED));
             }
             if self.files || self.outline {
-                w.files = session
+                w.files = display
                     .files_width
                     .unwrap_or(FILES)
                     .round()

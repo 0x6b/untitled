@@ -178,17 +178,20 @@ fn panel_sizes_survive_checkpoints_and_session_restarts() -> Result<()> {
     let db = dir.path().join("session.sqlite");
     let mut session = Session::restore(&db)?;
     session.add(None)?;
-    session.sidebar_width = Some(312.5);
-    session.files_width = Some(218.);
+    session.display.sidebar_width = Some(312.5);
+    session.display.files_width = Some(218.);
     session.prepare_sqlite_checkpoint(&db)?()?;
     let mut session = Session::restore(&db)?;
-    assert_eq!(session.terminal_height, None);
-    session.terminal_height = Some(256.);
+    assert_eq!(session.display.terminal_height, None);
+    session.display.terminal_height = Some(256.);
     session.persist(&db)?;
     let session = Session::restore(&db)?;
-    assert_eq!(session.sidebar_width, Some(312.5));
-    assert_eq!(session.files_width, Some(218.));
-    assert_eq!(session.terminal_height, Some(256.));
+    assert_eq!(session.display.sidebar_width, Some(312.5));
+    assert_eq!(session.display.files_width, Some(218.));
+    assert_eq!(session.display.terminal_height, Some(256.));
+    let state = serde_json::to_value(&session)?;
+    assert_eq!(state["sidebar_width"], 312.5);
+    assert!(state.get("display").is_none());
     Ok(())
 }
 
@@ -200,12 +203,12 @@ fn file_browser_order_survives_session_restarts() -> Result<()> {
     let db = dir.path().join("session.sqlite");
     let mut session = Session::restore(&db)?;
     session.add(None)?;
-    assert_eq!(session.file_browser_order, FileOrder::Name);
+    assert_eq!(session.display.file_browser_order, FileOrder::Name);
     for order in [FileOrder::Modified, FileOrder::Created, FileOrder::Name] {
-        session.file_browser_order = order;
+        session.display.file_browser_order = order;
         session.prepare_sqlite_checkpoint(&db)?()?;
         session = Session::restore(&db)?;
-        assert_eq!(session.file_browser_order, order);
+        assert_eq!(session.display.file_browser_order, order);
     }
     Ok(())
 }

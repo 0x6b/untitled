@@ -368,7 +368,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let outline = s.panels.outline && s.browser.has_headings(session.active());
     let search = session.active().global_search()
         && !s.chat_focused && !s.browser_focused && !s.terminal.borrow().focused();
-    let widths = s.panels.layout(width, &session, files || outline, search);
+    let widths = s.panels.layout(width, session.display, files || outline, search);
     let main = widths.editor;
     let left = widths.files;
     let terminal = s.terminal.borrow().visible();
@@ -389,6 +389,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let max_panel = available - min_editor;
     let min_panel = (3. * line).min(max_panel);
     let panel_h = session
+        .display
         .terminal_height
         .unwrap_or(height * 0.4)
         .clamp(min_panel, max_panel);
@@ -497,7 +498,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     if terminal {
         let bottom = s.terminal.borrow_mut().panel(main, panel_h, cell, line, font);
         let resize = move |s: &mut Workspace, size, tx: &mut Tx| {
-            s.session.get_mut().terminal_height = size;
+            s.session.get_mut().display.terminal_height = size;
             s.changed(tx);
         };
         editor = SplitPane::vertical(pane_h / available.max(1.), editor, bottom)
@@ -531,7 +532,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                     if search {
                         s.panels.search_width = Some(size);
                     } else {
-                        s.session.get_mut().files_width = Some(size);
+                        s.session.get_mut().display.files_width = Some(size);
                         s.panels.resize(Panel::Files, size);
                     }
                     s.changed(tx);
@@ -546,7 +547,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                     chat,
                 )
                 .on_inspector_width_change_tx(|s: &mut Workspace, size, tx| {
-                    s.session.get_mut().sidebar_width = Some(size);
+                    s.session.get_mut().display.sidebar_width = Some(size);
                     s.panels.resize(Panel::Ed, size);
                     s.changed(tx);
                 });
