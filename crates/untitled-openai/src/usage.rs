@@ -4,10 +4,7 @@ use tiktoken::{
     pricing::{Provider, get_model},
 };
 
-use crate::{
-    Message,
-    responses::{chat_instructions, chat_model},
-};
+use crate::{Message, responses::chat_model};
 
 /// Local estimate for the first request of a turn. The API's tool formatting
 /// and framing are private; use the strict schemas and approximate message
@@ -20,18 +17,18 @@ pub struct ChatUsage {
 }
 
 impl ChatUsage {
-    pub fn new(tools: &Value, local: &str) -> Option<Self> {
-        Self::for_model(&chat_model(), tools, local)
+    pub fn new(tools: &Value, instructions: &str) -> Option<Self> {
+        Self::for_model(&chat_model(), tools, instructions)
     }
 
-    fn for_model(id: &str, tools: &Value, local: &str) -> Option<Self> {
+    fn for_model(id: &str, tools: &Value, instructions: &str) -> Option<Self> {
         // Encoding lookup accepts prefixes. Never infer a limit from one.
         let model = get_model(id)?;
         if model.id != id || model.provider != Provider::OpenAI || model.context_window == 0 {
             return None;
         }
         let encoding = encoding_for_model(id)?;
-        let fixed = encoding.count(&chat_instructions(local)) + encoding.count(&tools.to_string());
+        let fixed = encoding.count(instructions) + encoding.count(&tools.to_string());
         Some(Self {
             encoding,
             history: encoding.memo(8 << 20),
@@ -78,9 +75,7 @@ mod tests {
         assert_eq!(usage.window, 1_050_000);
         let base = usage.fraction(&[], "");
         assert!(
-            base > ChatUsage::for_model(DEFAULT_MODEL, &json!([]), "")
-                .unwrap()
-                .fraction(&[], "")
+            base > ChatUsage::for_model(DEFAULT_MODEL, &json!([]), "").unwrap().fraction(&[], "")
         );
         let mut skill =
             ChatUsage::for_model(DEFAULT_MODEL, &tools, &"港の物語".repeat(100)).unwrap();

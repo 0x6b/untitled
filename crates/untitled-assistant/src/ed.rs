@@ -1,4 +1,4 @@
-use std::{collections::HashMap, fmt::Write as _};
+use std::{collections::HashMap, fmt::Write as _, sync::atomic::AtomicUsize};
 
 use serde_json::{Value, json};
 use untitled_core::editor::{DocumentId, session::Session};
@@ -34,12 +34,13 @@ pub fn run(
     delta: impl FnMut(&str) -> bool,
 ) -> Result<(), String> {
     let mut tools = functions(&document);
-    let instructions = turn.prepare(&mut tools);
+    let instructions = untitled_openai::chat_instructions(&turn.prepare(&mut tools));
     stream(
         messages,
         &instructions,
         tools,
-        |name, args| {
+        &AtomicUsize::new(32),
+        |_, name, args| {
             if let Some(result) = turn.invoke(name, args) {
                 if result.get("error").is_none() {
                     read(if name == "use_skill" {
@@ -73,7 +74,7 @@ fn functions(document: &Document) -> Value {
 pub fn chat_usage(selected: bool, git: GitRequest, turn: &Turn) -> Option<ChatUsage> {
     let mut tools = definitions(untitled_tools::tools(selected, git));
     let local = turn.prepare(&mut tools);
-    ChatUsage::new(&tools, &local)
+    ChatUsage::new(&tools, &untitled_openai::chat_instructions(&local))
 }
 
 fn definitions(tools: Vec<Tool>) -> Value {

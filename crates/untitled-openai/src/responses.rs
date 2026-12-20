@@ -4,7 +4,10 @@ use std::{
     io,
     io::{BufRead, BufReader},
     mem::take,
-    sync::LazyLock,
+    sync::{
+        LazyLock,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
@@ -102,20 +105,24 @@ fn strict(schema: &mut Value) {
 /// Keep tool results and encrypted reasoning local to this turn.
 pub fn chat(
     messages: &[Message],
-    local: &str,
+    instructions: &str,
     tools: Value,
-    mut call: impl FnMut(&str, &Value) -> Value,
+    remaining: &AtomicUsize,
+    mut call: impl FnMut(Option<&str>, &str, &Value) -> Value,
     mut delta: impl FnMut(&str) -> bool,
 ) -> Result<(), String> {
     let key = api_key("Ed")?;
-    let mut request = chat_request(&chat_model(), messages, local);
+    let mut request = chat_request(&chat_model(), messages, instructions);
     request["tools"] = tools;
-    for _ in 0..32 {
+    while remaining.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok() {
         if !delta("") {
             return Err("Stopped".into());
         }
         let response = post(RESPONSES, key.trim(), &request, Duration::from_secs(60))?;
         let output = read_chat(BufReader::new(response), &mut delta)?;
+        if !delta("") {
+            return Err("Stopped".into());
+        }
         if !continue_chat(&mut request, output, &mut call)? {
             return Ok(());
         }
@@ -126,7 +133,7 @@ pub fn chat(
 fn continue_chat(
     request: &mut Value,
     output: Vec<Value>,
-    call: &mut impl FnMut(&str, &Value) -> Value,
+    call: &mut impl FnMut(Option<&str>, &str, &Value) -> Value,
 ) -> Result<bool, String> {
     let mut results = Vec::new();
     for item in output.iter().filter(|item| item["type"] == "function_call") {
@@ -137,7 +144,7 @@ fn continue_chat(
         };
         let args = from_str(args).map_err(|_| "Invalid tool arguments.")?;
         results.push(json!({"type":"function_call_output", "call_id":id,
-            "output":call(name, &args).to_string()}));
+            "output":call(item["namespace"].as_str(), name, &args).to_string()}));
     }
     if results.is_empty() {
         return Ok(false);
@@ -157,12 +164,12 @@ fn chat_body(model: &str, messages: &[Message], instructions: &str) -> Value {
     body
 }
 
-pub(super) fn chat_instructions(local: &str) -> String {
+pub fn chat_instructions(local: &str) -> String {
     format!("{INSTRUCTIONS}\n## Local writing guidance\n\n{local}")
 }
 
-fn chat_request(model: &str, messages: &[Message], local: &str) -> Value {
-    let mut body = chat_body(model, messages, &chat_instructions(local));
+fn chat_request(model: &str, messages: &[Message], instructions: &str) -> Value {
+    let mut body = chat_body(model, messages, instructions);
     body["stream"] = json!(true);
     body["include"] = json!(["reasoning.encrypted_content"]);
     body["parallel_tool_calls"] = json!(false);
@@ -343,7 +350,7 @@ mod tests {
             Message { role: Role::Assistant, content: "Hi!".into() },
             Message { role: Role::User, content: "日本語で".into() },
         ];
-        let body = chat_request("test-model", &messages, "local preference");
+        let body = chat_request("test-model", &messages, &chat_instructions("local preference"));
         let instructions = body["instructions"].as_str().unwrap();
         assert!(instructions.contains("propose_edits"));
         assert!(instructions.ends_with("local preference"));
@@ -368,7 +375,8 @@ mod tests {
         let items = read_chat(stream.as_bytes(), |_| panic!()).unwrap();
         let mut request = chat_request("test", &[], "");
         assert!(
-            continue_chat(&mut request, items, &mut |name, _| {
+            continue_chat(&mut request, items, &mut |namespace, name, _| {
+                assert_eq!(namespace, None);
                 assert_eq!(name, "read_selection");
                 json!("雨")
             })
