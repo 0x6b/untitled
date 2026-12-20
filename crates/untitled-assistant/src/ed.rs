@@ -287,6 +287,8 @@ fn read_source<'a>(
         "list_research" => "research history",
         "read_research" => result["task"].as_str().unwrap_or("saved research"),
         "read_project_file" => args["path"].as_str()?,
+        "read_uri" if args["uri"].as_str()?.starts_with("file:") => "Project file",
+        "read_uri" => args["uri"].as_str()?,
         "read_selection" => "selection",
         "read_document"
             if !args["document_id"].is_null()
@@ -295,6 +297,18 @@ fn read_source<'a>(
             "other tabs"
         }
         "read_document" => "tab text",
+        "search" => {
+            if !result.as_object()?.values().any(|page| page["results"].is_array()) {
+                return None;
+            }
+            match args["source"].as_str() {
+                Some("tabs") => "tab search",
+                Some("project") => "project search",
+                Some("history") => "history",
+                Some("conversations") => "past chats",
+                _ => "search",
+            }
+        }
         "search_project" => "project search",
         "get_outline" => "outline",
         "find" => "matches",
@@ -394,6 +408,26 @@ mod tests {
         let sent = messages(&thread);
         assert!(sent[0].content.contains("private/draft.md"));
         assert_eq!(web_query(&sent[0].content), Ok(Some("Rust 1.85")));
+    }
+
+    #[test]
+    fn search_receipts_require_a_successful_source() {
+        let (_, mut doc) = Document::capture_tabs(&mut draft(), PathBuf::new(), 1);
+        assert!(doc.tools().iter().any(|t| t.name == "search"));
+        assert!(Document::is_read("search"));
+        assert!(Document::is_read("read_uri"));
+        let args = json!({"uri": "untitled://chat/1/msg/1"});
+        let denied = call(&mut doc, "read_uri", &args);
+        assert_eq!(read_source(&doc, "read_uri", &args, &denied), None);
+        for (source, expected) in [
+            ("all", Some("search")),
+            ("tabs", Some("tab search")),
+            ("project", None),
+        ] {
+            let args = json!({"query":"雨", "source": source, "cursor":null});
+            let result = call(&mut doc, "search", &args);
+            assert_eq!(read_source(&doc, "search", &args, &result), expected);
+        }
     }
 
     #[test]
@@ -864,6 +898,12 @@ mod tests {
         assert_eq!(first["next_cursor"], 10);
         assert_eq!(first["results"][0]["conversation_id"], related.id);
         assert_eq!(first["results"][0]["position"], 9);
+        let uri = format!("untitled://chat/{}", related.id);
+        let link = json!({"uri":uri});
+        let page = call(&mut doc, "read_uri", &link);
+        assert_eq!(page["messages"].as_array().unwrap().len(), 6);
+        assert_eq!(page["messages"][0]["position"], 0);
+        assert_eq!(read_source(&doc, "read_uri", &link, &page), Some(uri.as_str()));
         read["conversation_id"] = json!(related.id);
         let context = call(&mut doc, "read_conversation", &read);
         let messages = context["messages"].as_array().unwrap();

@@ -9,6 +9,7 @@ use untitled_core::editor::{
     Editor,
     archive::{Entry, Kind, describe, read, revisions, visit},
 };
+use untitled_core::uri::Uri;
 use untitled_store::chat::{self, Role, Store, context, review_detail, search, search_lineage};
 
 use super::{
@@ -65,6 +66,7 @@ struct PastMessage {
 
 #[derive(Serialize, JsonSchema)]
 pub(super) struct ConversationHit {
+    uri: Option<String>,
     conversation_id: i64,
     side_conversation: bool,
     review_item: Option<i64>,
@@ -91,6 +93,7 @@ pub(super) struct DocumentInfo {
 
 #[derive(Serialize, JsonSchema)]
 pub(super) struct HistoryHit {
+    uri: String,
     document_id: String,
     title: String,
     #[schemars(with = "String")]
@@ -121,7 +124,7 @@ impl<T> Page<T> {
         Self { results, next_cursor }
     }
 
-    fn from_rows(rows: impl Iterator<Item = T>, cursor: Option<usize>) -> Self {
+    pub(super) fn from_rows(rows: impl Iterator<Item = T>, cursor: Option<usize>) -> Self {
         let cursor = cursor.unwrap_or_default();
         Self::new(rows.skip(cursor).take(PAGE + 1).collect(), cursor, PAGE)
     }
@@ -225,7 +228,9 @@ impl Document {
                         skip -= 1;
                         continue;
                     }
+                    let base = Uri::Doc(doc.id.clone(), Some(revision));
                     results.push(HistoryHit {
+                        uri: Uri::Lines(Box::new(base), index + 1, index + 1).to_string(),
                         document_id: doc.id.clone(),
                         title: doc.title.clone(),
                         kind: doc.kind,
@@ -329,9 +334,7 @@ impl Document {
         args: &SearchConversations,
     ) -> ToolResult<Page<ConversationHit>> {
         let query = args.query.as_str();
-        if query.trim().is_empty() || query.contains('\0') || query.chars().count() > 256 {
-            return Err("Expected 1 to 256 characters");
-        }
+        check_search_query(query)?;
         let cursor = args.cursor.unwrap_or_default();
         if cursor < 0 {
             return Err("Invalid cursor");
@@ -353,6 +356,9 @@ impl Document {
         .map_err(|_| "Cannot search past chats")?
         .into_iter()
         .map(|row| ConversationHit {
+            uri: row.generation.is_none().then(|| {
+                Uri::Chat(row.conversation_id, Some(row.position as usize)).to_string()
+            }),
             conversation_id: row.conversation_id,
             side_conversation: row.side_conversation,
             review_item: row.review_item,

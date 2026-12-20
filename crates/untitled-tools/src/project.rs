@@ -11,6 +11,7 @@ use std::{
 use ignore::WalkBuilder;
 use schemars::JsonSchema;
 use serde::Serialize;
+use untitled_core::uri::Uri;
 
 use super::{
     Document, ToolResult,
@@ -29,6 +30,7 @@ pub(super) struct Project {
 
 #[derive(Serialize, JsonSchema)]
 pub(super) struct ProjectFile {
+    uri: String,
     path: String,
     line: Option<usize>,
     excerpt: Option<String>,
@@ -96,7 +98,14 @@ impl Document {
             } else {
                 (None, None)
             };
-            results.push(ProjectFile { path, line, excerpt });
+            // Do not send the absolute Project root to Ed.
+            let base = Uri::project(&project.root, Path::new(&path));
+            let uri = match line {
+                Some(n) => Uri::Lines(Box::new(base), n, n),
+                None => base,
+            }
+            .to_string();
+            results.push(ProjectFile { uri, path, line, excerpt });
         }
         let next_cursor = files.next().map(|_| cursor + PAGE);
         Ok(Page { results, next_cursor })

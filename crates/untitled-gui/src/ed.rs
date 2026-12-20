@@ -110,6 +110,9 @@ impl Drop for Request {
 
 impl Workspace {
     fn ed_updates(&mut self, id: i64, token: &Arc<()>, updates: Vec<Update>, tx: &mut Tx) {
+        let can_focus = self.panels.ed && self.chat_focused && self.preedit.is_empty()
+            && self.chat.can_leave_prompt(id);
+        let can_search = can_focus && self.chat.prompt().is_some_and(|p| p.cmd.is_empty());
         let Some((chat, store)) = self.chat.conversation(id) else {
             return;
         };
@@ -117,13 +120,8 @@ impl Workspace {
             return;
         }
         let applied = updates.iter().any(|u| matches!(u, Update::Apply(_)));
-        let proposed = chat.receive(updates, self.session.get_mut(), self.reviews.get_mut(), store);
-        if proposed
-            && self.panels.ed
-            && self.chat_focused
-            && self.preedit.is_empty()
-            && self.chat.can_leave_prompt(id)
-        {
+        let focus = chat.receive(updates, self.session.get_mut(), self.reviews.get_mut(), store, can_search);
+        if focus && can_focus {
             self.focus_editor(tx);
         }
         if applied {
@@ -260,9 +258,10 @@ impl Conversation {
         session: &mut Session,
         reviews: &mut HashMap<DocumentId, Review>,
         store: &mut Store,
+        can_search: bool,
     ) -> bool {
         let mut changed = false;
-        let mut proposed_here = false;
+        let mut focus_editor = false;
         for update in updates {
             let awaiting_reply = self.awaiting_reply();
             let request = self.request.as_mut().unwrap();
@@ -278,6 +277,22 @@ impl Conversation {
                     if !self.sources.contains(&source) {
                         self.sources.push(source);
                     }
+                }
+                Update::Apply(Action::ShowSearch(query)) => {
+                    let editor = session.active();
+                    let result = if can_search && editor.mode().is_editing()
+                        && !editor.has_japanese_preedit()
+                        && request.target.as_ref().is_some_and(|t| t.matches_tab(editor))
+                    {
+                        let (thread, count) = request.message;
+                        session.show_search(&query, thread, count - 1)
+                            .map(|()| Receipt::Searching)
+                            .map_err(|_| "Could not open Search")
+                    } else {
+                        Err("Search not opened. Return to the original tab and chat first.")
+                    };
+                    focus_editor |= result.is_ok();
+                    let _ = request.confirm.send(result);
                 }
                 Update::Apply(Action::GitDiff) => {
                     let editor = session.active();
@@ -339,13 +354,13 @@ impl Conversation {
                         });
                     let _ = request.confirm.send(result.map(|(value, title)| {
                         let notice = match &value {
-                            Receipt::Diff(_) | Receipt::Pending => unreachable!(),
+                            Receipt::Diff(_) | Receipt::Pending | Receipt::Searching => unreachable!(),
                             Receipt::Opened(_) => format!("Opened {title}"),
                             Receipt::Created(_) => format!("Created {title}"),
                             Receipt::Proposed(_) => format!("Review in {title} · Alt+n"),
                         };
                         let proposal = matches!(value, Receipt::Proposed(_));
-                        proposed_here |=
+                        focus_editor |=
                             proposal && session.active().buffer.document_id() == &request.document;
                         // Retain a message for review feedback if stopped after applying.
                         if awaiting_reply {
@@ -385,7 +400,7 @@ impl Conversation {
         if changed {
             self.persist(store);
         }
-        proposed_here
+        focus_editor
     }
 }
 
@@ -709,13 +724,15 @@ fn automatic_skill_and_late_resource_link_to_the_original_request() {
 }
 
 #[test]
-fn only_a_proposal_for_the_focused_prompt_returns_to_the_editor() {
+fn proposals_and_search_respect_the_focused_prompt() {
     use serde_json::json;
 
     use crate::{K, Mods};
 
     for case in [
         "prompt",
+        "show search",
+        "search during draft",
         "preedit",
         #[cfg(feature = "ime")]
         "japanese",
@@ -764,6 +781,31 @@ fn only_a_proposal_for_the_focused_prompt_returns_to_the_editor() {
         }
         assert!(s.chat_focused);
         match case {
+            "show search" | "search during draft" => {
+                let read = doc.invoke("search", &json!({"query":"雨", "source":"tabs"}), |_| unreachable!());
+                assert!(read["tabs"]["results"].is_array());
+                assert!(!s.session.get_mut().active().global_search());
+                if case == "search during draft" {
+                    s.chat_paste("pending");
+                }
+                let result = doc.invoke("search", &json!({"query":"雨", "source":"panel", "cursor":null}), |action| {
+                    s.ed_updates(id, &token, vec![Update::Apply(action)], tx);
+                    replies.try_recv().unwrap()
+                });
+                let ed = s.session.get_mut().active();
+                if case == "show search" {
+                    assert_eq!(result, json!("searching"));
+                    assert!(ed.global_search());
+                    assert_eq!(ed.cmd, "雨");
+                    assert!(!s.chat_focused);
+                } else {
+                    assert!(result["error"].is_string());
+                    assert!(!ed.global_search());
+                    assert!(s.chat_focused);
+                    assert_eq!(s.chat.prompt().unwrap().cmd, "pending");
+                }
+                continue;
+            }
             "preedit" => s.preedit = "入力中".into(),
             "japanese" => {
                 s.chat_key(K::F(2), Mods::NONE, tx);

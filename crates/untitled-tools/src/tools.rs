@@ -43,6 +43,44 @@ pub(super) struct ReadDocument {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub(super) struct ReadUri {
+    pub uri: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Search {
+    #[schemars(length(min = 1, max = 256))]
+    pub query: String,
+    /// Use all for discovery, or select one source to narrow or continue.
+    #[serde(default)]
+    #[schemars(!default)]
+    pub source: SearchSource,
+    #[schemars(description = CURSOR)]
+    pub cursor: Option<usize>,
+}
+
+pub(super) fn check_search_query(query: &str) -> ToolResult<()> {
+    if query.trim().is_empty() || query.contains('\0') || query.chars().count() > 256 {
+        return Err("Expected 1 to 256 characters");
+    }
+    Ok(())
+}
+
+#[derive(Default, Deserialize, JsonSchema, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum SearchSource {
+    #[default]
+    All,
+    Panel,
+    Tabs,
+    Project,
+    History,
+    Conversations,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(super) struct SearchProject {
     pub query: Option<String>,
     #[schemars(description = CURSOR)]
@@ -387,6 +425,17 @@ macro_rules! tools {
                 if !args.is_object() { return Err("Expected a JSON object"); }
                 let invalid = |_| "Invalid arguments. Check the tool's field names, types and allowed values.";
                 match name {
+                    "search" if args["source"] == "panel" => {
+                        let search = Search::deserialize(args).map_err(invalid)?;
+                        check_search_query(&search.query)?;
+                        if search.cursor.is_some() || search.query.chars().any(char::is_control) {
+                            return Err("Use a single-line query and null cursor for the Search panel");
+                        }
+                        if self.acted { return Err("An action already completed this turn"); }
+                        let receipt = apply(Action::ShowSearch(search.query))?;
+                        self.acted = true;
+                        Ok(json!(receipt))
+                    },
                     "read_git_diff" => {
                         GitDiff::deserialize(args).map_err(invalid)?;
                         if self.acted { return Err("An action already completed this turn"); }
@@ -413,6 +462,8 @@ macro_rules! tools {
 tools! {
     reads {
         read_document(ReadDocument) -> TextPage,
+        read_uri(ReadUri) -> Value,
+        search(Search) -> Value,
         search_project(SearchProject) -> Page<ProjectFile>,
         read_project_file(ReadProjectFile) -> TextPage,
         read_selection(Cursor) -> SelectionPage,

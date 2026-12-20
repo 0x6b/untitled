@@ -7,11 +7,16 @@ use untitled_core::editor::{
     archive::{Kind, describe},
     session::Session,
 };
+use untitled_core::uri::Uri;
 
 use super::{
-    lines::{Lines, Matches, Outline, SelectionPage, TextPage},
+    lines::{Lines, Matches, Outline, SelectionPage, TextPage, excerpt},
     project::Project,
-    tools::{self, CreateScratch, Cursor, Find, GetOutline, ProposeEdits, ReadDocument, Tool},
+    tools::{
+        self, CreateScratch, Cursor, Find, GetOutline, Page, ProposeEdits, ReadConversation,
+        ReadDocument, ReadProjectFile, ReadRevision, ReadUri, Scope, Search, SearchConversations,
+        SearchHistory, SearchProject, SearchSource, Tool,
+    },
 };
 
 pub type ToolResult<T> = Result<T, &'static str>;
@@ -20,6 +25,7 @@ pub type ToolResult<T> = Result<T, &'static str>;
 #[serde(rename_all = "lowercase")]
 pub enum Receipt {
     Diff(String),
+    Searching,
     Pending,
     Proposed(usize),
     Created(String),
@@ -51,7 +57,7 @@ pub(super) struct Tab {
 
 #[derive(Clone)]
 pub struct Document {
-    text: Arc<String>,
+    active: Tab,
     pub(super) tabs: BTreeMap<String, Tab>,
     pub(super) project: Option<Project>,
     pub(super) chat_scope: Option<String>,
@@ -79,6 +85,7 @@ pub struct ChangeSet {
 
 pub enum Action {
     GitDiff,
+    ShowSearch(String),
     CommitMessage(String),
     Edits { edits: Vec<ProposedEdit>, reasons: Vec<String> },
     Scratch(String),
@@ -140,6 +147,7 @@ impl Document {
             ranges.push(0..text.len());
         }
         let scopes: Arc<[_]> = ranges.into();
+        let (kind, title) = describe(editor);
         let target = Target {
             document: editor.buffer.document_id().clone(),
             path: editor.path.clone(),
@@ -151,7 +159,7 @@ impl Document {
         (
             target,
             Self {
-                text,
+                active: Tab { kind, title, text },
                 tabs: Default::default(),
                 project: None,
                 chat_scope: editor.persistent_document_id().map(str::to_owned),
@@ -180,12 +188,12 @@ impl Document {
         if !self.selected {
             return Err("No selection. Use read_document.");
         }
-        Lines::new(&self.text).selection(&self.scopes, args.cursor.unwrap_or_default())
+        Lines::new(&self.active.text).selection(&self.scopes, args.cursor.unwrap_or_default())
     }
 
     pub(super) fn read_document(&self, args: &ReadDocument) -> ToolResult<TextPage> {
         let text = match &args.document_id {
-            None => &self.text,
+            None => &self.active.text,
             Some(id) => {
                 &self
                     .tabs
@@ -197,12 +205,147 @@ impl Document {
         Lines::new(text).read(args.start_line, args.end_line)
     }
 
+    pub(super) fn read_uri(&self, args: &ReadUri) -> ToolResult<Value> {
+        let uri = args.uri.parse::<Uri>().map_err(|_| "Invalid source URI")?;
+        let (source, start_line, end_line) = match uri {
+            Uri::Lines(base, first, last) => (*base, Some(first), Some(last)),
+            source => (source, None, None),
+        };
+        let page = match source {
+            Uri::Doc(id, None) => self.read_document(&ReadDocument {
+                document_id: (self.current.as_ref() != Some(&id)).then_some(id),
+                start_line,
+                end_line,
+            })?,
+            Uri::Doc(id, Some(revision)) => self.read_revision(&ReadRevision {
+                document_id: Some(id),
+                revision,
+                start_line,
+                end_line,
+            })?,
+            Uri::File(_) | Uri::Project(..) => {
+                let project = self.project.as_ref().ok_or("No active Project")?;
+                let path = match &source {
+                    Uri::File(file) => file.strip_prefix(&project.root).ok(),
+                    Uri::Project(key, path) if *key == Uri::project_key(&project.root) => {
+                        Some(path.as_path())
+                    }
+                    _ => None,
+                }
+                .and_then(|p| p.to_str())
+                .ok_or("Project text unavailable; use a path from search_project")?;
+                self.read_project_file(&ReadProjectFile {
+                    path: path.into(),
+                    start_line,
+                    end_line,
+                })?
+            }
+            Uri::Chat(conversation_id, position) => {
+                let page = self.read_conversation(&ReadConversation {
+                    conversation_id,
+                    position: position
+                        .unwrap_or(0)
+                        .try_into()
+                        .map_err(|_| "Invalid position")?,
+                    context: if position.is_some() { 0 } else { 5 },
+                    lineage: None,
+                    review_item: None,
+                    cursor: None,
+                })?;
+                return Ok(json!(page));
+            }
+            Uri::Lines(..) => return Err("Invalid source URI"),
+        };
+        Ok(json!(page))
+    }
+
     pub(super) fn get_outline(&self, args: &GetOutline) -> ToolResult<Outline> {
-        Lines::new(&self.text).outline(args.start_line)
+        Lines::new(&self.active.text).outline(args.start_line)
     }
 
     pub(super) fn find(&self, args: &Find) -> ToolResult<Matches> {
-        Lines::new(&self.text).find(args)
+        Lines::new(&self.active.text).find(args)
+    }
+
+    fn search_tabs(&self, query: &str, cursor: Option<usize>) -> Page<impl serde::Serialize> {
+        #[derive(serde::Serialize)]
+        struct TabHit<'a> {
+            uri: Option<String>,
+            document_id: Option<&'a str>,
+            title: &'a str,
+            kind: Kind,
+            line: usize,
+            excerpt: &'a str,
+        }
+
+        // The active snapshot is readable even without a persistent document ID.
+        let others = self.tabs.iter().filter_map(|(id, tab)| {
+            (Some(id) != self.current.as_ref()).then_some((Some(id.as_str()), tab))
+        });
+        let rows = std::iter::once((None, &self.active))
+            .chain(others)
+            .filter(|(_, tab)| tab.kind != Kind::GhostText)
+            .flat_map(|(id, tab)| {
+                tab.text.lines().enumerate().filter_map(move |(i, line)| {
+                    let at = line.find(query)?;
+                    Some(TabHit {
+                        uri: id.or(self.current.as_deref()).map(|id| {
+                            Uri::Lines(Box::new(Uri::Doc(id.into(), None)), i + 1, i + 1)
+                                .to_string()
+                        }),
+                        document_id: id,
+                        title: &tab.title,
+                        kind: tab.kind,
+                        line: i + 1,
+                        excerpt: excerpt(line, at, query.len()),
+                    })
+                })
+            });
+        Page::from_rows(rows, cursor)
+    }
+
+    pub(super) fn search(&self, args: &Search) -> ToolResult<Value> {
+        fn page<T: serde::Serialize>(result: ToolResult<Page<T>>) -> Value {
+            match result {
+                Ok(page) => json!(page),
+                Err(error) => json!({"error": error}),
+            }
+        }
+
+        let query = &args.query;
+        tools::check_search_query(query)?;
+        let cursor = args.cursor;
+        let all = args.source == SearchSource::All;
+        if all && cursor.is_some() {
+            return Err("Select one source to continue with its next_cursor");
+        }
+        let mut groups = json!({});
+        if all || args.source == SearchSource::Tabs {
+            groups["tabs"] = json!(self.search_tabs(query, cursor));
+        }
+        if (all && self.project.is_some()) || args.source == SearchSource::Project {
+            groups["project"] =
+                page(self.search_project(&SearchProject { query: Some(query.clone()), cursor }));
+        }
+        if all || args.source == SearchSource::History {
+            groups["history"] = page(self.search_history(&SearchHistory {
+                query: query.clone(),
+                kinds: None,
+                document_id: None,
+                since: None,
+                until: None,
+                cursor,
+            }));
+        }
+        if all || args.source == SearchSource::Conversations {
+            groups["conversations"] = page(self.search_conversations(&SearchConversations {
+                query: query.clone(),
+                scope: Scope::All,
+                kinds: None,
+                cursor: cursor.map(i64::try_from).transpose().map_err(|_| "Invalid cursor")?,
+            }));
+        }
+        Ok(groups)
     }
 
     pub(super) fn create_scratch(&self, args: CreateScratch) -> ToolResult<Action> {
@@ -219,7 +362,7 @@ impl Document {
         {
             return Err("Expected nonempty change sets with 1 to 100 edits in total");
         }
-        let lines = Lines::new(&self.text);
+        let lines = Lines::new(&self.active.text);
         let mut edits = Vec::new();
         let mut reasons = Vec::new();
         for (set, change) in args.changes.into_iter().enumerate() {
@@ -239,7 +382,7 @@ impl Document {
                 };
                 let scope = &self.scopes[index];
                 let range = lines.locate(&item, scope)?;
-                if self.text[scope.clone()][range.clone()] == item.replacement {
+                if self.active.text[scope.clone()][range.clone()] == item.replacement {
                     return Err("Unchanged passage");
                 }
                 edits.push(ProposedEdit {
@@ -276,6 +419,7 @@ impl Action {
             return Err("Original tab is no longer in the active workspace.");
         }
         match self {
+            Action::ShowSearch(_) => Err("The Search panel requires a focused chat"),
             Action::GitDiff | Action::CommitMessage(_) => Err("Git confirmation is unavailable"),
             Action::Open(id) => {
                 let panes = session.panes;
@@ -505,6 +649,78 @@ mod tests {
     }
 
     #[test]
+    fn unified_search_pages_project_and_scratch_snapshots_independently() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("session.sqlite");
+        let mut session = Session::open_locked(&db, vec![], |_| {}).unwrap();
+        let root = dir.path().join("project");
+        create_dir(&root).unwrap();
+        for i in 0..20 {
+            write(root.join(format!("file{i}")), "晴").unwrap();
+        }
+        write(root.join("last"), "雨の日").unwrap();
+        write(root.join(".hidden"), "雨の秘密").unwrap();
+        session.open_folder(&root).unwrap();
+        session.add(None).unwrap();
+        session.active().replace(0, 0, &"雨\n".repeat(21));
+        let id = session.active().persistent_document_id().unwrap().to_owned();
+        session.persist(&db).unwrap();
+        session.add(None).unwrap();
+        session.active().ghosttext_connected = true;
+        session.active().replace(0, 0, "雨の秘密");
+        session.add(None).unwrap();
+        session.active().replace(0, 0, "雨の今");
+        let (_, mut doc) = Document::capture_tabs(&mut session, db, 1);
+        session.active().replace(0, 3, "晴");
+        let first = doc.call("search", &json!({"query":"雨"}));
+        assert_eq!(first["tabs"]["results"][0]["excerpt"], "雨の今");
+        assert_eq!(first["tabs"]["results"][1]["document_id"], id);
+        assert_eq!(first["history"]["results"][0]["document_id"], id);
+        let current = &first["tabs"]["results"][0]["uri"];
+        assert_eq!(doc.call("read_uri", &json!({"uri":current}))["text"], "雨の今");
+        let revision = &first["history"]["results"][0];
+        assert_eq!(revision["uri"], format!("untitled://doc/{id}/rev/{}#L1", revision["revision"]));
+        assert_eq!(doc.call("read_uri", &json!({"uri":revision["uri"]}))["text"], "雨\n");
+        let range = format!("untitled://doc/{id}#L2-L3");
+        assert_eq!(doc.call("read_uri", &json!({"uri":range}))["text"], "雨\n雨\n");
+        assert_eq!(first["project"]["results"], json!([]));
+        for source in ["tabs", "project"] {
+            let cursor = &first[source]["next_cursor"];
+            assert_eq!(cursor, 20);
+            let page = doc.call("search", &json!({"query":"雨", "source":source, "cursor":cursor}));
+            assert_eq!(page.as_object().unwrap().len(), 1);
+            assert_eq!(page[source]["next_cursor"], Value::Null);
+            let results = page[source]["results"].as_array().unwrap();
+            if source == "tabs" {
+                assert_eq!(results.len(), 2);
+                assert_eq!(results[1]["line"], 21);
+                assert_eq!(results[1]["uri"], format!("untitled://doc/{id}#L21"));
+            } else {
+                assert_eq!(results.len(), 1);
+                assert_eq!(results[0]["path"], "last");
+                assert!(!page.to_string().contains(root.to_str().unwrap()));
+                let args = json!({"uri":results[0]["uri"]});
+                assert_eq!(doc.call("read_uri", &args)["text"], "雨の日");
+            }
+        }
+    }
+
+    #[test]
+    fn unified_search_preserves_live_hits_when_other_sources_fail() {
+        let dir = tempdir().unwrap();
+        let mut editor = Editor::from_text("雨".into());
+        let (_, mut doc) = Document::capture(&mut editor, dir.path().into(), 1);
+        let result = doc.call("search", &json!({"query":"雨"}));
+        assert_eq!(result["tabs"]["results"][0]["excerpt"], "雨");
+        assert!(result["history"]["error"].is_string());
+        assert!(result["conversations"]["error"].is_string());
+        assert!(result.get("project").is_none());
+        for args in [json!({"query":" "}), json!({"query":"雨", "cursor":1})] {
+            assert!(doc.call("search", &args)["error"].is_string());
+        }
+    }
+
+    #[test]
     fn project_search_and_read_share_filters_and_prefer_snapshots() {
         let dir = tempdir().unwrap();
         let root = dir.path().join("project");
@@ -539,14 +755,33 @@ mod tests {
                 .len(),
             2
         );
+        let open = Uri::project(&root, &relative);
+        let unopened = Uri::project(&root, "unopened".as_ref());
+        let hits = doc.call("search_project", &json!({"query":"雨"}));
         assert_eq!(
-            doc.call("search_project", &json!({"query":"雨"}))["results"],
+            hits["results"],
             json!([
-                {"path":relative, "line":1, "excerpt":"雨の日"},
-                {"path":"unopened", "line":2, "excerpt":"雨の夜"}
+                {"path":relative, "line":1, "excerpt":"雨の日", "uri":format!("{open}#L1")},
+                {"path":"unopened", "line":2, "excerpt":"雨の夜", "uri":format!("{unopened}#L2")}
             ])
         );
+        let args = json!({"uri":hits["results"][0]["uri"]});
+        assert_eq!(doc.call("read_uri", &args)["text"], "雨の日");
+        let other = Uri::project(dir.path(), &relative).to_string();
+        assert!(doc.call("read_uri", &json!({"uri":other}))["error"].is_string());
         assert_eq!(doc.call("read_project_file", &json!({"path":relative}))["text"], "雨の日");
+        let file = Uri::File(root.join(&relative)).to_string();
+        assert_eq!(doc.call("read_uri", &json!({"uri":file}))["text"], "雨の日");
+        let line = Uri::Lines(Box::new(Uri::File(root.join("unopened"))), 2, 2).to_string();
+        assert_eq!(doc.call("read_uri", &json!({"uri":line}))["text"], "雨の夜\n");
+        for name in [
+            "ignored", "ignored2", ".hidden", "../external", "binary", "invalid", "big", "link",
+        ] {
+            for uri in [Uri::File(root.join(name)), Uri::project(&root, name.as_ref())] {
+                let result = doc.call("read_uri", &json!({"uri":uri.to_string()}));
+                assert!(result["error"].is_string(), "{name}");
+            }
+        }
         assert_eq!(
             doc.call("read_project_file", &json!({"path":"unopened","start_line":2,"end_line":2}))
                 ["text"],
@@ -695,6 +930,27 @@ mod tests {
             let hits = doc.call("search_conversations", &json!({"query":"secret","scope":"all"}));
             assert_eq!(hits["results"].as_array().unwrap().len(), 1);
             assert_eq!(hits["results"][0]["conversation_id"], past.id);
+            let unified = doc.call("search", &json!({"query":"secret"}));
+            assert_eq!(unified["conversations"], hits);
+            let uri = &hits["results"][0]["uri"];
+            assert_eq!(uri, &format!("untitled://chat/{}/msg/1", past.id));
+            let read = doc.call("read_uri", &json!({"uri":uri}));
+            assert_eq!(read["messages"][0]["text"], "secret in scope");
+            let chat = Uri::Chat(past.id, None).to_string();
+            assert_eq!(doc.call("read_uri", &json!({"uri":chat})), read);
+            for denied in [
+                Uri::Doc(outside.clone(), None),
+                Uri::Doc(outside.clone(), Some(1)),
+                Uri::Chat(foreign.id, Some(0)),
+                Uri::Chat(foreign.id, None),
+                Uri::File(db.clone()),
+            ] {
+                let result = doc.call("read_uri", &json!({"uri":denied.to_string()}));
+                assert!(result["error"].is_string());
+            }
+            for source in ["tabs", "history"] {
+                assert_eq!(unified[source], json!({"results":[], "next_cursor":null}));
+            }
             let mut args = json!({"conversation_id":foreign.id,"position":0,"context":0});
             assert!(doc.call("read_conversation", &args)["error"].is_string());
             args["conversation_id"] = json!(past.id);
