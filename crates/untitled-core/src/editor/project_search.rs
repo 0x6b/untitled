@@ -639,7 +639,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        editor::{K, session::LastTab},
+        editor::{K, KeyModifiers, named::ClipboardRequest, session::LastTab},
         test_support::tempdir,
     };
 
@@ -692,9 +692,20 @@ mod tests {
         s.active().prompt_replace(0..0, "rain");
         finish(&mut s);
         let link = format!("[草稿 › 天気](untitled://doc/{id}/rev/1#L3)");
-        assert_eq!(s.search_link(false)?, link.replace("/rev/1", ""));
+        assert!(s.active().select_picker_row(0));
+        for (key, expected) in [('y', link.replace("/rev/1", "")), ('Y', link.clone())] {
+            let mut copied = None;
+            s.editor_key(K::Char(key), KeyModifiers::NONE, &mut vec![], |request| {
+                let ClipboardRequest::WriteText(text) = request else {
+                    panic!("expected plain text");
+                };
+                copied = Some(text);
+                Ok(String::new())
+            });
+            assert_eq!(copied, Some(expected));
+            assert_eq!(s.active().msg, "Copied to clipboard");
+        }
         assert_eq!(s.search_quote()?, format!("{link}\n\n> {line}"));
-        assert_eq!(s.search_link(true)?, link);
         Ok(())
     }
 

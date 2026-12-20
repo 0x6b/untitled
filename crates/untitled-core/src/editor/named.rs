@@ -362,7 +362,7 @@ impl Session {
         key: K,
         mods: KeyModifiers,
         register: &mut Vec<String>,
-        clipboard: impl FnMut(ClipboardRequest) -> Result<String>,
+        mut clipboard: impl FnMut(ClipboardRequest) -> Result<String>,
     ) -> Option<Outcome> {
         let ed = self.active();
         if !mods.is_empty() {
@@ -375,6 +375,16 @@ impl Session {
                     ed.alt(if mods.contains(KeyModifiers::SHIFT) && c == 'k' { 'K' } else { c });
                 }
             }
+            return Some(Outcome::Done);
+        }
+        if let K::Char(c @ ('y' | 'Y')) = key
+            && ed.search_results_focused()
+            && !ed.has_japanese_preedit()
+        {
+            let result = self
+                .search_link(c == 'Y')
+                .and_then(|text| clipboard(ClipboardRequest::WriteText(text)));
+            self.active().msg = result.map_or_else(|e| e.to_string(), |_| "Copied to clipboard".into());
             return Some(Outcome::Done);
         }
         if key == K::Enter && ed.mode() == Mode::Command {

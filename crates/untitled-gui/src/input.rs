@@ -648,15 +648,12 @@ impl Workspace {
             mods = Mods::NONE;
         }
         let ed = session.active();
-        if mods.is_empty() && ed.search_results_focused() && !ed.has_japanese_preedit() {
-            match key {
-                K::Char('q') => return self.quote_search(tx),
-                K::Char(c @ ('y' | 'Y')) => {
-                    let result = session.search_link(c == 'Y');
-                    return self.copy_link_result(result, tx);
-                }
-                _ => (),
-            }
+        if key == K::Char('q')
+            && mods.is_empty()
+            && ed.search_results_focused()
+            && !ed.has_japanese_preedit()
+        {
+            return self.quote_search(tx);
         }
         if key == K::Enter
             && mods.is_empty()

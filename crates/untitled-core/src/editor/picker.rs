@@ -761,7 +761,7 @@ impl Session {
         self.active().search_hit()?.link(self, true, true)
     }
 
-    pub fn search_link(&mut self, permanent: bool) -> Result<String> {
+    pub(super) fn search_link(&mut self, permanent: bool) -> Result<String> {
         self.active().search_hit()?.link(self, permanent, false)
     }
 
