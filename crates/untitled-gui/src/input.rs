@@ -616,6 +616,19 @@ impl Workspace {
             )) = binding
             {
                 self.gui(cmd, tx);
+            } else if mods == Mods::CONTROL {
+                match key {
+                    K::Char('f') => self.preview_scroll(K::PageDown, tx),
+                    K::Char('b') => self.preview_scroll(K::PageUp, tx),
+                    K::Char('d' | 'u') => {
+                        let previews = self.previews.get_mut();
+                        let half = f64::from(previews.viewport_height) / 2.;
+                        previews.keyboard_scroll = true;
+                        let delta = if key == K::Char('d') { half } else { -half };
+                        tx.scroll_by_f64("preview", None, Some(delta));
+                    }
+                    _ => (),
+                }
             } else if mods.is_empty() || mods == Mods::SHIFT {
                 let previews = self.previews.get_mut();
                 previews.keyboard_scroll = false;

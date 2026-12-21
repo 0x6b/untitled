@@ -477,7 +477,7 @@ In the live preview, click a task checkbox to edit the original Markdown. Undo i
 
 Click an image or a rendered Mermaid diagram in the live preview to enlarge it. Press <kbd>Esc</kbd> or click again to close the enlarged view.
 
-Use <kbd>j</kbd> and <kbd>k</kbd> or the mouse wheel to scroll. Press <kbd>g</kbd> <kbd>g</kbd> to jump to the top or <kbd>g</kbd> <kbd>e</kbd> to jump to the bottom.
+Use <kbd>j</kbd> and <kbd>k</kbd> or the mouse wheel to scroll. Press <kbd>Ctrl</kbd>+<kbd>d</kbd> or <kbd>Ctrl</kbd>+<kbd>u</kbd> to move down or up half a screen. For a full screen, use <kbd>Ctrl</kbd>+<kbd>f</kbd> (Page Down) or <kbd>Ctrl</kbd>+<kbd>b</kbd> (Page Up). Press <kbd>g</kbd> <kbd>g</kbd> to jump to the top or <kbd>g</kbd> <kbd>e</kbd> to jump to the bottom.
 
 Press <kbd>Esc</kbd> to return to the source near the current section. Double-click prose to edit at that character. For complex blocks, the editor jumps to the start of the block. Double-click a proposed change to jump to the original edit location.
 

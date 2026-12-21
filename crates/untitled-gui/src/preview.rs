@@ -209,6 +209,7 @@ pub struct Previews {
     pub(super) visible_start: usize,
     pub(super) keyboard_scroll: bool,
     viewport_y: f32,
+    pub(super) viewport_height: f32,
     scroll: Rc<Cell<Option<f32>>>,
     heights: HashMap<usize, f32>,
     embedded: Option<(TextVersion, Vec<LocatedSection>)>,
@@ -372,7 +373,9 @@ impl Workspace {
             .px(8.)
             .py(8.)
             .on_layout_tx(|s: &mut Workspace, rect, tx| {
-                s.previews.get_mut().viewport_y = rect[1] + 8.;
+                let previews = s.previews.get_mut();
+                previews.viewport_y = rect[1] + 8.;
+                previews.viewport_height = rect[3];
                 tx.live_only();
             })
             .scroll(ScrollSpec { stick_bottom: false })
