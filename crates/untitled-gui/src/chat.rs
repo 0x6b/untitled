@@ -913,6 +913,9 @@ impl Workspace {
             && !chat.chats.detached()
             && chat.prompt.japanese_key(key, mods)
         {
+            if chat.prompt.has_japanese_preedit() {
+                tx.settle();
+            }
             chat.save();
             return true;
         }

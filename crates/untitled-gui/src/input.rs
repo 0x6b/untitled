@@ -633,9 +633,15 @@ impl Workspace {
             binding = None;
         }
         self.session.get_mut().active().enable_palette_ime();
-        if self.suggestion_key(key, mods, tx.key_repeat())
-            || self.session.get_mut().japanese_key(key, mods)
-        {
+        if self.suggestion_key(key, mods, tx.key_repeat()) {
+            return;
+        }
+        let session = self.session.get_mut();
+        if session.japanese_key(key, mods) {
+            // An existing layout spring survives instant() when the next reading has the same width.
+            if session.active().has_japanese_preedit() {
+                tx.settle();
+            }
             return;
         }
         if let Some(Gui(cmd)) = binding {

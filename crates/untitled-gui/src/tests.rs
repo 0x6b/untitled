@@ -1771,6 +1771,51 @@ fn conversion_survives_tab_and_pane_round_trips() {
 
 #[cfg(feature = "ime")]
 #[test]
+fn same_width_preedit_lands_a_moving_caret_in_both_editors() {
+    for chat in [false, true] {
+        let dir = tempdir().unwrap();
+        let mut rt = editor("");
+        if chat {
+            rt.update(|s, tx| {
+                s.file = dir.path().join("session.sqlite");
+                s.toggle(Panel::Ed, tx);
+            });
+        }
+        for key in [Key::Function(14), Key::Text("k".into())] {
+            rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+            rt.frame(0.02);
+        }
+        // Start a layout animation from the half-width k to the full-width ko candidate.
+        rt.update(|s, tx| {
+            let ed = if chat { s.chat.prompt_mut().unwrap() } else { s.session.get_mut().active() };
+            assert!(ed.japanese_key(K::Char('o'), Mods::NONE));
+            tx.animated();
+        });
+        rt.frame(0.012);
+        let caret = |rt: &Runtime<Workspace>| {
+            let elements = rt.elements();
+            let bar = elements
+                .iter()
+                .find(|e| {
+                    if chat {
+                        e.key.as_deref() == Some("prompt-caret")
+                    } else {
+                        e.target[2..] == [2., 22.]
+                    }
+                })
+                .unwrap();
+            (bar.rect[0], bar.target[0])
+        };
+        let (x, target) = caret(&rt);
+        assert!(x < target - 1.);
+        rt.key(KeyEvent { key: Key::Text("n".into()), mods: rune::Mods::NONE });
+        rt.frame(0.012);
+        assert!((caret(&rt).0 - target).abs() < 0.01);
+    }
+}
+
+#[cfg(feature = "ime")]
+#[test]
 fn conversion_menu_follows_the_clause_and_keeps_terminal_closed() {
     let mut rt = editor("abc");
     rt.state.session.get_mut().active().set_external_selection(3..3);
