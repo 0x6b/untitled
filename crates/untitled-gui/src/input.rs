@@ -429,7 +429,8 @@ impl Workspace {
             Key::Command(c) => K::Char(*c),
             Key::Text(s) => {
                 if renaming {
-                    return s.chars().all(|c| self.chat.rename_key(K::Char(c), mods, tx));
+                    return s.chars().all(|c| self.chat.rename_key(K::Char(c), mods, tx))
+                        || self.chat.rename_direct(ev, tx);
                 }
                 for c in s.chars() {
                     self.input(K::Char(c), mods, tx);
@@ -459,7 +460,7 @@ impl Workspace {
             return true;
         }
         if renaming {
-            return self.chat.rename_key(key, mods, tx);
+            return self.chat.rename_key(key, mods, tx) || self.chat.rename_direct(ev, tx);
         }
         if self.chat_focused
             && !self.chat.searching()
