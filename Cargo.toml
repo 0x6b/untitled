@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/untitled-backup",
     "crates/untitled-core",
     "crates/untitled-presentation",
     "crates/untitled-host",
@@ -33,6 +34,7 @@ license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
 untitled-assistant = { path = "crates/untitled-assistant" }
+untitled-backup = { path = "crates/untitled-backup" }
 untitled-core = { path = "crates/untitled-core", default-features = false }
 untitled-format = { path = "crates/untitled-format" }
 untitled-ghosttext = { path = "crates/untitled-ghosttext" }
@@ -87,6 +89,7 @@ regex = "1"
 regex-cursor = "0.1.5"
 reqwest = { package = "zed-reqwest", version = "=0.12.15-zed", default-features = false, features = ["rustls-tls-native-roots"] }
 rio-vt = { version = "0.5.32", default-features = false }
+rusqlite = { version = "0.43", features = ["backup", "serialize", "bundled"] }
 rustix = { version = "1", features = ["fs"] }
 rune = { git = "https://github.com/anomalyco/rune", rev = "d72137dd89095dedbe59e677477ad34992bc52a0" }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "d72137dd89095dedbe59e677477ad34992bc52a0", default-features = false, features = ["markdown", "mermaid", "syntax"] }
@@ -94,6 +97,7 @@ schemars = "1.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml_ng = "0.10"
+sha2 = "0.11"
 tempfile = "3"
 terminal-colorsaurus = "1"
 textlint-v8 = { version = "0.6.0", default-features = false }
@@ -104,6 +108,7 @@ toasty-driver-sqlite = "=0.12.0"
 tokio = "1"
 tokio-stream = { version = "0.1", features = ["sync"] }
 toml = "1"
+tower = "0.5"
 tree-sitter = "0.27.2"
 tree-sitter-highlight = "0.27.2"
 tree-sitter-json = "0.24.8"
@@ -117,6 +122,7 @@ unicode-width = "0.2"
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 widestring = "1"
+zip = { version = "6", default-features = false, features = ["deflate"] }
 
 [profile.dist]
 inherits = "release"
