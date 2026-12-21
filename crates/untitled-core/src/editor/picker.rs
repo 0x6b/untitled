@@ -822,7 +822,7 @@ impl Session {
     }
 
     pub fn project_search_running(&self) -> bool {
-        self.tabs.iter().any(|tab| {
+        self.tabs.iter().chain(self.project_prompt.as_deref()).any(|tab| {
             let InputState::Picker(picker) = &tab.input else { return false };
             matches!(&picker.source, Source::Search(search) if search.running(picker.selected))
         })
@@ -830,13 +830,14 @@ impl Session {
 
     pub fn poll_project_search(&mut self) -> bool {
         let mut changed = false;
-        for i in 0..self.tabs.len() {
-            let tab = &self.tabs[i];
+        for i in 0..self.tabs.len().max(1) {
+            let Some(tab) = self.tabs.get(i).or(self.project_prompt.as_deref()) else { break };
             let Some((search, _)) = tab.search_picker() else { continue };
             let start = search.ready().then(|| {
                 (search.start(self, &tab.cmd), self.sqlite_history.clone().unwrap_or_default())
             });
-            let InputState::Picker(picker) = &mut self.tabs[i].input else { continue };
+            let tab = if self.tabs.is_empty() { self.active() } else { &mut self.tabs[i] };
+            let InputState::Picker(picker) = &mut tab.input else { continue };
             let Source::Search(search) = &mut picker.source else { continue };
             changed |= search.poll(picker.selected, start);
         }

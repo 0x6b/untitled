@@ -258,6 +258,7 @@ impl Session {
             .position(|w| w.id == id)
             .map(|i| self.parked.remove(i));
         let previous = self.workspace.replace(id).unwrap_or(Scratch);
+        self.project_prompt = None;
         if !self.tabs.is_empty() || matches!(previous, Project(_)) {
             self.parked.insert(
                 0,

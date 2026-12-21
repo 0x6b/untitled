@@ -449,6 +449,10 @@ impl Session {
             }
             Builtin::Only => self.panes = Panes::Single(self.panes.active()),
             Builtin::QuitAll => return Outcome::QuitAll,
+            Builtin::Quit | Builtin::ForceQuit if self.tabs.is_empty() => {
+                return Outcome::CloseFolder;
+            }
+            _ if self.tabs.is_empty() => self.active().msg = "No document open".into(),
             Builtin::Write | Builtin::WriteQuit if !arg.is_empty() => {
                 let result = self.save_as(arg);
                 return self.active().write_outcome(command, result);
@@ -462,13 +466,24 @@ impl Session {
         register: &mut Vec<String>,
         mut clipboard: impl FnMut(ClipboardRequest) -> Result<String>,
     ) -> Outcome {
+        let empty = self.tabs.is_empty();
         let e = self.active();
         let input = take(&mut e.cmd);
         let name = input.trim();
         let (verb, arg) = name.split_once(' ').unwrap_or((name, ""));
         let from_select = matches!(e.input, InputState::Command { from_select: true, .. });
         e.finish_command();
-        if let Some(action) = Action::parse(name) {
+        if empty
+            && Builtin::parse(name).is_none()
+            && WorkspaceCommand::lookup(name).is_none()
+            && !matches!(
+                SpaceCommand::lookup(name),
+                Some(SpaceCommand::Files | SpaceCommand::CwdFiles)
+            )
+            && TabCommand::lookup(name) != Some(TabCommand::ReopenClosedTab)
+        {
+            e.msg = "No document open".into();
+        } else if let Some(action) = Action::parse(name) {
             e.run_action(action, register);
         } else if let Some(command) = WorkspaceCommand::lookup(name) {
             return self.run_workspace(command);
@@ -517,6 +532,11 @@ impl Session {
     pub fn run_workspace(&mut self, command: WorkspaceCommand) -> Outcome {
         use WorkspaceCommand::*;
         match command {
+            _ if self.tabs.is_empty()
+                && !matches!(command, Workspaces | CloseFolder | GlobalSearch) =>
+            {
+                return Outcome::Done;
+            }
             NextBuffer | PreviousBuffer => {
                 let count = self.active().navigation().map_or(1, |nav| take(nav).count.max(1));
                 return Outcome::CycleTab { forward: command == NextBuffer, count };

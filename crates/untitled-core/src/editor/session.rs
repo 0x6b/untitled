@@ -47,7 +47,7 @@ use std::time;
 use std::{cell::Cell, collections::HashMap, sync::Mutex};
 
 pub use checkpoint::CheckpointSchedule;
-use named::TabCommand;
+use named::{Builtin, SpaceCommand, TabCommand, WorkspaceCommand};
 use project_search::Previous;
 use workspaces::Parked;
 pub use workspaces::WorkspaceId;
@@ -370,6 +370,9 @@ pub struct Session<T = Editor> {
     #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
     pub(super) parked: Vec<Parked<T>>,
     pub tabs: Vec<T>,
+    // Command line and pickers need input state even before a project has a document.
+    #[serde(skip)]
+    pub(super) project_prompt: Option<Box<T>>,
     #[serde(flatten)]
     pub panes: Panes,
     #[serde(skip)]
@@ -573,6 +576,7 @@ impl<T> Session<T> {
                 .collect(),
             last_scratch_number: self.last_scratch_number,
             tabs,
+            project_prompt: None,
             zoom_steps: self.zoom_steps,
             show_input_origins: self.show_input_origins,
             ime_decisions: self.ime_decisions,
@@ -591,6 +595,38 @@ impl<T> Session<T> {
 }
 impl Session {
     pub fn workspace_key(&mut self, key: K, mods: KeyModifiers) -> Option<Outcome> {
+        if self.tabs.is_empty() {
+            if self.project_root().is_none() {
+                return Some(Outcome::Done);
+            }
+            if PrefixCommand::shortcut(key, mods) == Some(PrefixCommand::Builtin(Builtin::New)) {
+                self.new_scratch();
+                return Some(Outcome::Done);
+            }
+            let prompt = self.active();
+            if prompt.mode() == Mode::Normal {
+                let allowed = match prompt.pending() {
+                    Pending::None => matches!(key, K::Char(' ' | ':')),
+                    Pending::Space => matches!(
+                        PrefixCommand::bound(Pending::Space, key),
+                        Some(
+                            PrefixCommand::Builtin(Builtin::New)
+                                | PrefixCommand::Workspace(
+                                    WorkspaceCommand::Workspaces | WorkspaceCommand::GlobalSearch
+                                )
+                                | PrefixCommand::Editor(
+                                    SpaceCommand::Files | SpaceCommand::CwdFiles
+                                )
+                        )
+                    ),
+                    _ => false,
+                };
+                if !mods.is_empty() || !allowed {
+                    prompt.finish_command();
+                    return Some(Outcome::Done);
+                }
+            }
+        }
         if matches!(key, K::Tab | K::BackTab)
             && (mods.is_empty() || mods == KeyModifiers::SHIFT)
             && self.active().global_search()
@@ -613,10 +649,10 @@ impl Session {
         match shortcut {
             PrefixCommand::Workspace(command) => Some(self.run_workspace(command)),
             PrefixCommand::TabNumber(number) => {
+                let Some(last) = self.tabs.len().checked_sub(1) else { return Some(Outcome::Done) };
                 if let Some(nav) = self.active().navigation() {
                     *nav = Navigation::default();
                 }
-                let last = self.tabs.len() - 1;
                 let index = if number == 9 { last } else { usize::from(number - 1).min(last) };
                 Some(Outcome::Tab(TabCommand::SelectTab, index))
             }
@@ -689,8 +725,12 @@ impl Session {
             return true;
         }
         let old = self.panes.active();
+        let empty = self.tabs.is_empty();
         if let Err(err) = self.add(Some(path)) {
             self.active().msg = err.to_string();
+            return true;
+        }
+        if empty {
             return true;
         }
         let target = self.panes.active();
@@ -812,7 +852,11 @@ impl Session {
         Ok(())
     }
     pub fn active(&mut self) -> &mut Editor {
-        let editor = &mut self.tabs[self.panes.active()];
+        let editor = if self.tabs.is_empty() && self.project_root().is_some() {
+            self.project_prompt.get_or_insert_with(Default::default).as_mut()
+        } else {
+            &mut self.tabs[self.panes.active()]
+        };
         match &self.workspace {
             Some(WorkspaceId::Project(path)) if editor.workspace_root.as_ref() != Some(path) => {
                 editor.workspace_root = Some(path.clone());
@@ -974,6 +1018,7 @@ impl Session {
             self.tabs.len() - 1
         };
         self.panes.select(idx);
+        self.project_prompt = None;
         let editor = &self.tabs[idx];
         if !editor.path.as_os_str().is_empty() {
             self.closed_tabs.retain(|closed| closed.path != editor.path);
@@ -1012,6 +1057,7 @@ impl Session {
         Ok(true)
     }
     pub(super) fn add_recovered_tab(&mut self, mut editor: Editor) {
+        self.project_prompt = None;
         if let Some(id) = document_id(&editor) {
             self.closed_ids.retain(|closed| closed != id);
             self.closed_projects.remove(id);
