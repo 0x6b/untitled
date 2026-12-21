@@ -2,10 +2,11 @@ mod archive_search;
 
 use std::{
     collections::HashMap,
+    fmt::Write,
     fs::read_to_string,
     io::{Error, Result},
     ops::Range,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering::Relaxed},
@@ -191,16 +192,16 @@ impl Entry {
         }
     }
 
-    fn preview(&self, db: PathBuf) -> Result<Preview> {
+    fn preview(&self, db: &Path) -> Result<Preview> {
         let text = match &self.target {
             Target::Live(_, _, text) => text.clone(),
             Target::File(path) => Arc::new(read_to_string(path)?),
-            Target::Closed(id) => decode_editor(&checkpoint(&db, id)?.state)?.buffer.snapshot(),
-            Target::Revision(id, rev) => Arc::new(read(&db, id, *rev)?),
+            Target::Closed(id) => decode_editor(&checkpoint(db, id)?.state)?.buffer.snapshot(),
+            Target::Revision(id, rev) => Arc::new(read(db, id, *rev)?),
             Target::Chat(thread, position) => {
                 let mut text = String::new();
                 let mut line = 1;
-                let mut messages = chat::context(&db, None, *thread, *position as i64, 2, 0, 8192)?;
+                let mut messages = chat::context(db, None, *thread, *position as i64, 2, 0, 8192)?;
                 for item in &mut messages {
                     if item.position == *position as i64 {
                         line = text.lines().count() + 1;
@@ -212,7 +213,7 @@ impl Entry {
                         }
                     }
                     let role = if item.role == chat::Role::User { "You" } else { "Ed" };
-                    text.push_str(&format!("{role}: {}\n", item.text));
+                    writeln!(text, "{role}: {}", item.text).unwrap();
                 }
                 return Ok(Preview { text, line, messages });
             }
@@ -657,7 +658,7 @@ impl Search {
             let (tx, rx) = sync_channel(1);
             self.loading = Some(rx);
             let _ = Builder::new().spawn(move || {
-                let _ = tx.send(entry.preview(db));
+                let _ = tx.send(entry.preview(&db));
             });
         }
         if let Some(rx) = &self.loading {
