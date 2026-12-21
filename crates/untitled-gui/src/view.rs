@@ -77,7 +77,8 @@ impl Metrics {
     pub fn grid_font(self, face: TextStyle) -> TextStyle {
         // Rune doubles the tracked monospace advance for wide glyphs.
         // Warpnine Mono's natural advance is 0.6 em, our grid uses 9/16 em.
-        face.tracking(self.cell - self.font * 0.6).features("'liga' 0, 'kern' 0")
+        face.tracking(self.cell - self.font * 0.6)
+            .features("'liga' 0, 'kern' 0")
     }
     pub fn compact(self) -> Self {
         Self {

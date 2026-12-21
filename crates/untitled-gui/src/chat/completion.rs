@@ -40,8 +40,11 @@ impl Completion {
 
     pub(super) fn update(&mut self, input: &Editor, definitions: Option<&Definitions>, btw: bool) {
         let cmd = input.buffer.text();
-        if input.mode() != Mode::Insert || !cmd.starts_with(['/', '$'])
-            || input.buffer.head() != cmd.len() || cmd.contains('\n') {
+        if input.mode() != Mode::Insert
+            || !cmd.starts_with(['/', '$'])
+            || input.buffer.head() != cmd.len()
+            || cmd.contains('\n')
+        {
             *self = Self::default();
             return;
         }

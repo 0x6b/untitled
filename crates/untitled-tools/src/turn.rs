@@ -1,5 +1,6 @@
 use std::{collections::BTreeMap, iter::once, ops::Range, path::PathBuf, rc::Rc, sync::Arc};
 
+use dunce::simplified;
 use serde::Serialize;
 use serde_json::{Value, json};
 use unicode_segmentation::GraphemeCursor;
@@ -230,7 +231,7 @@ impl Document {
                 let project = self.project.as_ref().ok_or("No active Project")?;
                 let path = match &source {
                     // File URLs omit the Windows verbatim prefix on canonical drive paths.
-                    Uri::File(file) => file.strip_prefix(dunce::simplified(&project.root)).ok(),
+                    Uri::File(file) => file.strip_prefix(simplified(&project.root)).ok(),
                     Uri::Project(key, path) if *key == Uri::project_key(&project.root) => {
                         Some(path.as_path())
                     }

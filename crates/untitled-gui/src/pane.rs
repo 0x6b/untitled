@@ -902,7 +902,10 @@ impl Workspace {
         let overflow = m.overflow_message(ed);
         let mut caret = None;
         let chat_input = self.chat.prompt().filter(|_| self.chat_focused);
-        let mode = chat_input.map(Editor::mode).filter(|m| m.is_editing()).unwrap_or(ed.mode());
+        let mode = chat_input
+            .map(Editor::mode)
+            .filter(|m| m.is_editing())
+            .unwrap_or(ed.mode());
         let mut status = if palette {
             String::new()
         } else if let Some((label, scope)) = mode_badge(mode) {

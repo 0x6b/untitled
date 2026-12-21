@@ -53,6 +53,7 @@ use completion::{COMMANDS, Completion, MANAGEMENT};
 use git::Commit;
 use handoff::{Link, Pending};
 use history::{History, tree};
+use rune::text::measure_byte_x_with;
 use skills::{links, reference_links};
 use untitled_assistant::ed;
 use untitled_host::open_external;
@@ -609,7 +610,9 @@ impl Workspace {
             self.session.get_mut().active().msg = "Open an editable conversation first".into();
             return;
         }
-        if chat.chats.active.view.commit.is_some() || local_command(chat.prompt.buffer.text()).is_some() {
+        if chat.chats.active.view.commit.is_some()
+            || local_command(chat.prompt.buffer.text()).is_some()
+        {
             self.session.get_mut().active().msg = "Finish the Ed command first".into();
             return;
         }
@@ -1064,9 +1067,10 @@ impl Workspace {
                     (K::Esc, _) if chat.handoff.take().is_some() => {
                         chat.chats.active.notice = "Stopped".into();
                     }
-                    (K::Esc, _) if !chat.chats.detached()
-                        && (chat.prompt.mode() != Mode::Normal
-                            || chat.prompt.pending() != EditorPending::None) =>
+                    (K::Esc, _)
+                        if !chat.chats.detached()
+                            && (chat.prompt.mode() != Mode::Normal
+                                || chat.prompt.pending() != EditorPending::None) =>
                     {
                         chat.prompt.key_with_register(K::Esc, &mut self.register);
                     }
@@ -1141,7 +1145,10 @@ fn draft_key(editor: &mut Editor, key: K, mods: Mods, register: &mut Vec<String>
     }
     if matches!(mods, Mods::NONE | Mods::SHIFT) {
         editor.key_with_register(key, register);
-    } else if !editor.modified_key(key, mods) && mods == Mods::CONTROL && let K::Char(c) = key {
+    } else if !editor.modified_key(key, mods)
+        && mods == Mods::CONTROL
+        && let K::Char(c) = key
+    {
         editor.control(c);
     }
     // The composer has no command line, regex prompt or shell prompt.
@@ -1871,7 +1878,7 @@ impl Workspace {
                 };
                 let mut line_view = row().h(line).w_full().items_center().child(content);
                 if side.focused && cursor.row == i {
-                    let x = rune::text::measure_byte_x_with(
+                    let x = measure_byte_x_with(
                         value[range.clone()].trim_end_matches(['\r', '\n']),
                         caret - range.start,
                         style,
@@ -1881,7 +1888,9 @@ impl Workspace {
                     let bar = el().key("prompt-caret");
                     let width = cell * cursor.width.max(1) as f32;
                     line_view = line_view.child(match mode {
-                        Mode::Normal => bar.size(width, line).fill(color.alpha(0.45)).absolute(x, 0.),
+                        Mode::Normal => {
+                            bar.size(width, line).fill(color.alpha(0.45)).absolute(x, 0.)
+                        }
                         Mode::Select => bar.size(width, 3.).fill(color).absolute(x, line - 3.),
                         _ => bar.size(2., line).ime_cursor().fill(color).absolute(x, 0.),
                     });
@@ -1932,6 +1941,8 @@ mod tests {
     #[cfg(test)]
     use rune::Env;
     #[cfg(test)]
+    use rune::Ime;
+    #[cfg(test)]
     use rune::Key;
     #[cfg(test)]
     use rune::KeyEvent;
@@ -1942,6 +1953,8 @@ mod tests {
     use untitled_core::editor::session::Session;
     #[cfg(test)]
     use untitled_core::test_support::tempdir;
+    #[cfg(test)]
+    use untitled_presentation::mode_badge;
 
     use super::*;
     #[cfg(test)]
@@ -1993,7 +2006,7 @@ mod tests {
             assert!(draft.mode() == mode);
             assert_eq!(draft.buffer.text(), expected);
             assert_eq!(rt.state.chat.0.as_ref().unwrap().chats.active.thread.draft, expected);
-            let label = untitled_presentation::mode_badge(mode).unwrap().0;
+            let label = mode_badge(mode).unwrap().0;
             assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(label)));
         };
         press(&mut rt, Key::Text("abc日本".into()), Mode::Insert, "abc日本");
@@ -2054,14 +2067,14 @@ mod tests {
             let hit = rt.text_at_in("prompt", x, y, false).unwrap();
             assert_eq!(hit.offset(), prefix.len());
         };
-        rt.ime(rune::Ime::Commit("日本語でもできる？".into()));
+        rt.ime(Ime::Commit("日本語でもできる？".into()));
         rt.key(KeyEvent { key: Key::Left, mods: rune::Mods::NONE });
         check(&mut rt, "日本語でもできる");
-        rt.ime(rune::Ime::Commit("Ed42".into()));
+        rt.ime(Ime::Commit("Ed42".into()));
         check(&mut rt, "日本語でもできるEd42");
-        rt.ime(rune::Ime::Preedit("確認".into(), Some((0, 6)), Default::default()));
+        rt.ime(Ime::Preedit("確認".into(), Some((0, 6)), Default::default()));
         check(&mut rt, "日本語でもできるEd42確認");
-        rt.ime(rune::Ime::Commit("確認".into()));
+        rt.ime(Ime::Commit("確認".into()));
         check(&mut rt, "日本語でもできるEd42確認");
         assert_eq!(rt.state.chat.prompt().unwrap().buffer.text(), "日本語でもできるEd42確認？");
     }
@@ -2653,7 +2666,9 @@ mod tests {
         for (name, expected) in
             [("copy-chat-message", "`犬`\n"), ("copy-chat", "## You\n\n**猫**\n\n## Ed\n\n`犬`\n")]
         {
-            for key in [Key::Escape, Key::Escape, Key::Escape, Key::Text(format!(":{name}")), Key::Enter] {
+            for key in
+                [Key::Escape, Key::Escape, Key::Escape, Key::Text(format!(":{name}")), Key::Enter]
+            {
                 rt.key(KeyEvent { key, mods: rune::Mods::NONE });
                 rt.frame(0.02);
             }
