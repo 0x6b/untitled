@@ -415,7 +415,7 @@ Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> or run `:toggle-file-browser
 
 Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> or run `:toggle-outline` to toggle Outline. It includes unsaved headings and follows the cursor, or the top of the page when scrolling or reading. It keeps two headings on either side of the current section when space permits. Click a heading to jump there without leaving the editor or preview.
 
-Outline hides when there are no headings. If both panels are visible, drag the divider between them to adjust their heights. A single panel uses the full height. If neither is visible, the manuscript gets the space back. Narrowing the window collapses the left column first, then Ed. Widening it restores them in reverse order. Panels you turned off stay off.
+Outline hides when there are no headings. If both panels are visible, drag the divider between them to adjust their heights. A single panel uses the full height. If neither is visible, the manuscript gets the space back. Narrowing the window collapses the left column first, then Ed. When you enlarge the window, the manuscript gets all the extra space. Sidebars keep their current widths, collapsed panels stay hidden, and the terminal keeps its current height.
 
 | Key or gesture | Action |
 |---|---|
