@@ -1,9 +1,9 @@
 use std::collections::HashSet;
 
 use jiff::{Timestamp, ZonedDateTime};
-use rune::{El, Link, Tx, col, icon, row, text};
+use rune::{Beat, Easing, El, Icon, Link, Sequence, Tx, col, el, icon, row, text};
 use rune_kit::{
-    Button, Collapsible, ControlSize, Kit, MissingImage, Spinner,
+    Button, Collapsible, ControlSize, Kit, MissingImage,
     glyphs::{CHECK, CIRCLE_X, CLOSE},
 };
 #[cfg(test)]
@@ -17,10 +17,51 @@ use super::{Sidebar, skills::reference_links};
 use crate::{Workspace, markdown::MarkdownView};
 
 pub(super) fn spinner(kit: &Kit) -> El {
-    Spinner::new()
-        .size(kit.text_size(16.))
-        .color(kit.c.border_focus)
-        .build(kit)
+    static FILE: Icon = Icon {
+        name: "ed-writing",
+        view: 16.,
+        body: r#"<path d="M3.5 1H9L13.5 5.5V14a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1ZM9 1v3.5a1 1 0 0 0 1 1h3.5" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/>"#,
+    };
+    // Slide each stroke into its own clip, then fade all three together.
+    const FPS: f32 = 15.;
+    const RADIUS: f32 = 0.7;
+    const fn write(width: f32, start: f64) -> (f32, [Beat; 6]) {
+        let fps = FPS as f64;
+        let beats = [
+            Beat::new(0.).translate(-width, 0.),
+            Beat::new(start / fps).translate(-width, 0.),
+            Beat::new((start + 10.) / fps).easing(Easing::LINEAR),
+            Beat::new(41. / fps),
+            Beat::new(53. / fps).opacity(0.).easing(Easing::LINEAR),
+            Beat::new(54. / fps).opacity(0.),
+        ];
+        (width, beats)
+    }
+    const LINES: [(f32, [Beat; 6]); 3] = [write(7., 2.), write(7., 14.), write(4.5, 26.)];
+    let ink = kit.c.border_focus;
+    let size = kit.text_size(16.);
+    let mut file = el().size(16., 16.).child(icon(&FILE, 16.).color(ink));
+    for (i, &(width, ref beats)) in LINES.iter().enumerate() {
+        let stroke = el()
+            .size(width, 2. * RADIUS)
+            .pixel_snap(false)
+            .radius(RADIUS)
+            .fill(ink)
+            .sequence(Sequence::new(beats).repeating().fps(FPS));
+        file = file.child(
+            el().size(width, 2. * RADIUS)
+                .absolute(4.5, 7. + i as f32 * 2.5 - RADIUS)
+                .pixel_snap(false)
+                .clip_rounded(RADIUS)
+                .child(stroke),
+        );
+    }
+    let inset = (size - 16.) / 2.;
+    el().role("progressbar")
+        .label(rune::labels::label(rune::Label::Loading))
+        .size(size, size)
+        .pixel_snap(false)
+        .child(file.scale(size / 16.).absolute(inset, inset))
 }
 
 pub(super) fn running(record: &Record) -> bool {
