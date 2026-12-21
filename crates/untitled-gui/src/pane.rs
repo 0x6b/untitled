@@ -284,12 +284,14 @@ impl Workspace {
             d.append_prediction(suffix);
             prediction = d.primary.end..d.primary.end + suffix.len();
         }
-        let overlay = display.as_ref().map(|d| d.layout());
+        let (overlay, clause) = match &display {
+            Some(d) => (Some(d.layout()), d.primary_clause()),
+            None => (None, None),
+        };
         let cells = overlay.as_ref().or(compact_layout.as_ref()).unwrap_or(&original);
         let source = |at| display.as_ref().map_or((at, None), |d| d.source(at));
         let boundary = |at| labels.source_boundary(source(at).0);
         let head = original.at(ed.buffer.head());
-        let clause = display.as_ref().and_then(|d| d.primary_clause());
         let caret = cells.at(display.as_ref().map_or_else(
             || to_display(head.at),
             |d| {

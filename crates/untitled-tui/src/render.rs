@@ -375,8 +375,10 @@ fn draw(
         .as_ref()
         .map_or(ed.buffer.head()..ed.buffer.head(), |d| d.primary.clone());
     let clause = display.as_ref().and_then(|d| d.clause.as_ref());
-    let active = display.as_ref().and_then(|d| d.primary_clause());
-    let layout = display.as_ref().map(|d| d.layout());
+    let (layout, active) = match &display {
+        Some(d) => (Some(d.layout()), d.primary_clause()),
+        None => (None, None),
+    };
     let cells = layout.as_ref().unwrap_or(&original);
     let panel_anchor = active.as_ref().map(|r| {
         let text = &cells.text[r.clone()];
