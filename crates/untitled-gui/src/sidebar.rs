@@ -1028,13 +1028,11 @@ impl Browser {
                 text("No headings").font(metrics.compact().mono()).color(kit.c.text_base),
             );
         }
+        let font = MarkdownView::body_font(metrics.compact().font);
         for (i, heading) in headings.iter().enumerate() {
             let at = heading.offset;
             let version = version.clone();
-            let mut label = text(heading.title.clone())
-                .font(metrics.compact().mono())
-                .color(kit.c.text_base)
-                .truncate();
+            let mut label = text(heading.title.clone()).font(font).color(kit.c.text_base).truncate();
             if i + 1 == current {
                 label = label.key("active-heading");
             }
@@ -1087,14 +1085,14 @@ impl Browser {
     }
 
     fn files(&self, state: &Workspace, width: f32, metrics: Metrics, kit: &Kit) -> El {
-        let Metrics { line, font, theme, .. } = metrics;
+        let Metrics { line, theme, .. } = metrics;
         let inactive = theme["ui.statusline.inactive"];
         let ink = Color::srgb(inactive.fg.unwrap());
-        let mono = TextStyle::new(font, 400.).mono();
+        let mono = metrics.compact().mono();
         let label = |name: String, color: Color| {
             el().size(width, line)
                 .clip_soft(0.)
-                .child(text(name).font(mono).color(color).absolute(12., (line - font) / 2.))
+                .child(text(name).font(mono).color(color).absolute(12., (line - mono.size) / 2.))
         };
         let focus = |s: &mut Workspace, tx: &mut Tx| {
             if s.composing() {
@@ -1162,8 +1160,7 @@ impl Browser {
         } else if !self.query().is_empty() {
             panel = panel.child(label(format!("/{}", self.query()), ink));
         }
-        let mut style =
-            TreeStyle::from_kit(kit).label(metrics.mono(), kit.c.text_base, kit.c.text_base);
+        let mut style = TreeStyle::from_kit(kit).label(mono, kit.c.text_base, kit.c.text_base);
         style.row_height = line;
         style.selected = Color::TRANSPARENT;
         let active = self.active.as_deref().map(|path| self.id(path));
