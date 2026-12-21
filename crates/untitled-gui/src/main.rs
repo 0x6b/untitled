@@ -489,6 +489,8 @@ fn app(mut session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<W
     let mut spec = AppSpec::new("Untitled", (760., 420.), || unreachable!(), view::view);
     spec.min_size = Some((360., 200.));
     spec.fonts = &[
+        include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf"),
+        include_bytes!("../../../assets/fonts/JetBrainsMono-Bold.ttf"),
         include_bytes!("../../../assets/fonts/WarpnineMono-Regular.ttf"),
         include_bytes!("../../../assets/fonts/WarpnineMono-Bold.ttf"),
         #[cfg(not(target_os = "macos"))]

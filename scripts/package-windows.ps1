@@ -30,6 +30,7 @@ try {
         'LICENSE' = 'LICENSE'
         'LICENSE-MPL-2.0' = 'LICENSE-MPL-2.0'
         'LICENSE-Warpnine' = 'assets/fonts/LICENSE-Warpnine'
+        'LICENSE-JetBrainsMono' = 'assets/fonts/LICENSE-JetBrainsMono'
         'LICENSE-Emoji' = 'assets/fonts/LICENSE-Emoji'
         'LICENSE-gh-mdp' = 'assets/preview/LICENSE-gh-mdp'
         'LICENSE-github-markdown-css' = 'assets/preview/LICENSE-github-markdown-css'

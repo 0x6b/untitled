@@ -13,7 +13,7 @@ A minimal Markdown editor, just for my needs.
 - Both editors share a local SQLite session that restores open tabs, splits, cursor positions, and unnamed drafts. When a tab resumes from its saved state, undo and redo pick up where you left off within the editor's usual history limit. SQLite also retains older revisions and branches left behind when you undo and then edit. The editor has no branch browser, and redo follows only the active branch.
 - Files save when you switch documents, focus Ed, or leave the window (with terminal focus reporting). External changes reload when there are no unsaved edits.
 - Every empty scratch tab shows the local date, time, and current weather in Celsius. [wttr.in](https://wttr.in) estimates the location from the connection's IP address; no document text or device location is sent. If weather is unavailable, only the clock is shown.
-- Built-in [light](assets/themes/warpnine-odyssey.toml) and [dark](assets/themes/warpnine-odyssey-dark.toml) Warpnine Odyssey themes. The desktop editor embeds Warpnine Mono and uses native emoji on macOS and bundled Noto Color Emoji elsewhere; the terminal editor uses the terminal's font.
+- Built-in [light](assets/themes/warpnine-odyssey.toml) and [dark](assets/themes/warpnine-odyssey-dark.toml) Warpnine Odyssey themes. The desktop editor embeds Warpnine Mono and JetBrains Mono and uses native emoji on macOS and bundled Noto Color Emoji elsewhere; the terminal editor uses the terminal's font.
 - The tab bar and each pane's status bar stay visible in Insert mode.
 - `:select-tab N` and `:move-tab N` work even when the terminal intercepts shortcuts. `:reopen-closed-tab` reopens tabs in reverse close order, even after restarting. Named files reopen from disk. Scratch and GhostText drafts reopen with their text and available undo/redo at the time of closing.
 
@@ -83,6 +83,6 @@ Untitled's own code is distributed under the [GNU General Public License v3.0 or
 
 Ed's [writing skills](docs/USAGE.md#writing-guidance-and-skills) include an adaptation of [yomiyasu-pocket](https://github.com/nanaism/yomiyasu-pocket) by nanaism ([MIT](crates/untitled-assistant/src/defaults/yomiyasu/LICENSE)).
 
-See also the licenses for the bundled [Warpnine Mono](assets/fonts/LICENSE-Warpnine) and [Noto Color Emoji](assets/fonts/LICENSE-Emoji) fonts and the [Shizuku engine and Japanese input data](crates/untitled-ime/assets/NOTICE).
+See also the licenses for the bundled [Warpnine Mono](assets/fonts/LICENSE-Warpnine), [JetBrains Mono](assets/fonts/LICENSE-JetBrainsMono) and [Noto Color Emoji](assets/fonts/LICENSE-Emoji) fonts and the [Shizuku engine and Japanese input data](crates/untitled-ime/assets/NOTICE).
 
 The [syntax highlighting queries](assets/queries) and [PaperColor Light theme](assets/themes/papercolor-light.toml) are based on Helix and retain the [Mozilla Public License 2.0](LICENSE-MPL-2.0). The [GhostText patch](docs/ghosttext) includes the upstream MIT notice for the GhostText code it contains.
