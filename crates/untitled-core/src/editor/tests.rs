@@ -134,6 +134,7 @@ fn command_completion_shows_shortcuts_for_the_active_frontend() {
         ("goto-previous-buffer", false, "gp / Ctrl-Shift-Tab"),
         ("zoom-in", true, "Ctrl-+ / Ctrl-="),
         ("zoom-out", true, "Ctrl--"),
+        ("zoom-reset", true, "Ctrl-0"),
         ("goto-next-finding", true, "Alt-n"),
         ("goto-previous-finding", true, "Alt-p"),
         ("paste-from-clipboard", true, "Ctrl-Shift-v"),

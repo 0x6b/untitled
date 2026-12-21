@@ -433,7 +433,7 @@ fn embedded_preview_tracks_editor_zoom() {
     rt.key(ctrl('='));
     rt.frame(0.2);
     rt.update(|s, tx| s.toggle(Panel::Preview, tx));
-    for (key, size) in [(None, 18.), (Some('='), 20.), (Some('-'), 18.)] {
+    for (key, size) in [(None, 18.), (Some('='), 20.), (Some('-'), 18.), (Some('0'), 16.)] {
         if let Some(c) = key {
             rt.key(ctrl(c));
         }

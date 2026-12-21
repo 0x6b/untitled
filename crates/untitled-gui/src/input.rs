@@ -236,6 +236,7 @@ impl Workspace {
             }
             ZoomIn => self.zoom(1),
             ZoomOut => self.zoom(-1),
+            ZoomReset => self.session.get_mut().zoom_steps = 0,
             ClipboardPaste => {
                 self.before_suggestion_input();
                 paste(self.session.get_mut().active());
@@ -589,7 +590,8 @@ impl Workspace {
                 cmd @ (GuiCommand::NextReview
                 | GuiCommand::PreviousReview
                 | GuiCommand::ZoomIn
-                | GuiCommand::ZoomOut),
+                | GuiCommand::ZoomOut
+                | GuiCommand::ZoomReset),
             )) = binding
             {
                 self.gui(cmd, tx);

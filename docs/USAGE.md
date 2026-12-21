@@ -43,6 +43,7 @@ Some actions have no separate `:` command. Use the pointer to resize panels, enl
 | <kbd>Space</kbd> <kbd>p</kbd> / `:paste-as-markdown` | Normal or Select | [Paste rich text as Markdown](#markdown-paste) from the local clipboard. |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> / `:paste-from-clipboard` | GUI | Paste from the system clipboard. In the terminal, use the terminal's paste shortcut. |
 | <kbd>Ctrl</kbd> + wheel up/down, <kbd>Ctrl</kbd>+<kbd>+</kbd> (or <kbd>=</kbd>) / <kbd>Ctrl</kbd>+<kbd>-</kbd> | GUI | Increase / decrease the font size, also available as `:zoom-in` / `:zoom-out`. The setting persists across sessions. |
+| <kbd>Ctrl</kbd>+<kbd>0</kbd> | GUI | Reset the font size (`:zoom-reset`). The editor and embedded Markdown preview share the same zoom level. |
 | `:theme dark` / `:theme light` / `:theme system` | GUI or terminal | Set the appearance for the shared session. System (default) follows the desktop appearance in the GUI and uses the terminal's colors at startup (light if unavailable). |
 | `:show-version` | GUI or terminal | Show the editor version. |
 | `:goto N` / `:N` | GUI or terminal | Go to the start of logical line N (one-based), or the last content line if N is larger. |

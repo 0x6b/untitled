@@ -147,6 +147,7 @@ commands!(GuiCommand {
     DeclineReview: "decline-finding",
     ZoomIn: "zoom-in",
     ZoomOut: "zoom-out",
+    ZoomReset: "zoom-reset",
     ClipboardPaste: "paste-from-clipboard",
 });
 
@@ -181,6 +182,7 @@ impl PrefixCommand {
             (K::Char('+'), M::CONTROL, Self::Gui(GuiCommand::ZoomIn)),
             (K::Char('='), M::CONTROL, Self::Gui(GuiCommand::ZoomIn)),
             (K::Char('-'), M::CONTROL, Self::Gui(GuiCommand::ZoomOut)),
+            (K::Char('0'), M::CONTROL, Self::Gui(GuiCommand::ZoomReset)),
             (K::Char('v'), M::CONTROL.union(M::SHIFT), Self::Gui(GuiCommand::ClipboardPaste)),
             (K::Tab, M::CONTROL, Self::Workspace(WorkspaceCommand::NextBuffer)),
             (K::Tab, M::CONTROL.union(M::SHIFT), Self::Workspace(WorkspaceCommand::PreviousBuffer)),
