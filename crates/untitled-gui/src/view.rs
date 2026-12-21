@@ -41,6 +41,15 @@ impl Workspace {
     }
 }
 
+// The editor paints individual cells; Ed paints whole runs up to the next clause boundary.
+pub fn preedit_run(clause: Option<&Range<usize>>, at: usize) -> (&'static str, Option<usize>) {
+    match clause {
+        Some(r) if at < r.start => ("ui.menu", Some(r.start)),
+        Some(r) if at >= r.end => ("ui.menu", None),
+        _ => ("ui.menu.selected", clause.map(|r| r.end)),
+    }
+}
+
 pub fn caret_color(theme: &Theme, japanese: bool) -> Color {
     Color::srgb(
         theme[if japanese { "ui.menu.selected" } else { "ui.cursor.primary" }]

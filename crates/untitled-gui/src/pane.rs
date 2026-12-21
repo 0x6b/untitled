@@ -562,11 +562,8 @@ impl Workspace {
             let scope = if predicted {
                 None
             } else if let Some(local) = local {
-                let active = display
-                    .as_ref()
-                    .and_then(|d| d.clause.as_ref())
-                    .is_none_or(|r| r.contains(&local));
-                Some(if active { "ui.menu.selected" } else { "ui.menu" })
+                let clause = display.as_ref().and_then(|d| d.clause.as_ref());
+                Some(view::preedit_run(clause, local).0)
             } else if focused
                 && !(moving_block && c.at == caret.at)
                 && let Some(primary) =
