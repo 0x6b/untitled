@@ -69,6 +69,14 @@ impl Editor {
             && self.ghosttext_source.is_none()
             && !self.ghosttext_connected
     }
+
+    pub(in crate::editor) fn project_completion_dir(&self, dir: &str) -> Option<PathBuf> {
+        let root = self.workspace_root.as_ref()?;
+        if dir.is_empty() {
+            return (root.canonicalize().ok()? == *root).then(|| root.clone());
+        }
+        project_path(root, dir.strip_suffix('/')?, true).ok()
+    }
 }
 
 fn source_text(path: &Path) -> Result<Arc<String>> {
@@ -88,6 +96,52 @@ fn source_text(path: &Path) -> Result<Arc<String>> {
 }
 
 impl Session {
+    pub fn prompt_file_command(&mut self, command: Builtin, relative: &str) {
+        let name = match command {
+            Builtin::Write => "w",
+            _ => match command.file_command_name() {
+                Some(name) => name,
+                None => return,
+            },
+        };
+        let e = self.active();
+        e.finish_command();
+        e.set_mode(Mode::Command);
+        e.cmd = format!("{name} {relative}");
+    }
+
+    pub(in crate::editor) fn file_command(&mut self, command: Builtin, arg: &str) -> Result<()> {
+        let root = self.project_root().ok_or_else(|| Error::other("No active Project"))?;
+        let path = arg.to_owned();
+        let current =
+            || self.tabs.get(self.panes.active()).ok_or_else(|| Error::other("No document open"));
+        let operation = match command {
+            Builtin::NewFile => FileOperation::Create { path, text: String::new() },
+            Builtin::RenameFile | Builtin::MoveFile => {
+                let tab = current()?;
+                let from = tab
+                    .path
+                    .strip_prefix(root)
+                    .ok()
+                    .and_then(Path::to_str)
+                    .ok_or_else(|| Error::other("Expected an open Project file"))?;
+                FileOperation::Move {
+                    from: from.replace(std::path::MAIN_SEPARATOR, "/"),
+                    path,
+                    text: tab.buffer.text.clone(),
+                }
+            }
+            _ => unreachable!(),
+        };
+        let destination = root.join(arg);
+        let pending = self.prepare_file_operation(operation)?;
+        self.apply_file_operation(pending)?;
+        if command == Builtin::NewFile {
+            self.add(Some(destination))?;
+        }
+        Ok(())
+    }
+
     pub fn prepare_file_operation(&self, operation: FileOperation) -> Result<PendingFileOperation> {
         let root = self.project_root().ok_or_else(|| Error::other("No active Project"))?;
         let (path, text) = match &operation {
@@ -243,6 +297,96 @@ fn rename_exclusive(from: &Path, to: &Path) -> Result<()> {
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn rename_exclusive(_: &Path, _: &Path) -> Result<()> {
     Err(Error::other("Exclusive rename unavailable on this platform"))
+}
+
+#[test]
+fn project_file_commands_create_move_and_save_in_place() -> Result<()> {
+    let root = temp_project()?;
+    fs::create_dir(root.path().join("notes"))?;
+    let mut s = Session::default();
+    s.open_folder(root.path())?;
+    assert!(s.tabs.is_empty());
+    s.prompt_file_command(Builtin::NewFile, "notes/第一 章.md");
+    s.submit_command(&mut Vec::new(), |_| unreachable!());
+    let first = root.path().join("notes/第一 章.md");
+    assert_eq!(s.active().path, first);
+    assert_eq!(fs::read_to_string(&first)?, "");
+    let id = s.active().buffer.document_id().clone();
+    for key in [K::Char('i'), K::Char('雨'), K::Esc] {
+        s.active().key(key);
+    }
+    for (command, path) in
+        [(Builtin::RenameFile, "notes/second.md"), (Builtin::MoveFile, "third.md")]
+    {
+        let old = s.active().path.clone();
+        s.builtin(command, path);
+        assert!(!old.exists());
+        assert_eq!(s.active().path, root.path().join(path));
+        assert_eq!(fs::read_to_string(&s.active().path)?, "");
+        assert!(s.active().buffer.document_id() == &id);
+        assert_eq!(s.active().buffer.text.as_str(), "雨");
+        assert!(s.active().buffer.dirty);
+    }
+    s.builtin(Builtin::New, "");
+    s.active().key(K::Char('雪'));
+    s.active().key(K::Esc);
+    s.builtin(Builtin::Write, "notes/draft.md");
+    assert_eq!(s.tabs.len(), 2);
+    assert_eq!(s.active().path, root.path().join("notes/draft.md"));
+    assert_eq!(fs::read_to_string(&s.active().path)?, "雪\n");
+    assert!(!s.active().buffer.dirty);
+    Ok(())
+}
+
+#[test]
+fn project_file_prompts_complete_only_visible_project_paths() -> Result<()> {
+    let root = temp_project()?;
+    fs::create_dir(root.path().join("notes"))?;
+    fs::write(root.path().join("notes/猫.md"), "")?;
+    fs::write(root.path().join("notes/猫.tmp"), "")?;
+    fs::write(root.path().join(".gitignore"), "*.tmp\n")?;
+    let mut s = Session::default();
+    s.open_folder(root.path())?;
+    for name in ["new-file", "rename-file", "move-file"] {
+        let (command, arg) = Builtin::parse(name).unwrap();
+        s.builtin(command, arg);
+        let e = s.active();
+        assert!(e.mode() == Mode::Command);
+        assert_eq!(e.cmd, format!("{name} "));
+        assert!(e.japanese_prompt());
+        e.key(K::Tab);
+        assert_eq!(e.cmd, format!("{name} notes/"));
+        e.key(K::Tab);
+        assert_eq!(e.cmd, format!("{name} notes/猫.md"));
+        assert_eq!(Builtin::parse(&e.cmd), Some((command, "notes/猫.md")));
+    }
+    s.prompt_file_command(Builtin::NewFile, "../");
+    s.active().key(K::Tab);
+    assert_eq!(s.active().cmd, "new-file ../");
+    Ok(())
+}
+
+#[test]
+fn project_file_commands_reject_wrong_source_and_unsafe_paths() -> Result<()> {
+    let root = temp_project()?;
+    let mut s = Session::default();
+    s.new_scratch();
+    s.builtin(Builtin::NewFile, "other.md");
+    assert_eq!(s.active().msg, "No active Project");
+    s.open_folder(root.path())?;
+    s.builtin(Builtin::MoveFile, "other.md");
+    assert_eq!(s.active().msg, "No document open");
+    s.new_scratch();
+    s.builtin(Builtin::MoveFile, "other.md");
+    assert_eq!(s.active().msg, "Expected an open Project file");
+    s.builtin(Builtin::NewFile, "../other.md");
+    assert_eq!(s.active().msg, "Expected a visible Project-relative path");
+    fs::write(root.path().join("file.md"), "text")?;
+    s.builtin(Builtin::NewFile, "file.md");
+    assert_eq!(s.active().msg, "Destination already exists or is open");
+    assert!(!root.path().join("other.md").exists());
+    assert_eq!(fs::read_to_string(root.path().join("file.md"))?, "text");
+    Ok(())
 }
 
 #[test]

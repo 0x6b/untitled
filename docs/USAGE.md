@@ -50,7 +50,7 @@ Some actions have no separate `:` command. Use the pointer to resize panels, enl
 | `:show-version` | GUI or terminal | Show the editor version. |
 | `:goto N` / `:N` | GUI or terminal | Go to the start of logical line N (one-based), or the last content line if N is larger. |
 | `:w [PATH]` / `:fmt` or `:format` | GUI or terminal | Save / format without saving. Markdown is formatted on save; `.json` and `.jsonc` only format on explicit request. |
-| <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> / <kbd>→</kbd> | Path argument to `:open` or `:w` | Complete the last path component. Prefix matches appear first, followed by other fuzzy matches. Cycle forward / backward, or accept with <kbd>→</kbd>. |
+| <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> / <kbd>→</kbd> | File or folder path argument | Complete the last path component. Prefix matches appear first, followed by other fuzzy matches. Cycle forward / backward, or accept with <kbd>→</kbd>. |
 | `:q` / `:q!` / `:wq` | GUI or terminal | Close / discard unsaved changes and close / save and close. |
 | `:vsplit` / `:hsplit` | GUI or terminal | Split the current buffer vertically / horizontally. |
 | <kbd>Ctrl</kbd>+<kbd>w</kbd> then <kbd>+</kbd>, <kbd>-</kbd> or <kbd>=</kbd> | GUI or terminal | Grow or shrink the focused pane by five percentage points, or equalize both panes. You can also use `:grow-pane`, `:shrink-pane` and `:equalize-panes`. New and restored splits start at 50:50. |
@@ -126,6 +126,13 @@ In either editor, `:reopen-closed-tab` reopens the most recently closed tab. Rep
 | <kbd>Space</kbd> <kbd>n</kbd> / <kbd>Space</kbd> <kbd>q</kbd> | GUI and terminal, Normal or Select | Open an untitled tab in Insert mode / close the current tab without saving (`:q!`). |
 | Middle-click a tab | GUI and terminal | Close that tab without saving, like <kbd>Space</kbd> <kbd>q</kbd>. |
 | `:open PATH` / `:new` | GUI or terminal | Select or open a file tab / append an untitled tab. |
+| `:new-file PATH` | GUI or terminal | Create an empty file in the current project and open it. |
+| `:rename-file PATH` / `:move-file PATH` | GUI or terminal | Rename or move the current project file, keeping its history and unsaved edits. |
+| `:w PATH` | GUI or terminal | Name and save a scratch tab, or save a file under a new name. |
+
+In a project, `:open`, `:open-folder`, `:w` and `:wq` resolve relative paths and complete them with <kbd>Tab</kbd> from the project root. For example, `:w chapters/intro.md` saves a scratch tab in `chapters/`. Outside a project, relative paths start in the working directory.
+
+For `:new-file`, `:rename-file` and `:move-file`, use an existing folder and an unused filename relative to the project root. For example, `:rename-file chapters/intro.md` keeps the file in `chapters/` and `:move-file intro.md` puts it at the root. Press <kbd>Enter</kbd> to run the command or <kbd>Esc</kbd> to cancel.
 
 | Where | Gesture | Action |
 |---|---|---|
@@ -188,7 +195,7 @@ Local prediction and Decisions share the same history. When you confirm a live c
 
 `:toggle-ime-decisions` turns OpenAI Decisions on or off. It starts off and the session remembers your choice across restarts. **With Decisions on and `OPENAI_API_KEY` set, typing can trigger paid requests automatically.** When the reading matches history, the app sends the reading, up to 160 preceding characters from one line, and up to eight matching phrases, which may come from other tabs or earlier sessions, including terminal sessions. Decisions can choose a phrase or decline. If the key is missing or the request fails, the IME uses the most recent local match.
 
-Supported prompts and pickers are the regex prompts (<kbd>s</kbd>, <kbd>K</kbd>, <kbd>Alt</kbd>+<kbd>K</kbd>), document search (<kbd>/</kbd>, <kbd>?</kbd>), project search, and the file, buffer, and heading pickers. `:open` and `:w` support Japanese input in the path argument, not the command name. In the terminal, preedit appears in the status line, with candidates above it. On desktop, candidates appear in the same popup as the prompt. Once you confirm the conversion, the prompt's usual submit and path-completion keys apply. The [desktop file browser](#desktop-file-browser) also supports Japanese input in its sidebar filter.
+Supported prompts and pickers are the regex prompts (<kbd>s</kbd>, <kbd>K</kbd>, <kbd>Alt</kbd>+<kbd>K</kbd>), document search (<kbd>/</kbd>, <kbd>?</kbd>), project search, and the file, buffer, and heading pickers. `:open`, `:w`, `:new-file`, `:rename-file` and `:move-file` support Japanese input in the path argument, not the command name. In the terminal, preedit appears in the status line, with candidates above it. On desktop, candidates appear in the same popup as the prompt. Once you confirm the conversion, the prompt's usual submit and path-completion keys apply. The [desktop file browser](#desktop-file-browser) also supports Japanese input in its sidebar filter.
 
 For mixed text, type `sorosoro`, hold <kbd>Shift</kbd> for `EOS`, release it, then type `de`. The Japanese text and `EOS` all stay pending. <kbd>Space</kbd> converts the Japanese runs separately, and clause navigation skips `EOS`. Clause resizing cannot cross the English run. <kbd>Esc</kbd> closes the candidate panel and restores the reading; press it again to discard the whole preedit. <kbd>Enter</kbd> confirms all of it in one Undo step. To type an English word with mixed case, such as `GitHub`, use <kbd>Eisuu</kbd> (<kbd>F13</kbd>) to turn off Japanese input first.
 

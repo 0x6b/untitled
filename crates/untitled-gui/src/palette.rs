@@ -232,6 +232,11 @@ pub fn build(
         let (names, selected) = ed.palette_candidates(GuiCommand::NAMES);
         let args = ed.cmd.contains(' ');
         let empty = match ed.cmd.split_once(' ') {
+            Some((verb, _))
+                if Builtin::lookup(verb).and_then(Builtin::file_command_name).is_some() =>
+            {
+                "Tab to complete Project-relative path"
+            }
             Some(("open" | "open-folder" | "w" | "wq", _)) => "Tab to complete path",
             Some(_) => "Enter to run",
             None if Builtin::parse(&ed.cmd).is_some() => "Enter to run",

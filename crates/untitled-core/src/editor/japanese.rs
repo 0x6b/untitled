@@ -10,7 +10,7 @@ use untitled_text::ByteEdit;
 
 #[cfg(feature = "ime")]
 use super::TextVersion;
-use super::{Editor, Mode, session::Session};
+use super::{Builtin, Editor, Mode, session::Session};
 #[cfg(feature = "ime")]
 use super::{
     named::{PrefixCommand, WorkspaceCommand},
@@ -233,7 +233,9 @@ impl Editor {
                 true
             }
             Mode::Command => self.cmd.split_once(' ').is_some_and(|(name, _)| {
-                matches!(name, "open" | "w") && self.prompt_pos() > name.len()
+                self.prompt_pos() > name.len()
+                    && (matches!(name, "open" | "w")
+                        || Builtin::lookup(name).and_then(Builtin::file_command_name).is_some())
             }),
             _ => false,
         }

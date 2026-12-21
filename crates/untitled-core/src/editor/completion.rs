@@ -1,6 +1,7 @@
 use std::{
     borrow::Cow,
     cmp::Reverse,
+    ffi::OsString,
     fs::read_dir,
     path::{MAIN_SEPARATOR, is_separator},
 };
@@ -102,31 +103,47 @@ impl Editor {
             self.apply_candidates(0, names, backward);
             return;
         }
-        let Some((verb @ ("open" | "open-folder" | "w" | "wq"), arg)) = self.cmd.split_once(' ')
-        else {
+        let Some((verb, arg)) = self.cmd.split_once(' ') else {
             return;
         };
+        let project = Builtin::lookup(verb).and_then(Builtin::file_command_name).is_some();
+        if !project && !matches!(verb, "open" | "open-folder" | "w" | "wq") {
+            return;
+        }
         let leaf = arg.rsplit(is_separator).next().unwrap();
         let dir = &arg[..arg.len() - leaf.len()];
         let start = self.cmd.len() - leaf.len();
-        let dir = if dir.is_empty() { "." } else { dir };
-        let Ok(entries) = read_dir(self.command_path(dir)) else {
-            return;
+        let entries: Box<dyn Iterator<Item = (OsString, bool)>> = if project {
+            let Some(path) = self.project_completion_dir(dir) else {
+                return;
+            };
+            let walk = ignore::WalkBuilder::new(path).require_git(false).max_depth(Some(1)).build();
+            Box::new(walk.flatten().filter_map(|entry| {
+                let kind = entry.file_type()?;
+                (entry.depth() == 1 && !kind.is_symlink())
+                    .then(|| (entry.file_name().to_owned(), kind.is_dir()))
+            }))
+        } else {
+            let dir = if dir.is_empty() { "." } else { dir };
+            let Ok(entries) = read_dir(self.command_path(dir)) else {
+                return;
+            };
+            Box::new(entries.flatten().map(|e| (e.file_name(), e.path().is_dir())))
         };
         let atom = fuzzy(leaf);
         let mut matcher = Matcher::new(Config::DEFAULT.match_paths());
         let mut buf = Vec::new();
         let mut hits: Vec<_> = entries
-            .flatten()
-            .filter_map(|entry| {
-                let mut name = entry.file_name().into_string().ok()?;
+            .filter_map(|(name, directory)| {
+                let mut name = name.into_string().ok()?;
                 if name.chars().any(char::is_control)
+                    || (project && (name.contains([':', '\\']) || name.ends_with([' ', '.'])))
                     || (name.starts_with('.') && !leaf.starts_with('.'))
                 {
                     return None;
                 }
-                if entry.path().is_dir() {
-                    name.push(MAIN_SEPARATOR);
+                if directory {
+                    name.push(if project { '/' } else { MAIN_SEPARATOR });
                 } else if verb == "open-folder" {
                     return None;
                 }

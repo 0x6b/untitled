@@ -500,6 +500,6 @@ Keys to use within prompt, Remapping currently not supported.
 | <kbd>Ctrl</kbd>+<kbd>p</kbd>, <kbd>Up</kbd> | Select previous history | × |
 | <kbd>Ctrl</kbd>+<kbd>n</kbd>, <kbd>Down</kbd> | Select next history | × |
 | <kbd>Ctrl</kbd>+<kbd>r</kbd> | Insert the content of the register selected by following input char | × |
-| <kbd>Tab</kbd> | Select next completion item | △ Completes command names and path arguments to `:open` and `:w` |
+| <kbd>Tab</kbd> | Select next completion item | △ Completes command names and paths for `:open`, `:open-folder`, `:w`, `:wq`, `:new-file`, `:rename-file` and `:move-file` |
 | <kbd>BackTab</kbd> | Select previous completion item | ○ |
 | <kbd>Enter</kbd> | Open selected | ○ |

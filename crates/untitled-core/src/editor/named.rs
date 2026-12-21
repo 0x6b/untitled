@@ -28,6 +28,9 @@ commands!(Builtin {
     Theme: "theme",
     Version: "show-version",
     New: "new",
+    NewFile: "new-file",
+    RenameFile: "rename-file",
+    MoveFile: "move-file",
     #[cfg(feature = "ime")]
     UserDictionary: "open-ime-dictionary",
     Only: "only",
@@ -260,6 +263,15 @@ impl PrefixCommand {
 }
 
 impl Builtin {
+    pub fn file_command_name(self) -> Option<&'static str> {
+        match self {
+            Self::NewFile => Some("new-file"),
+            Self::RenameFile => Some("rename-file"),
+            Self::MoveFile => Some("move-file"),
+            _ => None,
+        }
+    }
+
     pub fn parse(input: &str) -> Option<(Self, &str)> {
         let (name, arg) = input.trim().split_once(' ').unwrap_or((input.trim(), ""));
         if arg.is_empty() && !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit()) {
@@ -267,6 +279,7 @@ impl Builtin {
         }
         let command = Self::lookup(name)?;
         (arg.is_empty()
+            || command.file_command_name().is_some()
             || matches!(
                 command,
                 Self::Open
@@ -414,6 +427,13 @@ impl Session {
         self.active().finish_command();
         match command {
             Builtin::New => self.new_scratch(),
+            Builtin::NewFile | Builtin::RenameFile | Builtin::MoveFile => {
+                if arg.is_empty() {
+                    self.prompt_file_command(command, "");
+                } else if let Err(err) = self.file_command(command, arg) {
+                    self.active().msg = err.to_string();
+                }
+            }
             #[cfg(feature = "ime")]
             Builtin::UserDictionary => {
                 if let Err(err) =
@@ -621,7 +641,8 @@ impl Editor {
             }
             #[cfg(feature = "ime")]
             UserDictionary => self.msg = "Command requires a workspace".into(),
-            New | QuitAll | Only | Theme | OpenProject | OpenUri => {
+            New | QuitAll | Only | Theme | OpenProject | OpenUri | NewFile | RenameFile
+            | MoveFile => {
                 self.msg = "Command requires a workspace".into();
             }
         }
