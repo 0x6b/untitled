@@ -10,7 +10,8 @@ use std::{
 
 use jiff::{Timestamp, ZonedDateTime};
 use rune::{
-    Cx, El, GrowthSpec, ScrollSpec, Span, TextStyle, Tx, col, color::Color, el, icon, row, text,
+    Cx, El, GrowthSpec, ScrollSpec, Span, TextHighlight, TextStyle, Tx, col, color::Color, el, icon,
+    row, text,
 };
 use rune_kit::{
     IconButton, IconButtonVariant, Kit, MissingImage, ScrollBar, SidebarHeader,
@@ -34,7 +35,7 @@ use crate::{
     ed::{Conversation, Conversations},
     markdown::MarkdownView,
     sidebar::FilePreview,
-    view::{Metrics, caret_color, wheel_steps},
+    view::{Metrics, caret_color, preedit_run, wheel_steps},
 };
 
 pub(crate) mod agents;
@@ -1177,11 +1178,16 @@ fn draft_key(editor: &mut Editor, key: K, mods: Mods, register: &mut Vec<String>
     }
 }
 
+enum Highlight {
+    Selection(Range<usize>),
+    Preedit { range: Range<usize>, clause: Option<Range<usize>> },
+}
+
 // Use the editor's byte ranges for both the prompt and the frozen message reader.
 fn styled(
     value: &str,
     range: Range<usize>,
-    selection: Option<Range<usize>>,
+    highlight: Option<&Highlight>,
     theme: &Theme,
     font: TextStyle,
 ) -> El {
@@ -1198,25 +1204,43 @@ fn styled(
         }
         spans.push(span);
     }
-    if let Some(selected) = selection {
+    let mut backgrounds = Vec::new();
+    if let Some(Highlight::Selection(selected)) = highlight {
         if end == value.len() || value[end..].starts_with(['\r', '\n']) {
             content.push(' ');
         }
-        let start = selected.start.saturating_sub(range.start);
-        let stop = selected.end.saturating_sub(range.start).min(content.len());
+        let start = selected.start.max(range.start);
+        let stop = selected.end.min(range.start + content.len());
         if start < stop {
             let style = theme["ui.selection.primary"];
             spans.push(
-                Span::new(start, stop)
+                Span::new(start - range.start, stop - range.start)
                     .bg(Color::srgb(style.bg.unwrap()), 0.)
                     .color(Color::srgb(style.fg.unwrap())),
             );
+        }
+    } else if let Some(Highlight::Preedit { range: pending, clause }) = highlight {
+        let mut at = pending.start.max(range.start);
+        let stop = pending.end.min(end);
+        while at < stop {
+            let (scope, next) = preedit_run(clause.as_ref(), at - pending.start);
+            let until = next.map_or(stop, |n| (pending.start + n).min(stop));
+            let style = theme[scope];
+            let bytes = at - range.start..until - range.start;
+            backgrounds.push(
+                TextHighlight::new(bytes, Color::srgb(style.bg.unwrap()))
+                    .color(Color::srgb(style.fg.unwrap()))
+                    .pad(0.)
+                    .radius(0.),
+            );
+            at = until;
         }
     }
     text(content)
         .font(font)
         .color(Color::srgb(theme["ui.text"].fg.unwrap()))
         .spans(spans)
+        .text_highlights(backgrounds)
 }
 
 fn transcript(messages: &[Message]) -> String {
@@ -1703,7 +1727,7 @@ impl Workspace {
                         styled(
                             editor.buffer.text(),
                             layout.visible_bytes(i, 1),
-                            Some(editor.buffer.primary_range()),
+                            Some(&Highlight::Selection(editor.buffer.primary_range())),
                             theme,
                             metrics.mono(),
                         )
@@ -1828,9 +1852,17 @@ impl Workspace {
                 (input.cmd.clone(), input.prompt_pos())
             };
             let navigating = matches!(mode, Mode::Normal | Mode::Select);
+            let mut highlight =
+                navigating.then(|| Highlight::Selection(input.buffer.primary_range()));
             if side.focused && !navigating {
                 let local = input.japanese_preedit();
                 let preedit = local.as_deref().unwrap_or(marked);
+                if local.is_some() {
+                    highlight = Some(Highlight::Preedit {
+                        range: caret..caret + preedit.len(),
+                        clause: input.japanese_active_clause(),
+                    });
+                }
                 value.insert_str(caret, preedit);
                 caret += preedit.len();
             }
@@ -1883,8 +1915,7 @@ impl Workspace {
                     };
                     text(hint).font(style).color(kit.c.text_muted).pl(3.).truncate()
                 } else {
-                    let selection = navigating.then(|| input.buffer.primary_range());
-                    styled(&value, range.clone(), selection, theme, style)
+                    styled(&value, range.clone(), highlight.as_ref(), theme, style)
                 };
                 let mut line_view = row().h(line).w_full().items_center().child(content);
                 if side.focused && cursor.row == i {
@@ -2066,6 +2097,66 @@ mod tests {
             assert!(shows("hello"));
             assert_eq!(shows("draft.md"), target != "draft.md");
         }
+    }
+
+    #[cfg(feature = "ime")]
+    #[test]
+    fn prompt_paints_wrapped_preedit_and_tracks_clause_focus() {
+        let dir = tempdir().unwrap();
+        let mut rt = tests::editor("abc");
+        rt.update(|s, tx| {
+            s.file = dir.path().join("session.sqlite");
+            s.toggle(Panel::Ed, tx);
+        });
+        rt.frame(0.02);
+        let theme = rt.state.session.borrow().appearance.theme(false);
+        let selected = Color::srgb(theme["ui.menu.selected"].bg.unwrap());
+        let pending = Color::srgb(theme["ui.menu"].bg.unwrap());
+        let press = |rt: &mut Runtime<Workspace>, key| {
+            rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+            rt.frame(0.02);
+        };
+        let fills = |rt: &Runtime<Workspace>, color: Color| {
+            let [x, y, w, h] = rt.presented("prompt").unwrap().0;
+            rt.instances()
+                .iter()
+                .filter_map(|i| {
+                    let [left, top, width, _] = i.rect;
+                    let inside = (x..x + w).contains(&left) && (y..y + h).contains(&top);
+                    // The two-pixel IME caret uses the selected background too.
+                    (inside && width > 2.
+                        && (i.fill == color.premul(1.) || i.fill == color.premul_srgb(1.)))
+                        .then(|| {
+                            assert_eq!(i.radii, [0.; 4]);
+                            i.rect
+                        })
+                })
+                .collect::<Vec<_>>()
+        };
+        // Leave room for only two characters of the first four-character clause.
+        let cols = rt.state.chat.0.as_ref().unwrap().cols.get();
+        press(&mut rt, Key::Text("x".repeat(cols - 4)));
+        press(&mut rt, Key::Function(2));
+        press(&mut rt, Key::Text("kyouhaiitenkidesune".into()));
+        let live = fills(&rt, selected);
+        assert_eq!(live.len(), 2);
+        assert!(live[0][1] < live[1][1]);
+        press(&mut rt, Key::Tab);
+        let first = fills(&rt, pending);
+        let second = fills(&rt, selected);
+        assert_eq!(first.len(), 2);
+        assert_eq!(second.len(), 1);
+        assert_eq!(first[0], live[0]);
+        assert!((first[1][0] + first[1][2] - second[0][0]).abs() < 0.01);
+        press(&mut rt, Key::Tab);
+        assert_eq!(fills(&rt, selected), first);
+        assert_eq!(fills(&rt, pending), second);
+        press(&mut rt, Key::Enter);
+        assert!(fills(&rt, selected).is_empty() && fills(&rt, pending).is_empty());
+        press(&mut rt, Key::Text("kana".into()));
+        assert!(!fills(&rt, selected).is_empty());
+        press(&mut rt, Key::Escape);
+        assert!(fills(&rt, selected).is_empty() && fills(&rt, pending).is_empty());
     }
 
     #[test]
