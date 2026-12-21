@@ -58,7 +58,7 @@ pub(super) fn panel(
     kit: &Kit,
 ) -> SearchPanel {
     let action = |icon, label: &'static str, key: Key, mods| {
-        m.panel_button(icon)
+        m.panel_button(kit, icon)
             .label(label)
             .help(label)
             .on_press(move |s: &mut Workspace, tx: &mut Tx| dispatch(s, key.clone(), mods, tx))

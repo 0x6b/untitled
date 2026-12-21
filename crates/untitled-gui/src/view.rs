@@ -7,7 +7,7 @@ use pane::candidates;
 use rune::{Cx, El, Icon, SurfaceFit, TextStyle, WheelEvent, col, color::Color, el, icon, row, text};
 use rune_kit::{
     Button, ControlSize, Dialog, IconButton, IconButtonVariant, KeybindMetrics, Kit, MenuItem,
-    Placement, Toast, ToastRegion,
+    Placement, SidebarHeader, Toast, ToastRegion,
     glyphs::{CLOSE, EYE, FILE_TEXT, FOLDER, PLUS, SPARKLE},
     shell::{
         SplitPane, SplitView, TabItem, TabOrientation, TabOverflow::Scroll, TabStrip,
@@ -208,10 +208,21 @@ impl Metrics {
             .build(kit)
     }
 
-    pub fn panel_button(self, icon: &'static Icon) -> IconButton {
+    pub fn panel_kit(self, kit: &Kit) -> Kit {
+        let mut kit = kit.with_text_scale(self.font / 16.);
+        let size = self.font * (12. / 16.);
+        kit.ty.text_xsmall_medium = TextStyle::new(size, 500.).mono().lh(size * 1.5);
+        kit
+    }
+
+    pub fn panel_header(self, kit: &Kit, header: SidebarHeader) -> El {
+        header.build(kit).h(self.line).pt(0.).radius(0.).fill(kit.c.layer_02)
+    }
+
+    pub fn panel_button(self, kit: &Kit, icon: &'static Icon) -> IconButton {
         IconButton::new(icon)
             .control_size(ControlSize::Mini)
-            .side(self.line.min(20.))
+            .side(self.line.min(kit.text_size(20.)))
             .variant(IconButtonVariant::Ghost)
     }
 
@@ -308,7 +319,7 @@ impl Metrics {
             ("ed", "Ed", &SPARKLE, Panel::Ed),
         ] {
             bar = bar.child(
-                self.panel_button(icon)
+                self.panel_button(kit, icon)
                     .label(label)
                     .help(label)
                     .pressed(match panel {
@@ -578,7 +589,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 });
         }
         if widths.ed > 0. {
-            let chat = s.chat_panel(cx, &kit, widths.ed, h, m.compact(), &s.preedit);
+            let chat = s.chat_panel(cx, &kit, widths.ed, h, m, &s.preedit);
             split = split
                 .inspector(
                     &s.panels.right.borrow(),

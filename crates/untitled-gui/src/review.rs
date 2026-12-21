@@ -278,7 +278,7 @@ impl ReviewCard for Review {
         };
         let arrow = |next| {
             metrics
-                .panel_button(if next { &CHEVRON_DOWN } else { &CHEVRON_UP })
+                .panel_button(kit, if next { &CHEVRON_DOWN } else { &CHEVRON_UP })
                 .label(if next { "Next" } else { "Previous" })
                 .help(if next { "Next (Alt+N)" } else { "Previous (Alt+P)" })
                 .disabled(pending == 0 || !can_navigate)
@@ -297,7 +297,7 @@ impl ReviewCard for Review {
         };
         let decide = |accept| {
             metrics
-                .panel_button(if accept { &CHECK } else { &CLOSE })
+                .panel_button(kit, if accept { &CHECK } else { &CLOSE })
                 .label(if accept { "Accept" } else { "Decline" })
                 .help(if accept { "Accept (Alt+A)" } else { "Decline (Alt+D)" })
                 .disabled(!can_navigate)
@@ -314,7 +314,7 @@ impl ReviewCard for Review {
         if pending == 0 {
             actions = actions.child(
                 metrics
-                    .panel_button(&CLOSE)
+                    .panel_button(kit, &CLOSE)
                     .label("Close")
                     .help("Hide review (Space d)")
                     .on_press(|s: &mut Workspace, tx: &mut Tx| {

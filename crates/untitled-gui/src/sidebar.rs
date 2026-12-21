@@ -985,6 +985,9 @@ impl Browser {
         metrics: Metrics,
         kit: &Kit,
     ) -> El {
+        let mut panel_kit = metrics.panel_kit(kit);
+        panel_kit.ty.small = panel_kit.ty.text_xsmall_medium;
+        let kit = &panel_kit;
         let files = files.then(|| self.files(state, width, metrics, kit));
         let focused = matches!(state.sidebar_focus, Some(SidebarFocus::Outline(_)));
         let cache = self.outline.borrow();
@@ -1062,14 +1065,7 @@ impl Browser {
         }
         let outline = col()
             .fill(kit.c.layer_01)
-            .child(
-                SidebarHeader::new("Outline")
-                    .build(kit)
-                    .h(metrics.line)
-                    .pt(0.)
-                    .radius(0.)
-                    .fill(kit.c.layer_02),
-            )
+            .child(metrics.panel_header(kit, SidebarHeader::new("Outline")))
             .child(list.scroll_bar(kit));
         let Some(files) = files else { return outline };
         SplitPane::vertical(self.split.unwrap_or(0.55), files, outline)
@@ -1114,11 +1110,10 @@ impl Browser {
                 }
             },
         );
-        let eye = IconButton::new(&EYE)
+        let eye = metrics
+            .panel_button(kit, &EYE)
             .label("Preview (p)")
             .help("Preview (p)")
-            .control_size(ControlSize::Small)
-            .variant(IconButtonVariant::Ghost)
             .pressed(self.expanded)
             .on_press(move |s: &mut Workspace, tx: &mut Tx| {
                 focus(s, tx);
@@ -1126,7 +1121,7 @@ impl Browser {
             })
             .build(kit);
         let sort = Button::new(format!("{:?}", self.order))
-            .variant(ButtonVariant::Ghost)
+            .variant(ButtonVariant::GhostMuted)
             .control_size(ControlSize::Small)
             .on_press(move |s: &mut Workspace, tx: &mut Tx| {
                 focus(s, tx);
@@ -1138,13 +1133,8 @@ impl Browser {
             .build(kit)
             .key("file-sort")
             .help("Sort by (s)");
-        let header = SidebarHeader::new("Explorer")
-            .action(rune::row().items_center().child(sort).child(eye))
-            .build(kit)
-            .h(line)
-            .pt(0.)
-            .radius(0.)
-            .fill(kit.c.layer_02);
+        let actions = rune::row().items_center().child(sort).child(eye);
+        let header = metrics.panel_header(kit, SidebarHeader::new("Explorer").action(actions));
         if let Some(prompt) = self.editing_filter.as_ref().filter(|_| self.focused) {
             let (edit, caret) = prompt_edit(prompt, "", width, kit, theme);
             let field = TextInput::new(&edit)

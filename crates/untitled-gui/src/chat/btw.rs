@@ -16,7 +16,7 @@ static COMMENT: Icon = Icon {
 pub(super) fn button(kit: &Kit, metrics: Metrics, btw: bool) -> El {
     let label = if btw { "Back to main (Esc)" } else { "Start a side chat (/btw)" };
     metrics
-        .panel_button(&COMMENT)
+        .panel_button(kit, &COMMENT)
         .pressed(btw)
         .label(label)
         .on_press(move |s: &mut Workspace, tx: &mut Tx| {

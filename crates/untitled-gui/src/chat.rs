@@ -1510,6 +1510,9 @@ impl Workspace {
         metrics: Metrics,
         marked: &str,
     ) -> El {
+        let header_kit = &metrics.panel_kit(kit);
+        let header = |header| metrics.panel_header(header_kit, header);
+        let metrics = metrics.compact();
         let Metrics { theme, font, line, .. } = metrics;
         // Ed uses compact editor metrics, independent of the surrounding UI scale.
         let mut chat_kit = kit.clone();
@@ -1592,7 +1595,7 @@ impl Workspace {
         };
         let action = |icon, label: &'static str, key, mods| {
             metrics
-                .panel_button(icon)
+                .panel_button(header_kit, icon)
                 .label(label)
                 .on_press(move |s: &mut Workspace, tx: &mut Tx| {
                     if s.composing() || s.chat.prompt().is_some_and(Editor::has_japanese_preedit) {
@@ -1603,25 +1606,19 @@ impl Workspace {
                     s.chat_key(key, mods, tx);
                     s.changed(tx);
                 })
-                .build(kit)
+                .build(header_kit)
                 .key(label)
         };
         match &side.screen {
             _ if let Some(commit) = &chat.view.commit => {
-                panel =
-                    panel.header(SidebarHeader::new("Ed · Git").build(kit).fill(kit.c.layer_02));
+                panel = panel.header(header(SidebarHeader::new("Ed · Git")));
                 body = commit.body(kit, body, font);
             }
             Screen::Skills { entries, selected } => {
-                panel = panel.header(
+                panel = panel.header(header(
                     SidebarHeader::new("Skills")
-                        .action(action(&CLOSE, "Close skills", K::Esc, Mods::NONE))
-                        .build(kit)
-                        .h(line)
-                        .pt(0.)
-                        .radius(0.)
-                        .fill(kit.c.layer_02),
-                );
+                        .action(action(&CLOSE, "Close skills", K::Esc, Mods::NONE)),
+                ));
                 let first;
                 (body, first) = viewport(body, *selected, entries.len());
                 for (i, (name, label)) in entries.iter().enumerate().skip(first).take(rows) {
@@ -1640,19 +1637,11 @@ impl Workspace {
             Screen::Find(search) => {
                 let scope = if search.all { "All chats" } else { "This chat" };
                 let count = search.hits.len();
-                panel = panel.header(
-                    SidebarHeader::new(format!("{scope} · {count}"))
-                        .action(
-                            row()
-                                .child(action(&CLOCK, "Switch scope (Tab)", K::Tab, Mods::NONE))
-                                .child(action(&CLOSE, "Close search", K::Esc, Mods::NONE)),
-                        )
-                        .build(kit)
-                        .h(line)
-                        .pt(0.)
-                        .radius(0.)
-                        .fill(kit.c.layer_02),
-                );
+                panel = panel.header(header(SidebarHeader::new(format!("{scope} · {count}")).action(
+                    row()
+                        .child(action(&CLOCK, "Switch scope (Tab)", K::Tab, Mods::NONE))
+                        .child(action(&CLOSE, "Close search", K::Esc, Mods::NONE)),
+                )));
                 if count == 0 && !search.input.cmd.is_empty() {
                     body = body.child(title("No matches".into()));
                 }
@@ -1691,15 +1680,10 @@ impl Workspace {
                 }
             }
             Screen::History => {
-                panel = panel.header(
+                panel = panel.header(header(
                     SidebarHeader::new("History")
-                        .action(action(&SEARCH, "Search all chats (/)", K::Char('/'), Mods::NONE))
-                        .build(kit)
-                        .h(line)
-                        .pt(0.)
-                        .radius(0.)
-                        .fill(kit.c.layer_02),
-                );
+                        .action(action(&SEARCH, "Search all chats (/)", K::Char('/'), Mods::NONE)),
+                ));
                 if side.history.empty() {
                     body = body.child(title("No conversations yet".into()));
                 } else {
@@ -1740,7 +1724,7 @@ impl Workspace {
                     if chat.running() { chat.view.sent_selection } else { side.has_selection };
                 let mut actions = row().items_center();
                 if !side.chats.detached() && side.handoff.is_none() {
-                    actions = actions.child(button(kit, metrics, btw));
+                    actions = actions.child(button(header_kit, metrics, btw));
                 }
                 actions = actions
                     .child(action(&CLOCK, "History (Ctrl+L)", K::Char('l'), Mods::CONTROL))
@@ -1751,8 +1735,8 @@ impl Workspace {
                         Mods::CONTROL | Mods::SHIFT,
                     ));
                 if !messages.is_empty() {
-                    let copy = metrics.panel_button(&COPY);
-                    actions = actions.child(copy_button(kit, copy, chat.thread.id, None));
+                    let copy = metrics.panel_button(header_kit, &COPY);
+                    actions = actions.child(copy_button(header_kit, copy, chat.thread.id, None));
                 }
                 let title = if !btw && selection && !side.chats.detached() {
                     "Ed · Selection"
@@ -1760,14 +1744,12 @@ impl Workspace {
                     "Ed"
                 };
                 let header = if let Some(target) = side.header_target() {
-                    SidebarHeader::new(format!("{title} · {target}"))
-                        .action(actions)
-                        .build(kit)
+                    header(SidebarHeader::new(format!("{title} · {target}")).action(actions))
                         .help(target.to_owned())
                 } else {
-                    SidebarHeader::new(title).action(actions).build(kit)
+                    header(SidebarHeader::new(title).action(actions))
                 };
-                panel = panel.header(header.h(line).pt(0.).radius(0.).fill(kit.c.layer_02));
+                panel = panel.header(header);
                 let main = side.main_chat();
                 let count = main.thread.messages.len() + side.links.len();
                 body = body
