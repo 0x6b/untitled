@@ -546,7 +546,10 @@ impl Workspace {
                 binding = None;
             } else {
                 if !tx.key_repeat() {
-                    self.gui(cmd, tx);
+                    match cmd {
+                        GuiCommand::Chat => self.toggle_chat_prompt(tx),
+                        _ => self.gui(cmd, tx),
+                    }
                 }
                 return;
             }

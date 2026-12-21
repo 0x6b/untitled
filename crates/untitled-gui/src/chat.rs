@@ -528,6 +528,21 @@ impl Workspace {
         self.ensure_ed();
     }
 
+    pub(super) fn toggle_chat_prompt(&mut self, tx: &mut Tx) {
+        if self.chat_focused && tx.focused() != Some("chat-usage")
+            && self.chat.0.as_ref().is_some_and(|side| matches!(side.screen, Screen::Compose))
+        {
+            self.toggle(crate::Panel::Ed, tx);
+            return;
+        }
+        self.panels.reset();
+        self.show_ed(tx);
+        if let Some(side) = &mut self.chat.0 {
+            side.history.close();
+            side.screen = Screen::Compose;
+        }
+    }
+
     fn ensure_ed(&mut self) {
         if !self.panels.ed {
             self.panels.ed = true;
@@ -2431,6 +2446,7 @@ mod tests {
                 .store
                 .save(&mut Thread {
                     document: chat.chats.document.clone(),
+                    draft: "reply".into(),
                     messages: vec![
                         Message::new(Role::User, "question"),
                         Message::new(Role::Assistant, "a needle"),
@@ -2489,6 +2505,9 @@ mod tests {
         };
         assert_eq!(*position, 1);
         assert_eq!(editor.buffer.primary_range(), 2..8);
+        tests::panel_key(&mut rt, 'e');
+        assert!(rt.state.chat_focused && rt.find("prompt").is_some());
+        assert_eq!(rt.state.chat.prompt().unwrap().buffer.text(), "reply");
     }
 
     #[test]

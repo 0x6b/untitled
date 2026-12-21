@@ -193,6 +193,8 @@ fn panels_collapse_left_first_and_only_the_manuscript_grows() {
         assert_eq!(rt.find("prompt").is_some(), ed);
     }
     panel_key(&mut rt, 'e');
+    assert!(rt.state.chat_focused && rt.find("prompt").is_some());
+    panel_key(&mut rt, 'e');
     rt.frame(0.2);
     assert!(rt.find("prompt").is_none());
     assert!(rt.find("preview").is_some() && rt.find("files-tree").is_some());
