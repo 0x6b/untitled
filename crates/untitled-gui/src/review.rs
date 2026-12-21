@@ -313,15 +313,17 @@ impl ReviewCard for Review {
             .size(width, height)
             .radius(11.)
             .border(1., kit.c.border_muted)
-            .clip_soft(11.)
+            .clip_rounded(11.)
             .fill(kit.c.layer_02)
             .child(header)
             .child(content);
+        // Keep the drop shadow outside the clip and behind an opaque surface.
+        let frame = col().size(width, height).radius(11.).fill(kit.c.layer_01).child(panel);
         (
             col()
                 .w_full()
                 .items_end()
-                .child(kit.elevate(panel, &kit.elevation.floating)),
+                .child(kit.elevate(frame, &kit.elevation.floating)),
             height,
         )
     }
