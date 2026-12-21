@@ -92,9 +92,16 @@ impl MarkdownView {
         ))
     }
 
-    pub fn new(kit: &Kit, width: f32, chat_font: Option<f32>) -> Self {
+    pub fn preview(kit: &Kit, width: f32, size: f32) -> Self {
+        Self::new(kit, width, size, false)
+    }
+
+    pub fn compact(kit: &Kit, width: f32, size: f32) -> Self {
+        Self::new(kit, width, size, true)
+    }
+
+    fn new(kit: &Kit, width: f32, size: f32, compact: bool) -> Self {
         let color = |light, dark| Color::srgb(if kit.dark { dark } else { light });
-        let compact = chat_font.is_some();
         let gap = if compact { 8. } else { 16. };
         let paper = if compact { kit.c.layer_01 } else { color(0xffffff, 0x0d1117) };
         let muted_bg = if compact { color(0xe4e7eb, 0x21262d) } else { color(0xf6f8fa, 0x151b23) };
@@ -103,7 +110,7 @@ impl MarkdownView {
         let muted = color(0x59636e, 0x9198a1);
         let border = color(0xd1d9e0, 0x3d444d);
         let link = color(0x0969da, 0x4493f8);
-        let size = chat_font.unwrap_or(16.);
+        let scale = size / 16.;
         let body = Self::body_font(size).lh(size * if compact { 1.4 } else { 1.5 });
         // Match assets/preview/github-markdown.min.css and the overrides in preview.html.
         let mut style = MarkdownStyle::from_kit(kit)
@@ -138,8 +145,8 @@ impl MarkdownView {
             .code_block(muted_bg, Color::TRANSPARENT)
             .code_block_text(ink)
             .code_block_font(TextStyle {
-                size: chat_font.unwrap_or(13.),
-                line_height: if compact { body.line_height } else { 20. },
+                size: if compact { size } else { 13. * scale },
+                line_height: if compact { body.line_height } else { 20. * scale },
                 ..kit.ty.mono
             })
             .code_block_padding(gap, gap)
@@ -147,7 +154,7 @@ impl MarkdownView {
         let headings = if compact {
             [size + 3., size + 2., size + 1., size, size, size]
         } else {
-            [32., 24., 20., 16., 14., 13.6]
+            [32., 24., 20., 16., 14., 13.6].map(|base| base * scale)
         };
         for (level, size) in (1..=6).zip(headings) {
             style = style

@@ -1266,7 +1266,7 @@ pub(super) fn search_preview(
 
     let (_, position) = ed.search_chat()?;
     let messages = ed.search_messages()?;
-    let markdown = MarkdownView::new(kit, width, Some(font));
+    let markdown = MarkdownView::compact(kit, width, font);
     let mut body = col().w_full().gap(12.);
     let mark = kit.c.border_focus.alpha(0.4);
     for message in messages {
@@ -1763,7 +1763,7 @@ impl Workspace {
                     cx.wake_at_wall_time(
                         SystemTime::now() + Duration::from_secs(if ticking { 1 } else { 60 }),
                     );
-                    let markdown = MarkdownView::new(kit, width - 24., Some(font));
+                    let markdown = MarkdownView::compact(kit, width - 24., font);
                     let kit = kit.clone();
                     body = body.child(
                         col()

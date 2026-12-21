@@ -427,6 +427,26 @@ fn preview_diagram_captures_input_until_escape_or_click() {
 }
 
 #[test]
+fn embedded_preview_tracks_editor_zoom() {
+    let mut rt = editor("# 見出し\n\n本文");
+    let ctrl = |c| KeyEvent { key: Key::Command(c), mods: rune::Mods::CTRL };
+    rt.key(ctrl('='));
+    rt.frame(0.2);
+    rt.update(|s, tx| s.toggle(Panel::Preview, tx));
+    for (key, size) in [(None, 18.), (Some('='), 20.), (Some('-'), 18.)] {
+        if let Some(c) = key {
+            rt.key(ctrl(c));
+        }
+        rt.frame(0.2);
+        let elements = rt.elements();
+        for (text, expected) in [("本文", size), ("見出し", size * 2.)] {
+            let el = elements.iter().find(|e| e.text.as_deref() == Some(text)).unwrap();
+            assert_eq!(el.text_style.as_ref().unwrap().size, expected);
+        }
+    }
+}
+
+#[test]
 fn embedded_preview_updates_alerts_when_the_marker_changes() {
     let mut rt = editor("> [!NOTE]\n> Save your work.");
     rt.update(|s, tx| s.toggle(Panel::Preview, tx));

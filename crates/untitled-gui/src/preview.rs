@@ -363,7 +363,7 @@ impl Workspace {
         }
         let (_, blocks) = previews.embedded.as_ref().unwrap();
         let index = blocks.partition_point(|block| block.start <= byte).saturating_sub(1);
-        let view = MarkdownView::new(kit, width, None);
+        let view = MarkdownView::preview(kit, width, m.font);
         let panel = col()
             .key("preview")
             .w_full()

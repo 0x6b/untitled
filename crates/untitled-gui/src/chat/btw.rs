@@ -112,7 +112,7 @@ impl Sidebar {
         let detail = kit.ty.ui_compact;
         if open {
             let mut body = col().w_full().px(4.).pt(6.).gap(4.);
-            let md = MarkdownView::new(kit, width - 44., Some(font));
+            let md = MarkdownView::compact(kit, width - 44., font);
             for i in 0..self.chats.active.thread.messages.len() {
                 body = body.child(
                     self.message(&self.chats.active, i, kit, &md, width - 20., font)

@@ -1220,7 +1220,7 @@ impl FilePreview {
             let accent = kit.c.border_focus.alpha(0.2);
             // Search is literal, including Markdown syntax and partial source lines.
             let body = if file.query.is_none() && is_markdown(&file.path) {
-                let view = MarkdownView::new(kit, width - 24., Some(font));
+                let view = MarkdownView::compact(kit, width - 24., font);
                 let mut md = Markdown::new(&file.text)
                     .selectable(true)
                     .missing_image(MissingImage::AltText);
