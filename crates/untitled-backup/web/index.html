@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>untitled · FileKey</title>
+  <script src="/app.js" defer></script>
+  <link rel="stylesheet" href="/assets/github-markdown.css">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="layout">
+  <main class="main-content markdown-body">
+    <h1 tabindex="-1">Connecting to untitled…</h1>
+    <noscript>Enable JavaScript to use FileKey.</noscript>
+    <div id="error" class="markdown-alert markdown-alert-caution" role="alert"></div>
+    <section id="auth" hidden>
+      <p id="guide"></p>
+      <p id="support" class="markdown-alert markdown-alert-warning"></p>
+      <div class="actions">
+        <button id="passkey">Use existing passkey</button>
+        <button id="enroll" class="secondary" hidden>Create new passkey</button>
+      </div>
+      <details id="recovery" hidden>
+        <summary>Use a recovery code instead</summary>
+        <label for="code">24 words in order or a FileKey recovery code</label>
+        <textarea id="code" rows="4" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" translate="no"></textarea>
+        <button id="recover">Unlock backup</button>
+      </details>
+    </section>
+    <section id="save" hidden>
+      <p>These 24 words appear only once. Write them down in order. Anyone with them can open backups made with this passkey.</p>
+      <ol id="words" translate="no"></ol>
+      <label><input id="saved" type="checkbox" autocomplete="off"> I saved the words separately from my backup.</label>
+      <button id="encrypt" disabled>Encrypt backup</button>
+    </section>
+    <section id="busy" hidden>
+      <progress aria-label="File transfer" max="1"></progress>
+      <p role="status" id="status"></p>
+    </section>
+    <section id="review" hidden>
+      <p>Backup created <span id="created"></span></p>
+      <dl>
+        <dt>Backup</dt><dd id="original"></dd>
+        <dt>Current</dt><dd id="current"></dd>
+      </dl>
+      <h2>Restore destinations</h2>
+      <ul id="paths"></ul>
+      <p class="markdown-alert markdown-alert-warning"><strong>Existing data will be moved aside in plaintext.</strong> Protect the retired copies and remove them when you no longer need them.</p>
+      <label><input id="confirmed" type="checkbox" autocomplete="off"> I want to replace my current data with this backup.</label>
+      <button id="apply" disabled>Restore backup</button>
+    </section>
+    <section id="end" hidden><p id="result"></p><p>You can close this tab.</p></section>
+    <button id="cancel" class="secondary" hidden>Cancel</button>
+    <footer id="versions"></footer>
+  </main>
+</body>
+</html>

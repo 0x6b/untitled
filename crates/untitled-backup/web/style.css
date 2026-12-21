@@ -1,0 +1,25 @@
+.layout { max-width: 760px; }
+.markdown-body { min-height: auto; overflow-wrap: anywhere; accent-color: var(--fgColor-accent); }
+@media (max-width: 540px) { .markdown-body { padding: 20px; } }
+.markdown-body [hidden], .markdown-alert:empty, footer:empty { display: none; }
+h1 { outline: none; }
+footer, #paths span { color: var(--fgColor-muted); font-size: .875rem; }
+footer { margin-top: 24px; border-top: 1px solid var(--borderColor-muted); padding-top: 16px; }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; }
+button, textarea { font: inherit; padding: 8px 16px; border: 1px solid var(--borderColor-default); border-radius: 6px; }
+button { cursor: pointer; font-weight: 600; color: var(--bgColor-default); background: var(--fgColor-accent); }
+button.secondary { color: inherit; background: var(--bgColor-muted); }
+button:enabled:hover { border-color: var(--fgColor-default); }
+button:disabled { color: var(--fgColor-muted); background: var(--bgColor-muted); cursor: not-allowed; }
+:focus-visible:not(h1) { outline: 2px solid var(--focus-outlineColor); outline-offset: 3px; }
+#cancel, #recovery { margin-top: 16px; }
+summary { cursor: pointer; color: var(--fgColor-accent); }
+label { display: block; margin: 16px 0; }
+textarea, progress { display: block; width: 100%; margin-bottom: 16px; }
+textarea { resize: vertical; color: inherit; background: var(--bgColor-default); }
+#words { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); padding: 16px 0; background: var(--bgColor-muted); }
+#words li { margin: 4px 0 0 40px; font-family: var(--fontStack-monospace); }
+#paths span { display: block; }
+#review dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; }
+#review dt, #review dd { margin: 0; padding: 0; font-style: normal; }
+#result, #error { white-space: pre-wrap; }
