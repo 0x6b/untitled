@@ -210,7 +210,7 @@ impl Workspace {
         let focused = session.panes.focus() == p;
         let editing = focused
             && !self.chat_focused
-            && !self.browser_focused
+            && self.sidebar_focus.is_none()
             && !self.terminal.borrow().focused();
         let suggestion = if editing { self.nes.display(session) } else { None };
         let tab = session.panes.tabs()[p];
@@ -1068,7 +1068,7 @@ impl Workspace {
         );
         let ime = if self.chat_focused {
             chat_input.map(Editor::japanese_enabled)
-        } else if self.browser_focused {
+        } else if self.sidebar_focus == Some(crate::SidebarFocus::Files) {
             self.browser.editing_filter.as_ref().map(|e| e.japanese_enabled())
         } else if editing && (ed.mode() == Mode::Insert || palette || prompt) {
             Some(ed.japanese_enabled())

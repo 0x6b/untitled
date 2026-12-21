@@ -81,7 +81,7 @@ impl Workspace {
             terminal.focused = terminal.visible;
             terminal.preedit.clear();
             if terminal.focused {
-                self.browser_focused = false;
+                self.sidebar_focus = None;
                 self.chat_focused = false;
                 self.browser.blur();
                 session.active().cancel_japanese();
@@ -417,7 +417,7 @@ impl Shell {
                     return;
                 }
                 tx.blur();
-                s.browser_focused = false;
+                s.sidebar_focus = None;
                 s.chat_focused = false;
                 s.browser.blur();
                 s.terminal.get_mut().focused = true;

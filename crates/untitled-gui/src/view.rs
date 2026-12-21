@@ -375,10 +375,11 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let h = (height - TITLE_HEIGHT - line).max(0.);
     let paper = Color::srgb(theme["ui.background"].bg.unwrap());
     let files = s.panels.files && session.project_root().is_some();
-    let outline = s.panels.outline && s.browser.has_headings(session.active());
+    let outline = s.panels.outline && (!s.browser.headings(session.active()).is_empty()
+        || matches!(s.sidebar_focus, Some(SidebarFocus::Outline(_))));
     let search = session.active().global_search()
         && !s.chat_focused
-        && !s.browser_focused
+        && s.sidebar_focus.is_none()
         && !s.terminal.borrow().focused();
     let widths = s.panels.layout(width, session.display, files || outline, search);
     let main = widths.editor;
@@ -634,7 +635,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             if s.chat.searching() { Placement::BottomStart } else { Placement::TopStart };
         let anchor = if s.chat.renaming() { "history-edit" } else { "prompt" };
         s.chat.prompt().map(|ed| (ed, anchor, placement))
-    } else if s.browser_focused {
+    } else if s.sidebar_focus == Some(SidebarFocus::Files) {
         s.browser
             .editing_filter
             .as_deref()
@@ -660,7 +661,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     if !search
         && matches!(session.active().mode(), Mode::Command | Mode::Files | Mode::Search)
         && !s.chat_focused
-        && !s.browser_focused
+        && s.sidebar_focus.is_none()
         && !s.terminal.borrow().focused()
     {
         build(session.active(), &s.preedit, &kit, m, width, h, &mut layer);
@@ -698,7 +699,12 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     if let Some(lightbox) = &s.lightbox {
         layer.push(lightbox.overlay(&kit, width, height));
     }
-    if (s.chat_focused && widths.ed == 0.) || (s.browser_focused && (!files || left == 0.)) {
+    let collapsed = match s.sidebar_focus {
+        Some(SidebarFocus::Files) => !files || left == 0.,
+        Some(SidebarFocus::Outline(_)) => !outline || left == 0.,
+        None => false,
+    };
+    if (s.chat_focused && widths.ed == 0.) || collapsed {
         layer.push(el().key("collapsed-focus").on_mount(|s: &mut Workspace, tx| {
             s.focus_editor(tx);
             s.changed(tx);
@@ -736,7 +742,8 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         })
         .on_drop_files(Workspace::open_files)
         .on_paste_content(|s: &mut Workspace, content, tx| {
-            if s.lightbox.is_some() || s.composing() || s.reading() {
+            if s.lightbox.is_some() || s.composing() || s.reading()
+                || matches!(s.sidebar_focus, Some(SidebarFocus::Outline(_))) {
                 return;
             }
             let value = content.text();
@@ -744,7 +751,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 if !s.session.get_mut().tabs.is_empty()
                     && !s.terminal.get_mut().focused()
                     && !s.chat_focused
-                    && !s.browser_focused
+                    && s.sidebar_focus.is_none()
                     && let Some(image) = content.image()
                 {
                     s.before_suggestion_input();
@@ -756,7 +763,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 s.terminal.get_mut().write(value);
             } else if s.chat_focused {
                 s.chat_paste(value);
-            } else if s.browser_focused {
+            } else if s.sidebar_focus == Some(SidebarFocus::Files) {
                 s.browser.paste(value);
             } else if !s.session.get_mut().tabs.is_empty()
                 || !s.session.get_mut().active().mode().is_editing()

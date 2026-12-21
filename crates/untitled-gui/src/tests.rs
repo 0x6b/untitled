@@ -215,10 +215,102 @@ fn panels_collapse_left_first_and_only_the_manuscript_grows() {
 }
 
 #[test]
+fn panel_shortcuts_move_focus_before_hiding_the_target() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("session.sqlite");
+    let mut session = Session::restore(&db).unwrap();
+    add_file(&mut session, dir.path());
+    let mut rt = app(session, db, None).headless_runtime((1440., 900.), Env::new(true, 1.));
+    rt.frame(0.);
+    panel_key(&mut rt, 'e');
+    for key in ['o', 'b', 'e', 'b', 'o', 'e'] {
+        panel_key(&mut rt, key);
+        assert_eq!(rt.state.chat_focused, key == 'e');
+        assert_eq!(rt.state.sidebar_focus == Some(SidebarFocus::Files), key == 'b');
+        assert_eq!(rt.state.sidebar_focus == Some(SidebarFocus::Outline(0)), key == 'o');
+        for id in ["prompt", "files-tree", "outline"] {
+            assert!(rt.find(id).is_some(), "{id} after {key}");
+        }
+    }
+    rt.key(KeyEvent { key: Key::Text("draft".into()), mods: rune::Mods::NONE });
+    rt.key(KeyEvent { key: Key::Command('l'), mods: rune::Mods::CTRL });
+    rt.frame(0.2);
+    assert!(rt.find("prompt").is_none());
+    panel_key(&mut rt, 'e');
+    assert!(rt.state.chat_focused && rt.find("prompt").is_some());
+    assert_eq!(rt.state.chat.prompt().unwrap().buffer.text(), "draft");
+    for (key, id) in [('b', "files-tree"), ('o', "outline"), ('e', "prompt")] {
+        panel_key(&mut rt, key);
+        assert!(rt.find(id).is_some());
+        panel_key(&mut rt, key);
+        assert!(rt.find(id).is_none());
+        assert!(!rt.state.chat_focused && rt.state.sidebar_focus.is_none());
+        panel_key(&mut rt, key);
+        assert!(rt.find(id).is_some());
+    }
+}
+
+#[test]
+fn outline_selection_only_moves_the_editor_when_opened() {
+    let src = "# 一\n\n## 二\n\n# 三\n";
+    let mut rt = editor(src);
+    panel_key(&mut rt, 'o');
+    for (key, index) in [
+        (Key::Up, 0),
+        (Key::Down, 1),
+        (Key::Text("j".into()), 2),
+        (Key::Down, 2),
+        (Key::Text("k".into()), 1),
+        (Key::Up, 0),
+        (Key::Down, 1),
+    ] {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.2);
+        assert!(rt.state.sidebar_focus == Some(SidebarFocus::Outline(index)));
+        assert_eq!(rt.find("active-heading").unwrap().1, rt.find("heading-0").unwrap().1);
+        assert_eq!(rt.state.session.get_mut().active().buffer.head(), 0);
+    }
+    rt.key(KeyEvent { key: Key::Enter, mods: rune::Mods::NONE });
+    rt.frame(0.2);
+    assert!(rt.state.sidebar_focus.is_none() && rt.find("outline").is_some());
+    let at = src.find("## 二").unwrap();
+    let row = rt.find(&format!("heading-{at}")).unwrap();
+    assert_eq!(rt.find("active-heading").unwrap().1, row.1);
+    assert_eq!(rt.state.session.get_mut().active().buffer.head(), at);
+    panel_key(&mut rt, 'o');
+    assert!(rt.state.sidebar_focus == Some(SidebarFocus::Outline(1)));
+}
+
+#[test]
+fn outline_left_selects_the_parent_and_right_opens_it() {
+    let src = "# Book\n\n## Part\n\n#### First\n\n#### Second\n";
+    for (left, right) in [(Key::Text("h".into()), Key::Text("l".into())), (Key::Left, Key::Right)] {
+        let mut rt = editor(src);
+        panel_key(&mut rt, 'o');
+        let press = |rt: &mut Runtime<Workspace>, key| {
+            rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+            rt.frame(0.2);
+        };
+        press(&mut rt, left.clone());
+        assert!(rt.state.sidebar_focus == Some(SidebarFocus::Outline(0)));
+        for _ in 0..3 {
+            press(&mut rt, Key::Down);
+        }
+        press(&mut rt, left);
+        assert!(rt.state.sidebar_focus == Some(SidebarFocus::Outline(1)));
+        assert_eq!(rt.state.session.get_mut().active().buffer.head(), 0);
+        press(&mut rt, right);
+        assert!(rt.state.sidebar_focus.is_none() && rt.find("outline").is_some());
+        assert_eq!(rt.state.session.get_mut().active().buffer.head(), src.find("## Part").unwrap());
+    }
+}
+
+#[test]
 fn outline_tracks_the_viewport_and_keeps_two_neighbours_in_view() {
     let src = (0..50).map(|n| format!("# {n:02}\n\n本文\n\n")).collect::<String>();
     let mut rt = editor(&src);
     panel_key(&mut rt, 'o');
+    rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
     let jump = |rt: &mut Runtime<Workspace>, n| {
         let at = src.find(&format!("# {n:02}")).unwrap();
         rt.update(|s, tx| {
@@ -282,7 +374,7 @@ fn outline_jumps_to_unsaved_headings_and_skips_fenced_code() {
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.2);
-    assert!(!rt.state.browser_focused);
+    assert!(rt.state.sidebar_focus.is_none());
     let ed = rt.state.session.get_mut().active();
     assert_eq!(ed.buffer.head(), at);
     rt.update(|s, tx| {
@@ -829,7 +921,7 @@ fn compact_editor_routes_input_to_the_focused_pane_and_panel() {
     panel_key(&mut rt, 'E');
     assert!(rt.find("prompt").is_none());
     panel_key(&mut rt, 'b');
-    assert!(!rt.state.browser_focused);
+    assert!(rt.state.sidebar_focus.is_none());
     assert_eq!(rt.state.session.get_mut().active().cmd, "open-folder ");
     rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
     rt.ime(Ime::Commit("dd".into()));
@@ -1121,6 +1213,7 @@ fn explorer_requires_a_project_and_stays_visible_for_project_scratch() {
     let mut rt = editor("# 新規\n");
     panel_key(&mut rt, 'o');
     assert!(rt.find("files-tree").is_none() && rt.find("outline").is_some());
+    rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
     for i in 0..40 {
         write(dir.path().join(format!("{i:02}.md")), "note").unwrap();
     }
@@ -1175,7 +1268,7 @@ fn files_returns_from_a_leaf_to_its_folder() {
     assert!(press(Key::Enter));
     press(Key::Down);
     assert!(!press(Key::Left));
-    assert!(rt.state.browser_focused);
+    assert!(rt.state.sidebar_focus == Some(SidebarFocus::Files));
 }
 
 #[test]

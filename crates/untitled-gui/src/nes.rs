@@ -102,7 +102,7 @@ impl Workspace {
         let focused = !self.nes.blurred
             && self.preedit.is_empty()
             && !self.chat_focused
-            && !self.browser_focused
+            && self.sidebar_focus.is_none()
             && !self.terminal.get_mut().focused()
             && !self.session.get_mut().tabs.is_empty();
         if !focused || self.nes.suggestions.stale(self.session.get_mut()) {

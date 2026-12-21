@@ -9,7 +9,7 @@ use std::fs::rename;
 #[cfg(test)]
 use std::fs::write;
 use std::{
-    cell::{Cell, OnceCell, RefCell},
+    cell::{Cell, OnceCell, Ref, RefCell},
     cmp::Reverse,
     collections::HashSet,
     fs::{File, metadata, read_dir},
@@ -56,8 +56,8 @@ use crate::tests::panel_key;
 #[cfg(test)]
 use crate::tests::repeat_key;
 use crate::{
-    GuiCommand, K, Menu, Mods, Session, Workspace, markdown::MarkdownView, palette::prompt_edit,
-    view::Metrics,
+    GuiCommand, K, Menu, Mods, Session, SidebarFocus, Workspace, markdown::MarkdownView,
+    palette::prompt_edit, view::Metrics,
 };
 
 fn file_path(editor: &Editor) -> Option<&Path> {
@@ -531,7 +531,7 @@ fn workspace_menu_switches_projects_and_hides_explorer_outside_a_project() {
     }
     click(&mut rt, "close-folder");
     assert!(rt.find("files-tree").is_none());
-    assert!(!rt.state.browser_focused);
+    assert!(rt.state.sidebar_focus.is_none());
     click(&mut rt, trigger);
     let choices = rt.state.session.get_mut().workspace_choices();
     let recent = choices
@@ -567,7 +567,7 @@ fn held_files_actions_only_repeat_as_filter_text() {
     rt.update(|s, tx| s.changed(tx));
     rt.frame(0.2);
     panel_key(&mut rt, 'b');
-    assert!(rt.state.browser_focused);
+    assert!(rt.state.sidebar_focus == Some(SidebarFocus::Files));
     press(&mut rt, Key::Text("p".into()));
     repeat_key(&mut rt, PhysicalKeyCode::KeyP, Key::Text("p".into()));
     assert!(rt.state.browser.expanded);
@@ -697,7 +697,7 @@ impl Workspace {
             return self.focus_explorer(tx);
         }
         self.panels.files = false;
-        if self.browser_focused {
+        if self.sidebar_focus == Some(SidebarFocus::Files) {
             self.focus_editor(tx);
         }
     }
@@ -706,7 +706,58 @@ impl Workspace {
         self.focus_editor(tx);
         self.session.get_mut().active().cancel_japanese();
         self.panels.files = true;
-        self.browser_focused = true;
+        self.sidebar_focus = Some(SidebarFocus::Files);
+    }
+
+    pub(super) fn focus_outline(&mut self, tx: &mut Tx) {
+        self.focus_editor(tx);
+        self.panels.reset();
+        self.panels.outline = true;
+        let ed = self.session.get_mut().active();
+        ed.cancel_japanese();
+        let headings = self.browser.headings(ed);
+        let preview = self.previews.get_mut().visible_start;
+        let current = self.browser.current_heading(ed, &headings, preview);
+        self.sidebar_focus = Some(SidebarFocus::Outline(current.saturating_sub(1)));
+        self.browser.outline_view.set(None);
+    }
+
+    pub(super) fn outline_key(&mut self, index: usize, key: K, mods: Mods, tx: &mut Tx) {
+        if !mods.is_empty() {
+            return;
+        }
+        if key == K::Esc {
+            return self.focus_editor(tx);
+        }
+        let headings = self.browser.headings(self.session.get_mut().active());
+        let Some(last) = headings.len().checked_sub(1) else { return };
+        let index = index.min(last);
+        let next = match key {
+            K::Up | K::Char('k') => index.saturating_sub(1),
+            K::Down | K::Char('j') => (index + 1).min(last),
+            K::Left | K::Char('h') => headings[..index]
+                .iter()
+                .rposition(|h| h.depth < headings[index].depth)
+                .unwrap_or(index),
+            K::Right | K::Char('l') | K::Enter => {
+                let at = headings[index].offset;
+                drop(headings);
+                return self.jump_to_heading(at, tx);
+            }
+            _ => return,
+        };
+        self.sidebar_focus = Some(SidebarFocus::Outline(next));
+    }
+
+    fn jump_to_heading(&mut self, at: usize, tx: &mut Tx) {
+        let ed = self.session.get_mut().active();
+        if !ed.mode().is_editing() || ed.has_japanese_preedit() {
+            return;
+        }
+        ed.set_external_selection(at..at);
+        self.browser.wheel_anchor = None;
+        self.reveal_preview(at, tx);
+        self.focus_editor(tx);
     }
 
     fn open_browser_entry(&mut self, path: &Path, directory: bool) {
@@ -721,7 +772,7 @@ impl Workspace {
         } else {
             match session.add(Some(path.to_owned())) {
                 Ok(()) => {
-                    self.browser_focused = false;
+                    self.sidebar_focus = None;
                     self.browser.blur();
                 }
                 Err(err) => session.active().msg = format!("Cannot open {}: {err}", path.display()),
@@ -742,7 +793,7 @@ impl Workspace {
 
     pub fn browser_key(&mut self, key: K, mods: Mods, repeat: bool) -> bool {
         let b = &mut self.browser;
-        if !self.panels.files || !self.browser_focused {
+        if !self.panels.files || self.sidebar_focus != Some(SidebarFocus::Files) {
             return false;
         }
         if let Some(prompt) = &mut b.editing_filter {
@@ -798,7 +849,7 @@ impl Workspace {
                 K::Esc if b.expanded => b.expanded = false,
                 K::Esc if b.filter.is_empty() => {
                     b.blur();
-                    self.browser_focused = false;
+                    self.sidebar_focus = None;
                     self.panels.files = false;
                     self.panels.reset();
                 }
@@ -898,13 +949,31 @@ impl Browser {
         self.focused && self.replace(value, false)
     }
 
-    pub fn has_headings(&self, editor: &mut Editor) -> bool {
+    pub fn headings(&self, editor: &mut Editor) -> Ref<'_, [Heading]> {
         let mut cache = self.outline.borrow_mut();
         if cache.as_ref().is_none_or(|(v, _)| v != editor.buffer.text_version()) {
             *cache = Some((editor.buffer.text_version().clone(), editor.buffer.headings()));
             self.outline_view.set(None);
         }
-        !cache.as_ref().unwrap().1.is_empty()
+        drop(cache);
+        Ref::map(self.outline.borrow(), |cache| cache.as_ref().unwrap().1.as_slice())
+    }
+
+    fn current_heading(&self, editor: &mut Editor, headings: &[Heading], preview: usize) -> usize {
+        let head = editor.buffer.head();
+        let position = if editor.reading {
+            preview
+        } else if self
+            .wheel_anchor
+            .as_ref()
+            .is_some_and(|(v, at)| v == editor.buffer.text_version() && *at == head)
+        {
+            let layout = editor.buffer.layout(editor.wrap_cols);
+            layout.row_start(editor.top.min(layout.last_row()))
+        } else {
+            head
+        };
+        headings.partition_point(|h| h.offset <= position)
     }
 
     pub fn panel(
@@ -917,27 +986,19 @@ impl Browser {
         kit: &Kit,
     ) -> El {
         let files = files.then(|| self.files(state, width, metrics, kit));
+        let focused = matches!(state.sidebar_focus, Some(SidebarFocus::Outline(_)));
         let cache = self.outline.borrow();
         let Some((version, headings)) = cache
             .as_ref()
-            .filter(|(_, headings)| state.panels.outline && !headings.is_empty())
+            .filter(|(_, headings)| state.panels.outline && (focused || !headings.is_empty()))
         else {
             return files.unwrap();
         };
-        let head = editor.buffer.head();
-        let position = if editor.reading {
-            state.previews.borrow().visible_start
-        } else if self
-            .wheel_anchor
-            .as_ref()
-            .is_some_and(|(v, at)| v == version && *at == head)
-        {
-            let layout = editor.buffer.layout(editor.wrap_cols);
-            layout.row_start(editor.top.min(layout.last_row()))
-        } else {
-            head
+        let current = self.current_heading(editor, headings, state.previews.borrow().visible_start);
+        let selected = match state.sidebar_focus {
+            Some(SidebarFocus::Outline(index)) => (index + 1).min(headings.len()),
+            _ => current,
         };
-        let current = headings.partition_point(|h| h.offset <= position);
         let last = self.outline_view.clone();
         let handle = state.handle.clone();
         let line = metrics.line;
@@ -948,13 +1009,13 @@ impl Browser {
             .scroll(ScrollSpec::default())
             .on_scroll_offset(move |pos| {
                 let height = pos.viewport[1];
-                let view = Some((current, height, line));
+                let view = Some((selected, height, line));
                 if last.replace(view) == view || height <= 0. {
                     return;
                 }
                 // Keep two full neighbours when possible, without recentering every row.
                 let margin = ((height / line - 1.) / 2.).floor().clamp(0., 2.) * line;
-                let y = current.saturating_sub(1) as f32 * line;
+                let y = selected.saturating_sub(1) as f32 * line;
                 let upper = (y - margin).max(0.);
                 let lower = (y + line + margin - height).min(upper);
                 let target = pos.offset[1].clamp(lower, upper).min(pos.max[1]);
@@ -962,6 +1023,11 @@ impl Browser {
                     handle.update(move |_, tx| tx.scroll_to_instant("outline", 0., target));
                 }
             });
+        if headings.is_empty() {
+            list = list.child(
+                text("No headings").font(metrics.compact().mono()).color(kit.c.text_base),
+            );
+        }
         for (i, heading) in headings.iter().enumerate() {
             let at = heading.offset;
             let version = version.clone();
@@ -980,24 +1046,19 @@ impl Browser {
                 .pr(8.)
                 .child(label)
                 .on_press(move |s: &mut Workspace, tx: &mut Tx| {
-                    if s.composing() {
-                        return;
-                    }
-                    let ed = s.session.get_mut().active();
-                    if !ed.mode().is_editing()
-                        || ed.buffer.text_version() != &version
-                        || ed.has_japanese_preedit()
+                    if s.composing()
+                        || s.session.get_mut().active().buffer.text_version() != &version
                     {
                         return;
                     }
-                    ed.set_external_selection(at..at);
-                    s.browser.wheel_anchor = None;
-                    s.reveal_preview(at, tx);
-                    s.focus_editor(tx);
+                    s.jump_to_heading(at, tx);
                     s.changed(tx);
                 });
             if i + 1 == current {
                 row = row.fill(Color::srgb(metrics.theme["ui.cursorline"].bg.unwrap()));
+            }
+            if focused && i + 1 == selected {
+                row = row.border(1., kit.c.border_focus);
             }
             list = list.child(row);
         }
@@ -1042,7 +1103,7 @@ impl Browser {
             tx.blur();
             tx.instant();
             s.terminal.get_mut().blur();
-            s.browser_focused = true;
+            s.sidebar_focus = Some(SidebarFocus::Files);
             s.chat_focused = false;
             s.session.get_mut().active().cancel_japanese();
             s.browser.focused = true;

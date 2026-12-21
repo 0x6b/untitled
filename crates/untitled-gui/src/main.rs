@@ -108,6 +108,12 @@ enum Panel {
     Outline,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum SidebarFocus {
+    Files,
+    Outline(usize),
+}
+
 #[derive(Default)]
 struct InactiveView {
     terminal: Terminal,
@@ -132,7 +138,7 @@ struct Workspace {
     chat: Chat,
     definitions: Option<Definitions>,
     chat_focused: bool,
-    browser_focused: bool,
+    sidebar_focus: Option<SidebarFocus>,
     reviews: RefCell<HashMap<DocumentId, Review>>,
     project_reviews: HashMap<(i64, usize), review::ProjectReview>,
     terminal: RefCell<Terminal>,
@@ -261,14 +267,14 @@ impl Workspace {
                     explorer: replace(&mut self.panels.files, next.explorer),
                 },
             );
-            self.browser_focused = false;
+            self.sidebar_focus = None;
             self.panels.workspace_menu = false;
             self.panels.reset();
             self.nes.clear();
             sync(&mut session.tabs, false, failure);
         }
-        self.browser
-            .update(session, self.panels.files, self.browser_focused, tx);
+        let files_focused = self.sidebar_focus == Some(SidebarFocus::Files);
+        self.browser.update(session, self.panels.files, files_focused, tx);
     }
 
     fn sync_editor(&mut self, tx: &mut Tx) {
@@ -534,7 +540,7 @@ fn app(mut session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<W
             chat: Default::default(),
             definitions: ed_dir.map(Definitions::open),
             chat_focused: false,
-            browser_focused: false,
+            sidebar_focus: None,
             reviews: Default::default(),
             project_reviews: Default::default(),
             terminal: Default::default(),

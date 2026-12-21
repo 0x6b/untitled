@@ -29,7 +29,7 @@ impl Workspace {
         !session.tabs.is_empty()
             && session.tabs[session.panes.active()].reading
             && !self.chat_focused
-            && !self.browser_focused
+            && self.sidebar_focus.is_none()
             && !self.terminal.borrow().focused()
     }
 
@@ -39,7 +39,7 @@ impl Workspace {
 
     pub fn focus_editor(&mut self, tx: &mut Tx) {
         self.chat_focused = false;
-        self.browser_focused = false;
+        self.sidebar_focus = None;
         self.browser.blur();
         self.terminal.get_mut().blur();
         self.preedit.clear();
@@ -127,7 +127,12 @@ impl Workspace {
         }
         self.panels.reset();
         match panel {
-            Panel::Outline => self.panels.outline = !self.panels.outline,
+            Panel::Outline => {
+                self.panels.outline = !self.panels.outline;
+                if matches!(self.sidebar_focus, Some(SidebarFocus::Outline(_))) {
+                    self.focus_editor(tx);
+                }
+            }
             Panel::Files => self.toggle_explorer(tx),
             Panel::Ed if self.panels.ed => {
                 self.panels.ed = false;
@@ -202,7 +207,7 @@ impl Workspace {
             }
             ToggleTerminal => {
                 self.chat_focused = false;
-                self.browser_focused = false;
+                self.sidebar_focus = None;
                 self.toggle_terminal();
             }
             Browser => {
@@ -274,9 +279,9 @@ impl Workspace {
         }
         let ed = if self.chat_focused {
             self.chat.prompt_mut()
-        } else if self.browser_focused {
+        } else if self.sidebar_focus == Some(SidebarFocus::Files) {
             self.browser.editing_filter.as_deref_mut()
-        } else if self.terminal.get_mut().focused() {
+        } else if self.sidebar_focus.is_some() || self.terminal.get_mut().focused() {
             None
         } else {
             Some(self.session.get_mut().active())
@@ -308,8 +313,8 @@ impl Workspace {
         if self.terminal.get_mut().focused() {
             return self.terminal.get_mut().ime(ev);
         }
-        if self.browser_focused {
-            return self.browser.ime(ev);
+        if let Some(focus) = self.sidebar_focus {
+            return focus != SidebarFocus::Files || self.browser.ime(ev);
         }
         let mode = if self.chat_focused {
             self.chat.prompt().map(Editor::mode)
@@ -431,7 +436,7 @@ impl Workspace {
             && !ev.mods.shift
             && !(ev.mods.ctrl
                 && !self.chat_focused
-                && !self.browser_focused
+                && self.sidebar_focus.is_none()
                 && !self.terminal.get_mut().focused()
                 && (self.session.get_mut().active().mode() == Mode::Files
                     || self.session.get_mut().active().pending() == Pending::Window))
@@ -546,9 +551,17 @@ impl Workspace {
                 if !tx.key_repeat() {
                     match cmd {
                         GuiCommand::Chat => self.toggle_chat_prompt(tx),
-                        GuiCommand::ToggleFiles if !self.browser_focused && self.panels.files => {
+                        GuiCommand::ToggleFiles
+                            if self.sidebar_focus != Some(SidebarFocus::Files)
+                                && self.panels.files =>
+                        {
                             self.panels.reset();
                             self.focus_explorer(tx);
+                        }
+                        GuiCommand::ToggleOutline
+                            if !matches!(self.sidebar_focus, Some(SidebarFocus::Outline(_))) =>
+                        {
+                            self.focus_outline(tx);
                         }
                         _ => self.gui(cmd, tx),
                     }
@@ -567,7 +580,11 @@ impl Workspace {
             self.chat_key(key, mods, tx);
             return;
         }
-        if self.browser_focused {
+        if let Some(SidebarFocus::Outline(index)) = self.sidebar_focus {
+            self.outline_key(index, key, mods, tx);
+            return;
+        }
+        if self.sidebar_focus == Some(SidebarFocus::Files) {
             self.browser_key(key, mods, tx.key_repeat());
             return;
         }
