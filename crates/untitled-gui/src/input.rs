@@ -349,6 +349,10 @@ impl Workspace {
             }
             _ => return false,
         }
+        if self.chat_focused {
+            // Keep the caret and IME anchor in step with each preedit update.
+            tx.instant();
+        }
         if self.preedit.is_empty() && self.deferred_disk.is_some() {
             self.changed(tx);
         }

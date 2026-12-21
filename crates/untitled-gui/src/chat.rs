@@ -1111,7 +1111,7 @@ fn styled(
     range: Range<usize>,
     selection: Option<Range<usize>>,
     theme: &Theme,
-    font: f32,
+    font: TextStyle,
 ) -> El {
     let mut content = value[range.clone()].trim_end_matches(['\r', '\n']).to_owned();
     let end = range.start + content.len();
@@ -1142,7 +1142,7 @@ fn styled(
         }
     }
     text(content)
-        .font(TextStyle::new(font, 400.).mono())
+        .font(font)
         .color(Color::srgb(theme["ui.text"].fg.unwrap()))
         .spans(spans)
 }
@@ -1641,7 +1641,7 @@ impl Workspace {
                             layout.visible_bytes(i, 1),
                             Some(editor.buffer.primary_range()),
                             theme,
-                            font,
+                            metrics.mono(),
                         )
                         .w_full()
                         .h(line),
@@ -1797,7 +1797,9 @@ impl Workspace {
                 });
             let extra = if finding { 0 } else { 5 };
             let first = cursor.row.saturating_sub(extra);
+            let style = metrics.grid_font(metrics.mono());
             for i in first..=(first + extra).min(layout.last_row()) {
+                let range = layout.visible_bytes(i, 1);
                 let content = if value.is_empty() {
                     let hint = if chat.view.commit.is_some() {
                         "Type here…"
@@ -1812,17 +1814,24 @@ impl Workspace {
                     } else {
                         "Streaming…  Ctrl+C to stop"
                     };
-                    text(hint).font(kit.ty.ui).color(kit.c.text_muted).pl(3.).truncate()
+                    text(hint).font(style).color(kit.c.text_muted).pl(3.).truncate()
                 } else {
-                    styled(&value, layout.visible_bytes(i, 1), None, theme, font)
+                    styled(&value, range.clone(), None, theme, style)
                 };
                 let mut line_view = row().h(line).w_full().items_center().child(content);
                 if side.focused && cursor.row == i {
+                    let x = rune::text::measure_byte_x_with(
+                        value[range.clone()].trim_end_matches(['\r', '\n']),
+                        caret - range.start,
+                        style,
+                        Default::default(),
+                    );
                     line_view = line_view.child(
                         el().size(2., line)
+                            .key("prompt-caret")
                             .ime_cursor()
                             .fill(caret_color(theme, input.japanese_enabled()))
-                            .absolute(cursor.col as f32 * cell, 0.),
+                            .absolute(x, 0.),
                     );
                 }
                 prompt = prompt.child(line_view);
@@ -1913,6 +1922,32 @@ mod tests {
             assert!(shows("hello"));
             assert_eq!(shows("draft.md"), target != "draft.md");
         }
+    }
+
+    #[test]
+    fn prompt_caret_tracks_mixed_text_during_conversion_and_commit() {
+        let dir = tempdir().unwrap();
+        let mut rt = tests::editor("abc");
+        rt.update(|s, tx| {
+            s.file = dir.path().join("session.sqlite");
+            s.toggle(Panel::Ed, tx);
+        });
+        let check = |rt: &mut Runtime<Workspace>, prefix: &str| {
+            rt.frame(0.02);
+            let (x, y) = rt.find("prompt-caret").unwrap();
+            let hit = rt.text_at_in("prompt", x, y, false).unwrap();
+            assert_eq!(hit.offset(), prefix.len());
+        };
+        rt.ime(rune::Ime::Commit("日本語でもできる？".into()));
+        rt.key(KeyEvent { key: Key::Left, mods: rune::Mods::NONE });
+        check(&mut rt, "日本語でもできる");
+        rt.ime(rune::Ime::Commit("Ed42".into()));
+        check(&mut rt, "日本語でもできるEd42");
+        rt.ime(rune::Ime::Preedit("確認".into(), Some((0, 6)), Default::default()));
+        check(&mut rt, "日本語でもできるEd42確認");
+        rt.ime(rune::Ime::Commit("確認".into()));
+        check(&mut rt, "日本語でもできるEd42確認");
+        assert_eq!(rt.state.chat.prompt().unwrap().cmd, "日本語でもできるEd42確認？");
     }
 
     #[test]

@@ -109,9 +109,7 @@ fn render_row(cells: &[PaintedCell<'_>], m: Metrics) -> El {
         }
         let face = if first.bold { TextStyle::new(m.font, 700.).mono() } else { m.mono() };
         if first.batchable() {
-            // Rune doubles the tracked monospace advance for wide glyphs.
-            // Warpnine Mono's natural advance is 0.6 em, our grid uses 9/16 em.
-            let face = face.tracking(m.cell - m.font * 0.6).features("'liga' 0, 'kern' 0");
+            let face = m.grid_font(face);
             let value: String = run.iter().map(|c| c.value).collect();
             glyph = glyph.child(text(value).nowrap().font(face).color(first.color));
         } else if !first.value.trim().is_empty() {
