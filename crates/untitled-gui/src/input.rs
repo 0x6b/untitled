@@ -660,10 +660,8 @@ impl Workspace {
             return self.gui(cmd, tx);
         }
         let session = self.session.get_mut();
-        if mods == Mods::SHIFT {
-            mods = Mods::NONE;
-        }
         let ed = session.active();
+        mods = ed.editing_modifiers(key, mods);
         if key == K::Char('q')
             && mods.is_empty()
             && ed.search_results_focused()

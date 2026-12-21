@@ -274,7 +274,7 @@ fn only_y_confirms_reload_and_other_keys_are_consumed() {
 }
 
 #[test]
-fn tab_nests_empty_list_items_at_end_of_document() {
+fn enter_backs_out_of_nested_lists_and_shift_enter_keeps_indent() {
     let mut rt = editor("");
     let mut press = |key, shift, expected: &str| {
         rt.key(KeyEvent { key, mods: rune::Mods { shift, ..rune::Mods::NONE } });
@@ -291,6 +291,13 @@ fn tab_nests_empty_list_items_at_end_of_document() {
     press(Key::Enter, false, &format!("{list}  - "));
     press(Key::Tab, false, &format!("{list}    - "));
     press(Key::Text("子".into()), false, &format!("{list}    - 子"));
+    let list = format!("{list}    - 子\n");
+    for suffix in ["    - ", "    ", "  ", "", "\n"] {
+        press(Key::Enter, false, &format!("{list}{suffix}"));
+    }
+    press(Key::Tab, false, &format!("{list}\n\t"));
+    press(Key::Enter, true, &format!("{list}\n\t\n\t"));
+    press(Key::Enter, false, &format!("{list}\n\t\n"));
 }
 
 #[test]

@@ -406,7 +406,8 @@ escaping from insert mode to normal mode.
 | <kbd>Ctrl</kbd>+<kbd>k</kbd> | Delete to end of line | `kill-to-line-end` | ○ |
 | <kbd>Ctrl</kbd>+<kbd>h</kbd>, <kbd>Backspace</kbd>, <kbd>Shift</kbd>+<kbd>Backspace</kbd> | Delete previous char | `delete-char-backward` | △ Backspace variants only |
 | <kbd>Ctrl</kbd>+<kbd>d</kbd>, <kbd>Delete</kbd> | Delete next char | `delete-char-forward` | ○ |
-| <kbd>Ctrl</kbd>+<kbd>j</kbd>, <kbd>Enter</kbd> | Insert new line | `insert-newline` | ○ Keeps indentation and continues Markdown lists, tasks (unchecked), and quotes. <kbd>Enter</kbd> on an empty item exits one level. |
+| <kbd>Ctrl</kbd>+<kbd>j</kbd>, <kbd>Enter</kbd> | Insert new line | `insert-newline` | ○ Continues Markdown lists, tasks (unchecked), and quotes. On an empty item, removes the marker. On a line containing only spaces or tabs, removes one indent level without adding a line. |
+| <kbd>Shift</kbd>+<kbd>Enter</kbd> | Insert a line at the same indentation | N/A | ○ Keeps indentation even on blank lines. Requires a terminal that distinguishes this key from Enter, or the desktop editor. |
 | <kbd>Tab</kbd>, <kbd>Shift</kbd>+<kbd>Tab</kbd> | Navigate tables or nest/unnest list items | N/A | ○ In a list, from the line start through the marker's trailing space. <kbd>Tab</kbd> nests under the preceding item; <kbd>Shift</kbd>+<kbd>Tab</kbd> moves out one level. Elsewhere, <kbd>Tab</kbd> inserts a tab and <kbd>Shift</kbd>+<kbd>Tab</kbd> does nothing. |
 
 These keys are not recommended, but are included for new users less familiar

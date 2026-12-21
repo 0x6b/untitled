@@ -162,6 +162,13 @@ impl Editor {
         };
         self.buffer.apply(doc, sel, tx, placement, form, (step, origin));
     }
+    pub fn editing_modifiers(&self, key: K, mods: KeyModifiers) -> KeyModifiers {
+        if mods == KeyModifiers::SHIFT && !(key == K::Enter && self.mode() == Mode::Insert) {
+            KeyModifiers::NONE
+        } else {
+            mods
+        }
+    }
     pub fn modified_key(&mut self, k: K, mods: KeyModifiers) -> bool {
         use KeyModifiers as M;
         let grouped = match &self.input {
@@ -191,6 +198,13 @@ impl Editor {
             _ => return !mods.is_empty() && self.prompt_key(k, mods),
         };
         let binding = match mods {
+            M::SHIFT if k == K::Enter => {
+                self.msg.clear();
+                if !self.finish_image_label(true) {
+                    self.insert_markdown_newline(true);
+                }
+                return true;
+            }
             M::CONTROL => Binding::InsertControl(k),
             M::ALT => Binding::InsertAlt(k),
             _ => return false,
@@ -936,6 +950,9 @@ impl Editor {
         self.apply_sourced(doc, sel, &tx, Placement::Transaction, origin);
     }
     fn insert_action(&mut self, action: Action, grouped: bool) {
+        if action == InsertNewline {
+            return self.insert_markdown_newline(false);
+        }
         if matches!(action, NormalMode) {
             self.finish_image_label(false);
         }
@@ -1033,7 +1050,6 @@ impl Editor {
                 });
                 self.type_at(doc, targets, "");
             }
-            InsertNewline => self.insert_markdown_newline(doc, sel),
             _ => unreachable!("not an insert action"),
         }
     }
@@ -2098,8 +2114,23 @@ mod line_command_tests {
     }
 
     #[test]
+    fn enter_outdents_each_blank_line_once_and_splits_before_text() {
+        let text = "    \r\n  本文";
+        let mut e = editor(text, &[(3, 3), (4, 4), (8, 8)], 0);
+        e.set_mode(Mode::Insert);
+        e.key(K::Enter);
+        assert_eq!(e.buffer.text.as_str(), "  \r\n  \r\n  本文");
+        e.key(K::Esc);
+        keys(&mut e, "u");
+        assert_eq!(e.buffer.text.as_str(), text);
+    }
+
+    #[test]
     fn newline_preserves_indent_and_recognizes_block_markers() {
         for (text, expected) in [
+            (" ", ""),
+            ("- bullet 1\n  - bullet 2\n  - ", "- bullet 1\n  - bullet 2\n  "),
+            ("- bullet 1\n  - bullet 2\n  ", "- bullet 1\n  - bullet 2\n"),
             ("\t  本文", "\t  本文\n\t  "),
             ("  + nested", "  + nested\n  + "),
             ("2) ordered", "2) ordered\n3) "),

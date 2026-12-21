@@ -167,15 +167,41 @@ pub(super) fn list_tab(
 }
 
 impl Editor {
-    pub(super) fn insert_markdown_newline(&mut self, doc: Rope, sel: Selection) {
+    pub(super) fn insert_markdown_newline(&mut self, keep_indent: bool) {
+        let doc = self.buffer.document();
+        let sel = self.buffer.selection(&doc);
         let text = self.buffer.text.as_str();
         let nl = if self.buffer.has_crlf() { "\r\n" } else { "\n" };
         let mut previous = None;
+        let mut following = sel.iter().skip(1);
         let mut toggled = BTreeSet::new();
         let tx = Transaction::change_by_selection(&doc, &sel, |r| {
             let line = doc.char_to_line(r.from());
             let start = doc.line_to_byte(line);
             let at = doc.char_to_byte(r.from());
+            let left = &text[start..at];
+            let spaces = |s: &str| s.len() - s.trim_start_matches([' ', '\t']).len();
+            let mut i = spaces(left);
+            if keep_indent {
+                return (r.from(), r.to(), Some(format!("{nl}{}", &left[..i]).into()));
+            }
+            let next = following.next();
+            if r.is_empty() && i == left.len() {
+                let end = line_end_char_index(&doc.slice(..), line);
+                let indent = &text[start..doc.char_to_byte(end)];
+                if !indent.is_empty() && indent[i..].trim_matches([' ', '\t']).is_empty() {
+                    // Only the last caret on a blank line removes indentation.
+                    let pos = previous.unwrap_or(0);
+                    if next.is_some_and(|n| n.from() <= end) {
+                        return (pos, pos, None);
+                    }
+                    let spaces = indent.len() - indent.trim_end_matches(' ').len();
+                    let from = end - spaces.clamp(1, MARKDOWN_TAB_WIDTH);
+                    previous = Some(end);
+                    return (from.max(pos), end, None);
+                }
+            }
+            let prev = previous.replace(r.to());
             if r.from() == r.to() {
                 let center =
                     if text.as_bytes().get(at) == Some(&b']') { at.saturating_sub(1) } else { at };
@@ -187,9 +213,6 @@ impl Editor {
                     return (r.head, r.head, None);
                 }
             }
-            let left = &text[start..at];
-            let spaces = |s: &str| s.len() - s.trim_start_matches([' ', '\t']).len();
-            let mut i = spaces(left);
             let mut last_quote = None;
             while left[i..].starts_with('>') && self.buffer.markdown.marker(text, start + i, true) {
                 last_quote = Some(i);
@@ -227,7 +250,6 @@ impl Editor {
                     empty_from = body.is_empty().then_some(i);
                 }
             }
-            let prev = previous.replace(r.to());
             if let Some(i) = empty_from
                 && r.from() == r.to()
                 && r.head == line_end_char_index(&doc.slice(..), line)

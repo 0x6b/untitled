@@ -240,11 +240,7 @@ impl Input {
             {
                 return Action::None;
             }
-            let mods = if key.modifiers == KeyModifiers::SHIFT {
-                KeyModifiers::NONE
-            } else {
-                key.modifiers
-            };
+            let mods = session.active().editing_modifiers(key.code, key.modifiers);
             if let Some(outcome) = session.workspace_key(key.code, mods).or_else(|| {
                 session.editor_key(key.code, mods, register, |request| {
                     clipboard(out, rich_clipboard, request)
@@ -359,6 +355,37 @@ fn tab_wheel_cycles_in_display_order_even_past_clipped_tabs() {
             &mut checkpoint,
         );
         assert_eq!(session.panes.active(), expected);
+    }
+}
+
+#[test]
+fn enter_outdents_only_blank_lines_unless_shift_is_held() {
+    use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers as M};
+
+    let mut input = Input::default();
+    let mut session = Session::default();
+    session.new_scratch();
+    let mut checkpoint = Checkpoint::new();
+    for (key, mods, expected) in [
+        (Tab, M::NONE, "\t"),
+        (Char(' '), M::NONE, "\t "),
+        (Char(' '), M::NONE, "\t  "),
+        (Char('a'), M::NONE, "\t  a"),
+        (Enter, M::NONE, "\t  a\n\t  "),
+        (Enter, M::SHIFT, "\t  a\n\t  \n\t  "),
+        (Enter, M::NONE, "\t  a\n\t  \n\t"),
+        (Enter, M::NONE, "\t  a\n\t  \n"),
+        (Enter, M::NONE, "\t  a\n\t  \n\n"),
+    ] {
+        input.handle(
+            Event::Key(KeyEvent::new(key, mods)),
+            &mut session,
+            Frame { tab_hits: Vec::new(), text_rects: [None, None], clock_deadline: None },
+            &mut sink(),
+            &mut checkpoint,
+        );
+        assert_eq!(session.active().buffer.text(), expected);
+        assert_eq!(session.active().buffer.head(), expected.len());
     }
 }
 
