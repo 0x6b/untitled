@@ -4,7 +4,7 @@ use context::Menu;
 use inline_images::paste_png;
 use palette::build;
 use pane::candidates;
-use rune::{Cx, El, Icon, SurfaceFit, TextStyle, WheelEvent, col, color::Color, el, row, text};
+use rune::{Cx, El, Icon, SurfaceFit, TextStyle, WheelEvent, col, color::Color, el, icon, row, text};
 use rune_kit::{
     Button, ControlSize, Dialog, IconButton, IconButtonVariant, KeybindMetrics, Kit, MenuItem,
     Placement, Toast, ToastRegion,
@@ -25,6 +25,7 @@ use super::*;
 use crate::{chat::search_preview, sidebar::FilePreview};
 
 const DIVIDER: f32 = 1.;
+static APP_ICON: Icon = Icon::svg("untitled", include_str!("../../../assets/icon/untitled.svg"));
 pub const PANEL_BUTTONS: f32 = 90.;
 pub const TITLE_HEIGHT: f32 = if cfg!(target_os = "macos") { 34. } else { 28. };
 
@@ -198,7 +199,9 @@ impl Metrics {
             });
         WindowTitlebar::from_insets(cx.chrome_insets())
             .height(TITLE_HEIGHT)
-            .leading_padding(4.)
+            .leading_padding(8.)
+            .leading(icon(&APP_ICON, 16.))
+            .gap(8.)
             .trailing_padding(8.)
             .tabs(tabs)
             .build(kit)
