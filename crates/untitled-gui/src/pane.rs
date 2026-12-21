@@ -368,16 +368,14 @@ impl Workspace {
             let end = to_display(range.end);
             let line_end = cells.text[end..].find('\n').map_or(cells.text.len(), |n| end + n);
             let end = cells.at(line_end).row;
-            // Allow two text lines per fix plus frame padding and gaps, even when zoomed out.
-            let fixes = review.preview().fixes.len().min(3);
-            let per_fix = 2. * (m.mono().line_px() + 12.) + 6. + 8.;
-            let diff_height = fixes as f32 * per_fix;
-            // Keep two manuscript rows and at least three rows for the card and its padding.
-            let diff_rows = ((diff_height / line).ceil() as usize).min(rows - 5);
-            let limit = (rows - 2 - diff_rows) as f32 * line - 12.;
+            let diff = review::source_height(review, m, w);
+            let diff = if diff > 0. { diff + 8. } else { 0. };
+            // Leave two manuscript rows. Share overflow between the diff and the reason.
+            let available = (rows - 2) as f32 * line - 12.;
+            let limit = (available - diff.min(available / 2.)).max(3. * line - 12.);
             let (element, pixels) = review.card(self, kit, m, (w, limit), ed);
             card = Some(element);
-            let height = ((pixels + 12.) / line).ceil() as usize + diff_rows;
+            let height = (((pixels + diff + 12.) / line).ceil() as usize).min(rows - 2);
             let at = if end - start + height + 2 <= rows { end } else { start };
             images.review = Some((at, height));
         }
@@ -647,7 +645,7 @@ impl Workspace {
         if let Some(cursor) = overlay_cursor {
             page = page.child(cursor);
         }
-        if let Some((at, count)) = images.review
+        let proposal = if let Some((at, count)) = images.review
             && (top..end).contains(&at)
         {
             let review = review.unwrap();
@@ -662,7 +660,7 @@ impl Workspace {
                     .child(source_changes(review, kit, m))
                     .scroll_bar(kit)
             });
-            page = page.child(
+            Some(
                 col()
                     .key("editor-proposal")
                     .size(w, count as f32 * line)
@@ -671,8 +669,10 @@ impl Workspace {
                     .gap(8.)
                     .children(diff)
                     .children(card),
-            );
-        }
+            )
+        } else {
+            None
+        };
         if display.is_none()
             && let Some(row) = startup_clock_row(ed, ed.wrap_cols, rows)
         {
@@ -902,8 +902,11 @@ impl Workspace {
             page = page.child(el().key("hint-caret").size(1., line).absolute(x, y));
             help = key_help::overlay(kit, prefix, width, y.max(height - y - line), p);
         }
-        // Keep the popover outside the editor's wheel and drag handlers.
-        let page = col().size(width, height).child(page).children(help);
+        // The diff and reason must receive wheel events before the manuscript does.
+        let proposal = proposal.map(|panel| {
+            col().size(width, height).absolute(0., 0.).clip_soft(0.).child(panel)
+        });
+        let page = col().size(width, height).child(page).children(proposal).children(help);
         let m = m.compact();
         let cols = (status_width / m.cell) as usize;
         let style = theme["ui.statusline"];

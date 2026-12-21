@@ -1487,6 +1487,45 @@ fn precise_wheels_accumulate_separately_for_tabs_and_zoom() {
 }
 
 #[test]
+fn editor_expands_wrapped_diffs_and_scrolls_overflow_without_moving_the_draft() {
+    let diff = "ed-diff-Some(0)";
+    for repeats in [1, 8] {
+        let mut rt = editor("メールが届きます。\n次の行\n");
+        rt.update(|s, tx| {
+            let ed = s.session.get_mut().active();
+            ed.set_mode(Mode::Normal);
+            let end = ed.buffer.text().find('\n').unwrap();
+            let after = "登録したメールアドレスに確認用のリンクが届きます。リンクを開いて登録を完了してください。\nメールが届かない場合は迷惑メールフォルダーを確認してください。";
+            let change = ChangeSet {
+                reason: "確認用のリンクを開く目的を補いました。\n受信できない場合の手順も追記しました。".repeat(repeats),
+                edits: vec![(0..end, after.repeat(repeats))],
+            };
+            let review = Review::proposal(&mut ed.buffer, vec![change], (1, 0));
+            s.reviews.get_mut().insert(ed.buffer.document_id().clone(), review);
+            s.changed(tx);
+        });
+        rt.frame(0.3);
+        let content = rt.presented("source-changes").unwrap().0[3];
+        let viewport = rt.presented(diff).unwrap().0[3];
+        if repeats == 1 {
+            assert!(content <= viewport);
+            continue;
+        }
+        assert!(content > viewport);
+        let card = rt.presented("floating-review").unwrap().0;
+        for key in [diff, "proposal-reason"] {
+            let (x, y) = rt.find(key).unwrap();
+            rt.pointer_move(x, y);
+            rt.wheel_event(WheelEvent::new(0., -2000.).at(x, y));
+            rt.frame(0.3);
+            assert!(rt.scroll_offset_f64(key).unwrap().1 > 0.);
+            assert_eq!(rt.presented("floating-review").unwrap().0, card);
+        }
+        assert_eq!(rt.scroll_offset_f64(diff).unwrap().1, f64::from(content - viewport));
+    }
+}
+
+#[test]
 fn proposal_text_matches_the_manuscript_across_zoom_changes() {
     let before = "答えが無い項目は、一覧で返す。";
     let after = "答えがない項目は、一覧で返す。";
