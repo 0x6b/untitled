@@ -269,6 +269,48 @@ pub fn bound_document(database: &Path, path: &Path) -> Result<Option<(Document, 
     })
 }
 
+/// Update the archived editor as well as the lookup used on the next open.
+/// An unopened file may have no history yet.
+pub fn move_binding(
+    database: &Path,
+    from: &Path,
+    to: &Path,
+    relocate: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
+) -> Result<()> {
+    run(async {
+        let mut db = connect(database).await?;
+        let mut tx = db.transaction().await.map_err(Error::other)?;
+        if file_binding(&mut tx, to).await?.is_some() {
+            return Err(Error::other("Destination already has SQLite history"));
+        }
+        if let Some(binding) = file_binding(&mut tx, from).await? {
+            let doc = Document::get_by_id(&mut tx, &binding.document)
+                .await
+                .map_err(Error::other)?;
+            Document::filter_by_id(&doc.id)
+                .update()
+                .state(relocate(&doc.state)?)
+                .exec(&mut tx)
+                .await
+                .map_err(Error::other)?;
+            FileBinding::filter_by_path(binding.path)
+                .delete()
+                .exec(&mut tx)
+                .await
+                .map_err(Error::other)?;
+            FileBinding::create()
+                .path(to_string(to)?)
+                .document(doc.id)
+                .created_at(binding.created_at)
+                .updated_at(Timestamp::now().as_millisecond())
+                .exec(&mut tx)
+                .await
+                .map_err(Error::other)?;
+        }
+        tx.commit().await.map_err(Error::other)
+    })
+}
+
 pub fn save<T: Serialize>(
     path: &Path,
     workspace: &impl Serialize,

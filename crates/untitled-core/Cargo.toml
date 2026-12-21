@@ -37,5 +37,8 @@ untitled-text.workspace = true
 url.workspace = true
 uuid = { workspace = true, features = ["serde"] }
 
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+rustix.workspace = true
+
 [dev-dependencies]
 untitled-store = { workspace = true, features = ["inspection"] }

@@ -620,6 +620,68 @@ fn late_autosave_cannot_replace_a_completed_close() -> Result<()> {
 }
 
 #[test]
+fn project_move_preserves_dirty_branches_and_rebinds_closed_history() -> Result<()> {
+    use crate::editor::session::FileOperation;
+
+    let dir = tempdir()?;
+    let root = dir.path();
+    let db = root.join("session.sqlite");
+    let original = root.join("original.md");
+    let moved = root.join("chapters/01.md");
+    fs::create_dir(root.join("chapters"))?;
+    fs::write(&original, "original\n")?;
+    let mut s = Session::restore(&db)?;
+    s.open_folder(root)?;
+    s.add(Some(original.clone()))?;
+    let id = document_id(s.active()).unwrap().to_owned();
+    keys(s.active(), "iold \x1buiNew \x1b");
+    let late = s.prepare_sqlite_checkpoint(&db)?;
+    let pending = s.prepare_file_operation(FileOperation::Move {
+        from: "original.md".into(),
+        path: "chapters/01.md".into(),
+        text: Arc::new("New original\n".into()),
+    })?;
+    assert!(!moved.exists());
+    s.apply_file_operation(pending)?;
+    assert_eq!(s.active().path, moved);
+    assert!(s.active().buffer.dirty);
+    late()?;
+    drop(s);
+
+    assert!(!original.exists());
+    assert!(!has_binding(&db, &original)?);
+    assert_eq!(fs::read_to_string(&moved)?, "original\n");
+    let mut s = Session::restore(&db)?;
+    assert_eq!(s.active().path, moved);
+    assert_eq!(document_id(s.active()), Some(id.as_str()));
+    assert_eq!(s.active().buffer.text.as_str(), "New original\n");
+    assert!(s.active().buffer.dirty);
+    assert_eq!(revision_parents(&db, &id)?, [(1, 0), (2, 1), (3, 1)]);
+    assert_eq!(recover_revision(&db, &id, 2)?, "old original\n");
+    keys(s.active(), "u");
+    assert_eq!(s.active().buffer.text.as_str(), "original\n");
+    keys(s.active(), "U");
+    assert_eq!(s.active().buffer.text.as_str(), "New original\n");
+    assert_eq!(s.active().path, moved);
+    close(&mut s, &db)?;
+    let pending = s.prepare_file_operation(FileOperation::Move {
+        from: "chapters/01.md".into(),
+        path: "chapters/intro.md".into(),
+        text: Arc::new("original\n".into()),
+    })?;
+    s.apply_file_operation(pending)?;
+    let renamed = root.join("chapters/intro.md");
+    assert_eq!(recover_document(&db, &id)?.path, renamed);
+    s.open_conversation_document(&id)?;
+    assert_eq!(s.active().path, renamed);
+    assert_eq!(document_id(s.active()), Some(id.as_str()));
+    fs::write(&original, "another document")?;
+    s.add(Some(original))?;
+    assert_ne!(document_id(s.active()), Some(id.as_str()));
+    Ok(())
+}
+
+#[test]
 fn save_as_keeps_both_path_identities_and_copies_branch_history() -> Result<()> {
     use crate::editor::named::Builtin;
 

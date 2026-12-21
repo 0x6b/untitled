@@ -40,6 +40,7 @@ use crate::test_support::{temp_project, tempdir};
 use crate::theme::Appearance;
 
 mod checkpoint;
+mod files;
 mod save;
 mod workspaces;
 #[cfg(test)]
@@ -47,6 +48,7 @@ use std::time;
 use std::{cell::Cell, collections::HashMap, sync::Mutex};
 
 pub use checkpoint::CheckpointSchedule;
+pub use files::{FileOperation, PendingFileOperation};
 use named::{Builtin, SpaceCommand, TabCommand, WorkspaceCommand};
 use project_search::Previous;
 use workspaces::Parked;
