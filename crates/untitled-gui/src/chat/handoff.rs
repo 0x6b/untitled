@@ -17,6 +17,13 @@ pub(super) struct Pending {
 
 impl Workspace {
     pub(super) fn start_handoff(&mut self) {
+        if let Some(side) = &self.chat.0
+            && self.project_pending(side.chats.active.thread.id)
+        {
+            self.chat.0.as_mut().unwrap().chats.active.notice =
+                "Finish Project Review before handoff".into();
+            return;
+        }
         let side = self.chat.0.as_mut().unwrap();
         let thread = &side.chats.active.thread;
         let reviews = self.reviews.get_mut();

@@ -43,6 +43,7 @@ mod completion;
 pub(crate) mod git;
 mod handoff;
 mod history;
+mod project;
 mod skills;
 mod usage;
 use std::{io::Error, sync::Arc};
@@ -511,10 +512,10 @@ impl Workspace {
     pub fn project_chat_busy(&self) -> bool {
         let Some(chat) = &self.chat.0 else { return false };
         let scope = self.session.borrow().conversation_scope();
-        chat.chats
-            .iter()
-            .any(|c| c.thread.document == scope && (c.running() || c.view.commit.is_some()))
-            || chat.handoff.is_some()
+        chat.chats.iter().any(|c| {
+            c.thread.document == scope
+                && (c.running() || c.view.commit.is_some() || self.project_pending(c.thread.id))
+        }) || chat.handoff.is_some()
     }
 
     pub fn chat_flush(&mut self) -> bool {
@@ -1323,7 +1324,9 @@ impl Sidebar {
         let content = m.content.trim_matches(['\r', '\n']);
         let detail = kit.ty.ui_compact;
         let mut item = col().w_full().gap(4.).hover_group_pointer();
-        if let Some(target) = chat.thread.target(i)
+        if m.review.iter().any(|item| item.path.is_some()) {
+            item = item.child(text("Project Review").font(detail).color(kit.c.text_muted));
+        } else if let Some(target) = chat.thread.target(i)
             && (m.role != Role::User || Some(target) != self.header_target())
         {
             let label = if m.role == Role::User {
@@ -1331,7 +1334,7 @@ impl Sidebar {
             } else {
                 format!("Review in: {target}")
             };
-            let name = text(label).font(detail).color(kit.c.text_muted).wrap_anywhere();
+            let name = text(label).font(detail).color(kit.c.text_muted).wrap_anywhere().key("target");
             item = item.child(if m.role == Role::User { name.self_end() } else { name });
         }
         if m.role == Role::User {

@@ -1,7 +1,10 @@
+mod project;
+
 #[cfg(feature = "textlint")]
 use std::thread::spawn;
 use std::{borrow::Cow, fmt::Write as _};
 
+pub use project::ProjectReview;
 use rune::{
     El, ScrollSpec, Span, Tx, col,
     color::Color,
@@ -30,36 +33,63 @@ impl Workspace {
         if accept && review.preview().fixes.is_empty() {
             return;
         }
+        let message = review.message();
+        if let Some(key) = message
+            && let Some(project) = self.project_reviews.get_mut(&key)
+            && !project.check_active(ed, review)
+        {
+            self.step_project_review(key, true);
+            return;
+        }
         ed.set_mode(Mode::Normal);
         ed.set_external_selection(marker.start..marker.start);
-        if let Some(decision) = review.decide(ed, accept)
+        let decision = review.decide(ed, accept);
+        let advance =
+            message.filter(|key| decision.is_some() && self.project_reviews.contains_key(key));
+        if let Some(decision) = decision
             && !self.chat.record(decision)
         {
             ed.msg = "Review decision not saved. Check chat.sqlite.".into();
         }
         if review.pending_count() == 0 {
             review.visible = false;
-        } else if review.active_marker().is_none() {
+        }
+        if let Some(message) = advance {
+            self.step_project_review(message, true);
+        } else if review.visible && review.active_marker().is_none() {
             review.step(ed, true);
         }
     }
 
     pub fn review_command(&mut self, cmd: GuiCommand) {
-        let editor = self.session.get_mut().active();
-        let reviews = self.reviews.get_mut();
-        let id = editor.buffer.document_id().clone();
         match cmd {
             #[cfg(feature = "textlint")]
             GuiCommand::Lint => self.start_lint(),
             #[cfg(not(feature = "textlint"))]
             GuiCommand::Lint => {
-                editor.msg = "Lint requires a build with the textlint feature".into();
+                self.session.get_mut().active().msg =
+                    "Lint requires a build with the textlint feature".into();
             }
             GuiCommand::ToggleReview | GuiCommand::NextReview | GuiCommand::PreviousReview => {
+                let id = self.session.get_mut().active().buffer.document_id().clone();
+                if cmd != GuiCommand::ToggleReview
+                    && !self.reviews.get_mut().get(&id).is_some_and(Review::busy)
+                    && let Some(message) = self.pending_chat_review()
+                {
+                    self.visit_project_review(message, None, cmd == GuiCommand::NextReview);
+                    return;
+                }
+                let editor = self.session.get_mut().active();
+                let reviews = self.reviews.get_mut();
                 if let Some(review) = reviews.get_mut(&id) {
                     let terminal = self.terminal.get_mut().visible();
                     if cmd == GuiCommand::ToggleReview {
                         review.visible = terminal || !review.visible;
+                    } else if let Some(message) = review.message()
+                        && let Some(project) = self.project_reviews.get_mut(&message)
+                    {
+                        project.check_active(editor, review);
+                        self.step_project_review(message, cmd == GuiCommand::NextReview);
                     } else {
                         review.step(editor, cmd == GuiCommand::NextReview);
                     }

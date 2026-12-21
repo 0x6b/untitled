@@ -26,7 +26,7 @@ use untitled_assistant::{
     review::Review,
 };
 use untitled_core::editor::{DocumentId, session::Session};
-use untitled_store::chat::{Message, Role, SkillUse, Store};
+use untitled_store::chat::{Edit, Message, ReviewItem, Role, SkillUse, Store};
 
 #[cfg(test)]
 use crate::GuiCommand;
@@ -37,6 +37,7 @@ use crate::{Panel, app};
 use crate::{
     Workspace,
     chat::{agents::Research, git::Commit},
+    review::ProjectReview,
 };
 
 enum Update {
@@ -127,6 +128,7 @@ impl Workspace {
             updates,
             self.session.get_mut(),
             self.reviews.get_mut(),
+            &mut self.project_reviews,
             store,
             can_search,
         );
@@ -242,6 +244,7 @@ fn receive(
     updates: Vec<Update>,
     session: &mut Session,
     reviews: &mut HashMap<DocumentId, Review>,
+    projects: &mut HashMap<(i64, usize), ProjectReview>,
     store: &mut Store,
     can_search: bool,
 ) -> bool {
@@ -337,6 +340,62 @@ fn receive(
                     skill.resources.push(path);
                     changed = true;
                 }
+            }
+            Update::Apply(Action::ProjectEdits(files)) => {
+                let key = request.message;
+                let Some(root) = session.project_root().filter(|root| {
+                    request.target.as_ref().and_then(Target::project_root) == Some(*root)
+                        && files.iter().all(|f| f.path.starts_with(root))
+                }) else {
+                    let _ = request
+                        .confirm
+                        .send(Err("Return to the original project and try again"));
+                    continue;
+                };
+                if session.tabs.iter().any(|e| {
+                    files.iter().any(|f| f.path == e.path)
+                        && reviews
+                            .get(e.buffer.document_id())
+                            .is_some_and(Review::busy)
+                }) {
+                    let _ = request
+                        .confirm
+                        .send(Err("A target has an unfinished Review. Retry without that file."));
+                    continue;
+                }
+                if awaiting_reply {
+                    chat.thread
+                        .messages
+                        .push(Message::new(Role::Assistant, "Sent suggestions to Project Review."));
+                    request.receipt = true;
+                }
+                let items = &mut chat.thread.messages[key.1].review;
+                let offset = items.len();
+                for file in &files {
+                    let path = file.path.strip_prefix(root).unwrap().display().to_string();
+                    items.extend(file.changes.iter().map(|set| {
+                        ReviewItem {
+                            path: Some(path.clone()),
+                            edits: set
+                                .edits
+                                .iter()
+                                .map(|(range, after)| Edit {
+                                    original: file.text[range.clone()].to_owned(),
+                                    replacement: after.clone(),
+                                })
+                                .collect(),
+                            accepted: None,
+                        }
+                    }));
+                }
+                projects
+                    .entry(key)
+                    .or_insert_with(|| ProjectReview::new(root.to_owned()))
+                    .append(files, offset);
+                let _ = request
+                    .confirm
+                    .send(Ok(Receipt::Proposed(items.len() - offset)));
+                changed = true;
             }
             Update::Apply(action) => {
                 let result = request.target.as_ref().ok_or("No edit target").and_then(|target| {
