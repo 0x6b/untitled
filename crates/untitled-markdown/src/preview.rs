@@ -1,7 +1,7 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, fmt::Write};
 
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag};
-use serde_yaml_ng::Mapping;
+use serde_yaml_ng::{Mapping, Value};
 
 use crate::Alert;
 
@@ -48,6 +48,32 @@ fn front_matter(markdown: &str) -> Option<(Mapping, usize)> {
         end += line.len();
     }
     None
+}
+
+pub(crate) fn front_matter_table(markdown: &str) -> Option<(String, usize)> {
+    let (fields, end) = front_matter(markdown)?;
+    // Both Markdown renderers decode character references after splitting
+    // cells and parsing inline markup, so even pipes and links stay literal.
+    let mut header = String::from("|");
+    let mut row = String::from("|");
+    for (key, value) in &fields {
+        for (line, field) in [(&mut header, key), (&mut row, value)] {
+            let text = match field {
+                Value::String(s) => s.clone(),
+                _ => serde_json::to_string(field).ok()?,
+            };
+            for c in text.chars() {
+                match c {
+                    '\r' | '\n' | '\t' => line.push(' '),
+                    c if c.is_ascii_punctuation() => write!(line, "&#{};", c as u32).unwrap(),
+                    _ => line.push(c),
+                }
+            }
+            line.push('|');
+        }
+    }
+    let separator = "---|".repeat(fields.len());
+    Some((format!("{header}\n|{separator}\n{row}\n"), end))
 }
 
 pub enum Section {
@@ -126,12 +152,23 @@ pub fn located_sections(markdown: &str) -> Vec<LocatedSection> {
 
 // Keep editable preview blocks addressable without breaking nested lists and quotes.
 fn split_sections(markdown: &str, reply: bool) -> Vec<LocatedSection> {
-    let mut events = parser(markdown).into_offset_iter();
     let mut references = Vec::new();
     let mut result = Vec::new();
-    let mut start = 0;
+    let mut base = 0;
+    if !reply && let Some((table, end)) = front_matter_table(markdown) {
+        result.push(LocatedSection {
+            start: 0,
+            end,
+            section: Section::Table(table),
+            lines: vec![],
+        });
+        base = end;
+    }
+    let mut events = parser(&markdown[base..]).into_offset_iter();
+    let mut start = base;
     let mut depth = 0;
     while let Some((event, range)) = events.next() {
+        let range = base + range.start..base + range.end;
         let tag = match event {
             Event::Start(tag) => {
                 depth += 1;
@@ -139,7 +176,7 @@ fn split_sections(markdown: &str, reply: bool) -> Vec<LocatedSection> {
                     && !id.is_empty()
                     && let Some(def) = events.reference_definitions().get(id)
                 {
-                    references.push((range.start, def.span.clone()));
+                    references.push((range.start, base + def.span.start..base + def.span.end));
                 }
                 if depth != 1 {
                     continue;

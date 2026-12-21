@@ -95,6 +95,7 @@ pub enum HtmlTarget {
 
 impl HtmlTarget {
     pub fn render(self, markdown: &str) -> String {
+        let mut html = String::new();
         let parser = match self {
             Self::Clipboard => Parser::new_ext(
                 markdown,
@@ -103,7 +104,14 @@ impl HtmlTarget {
                     | Options::ENABLE_STRIKETHROUGH
                     | Options::ENABLE_FOOTNOTES,
             ),
-            Self::Preview => preview::parser(markdown),
+            Self::Preview => {
+                if let Some((table, end)) = preview::front_matter_table(markdown) {
+                    push_html(&mut html, preview::parser(&table));
+                    preview::parser(&markdown[end..])
+                } else {
+                    preview::parser(markdown)
+                }
+            }
         };
         let mut depth = 0;
         let events = parser.map(|event| {
@@ -140,12 +148,55 @@ impl HtmlTarget {
             }
             Event::Html(raw)
         });
-        let mut html = String::new();
         push_html(&mut html, events);
         match self {
             Self::Clipboard => html,
             Self::Preview => PREVIEW.clean(&html).to_string(),
         }
+    }
+}
+
+#[test]
+fn previews_render_only_leading_yaml_mappings_as_literal_cells() {
+    let prefix = "---\r\n'z|<>': '<img src=x> | [a](https://x)'\r\na: [猫, 2]\r\n---\r\n";
+    let md = format!("{prefix}# Body\n\n---\n\nkeep: me\n\n---\n\n- [x] task");
+    let blocks = crate::located_sections(&md);
+    assert_eq!(crate::front_matter_end(&md), Some(prefix.len()));
+    assert_eq!(blocks[0].end, prefix.len());
+    assert_eq!(blocks[1].start, prefix.len());
+    let Section::Table(table) = &blocks[0].section else { panic!() };
+    let html = HtmlTarget::Preview.render(&md);
+    assert!(html.starts_with(&HtmlTarget::Preview.render(table)));
+    assert!(html.contains("<th>z|&lt;&gt;</th><th>a</th>"), "{html}");
+    assert!(html.contains("<td>&lt;img src=x&gt; | [a](https://x)</td><td>[\"猫\",2]</td>"));
+    assert_eq!(html.matches("<hr>").count(), 2);
+    assert!(html.contains("keep: me"));
+    assert_eq!(blocks.iter().filter(|b| matches!(b.section, Section::Table(_))).count(), 1);
+    let task = blocks.last().unwrap();
+    assert_eq!(task.source_byte(2), md.find("[x]"));
+    assert!(!HtmlTarget::Clipboard.render(&md).contains("<table>"));
+    for closing in ["---", "...\n", "---  \r\n"] {
+        let source = format!("---\ntitle: 本文\n{closing}");
+        assert_eq!(crate::front_matter_end(&source), Some(source.len()));
+    }
+}
+
+#[test]
+fn previews_leave_incomplete_or_non_metadata_blocks_in_place() {
+    for md in [
+        "---\nkeep: editing",
+        "---\nkeep: [\n---",
+        "---\nkeep\n---",
+        "# Title\n\n---\n\nkeep: text\n\n---",
+    ] {
+        assert_eq!(crate::front_matter_end(md), None);
+        let html = HtmlTarget::Preview.render(md);
+        assert!(html.contains("keep") && html.contains("<hr>") && !html.contains("<table>"));
+        let blocks = sections(md);
+        assert!(blocks.iter().any(
+            |s| matches!(s, Section::Markdown(t) | Section::Heading(_, t) if t.contains("keep"))
+        ));
+        assert!(!blocks.iter().any(|s| matches!(s, Section::Table(_))));
     }
 }
 

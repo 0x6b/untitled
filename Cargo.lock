@@ -8138,6 +8138,7 @@ dependencies = [
  "ammonia",
  "pulldown-cmark 0.13.6",
  "regex",
+ "serde_json",
  "serde_yaml_ng",
 ]
 
