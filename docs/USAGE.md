@@ -198,7 +198,11 @@ English-looking input keeps ASCII punctuation. Letters, digits, spaces and these
 
 Press <kbd>Space</kbd> after `きょう`, `あした`, `きのう`, a weekday such as `げつよう`, or a valid month/day such as `12/7` to get `m/d(曜)` (one Japanese weekday character) and `yyyy-mm-dd` candidates. Dates use local time: weekdays offer the next occurrence including today, followed by the same day of the previous calendar week (starting Monday). Month/day uses the current year.
 
-Some terminals cannot distinguish <kbd>Shift</kbd>+<kbd>Space</kbd>, <kbd>Ctrl</kbd>+<kbd>J</kbd>, or <kbd>Ctrl</kbd>+<kbd>I</kbd> from other keys. With no preedit, the editor's ordinary shortcuts still apply. The Windows GUI treats **Eisuu** (Alphanumeric or IME Off) and **Kana** (Hiragana, Kana or IME On) as F13 and F14. The macOS GUI does the same for JIS **Eisuu** and **Kana** events delivered to the editor, including Karabiner-Elements' `japanese_eisuu` and `japanese_kana`. With built-in Japanese input off, the desktop editor still accepts OS IME text input; use the system input-source menu or shortcut to select it. The terminal editor only receives what the terminal forwards. If your terminal can remap the keys, configure them to send F13 (`ESC [ 25 ~`) and F14 (`ESC [ 26 ~`), respectively.
+The desktop app disables the OS IME throughout the window, even when you switch to direct input. The embedded terminal accepts direct input and pasted text, so paste Japanese text there. Desktop builds compiled without the `ime` feature use the OS IME instead.
+
+The Windows GUI treats **Eisuu** (Alphanumeric or IME Off) and **Kana** (Hiragana, Kana or IME On) as F13 and F14. The macOS GUI does the same for JIS **Eisuu** and **Kana** events delivered to the editor, including Karabiner-Elements' `japanese_eisuu` and `japanese_kana`.
+
+The terminal editor only receives what the terminal forwards. Some terminals cannot distinguish <kbd>Shift</kbd>+<kbd>Space</kbd>, <kbd>Ctrl</kbd>+<kbd>J</kbd>, or <kbd>Ctrl</kbd>+<kbd>I</kbd> from other keys. With no preedit, the editor's ordinary shortcuts still apply. If your terminal can remap the keys, configure them to send F13 (`ESC [ 25 ~`) and F14 (`ESC [ 26 ~`), respectively.
 
 Explicit conversion starts with Shizuku's clause boundaries, with a limited preference for previously corrected boundaries. The highlighted clause is the one the candidate panel applies to. Shortening the last clause creates a new clause; lengthening a clause can absorb the next one. <kbd>Enter</kbd> confirms all clauses together.
 

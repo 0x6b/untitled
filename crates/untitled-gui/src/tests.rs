@@ -533,7 +533,7 @@ fn compact_editor_routes_input_to_the_focused_pane_and_panel() {
     assert!(status.0 < 380.);
     let rows = rt.state.session.get_mut().active().rows;
     assert_eq!(rows, 16);
-    rt.ime(Ime::Commit("本文".into()));
+    rt.key(KeyEvent { key: Key::Text("本文".into()), mods: rune::Mods::NONE });
     for key in [Key::Escape, Key::Text(":vsplit".into()), Key::Enter] {
         rt.key(KeyEvent { key, mods: rune::Mods::NONE });
         rt.frame(0.02);
@@ -946,7 +946,7 @@ fn global_search_replaces_explorer_and_navigates_without_opening_on_single_click
     rt.pointer_up(x, y);
     rt.frame(0.1);
     assert_eq!(untitled_presentation::search_filter(rt.state.session.get_mut().active()), "Files");
-    rt.ime(Ime::Commit("猫".into()));
+    rt.key(KeyEvent { key: Key::Text("猫".into()), mods: rune::Mods::NONE });
     finish_search(&mut rt);
     assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("2 matches")));
     let (x, y) = rt.find("search-hit-1").unwrap();
@@ -1088,16 +1088,22 @@ fn releasing_outside_the_document_does_not_toggle_a_task() {
 }
 
 #[test]
-fn preedit_blocks_navigation_and_empty_commit_preserves_the_selection() {
+fn system_ime_cannot_replace_the_selection_when_disabled_or_cancelled() {
     let mut rt = editor("abcd");
     rt.state.session.get_mut().active().set_external_selection(1..3);
+    assert_eq!(rt.window_ime_area().is_some(), OS_IME);
     rt.ime(Ime::Preedit("東京".into(), Some((0, 6)), Default::default()));
     rt.frame(0.02);
-    assert_eq!(rt.state.preedit, "東京");
-    rt.key(KeyEvent { key: Key::Enter, mods: rune::Mods::NONE });
-    rt.frame(0.02);
-    assert_eq!(rt.state.preedit, "東京");
-    rt.ime(Ime::Commit(String::new()));
+    if OS_IME {
+        assert_eq!(rt.state.preedit, "東京");
+        rt.key(KeyEvent { key: Key::Enter, mods: rune::Mods::NONE });
+        rt.frame(0.02);
+        assert_eq!(rt.state.preedit, "東京");
+        rt.ime(Ime::Commit(String::new()));
+    } else {
+        assert!(!rt.state.composing());
+        rt.ime(Ime::Commit("東京".into()));
+    }
     rt.frame(0.02);
     assert!(rt.state.preedit.is_empty());
     let ed = rt.state.session.get_mut().active();
@@ -1655,6 +1661,7 @@ fn kana_and_eisuu_route_to_the_active_prompt_and_click_confirms_only_conversion(
         }
         for key in keys.into_iter().chain([Function(14), Text("neko ".into())]) {
             press(&mut rt, key);
+            assert_eq!(rt.window_ime_area(), None, "{name}");
         }
         let mode =
             |rt: &Runtime<Workspace>, expected: &str| {
@@ -1673,6 +1680,7 @@ fn kana_and_eisuu_route_to_the_active_prompt_and_click_confirms_only_conversion(
         mode(&rt, "あ");
         press(&mut rt, Function(13));
         mode(&rt, "A");
+        assert_eq!(rt.window_ime_area(), None, "{name}");
         if name == "palette" {
             assert!(rt.state.session.get_mut().active().buffer.text().is_empty());
             press(&mut rt, Function(2));

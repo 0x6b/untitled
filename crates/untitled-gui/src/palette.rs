@@ -39,7 +39,7 @@ pub fn prompt_edit(
     let mut cursor = el()
         .size(2., kit.ty.ui_compact.line_px())
         .fill(caret_color(theme, ed.japanese_enabled()));
-    if !ed.japanese_enabled() {
+    if OS_IME {
         cursor = cursor.ime_cursor();
     }
     let caret = row()

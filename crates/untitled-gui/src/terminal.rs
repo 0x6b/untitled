@@ -134,7 +134,7 @@ impl Workspace {
 }
 
 #[test]
-fn terminal_preedit_keeps_focus_across_tab_and_shortcut_input() {
+fn terminal_focus_and_shortcuts_follow_the_build_ime_policy() {
     let mut rt = editor("abc");
     rt.state.session.get_mut().new_scratch();
     rt.state.terminal.get_mut().focused = true;
@@ -145,6 +145,11 @@ fn terminal_preedit_keeps_focus_across_tab_and_shortcut_input() {
     assert!(rt.state.terminal.get_mut().focused());
     rt.ime(Ime::Preedit("東京".into(), None, Default::default()));
     rt.frame(0.02);
+    if !crate::OS_IME {
+        assert!(!rt.state.composing());
+        assert!(rt.state.terminal.get_mut().focused());
+        return;
+    }
     assert!(rt.state.composing());
     assert_eq!(rt.state.session.get_mut().panes.active(), 1);
     let (x, y) = rt.find("t-0").unwrap();
@@ -436,13 +441,11 @@ impl Shell {
             let (x, y) = self.cursor();
             let (x, y) = (8. + x as f32 * cw, (y + 1) as f32 * lh);
             let white = Color::srgb(0xffffff);
-            body = body.child(
-                el().size(2., lh)
-                    .fill(white)
-                    .absolute(x, y)
-                    .ime_cursor()
-                    .ime_purpose(ImePurpose::Terminal),
-            );
+            let mut cursor = el().size(2., lh).fill(white).absolute(x, y);
+            if crate::OS_IME {
+                cursor = cursor.ime_cursor().ime_purpose(ImePurpose::Terminal);
+            }
+            body = body.child(cursor);
             if !preedit.is_empty() {
                 body = body.child(
                     text(preedit.clone())

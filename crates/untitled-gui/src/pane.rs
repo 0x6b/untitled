@@ -705,7 +705,7 @@ impl Workspace {
                     ),
             );
         }
-        if editing && ed.mode() == Mode::Insert && !ed.japanese_enabled() {
+        if crate::OS_IME && editing && ed.mode() == Mode::Insert {
             page = page.child(el().size(1., line).absolute(ime_pos.0, ime_pos.1).ime_cursor());
         }
         let top_byte = sticky.map(|(byte, ..)| byte);
@@ -937,7 +937,7 @@ impl Workspace {
         if let Some(at) = caret {
             let x = status[..at].width() as f32 * m.cell;
             let mut cursor = el().size(2., line).fill(caret_color(theme, ed.japanese_enabled()));
-            if !ed.japanese_enabled() {
+            if crate::OS_IME {
                 cursor = cursor.ime_cursor();
             }
             bar = bar.child(cursor.absolute(x.min((status_width - 2.).max(0.)), 0.));

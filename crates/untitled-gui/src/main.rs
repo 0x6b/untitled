@@ -480,6 +480,9 @@ fn main() -> Result<()> {
     })
 }
 
+// Switching to direct input must not hand composition back to the system IME.
+const OS_IME: bool = !cfg!(feature = "ime");
+
 fn app(session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<Workspace> {
     #[cfg(not(test))]
     let ed_dir = config_dir().map(|dir| dir.join("untitled/ed"));
@@ -499,6 +502,7 @@ fn app(session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<Works
             .own_frame(true)
             .controls(!cfg!(target_os = "linux")),
     );
+    let app = if OS_IME { app.on_ime(Workspace::ime) } else { app };
     let handle = app.handle();
     let ready = handle.clone();
     app.args(Vec::new())
@@ -555,7 +559,6 @@ fn app(session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<Works
         .on_ready(move |_| ready.update(Workspace::ready))
         .on_open_files(Workspace::open_files)
         .on_key_capture(Workspace::key)
-        .on_ime(Workspace::ime)
         .on_modifiers(Workspace::modifiers)
         .on_focus(|s, active, tx| {
             s.shift_tap = ShiftTap::Idle;

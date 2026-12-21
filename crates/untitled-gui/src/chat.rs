@@ -1899,7 +1899,10 @@ impl Workspace {
                             bar.size(width, line).fill(color.alpha(0.45)).absolute(x, 0.)
                         }
                         Mode::Select => bar.size(width, 3.).fill(color).absolute(x, line - 3.),
-                        _ => bar.size(2., line).ime_cursor().fill(color).absolute(x, 0.),
+                        _ => {
+                            let bar = bar.size(2., line).fill(color).absolute(x, 0.);
+                            if crate::OS_IME { bar.ime_cursor() } else { bar }
+                        }
                     });
                 }
                 prompt = prompt.child(line_view);
@@ -2076,14 +2079,24 @@ mod tests {
             let hit = rt.text_at_in("prompt", x, y, false).unwrap();
             assert_eq!(hit.offset(), prefix.len());
         };
-        rt.ime(Ime::Commit("日本語でもできる？".into()));
+        rt.key(KeyEvent { key: Key::Text("日本語でもできる？".into()), mods: rune::Mods::NONE });
         rt.key(KeyEvent { key: Key::Left, mods: rune::Mods::NONE });
         check(&mut rt, "日本語でもできる");
-        rt.ime(Ime::Commit("Ed42".into()));
+        rt.key(KeyEvent { key: Key::Text("Ed42".into()), mods: rune::Mods::NONE });
         check(&mut rt, "日本語でもできるEd42");
-        rt.ime(Ime::Preedit("確認".into(), Some((0, 6)), Default::default()));
+        if crate::OS_IME {
+            rt.ime(Ime::Preedit("確認".into(), Some((0, 6)), Default::default()));
+        } else {
+            rt.ime(Ime::Commit("ignored".into()));
+            rt.key(KeyEvent { key: Key::Function(14), mods: rune::Mods::NONE });
+            rt.key(KeyEvent { key: Key::Text("kakunin".into()), mods: rune::Mods::NONE });
+        }
         check(&mut rt, "日本語でもできるEd42確認");
-        rt.ime(Ime::Commit("確認".into()));
+        if crate::OS_IME {
+            rt.ime(Ime::Commit("確認".into()));
+        } else {
+            rt.key(KeyEvent { key: Key::Enter, mods: rune::Mods::NONE });
+        }
         check(&mut rt, "日本語でもできるEd42確認");
         assert_eq!(rt.state.chat.prompt().unwrap().buffer.text(), "日本語でもできるEd42確認？");
     }
