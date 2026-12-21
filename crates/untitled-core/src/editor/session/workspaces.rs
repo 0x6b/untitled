@@ -283,6 +283,36 @@ impl Session {
         }
     }
 
+    /// A restored browser draft lives in Scratch until the browser confirms the match.
+    pub fn route_resumed_ghosttext(&mut self, document: &DocumentId) {
+        let matches = |e: &Editor| e.buffer.document_id() == document;
+        let previous = self.workspace_id().clone();
+        let (index, focused) = if let Some(index) = self.tabs.iter().position(matches) {
+            if previous == GhostText {
+                return;
+            }
+            (index, self.panes.active() == index)
+        } else if let Some((id, index)) = self.parked.iter().find_map(|w| {
+            w.tabs.iter().position(matches).map(|index| (&w.id, index))
+        }) {
+            if id == &GhostText {
+                return;
+            }
+            self.switch_to_workspace(id.clone());
+            (index, false)
+        } else {
+            return;
+        };
+        let tab = self.close(index);
+        self.switch_to_workspace(GhostText);
+        self.tabs.push(tab);
+        if focused {
+            self.panes.select(self.tabs.len() - 1);
+        } else {
+            self.switch_to_workspace(previous);
+        }
+    }
+
     pub(super) fn leave_empty_workspace(&mut self) {
         if self.tabs.is_empty() && matches!(self.workspace_id(), Files | GhostText) {
             let id = self

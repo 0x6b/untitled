@@ -202,7 +202,7 @@ impl Workspace {
             let _ = outgoing.try_send(EditorUpdate::Accept);
         }
         self.ghosttext.fields.insert(
-            document,
+            document.clone(),
             GhostField {
                 incoming,
                 outgoing,
@@ -213,7 +213,9 @@ impl Workspace {
                 favicon,
             },
         );
-        if !resume {
+        if resume {
+            session.route_resumed_ghosttext(&document);
+        } else {
             self.activate_ghosttext_tab(index, tx);
         }
         self.changed(tx);
@@ -393,5 +395,61 @@ impl Workspace {
             }
         }
         .into();
+    }
+}
+
+#[test]
+fn ghosttext_connect_and_resume_keep_scratch_drafts_separate() {
+    use rune::Env;
+    use untitled_core::{editor::session::Session, test_support::tempdir};
+
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("session.sqlite");
+    let field = Uuid::new_v4();
+    for (resume, background) in [(false, false), (true, false), (true, true)] {
+        let mut session = Session::open_locked(&db, vec![], |_| {}).unwrap();
+        if !resume {
+            session.active().replace(0, 0, "first");
+            session.new_scratch();
+            session.active().replace(0, 0, "second");
+        } else if background {
+            session.open_folder(dir.path()).unwrap();
+        }
+        let mut rt = super::app(session, db.clone(), None)
+            .headless_runtime((900., 520.), Env::new(true, 1.));
+        rt.frame(0.);
+        let (_browser, incoming) = async_channel::bounded(1);
+        let (outgoing, replies) = async_channel::bounded(1);
+        let connection = Connection {
+            text: "browser".into(),
+            selection: None,
+            host: Some("example.org".into()),
+            page_url: Some("https://example.org/".into()),
+            field_id: Some(field.to_string()),
+            resume,
+            resume_attempt: resume.then_some(1),
+            tab_appearance: None,
+            can_focus: true,
+            can_submit: false,
+            incoming,
+            outgoing,
+        };
+        rt.update(|s, tx| s.connect_ghosttext(connection, tx));
+        rt.frame(0.1);
+        assert!(matches!(replies.try_recv(), Ok(EditorUpdate::Accept)));
+        let s = rt.state.session.get_mut();
+        if background {
+            assert_eq!(s.project_root(), Some(dir.path()));
+            s.switch_to_ghosttext();
+        }
+        assert_eq!(s.workspace_name(), "GhostText", "resume={resume}");
+        assert_eq!(s.tabs.len(), 1);
+        assert!(s.active().ghosttext_connected);
+        assert_eq!(s.active().buffer.text(), "browser");
+        s.persist(&db).unwrap();
+        s.select_workspace(0).unwrap();
+        assert_eq!(s.tabs.len(), 2);
+        assert_eq!(s.tabs[0].buffer.text(), "first");
+        assert_eq!(s.tabs[1].buffer.text(), "second");
     }
 }
