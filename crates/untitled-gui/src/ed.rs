@@ -691,6 +691,14 @@ fn automatic_skill_and_late_resource_link_to_the_original_request() {
     rt.frame(0.05);
     rt.frame(0.3);
     assert!(rt.find_by_role("link", "Skill: $check · Auto").is_ok());
+    assert!(rt.find("sources").is_none());
+    let elements = rt.elements();
+    let size = |label: &str| {
+        let element = elements.iter().find(|e| e.text.as_deref() == Some(label)).unwrap();
+        element.text_style.as_ref().unwrap().size
+    };
+    assert!(size("Skill: $check · Auto") < size("check this"));
+    assert_eq!(size("Read: references/style.md:3"), size("Skill: $check · Auto"));
     assert!(rt.find_by_role("link", "unread").is_err());
     assert!(rt.find_by_role("link", "zero").is_err());
     rt.click_by_role("link", "Read: references/style.md:3");

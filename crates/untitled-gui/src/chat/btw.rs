@@ -109,7 +109,7 @@ impl Sidebar {
                 s.chat_focused = true;
                 s.changed(tx);
             });
-        let detail = TextStyle::new(font * (10. / 14.), 400.).mono();
+        let detail = kit.ty.ui_compact;
         if open {
             let mut body = col().w_full().px(4.).pt(6.).gap(4.);
             let md = MarkdownView::new(kit, width - 44., Some(font));

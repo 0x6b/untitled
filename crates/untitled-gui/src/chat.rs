@@ -1317,7 +1317,7 @@ impl Sidebar {
         let messages = &chat.thread.messages;
         let m = &messages[i];
         let content = m.content.trim_matches(['\r', '\n']);
-        let detail = TextStyle::new(font * (10. / 14.), 400.).mono();
+        let detail = kit.ty.ui_compact;
         let mut item = col().w_full().hover_group_pointer();
         if let Some(target) = chat.thread.target(i)
             && (m.role != Role::User || Some(target) != self.header_target())
@@ -1327,15 +1327,12 @@ impl Sidebar {
             } else {
                 format!("Review in: {target}")
             };
-            let name = text(label)
-                .font(MarkdownView::body_font(font))
-                .color(kit.c.text_muted)
-                .wrap_anywhere();
+            let name = text(label).font(detail).color(kit.c.text_muted).wrap_anywhere();
             item = item.child(if m.role == Role::User { name.self_end() } else { name });
         }
         if m.role == Role::User {
             let bubble = user_bubble(kit, width);
-            let style = MarkdownView::body_font(font);
+            let style = kit.ty.ui;
             let ink = kit.c.text_base;
             let plain = move |s: &str| {
                 text(s.to_owned())
@@ -1415,7 +1412,7 @@ impl Sidebar {
             item = item.child(
                 text(summary)
                     .key("decisions")
-                    .font(kit.ty.ui)
+                    .font(detail)
                     .color(kit.c.text_base)
                     .w_full()
                     .wrap(),
@@ -1461,7 +1458,6 @@ impl Sidebar {
                 records,
                 kit,
                 markdown,
-                detail,
                 id == self.chats.active.thread.id,
             );
             item = item.child(
@@ -1493,11 +1489,21 @@ impl Workspace {
         marked: &str,
     ) -> El {
         let Metrics { theme, font, line, .. } = metrics;
+        // Ed uses compact editor metrics, independent of the surrounding UI scale.
+        let mut chat_kit = kit.clone();
+        let body_font = MarkdownView::body_font(font);
+        chat_kit.ty.ui = body_font;
+        chat_kit.ty.ui_compact = MarkdownView::body_font(font * (11. / 14.));
+        chat_kit.ty.text_small_medium = body_font;
+        chat_kit.ty.text_xsmall_medium = body_font;
+        let kit = &chat_kit;
         let chrome = theme["ui.statusline.inactive"];
         let ink = Color::srgb(chrome.fg.unwrap());
         let selected = theme["ui.menu.selected"];
-        let label = |s: String| text(s).font(TextStyle::new(font, 400.).mono()).color(ink);
-        let title = |s: String| label(s).font(TextStyle::new(font, 700.).mono()).w_full().h(line);
+        let label = |s: String| text(s).font(body_font).color(ink);
+        let title = |s: String| {
+            label(s).font(TextStyle { weight: 700., ..body_font }).w_full().h(line)
+        };
         let choice = |s, active| {
             let item = label(s).w_full().h(line);
             if active {
@@ -1732,11 +1738,9 @@ impl Workspace {
                     "Ed"
                 };
                 let header = if let Some(target) = side.header_target() {
-                    let mut header_kit = kit.clone();
-                    header_kit.ty.text_xsmall_medium = MarkdownView::body_font(font);
                     SidebarHeader::new(format!("{title} · {target}"))
                         .action(actions)
-                        .build(&header_kit)
+                        .build(kit)
                         .help(target.to_owned())
                 } else {
                     SidebarHeader::new(title).action(actions).build(kit)
@@ -1924,7 +1928,9 @@ impl Workspace {
         }
         content = content.child(body);
         if !notice.is_empty() {
-            content = content.child(label(notice).key("ed-notice").w_full().px(8.).wrap());
+            content = content.child(
+                label(notice).font(kit.ty.ui_compact).key("ed-notice").w_full().px(8.).wrap(),
+            );
         }
         panel.body(content.children(bottom)).build(kit).fill(kit.c.layer_01)
     }

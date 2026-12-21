@@ -339,8 +339,7 @@ impl Sidebar {
 }
 
 pub(super) fn tree(state: &Workspace, kit: &Kit, metrics: Metrics) -> El {
-    let mut style =
-        TreeStyle::from_kit(kit).label(metrics.mono(), kit.c.text_base, kit.c.text_base);
+    let mut style = TreeStyle::from_kit(kit).label(kit.ty.ui, kit.c.text_base, kit.c.text_base);
     style.row_height = metrics.line;
     let heading = kit.ty.ui;
     let muted = kit.c.text_muted;

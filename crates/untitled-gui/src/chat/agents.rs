@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use jiff::{Timestamp, ZonedDateTime};
-use rune::{El, Link, TextStyle, Tx, col, icon, row, text};
+use rune::{El, Link, Tx, col, icon, row, text};
 use rune_kit::{
     Button, Collapsible, ControlSize, Kit, MissingImage, Spinner,
     glyphs::{CHECK, CIRCLE_X, CLOSE},
@@ -107,9 +107,9 @@ impl Research {
         records: &[Record],
         kit: &Kit,
         md: &MarkdownView,
-        detail: TextStyle,
         active: bool,
     ) -> El {
+        let detail = kit.ty.ui_compact;
         let now = ZonedDateTime::now();
         let duration = |a: &Record| {
             a.finish
