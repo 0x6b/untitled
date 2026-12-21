@@ -9,7 +9,7 @@ use rune::{
     El, ScrollSpec, Span, Tx, col,
     color::Color,
     row, text,
-    text::{RichLayoutOptions, measure_with},
+    text::{RichLayoutOptions, measure_line_metrics_with, measure_with},
 };
 use rune_kit::{
     Kit, ScrollBar, SidebarHeader,
@@ -389,21 +389,28 @@ impl ReviewCard for Review {
         let width = width.min(460.);
         let padding = (10., 6.);
         let inner = (width - 2. * (padding.0 + 1.)).max(1.);
-        let (_, body) = measure_with(
+        let lines = measure_line_metrics_with(
             reason,
-            &[],
             kit.ty.ui,
             Some(inner),
             RichLayoutOptions::default().wrap_anywhere(),
         );
-        let height = (line + body.ceil() + 2. * (padding.1 + 1.)).max(line * 3.);
+        let chrome = line + 2. * (padding.1 + 1.);
+        let body = lines.last().map_or(0., |row| row.block_max.ceil());
+        // The Markdown preview has an unbounded card in its own scrolling document.
+        let limit = if limit.is_finite() && let Some(fifth) = lines.get(4) {
+            limit.min(chrome + fifth.block_max.ceil())
+        } else {
+            limit
+        };
+        let height = (chrome + body).max(line * 3.).min(limit);
         let reason = text(reason.to_owned())
             .font(kit.ty.ui)
             .color(kit.c.text_base)
             .w_full()
             .wrap_anywhere();
-        let content = col().key("proposal-reason").w_full().px(padding.0).py(padding.1);
-        let content = if height > limit {
+        let content = col().key("proposal-reason").w_full();
+        let content = if chrome + body > height {
             content
                 .grow(1.)
                 .min_h(0.)
@@ -413,7 +420,7 @@ impl ReviewCard for Review {
         } else {
             content.child(reason)
         };
-        let height = height.min(limit);
+        let content = col().w_full().h(height - line - 2.).px(padding.0).py(padding.1).child(content);
         let panel = col()
             .key("floating-review")
             .size(width, height)

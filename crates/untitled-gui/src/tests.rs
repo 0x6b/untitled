@@ -1772,6 +1772,38 @@ fn editor_expands_wrapped_diffs_and_scrolls_overflow_without_moving_the_draft() 
 }
 
 #[test]
+fn editor_reason_scrolls_only_beyond_five_visual_lines() {
+    let mut heights = Vec::new();
+    for (reason, scrolls) in [
+        ("一\n二\n三\n四".to_owned(), false),
+        ("一\n二\n三\n四\n五".to_owned(), false),
+        ("一\n二\n三\n四\n五\n六".to_owned(), true),
+        ("折り返し".repeat(60), true),
+    ] {
+        let mut rt = editor("雨");
+        rt.update(|s, tx| {
+            let ed = s.session.get_mut().active();
+            ed.set_mode(Mode::Normal);
+            let change = ChangeSet { reason, edits: vec![(0..3, "晴れ".into())] };
+            let review = Review::proposal(&mut ed.buffer, vec![change], (1, 0));
+            s.reviews.get_mut().insert(ed.buffer.document_id().clone(), review);
+            s.changed(tx);
+        });
+        rt.frame(0.2);
+        heights.push(rt.presented("floating-review").unwrap().0[3]);
+        let (x, y) = rt.find("proposal-reason").unwrap();
+        rt.pointer_move(x, y);
+        rt.wheel_event(WheelEvent::new(0., -500.).at(x, y));
+        rt.frame(0.2);
+        let offset = rt.scroll_offset_f64("proposal-reason").unwrap_or_default().1;
+        assert_eq!(offset > 0., scrolls);
+    }
+    assert!(heights[0] < heights[1]);
+    assert_eq!(heights[1], heights[2]);
+    assert_eq!(heights[1], heights[3]);
+}
+
+#[test]
 fn proposal_text_matches_the_manuscript_across_zoom_changes() {
     let before = "答えが無い項目は、一覧で返す。";
     let after = "答えがない項目は、一覧で返す。";
