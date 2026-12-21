@@ -295,6 +295,7 @@ mod tests {
     use untitled_core::editor::session::Session;
 
     use super::*;
+    use crate::ed::MAX_REQUESTS_PER_TURN;
 
     #[test]
     fn research_is_isolated_unless_forked_and_never_inherits_actions() {
@@ -327,7 +328,7 @@ mod tests {
 
     #[test]
     fn wait_returns_the_fast_agent_while_the_first_is_still_blocked() {
-        let mut agents = Agents::new(Arc::new(AtomicUsize::new(32)));
+        let mut agents = Agents::new(Arc::new(AtomicUsize::new(MAX_REQUESTS_PER_TURN)));
         let (started, ready) = channel();
         let (release, blocked) = channel();
         let limit = Duration::from_secs(3);

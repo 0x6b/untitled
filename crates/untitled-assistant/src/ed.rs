@@ -19,6 +19,9 @@ pub use untitled_tools::{Action, Document, Receipt, Target, ToolResult};
 
 use crate::{definitions::Turn, review::Review};
 
+// Ed and its agents share this budget, including the final reply.
+const MAX_REQUESTS_PER_TURN: usize = 1024;
+
 pub fn suggest_title(thread: &Thread, current: Option<&str>, explicit: bool) -> Option<String> {
     if thread.messages.is_empty() {
         return None;
@@ -84,7 +87,7 @@ pub fn run(
     let query = web_query(prompt)?;
     let mut tools = definitions(document.tools(), true);
     let instructions = chat_instructions(&turn.prepare(&mut tools));
-    let remaining = Arc::new(AtomicUsize::new(32));
+    let remaining = Arc::new(AtomicUsize::new(MAX_REQUESTS_PER_TURN));
     let mut agents = Agents::new(remaining.clone());
     let running = {
         let delta = delta.clone();
