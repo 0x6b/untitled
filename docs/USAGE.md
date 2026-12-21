@@ -477,7 +477,9 @@ In the live preview, click a task checkbox to edit the original Markdown. Undo i
 
 Click an image or a rendered Mermaid diagram in the live preview to enlarge it. Press <kbd>Esc</kbd> or click again to close the enlarged view.
 
-Use <kbd>j</kbd> and <kbd>k</kbd> or the mouse wheel to scroll. Press <kbd>Esc</kbd> to return to the source near the current section. Double-click prose to edit at that character. For complex blocks, the editor jumps to the start of the block. Double-click a proposed change to jump to the original edit location.
+Use <kbd>j</kbd> and <kbd>k</kbd> or the mouse wheel to scroll. Press <kbd>g</kbd> <kbd>g</kbd> to jump to the top or <kbd>g</kbd> <kbd>e</kbd> to jump to the bottom.
+
+Press <kbd>Esc</kbd> to return to the source near the current section. Double-click prose to edit at that character. For complex blocks, the editor jumps to the start of the block. Double-click a proposed change to jump to the original edit location.
 
 The live preview shows the selected Ed proposal without changing the document. Plain text uses red strikethrough for deletions and green for additions. For code, diagrams and tables, the original appears above the replacement. When the rendered text would hide an edit, such as a link destination, the same two blocks show the Markdown source.
 

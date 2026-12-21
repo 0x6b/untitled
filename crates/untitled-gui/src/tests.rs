@@ -469,6 +469,45 @@ fn preview_command_completes_and_toggles_the_same_pane_as_space_v() {
 }
 
 #[test]
+fn preview_navigation_scrolls_without_editing_until_escape() {
+    let src = "Paragraph\n\n".repeat(100);
+    let mut rt = editor(&src);
+    let press = |rt: &mut Runtime<Workspace>, key, mods| {
+        rt.key(KeyEvent { key, mods });
+        for _ in 0..10 {
+            rt.frame(0.05);
+        }
+    };
+    let text = |rt: &mut Runtime<Workspace>, s: &str| {
+        press(rt, Key::Text(s.into()), rune::Mods::NONE);
+    };
+    let offset = |rt: &Runtime<Workspace>| rt.scroll_offset_f64("preview").unwrap().1;
+    press(&mut rt, Key::Escape, rune::Mods::NONE);
+    text(&mut rt, " v");
+    text(&mut rt, "j");
+    assert_eq!(offset(&rt), 48.);
+    text(&mut rt, "k");
+    assert_eq!(offset(&rt), 0.);
+    text(&mut rt, "g");
+    press(&mut rt, Key::Escape, rune::Mods::NONE);
+    text(&mut rt, "e");
+    assert_eq!(offset(&rt), 0.);
+    text(&mut rt, "g");
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("g …")));
+    text(&mut rt, "e");
+    assert!(rt.find("section-99").is_some());
+    assert!(rt.state.session.get_mut().active().top > 150);
+    text(&mut rt, "gg");
+    assert_eq!(offset(&rt), 0.);
+    text(&mut rt, "ixdu");
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), src);
+    press(&mut rt, Key::Escape, rune::Mods::NONE);
+    assert!(rt.find("editor").is_some());
+    text(&mut rt, "ggiX");
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), format!("X{src}"));
+}
+
+#[test]
 fn preview_diagram_captures_input_until_escape_or_click() {
     let src = "```mermaid\nflowchart TD\nA --> B\n```";
     let mut rt = editor(src);

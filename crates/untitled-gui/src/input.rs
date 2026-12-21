@@ -121,7 +121,7 @@ impl Workspace {
                 return;
             }
             ed.reading = !ed.reading;
-            self.previews.get_mut().prefix = false;
+            self.previews.get_mut().prefix = Pending::None;
             self.previews.get_mut().editor_position = None;
             return;
         }
@@ -492,6 +492,19 @@ impl Workspace {
         true
     }
 
+    fn preview_scroll(&mut self, key: K, tx: &mut Tx) {
+        match key {
+            K::Char('j') | K::Down => tx.scroll_by_f64("preview", None, Some(48.)),
+            K::Char('k') | K::Up => tx.scroll_by_f64("preview", None, Some(-48.)),
+            K::PageDown => tx.scroll_page("preview", 1),
+            K::PageUp => tx.scroll_page("preview", -1),
+            K::Home => tx.scroll_to_instant("preview", 0., 0.),
+            K::End => tx.scroll_to_bottom_instant("preview"),
+            _ => return,
+        }
+        self.previews.get_mut().keyboard_scroll = true;
+    }
+
     fn input(&mut self, key: K, mut mods: Mods, tx: &mut Tx) {
         use PrefixCommand::Gui;
         if matches!(key, K::Char('+' | '=' | '-')) {
@@ -508,6 +521,7 @@ impl Workspace {
             key
         };
         let mut binding = PrefixCommand::shortcut(shortcut, mods);
+        let preview_prefix = take(&mut self.previews.get_mut().prefix);
         if let Some(Gui(
             cmd @ (GuiCommand::Chat | GuiCommand::ToggleFiles | GuiCommand::ToggleOutline),
         )) = binding
@@ -584,11 +598,10 @@ impl Workspace {
         }
         if preview && self.session.get_mut().active().mode() != Mode::Command {
             if matches!(binding, Some(PrefixCommand::TabNumber(_) | PrefixCommand::Workspace(_))) {
-                self.previews.get_mut().prefix = false;
                 if let Some(outcome) = self.session.get_mut().workspace_key(key, mods) {
                     self.finish(outcome, tx);
                 }
-            } else if take(&mut self.previews.get_mut().prefix) {
+            } else if preview_prefix == Pending::Space {
                 match key {
                     K::Char('v') => self.toggle(Panel::Preview, tx),
                     K::Char('d') => self.gui(GuiCommand::ToggleReview, tx),
@@ -604,30 +617,20 @@ impl Workspace {
             {
                 self.gui(cmd, tx);
             } else if mods.is_empty() || mods == Mods::SHIFT {
-                self.previews.get_mut().keyboard_scroll = matches!(
-                    key,
-                    K::Char('j' | 'k')
-                        | K::Down
-                        | K::Up
-                        | K::PageDown
-                        | K::PageUp
-                        | K::Home
-                        | K::End
-                );
-                match key {
-                    K::Char(' ') => self.previews.get_mut().prefix = true,
-                    K::Esc => self.toggle(Panel::Preview, tx),
-                    K::Char(':') => {
+                let previews = self.previews.get_mut();
+                previews.keyboard_scroll = false;
+                match (preview_prefix, key) {
+                    (Pending::None, K::Char(' ')) => previews.prefix = Pending::Space,
+                    (Pending::None, K::Char('g')) => previews.prefix = Pending::Goto,
+                    (Pending::None, K::Esc) => self.toggle(Panel::Preview, tx),
+                    (Pending::None, K::Char(':')) => {
                         let ed = self.session.get_mut().active();
                         ed.set_mode(Mode::Normal);
                         ed.key_with_register(key, &mut self.register);
                     }
-                    K::Char('j') | K::Down => tx.scroll_by_f64("preview", None, Some(48.)),
-                    K::Char('k') | K::Up => tx.scroll_by_f64("preview", None, Some(-48.)),
-                    K::PageDown => tx.scroll_page("preview", 1),
-                    K::PageUp => tx.scroll_page("preview", -1),
-                    K::Home => tx.scroll_to_instant("preview", 0., 0.),
-                    K::End => tx.scroll_to_bottom_instant("preview"),
+                    (Pending::Goto, K::Char('g')) => self.preview_scroll(K::Home, tx),
+                    (Pending::Goto, K::Char('e')) => self.preview_scroll(K::End, tx),
+                    (Pending::None, key) => self.preview_scroll(key, tx),
                     _ => (),
                 }
             }

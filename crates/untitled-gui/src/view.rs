@@ -411,7 +411,11 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let (mut content, status) = if session.tabs.is_empty() || preview {
         let ed = session.active();
         let (body, label) = if preview {
-            let label = if s.previews.borrow().prefix { "Space …" } else { "Preview" };
+            let label = match s.previews.borrow().prefix {
+                Pending::Space => "Space …",
+                Pending::Goto => "g …",
+                _ => "Preview",
+            };
             (s.embedded_preview(ed, &kit, main, m), label.to_owned())
         } else {
             let label = if ed.mode().is_editing() {

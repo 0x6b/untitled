@@ -49,7 +49,7 @@ use tokio::{
     time::sleep,
 };
 use tokio_stream::{StreamExt, wrappers::WatchStream};
-use untitled_core::editor::{DocumentId, Editor, TextVersion};
+use untitled_core::editor::{DocumentId, Editor, Pending, TextVersion};
 use untitled_markdown::{HtmlTarget, LocatedSection, Section};
 use uuid::Uuid;
 
@@ -203,7 +203,7 @@ struct Preview {
 
 #[derive(Default)]
 pub struct Previews {
-    pub prefix: bool,
+    pub prefix: Pending,
     proposal: Option<Proposal>,
     pub(super) editor_position: Option<(DocumentId, usize)>,
     pub(super) visible_start: usize,
