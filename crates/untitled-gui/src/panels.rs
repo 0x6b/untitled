@@ -20,6 +20,7 @@ pub struct Panels {
     pub right: RefCell<PaneState>,
     // Window changes start from the last frame, not the saved divider positions.
     visible: Cell<Option<Widths>>,
+    pub terminal_height: Cell<Option<f32>>,
 }
 
 #[derive(Clone, Copy, Default)]

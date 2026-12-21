@@ -134,6 +134,39 @@ impl Workspace {
 }
 
 #[test]
+fn growing_the_window_keeps_the_current_terminal_height() {
+    let mut rt = editor("abc");
+    rt.update(|s, tx| {
+        s.terminal.get_mut().visible = true;
+        s.changed(tx);
+    });
+    rt.frame(0.02);
+    let (_, initial) = rt.find("bottom-resize").unwrap();
+    rt.set_viewport((760., 620.), 1.);
+    rt.frame(0.02);
+    let (x, y) = rt.find("bottom-resize").unwrap();
+    assert_eq!(y, initial + 200.);
+
+    rt.pointer_down(x, y);
+    rt.pointer_move(x, y - 80.);
+    rt.pointer_up(x, y - 80.);
+    rt.frame(0.02);
+    let dragged = rt.find("bottom-resize").unwrap().1;
+    assert!((dragged - (y - 80.)).abs() < 1.);
+    rt.set_viewport((760., 720.), 1.);
+    rt.frame(0.02);
+    assert_eq!(rt.find("bottom-resize").unwrap().1, dragged + 100.);
+
+    rt.set_viewport((760., 300.), 1.);
+    rt.frame(0.02);
+    let constrained = rt.find("bottom-resize").unwrap().1;
+    assert!(constrained > dragged - 320.);
+    rt.set_viewport((760., 620.), 1.);
+    rt.frame(0.02);
+    assert_eq!(rt.find("bottom-resize").unwrap().1, constrained + 320.);
+}
+
+#[test]
 fn terminal_focus_and_shortcuts_follow_the_build_ime_policy() {
     let mut rt = editor("abc");
     rt.state.session.get_mut().new_scratch();

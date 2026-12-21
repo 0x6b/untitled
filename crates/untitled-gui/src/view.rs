@@ -399,12 +399,13 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let available = (h - DIVIDER).max(0.);
     let min_editor = (line * if stacked { 8. } else { 4. }).min(available * 0.55);
     let max_panel = available - min_editor;
-    let min_panel = (3. * line).min(max_panel);
-    let panel_h = session
-        .display
-        .terminal_height
+    let current = s.panels.terminal_height.get();
+    let min_panel = (3. * line).min(max_panel).min(current.unwrap_or(max_panel));
+    let panel_h = current
+        .or(session.display.terminal_height)
         .unwrap_or(height * 0.4)
         .clamp(min_panel, max_panel);
+    s.panels.terminal_height.set(terminal.then_some(panel_h));
     let pane_h = if terminal { available - panel_h } else { h };
     let panes = session.panes;
     s.previews.borrow_mut().sync(&session.tabs);
@@ -534,6 +535,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         let bottom = s.terminal.borrow_mut().panel(main, panel_h, cell, line, font);
         let resize = move |s: &mut Workspace, size, tx: &mut Tx| {
             s.session.get_mut().display.terminal_height = size;
+            s.panels.terminal_height.set(size);
             s.changed(tx);
         };
         editor = SplitPane::vertical(pane_h / available.max(1.), editor, bottom)
