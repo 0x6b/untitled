@@ -14,6 +14,7 @@ For a key-by-key comparison with Helix, see [Helix keymap support](KEYMAP.md).
   - [Conversation history and handoff](#conversation-history-and-handoff)
   - [Writing guidance and skills](#writing-guidance-and-skills)
   - [What Ed can read](#what-ed-can-read)
+  - [Project file operations](#project-file-operations)
   - [Review decisions and storage](#review-decisions-and-storage)
   - [Reading and searching chats](#reading-and-searching-chats)
 - [Desktop file browser](#desktop-file-browser)
@@ -346,6 +347,14 @@ Tell Ed which files to edit, for example “Make the headings in chapters 1 and 
 Click a file name in Ed’s reply to see its first pending change. In Normal mode, if the current tab has no pending review, **Alt+N / Alt+P** start at the first or last pending change in the current conversation’s latest unfinished Project Review. The same keys move between changes in path and text order, opening tabs as needed. **Alt+A / Alt+D** accept or decline the current change set and advance, even at a file boundary. **Switching tabs saves the file you leave**, including normal Markdown formatting. A failed save pauses navigation. Undo works per document. The **↩** link takes you back to the starting tab and caret.
 
 Ed shows pending counts per file. If the source has changed since Ed read it, Review skips stale proposals and marks the file **Recheck**. Ask again for that file.
+
+### Project file operations
+
+Try “Create `notes/cast.md` with a list of the characters”, “Move `draft.md` to `chapters/01.md`”, or “Save this scratch as `intro.md`”. Paths start at the **project root**, even when the current file is in a subfolder. Use an existing folder and a new filename. For a rename, give a new name in the same folder.
+
+Ed shows one file proposal at a time above the chat input. Check the project, paths and, for a new file or scratch, the text. Click **Create file**, **Move file** or **Save scratch** to proceed, or **Decline** to cancel. With the proposal visible, use <kbd>Alt</kbd>+<kbd>A</kbd> to accept or <kbd>Alt</kbd>+<kbd>D</kbd> to decline. Chat replies cannot approve a file operation. If the source changes or the destination is taken, ask again. Saving a project scratch uses normal save formatting.
+
+Moving a file keeps its revision history and leaves unsaved edits in the tab. Undo edits the text at the new location. To move the file back, request another move. Links that use a document ID still work. Ask separately to update Markdown links that use the old path.
 
 ### Project history and research
 

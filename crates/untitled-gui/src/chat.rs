@@ -41,6 +41,7 @@ use crate::{
 pub(crate) mod agents;
 mod btw;
 mod completion;
+pub(crate) mod file;
 pub(crate) mod git;
 mod handoff;
 mod history;
@@ -376,6 +377,9 @@ impl Chat {
 
     pub fn prompt(&self) -> Option<&Editor> {
         let side = self.0.as_ref()?;
+        if side.chats.active.view.file.is_some() {
+            return None;
+        }
         if let Some(commit) = &side.chats.active.view.commit {
             return commit.input();
         }
@@ -389,6 +393,9 @@ impl Chat {
 
     pub fn prompt_mut(&mut self) -> Option<&mut Editor> {
         let side = self.0.as_mut()?;
+        if side.chats.active.view.file.is_some() {
+            return None;
+        }
         if let Some(commit) = &mut side.chats.active.view.commit {
             return commit.input_mut();
         }
@@ -515,7 +522,7 @@ impl Workspace {
         let scope = self.session.borrow().conversation_scope();
         chat.chats.iter().any(|c| {
             c.thread.document == scope
-                && (c.running() || c.view.commit.is_some() || self.project_pending(c.thread.id))
+                && (c.running() || c.view.confirming() || self.project_pending(c.thread.id))
         }) || chat.handoff.is_some()
     }
 
@@ -559,8 +566,8 @@ impl Workspace {
     pub(super) fn open_uri_chat(&mut self, id: i64, position: Option<usize>, tx: &mut Tx) {
         self.show_ed(tx);
         let Some(chat) = &mut self.chat.0 else { return };
-        if chat.chats.active.view.commit.is_some() {
-            chat.chats.active.notice = "Finish the commit first".into();
+        if chat.chats.active.view.confirming() {
+            chat.chats.active.notice = "Finish the local confirmation first".into();
             return;
         }
         let Ok(other) = chat.result_thread(id) else { return };
@@ -628,7 +635,7 @@ impl Workspace {
             self.session.get_mut().active().msg = "Open an editable conversation first".into();
             return;
         }
-        if chat.chats.active.view.commit.is_some()
+        if chat.chats.active.view.confirming()
             || local_command(chat.prompt.buffer.text()).is_some()
         {
             self.session.get_mut().active().msg = "Finish the Ed command first".into();
@@ -654,6 +661,7 @@ impl Workspace {
         if self.chat_focused
             && let Some(chat) = &mut self.chat.0
             && !chat.chats.detached()
+            && !chat.chats.active.view.confirming()
         {
             chat.screen = Screen::Compose;
             chat.quote(self.session.get_mut().active());
@@ -664,6 +672,7 @@ impl Workspace {
     pub fn chat_paste(&mut self, value: &str) {
         if self.chat_focused
             && let Some(chat) = &mut self.chat.0
+            && chat.chats.active.view.file.is_none()
         {
             if let Some(commit) = &mut chat.chats.active.view.commit {
                 return commit.paste(value);
@@ -872,7 +881,7 @@ impl Workspace {
     pub(super) fn chat_command(&mut self, command: GuiCommand, tx: &mut Tx) {
         use GuiCommand::*;
         let Some(chat) = &mut self.chat.0 else { return };
-        if chat.chats.active.view.commit.is_some() && !matches!(command, StopChat) {
+        if chat.chats.active.view.confirming() && !matches!(command, StopChat) {
             return;
         }
         let latest = chat.chats.active.thread.messages.len().saturating_sub(1);
@@ -920,6 +929,13 @@ impl Workspace {
             return true;
         };
         if !self.chat_focused {
+            return true;
+        }
+        if chat.chats.active.view.file.is_some() {
+            if matches!((key, mods), (K::Esc, _) | (K::Char('c'), Mods::CONTROL)) {
+                crate::ed::stop(&mut chat.chats.active, &mut chat.chats.store);
+                chat.chats.active.notice = "File operation declined".into();
+            }
             return true;
         }
         if chat.chats.active.view.commit.is_some() {
@@ -1568,17 +1584,18 @@ impl Workspace {
         };
         let chat = &side.chats.active;
         let btw = chat.thread.btw.is_some();
+        let paused = chat.view.file.is_some();
         let messages = &chat.thread.messages;
         let cell = font * (9. / 16.);
         let usage = Meter { fraction: side.chats.usage(), btw };
-        let indicators = if matches!(side.screen, Screen::Compose) && chat.view.commit.is_none() {
+        let indicators = if matches!(side.screen, Screen::Compose) && !chat.view.confirming() {
             usage.width(kit) + 4. + if chat.running() { kit.text_size(16.) + 4. } else { 0. }
         } else {
             0.
         };
         let cols = ((width - 30. - indicators) / cell).max(4.) as usize;
         side.cols.set(cols);
-        let finding = self.chat.searching();
+        let finding = !paused && self.chat.searching();
         let rows = ((height / line) as usize)
             .saturating_sub(if finding { 4 } else { 3 })
             .max(1);
@@ -1633,7 +1650,8 @@ impl Workspace {
                 .build(header_kit)
                 .key(label)
         };
-        match &side.screen {
+        let screen = if paused { &Screen::Compose } else { &side.screen };
+        match screen {
             _ if let Some(commit) = &chat.view.commit => {
                 panel = panel.header(header(SidebarHeader::new("Ed · Git")));
                 body = commit.body(kit, body, font);
@@ -1747,17 +1765,19 @@ impl Workspace {
                 let selection =
                     if chat.running() { chat.view.sent_selection } else { side.has_selection };
                 let mut actions = row().items_center();
-                if !side.chats.detached() && side.handoff.is_none() {
-                    actions = actions.child(button(header_kit, metrics, btw));
+                if !paused {
+                    if !side.chats.detached() && side.handoff.is_none() {
+                        actions = actions.child(button(header_kit, metrics, btw));
+                    }
+                    actions = actions
+                        .child(action(&CLOCK, "History (Ctrl+L)", K::Char('l'), Mods::CONTROL))
+                        .child(action(
+                            &SEARCH,
+                            "Search chat (Ctrl+Shift+F)",
+                            K::Char('f'),
+                            Mods::CONTROL | Mods::SHIFT,
+                        ));
                 }
-                actions = actions
-                    .child(action(&CLOCK, "History (Ctrl+L)", K::Char('l'), Mods::CONTROL))
-                    .child(action(
-                        &SEARCH,
-                        "Search chat (Ctrl+Shift+F)",
-                        K::Char('f'),
-                        Mods::CONTROL | Mods::SHIFT,
-                    ));
                 if !messages.is_empty() {
                     let copy = metrics.panel_button(header_kit, &COPY);
                     actions = actions.child(copy_button(header_kit, copy, chat.thread.id, None));
@@ -1842,9 +1862,11 @@ impl Workspace {
                     .wrap_anywhere(),
             );
         }
-        if (chat.view.commit.is_some() || !matches!(side.screen, Screen::History))
-            && let Some(input) = self.chat.prompt()
+        let input = if paused { Some(&side.prompt) } else { self.chat.prompt() };
+        if (chat.view.commit.is_some() || !matches!(screen, Screen::History))
+            && let Some(input) = input
         {
+            let focused = side.focused && !paused;
             let mode = input.mode();
             let (mut value, mut caret) = if mode.is_editing() {
                 (input.buffer.text().to_owned(), input.buffer.head())
@@ -1854,7 +1876,7 @@ impl Workspace {
             let navigating = matches!(mode, Mode::Normal | Mode::Select);
             let mut highlight =
                 navigating.then(|| Highlight::Selection(input.buffer.primary_range()));
-            if side.focused && !navigating {
+            if focused && !navigating {
                 let local = input.japanese_preedit();
                 let preedit = local.as_deref().unwrap_or(marked);
                 if local.is_some() {
@@ -1885,8 +1907,9 @@ impl Workspace {
                 .py(5.)
                 .radius(8.)
                 .fill(if btw && !finding { side_background(kit) } else { kit.c.layer_01 })
-                .border(1., if side.focused { kit.c.border_focus } else { kit.c.border_muted })
-                .on_press(|s: &mut Workspace, tx: &mut Tx| {
+                .border(1., if focused { kit.c.border_focus } else { kit.c.border_muted });
+            if !paused {
+                prompt = prompt.on_press(|s: &mut Workspace, tx: &mut Tx| {
                     if s.composing() {
                         return;
                     }
@@ -1894,13 +1917,16 @@ impl Workspace {
                     s.chat_focused = true;
                     s.changed(tx);
                 });
-            let extra = if finding { 0 } else { 5 };
+            }
+            let extra = if finding || paused { 0 } else { 5 };
             let first = cursor.row.saturating_sub(extra);
             let style = metrics.grid_font(metrics.mono());
             for i in first..=(first + extra).min(layout.last_row()) {
                 let range = layout.visible_bytes(i, 1);
                 let content = if value.is_empty() {
-                    let hint = if chat.view.commit.is_some() {
+                    let hint = if paused {
+                        "Review the file proposal to continue"
+                    } else if chat.view.commit.is_some() {
                         "Type here…"
                     } else if finding {
                         "Search messages and drafts…"
@@ -1914,11 +1940,13 @@ impl Workspace {
                         "Streaming…  Ctrl+C to stop"
                     };
                     text(hint).font(style).color(kit.c.text_muted).pl(3.).truncate()
+                } else if paused {
+                    text(value[range.clone()].to_owned()).font(style).color(kit.c.text_muted)
                 } else {
                     styled(&value, range.clone(), highlight.as_ref(), theme, style)
                 };
                 let mut line_view = row().h(line).w_full().items_center().child(content);
-                if side.focused && cursor.row == i {
+                if focused && cursor.row == i {
                     let x = measure_byte_x_with(
                         value[range.clone()].trim_end_matches(['\r', '\n']),
                         caret - range.start,
@@ -1942,7 +1970,9 @@ impl Workspace {
                 prompt = prompt.child(line_view);
             }
             let field = col().w_full().px(6.);
-            if chat.view.commit.is_some() {
+            if let Some(file) = &chat.view.file {
+                bottom = Some(field.pb(4.).gap(6.).child(file.card(kit, font, height)).child(prompt));
+            } else if chat.view.commit.is_some() {
                 bottom = Some(prompt);
             } else if finding {
                 content = content.child(field.pt(6.).child(prompt));

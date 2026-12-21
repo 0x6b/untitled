@@ -569,6 +569,16 @@ impl Workspace {
                 return;
             }
         }
+        if let Some(Gui(cmd @ (GuiCommand::AcceptReview | GuiCommand::DeclineReview))) = binding
+            && !tx.key_repeat()
+            && !self.terminal.get_mut().focused()
+            && self.sidebar_focus.is_none()
+            && (self.chat_focused
+                || (!self.reading() && self.session.get_mut().active().mode() == Mode::Normal))
+            && self.decide_file(cmd == GuiCommand::AcceptReview, None)
+        {
+            return;
+        }
         if self.chat_focused {
             if let K::Char('m' | 'M') = key
                 && mods == (Mods::CONTROL | Mods::SHIFT)

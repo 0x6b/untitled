@@ -36,7 +36,7 @@ use crate::tests::editor;
 use crate::{Panel, app};
 use crate::{
     Workspace,
-    chat::{agents::Research, git::Commit},
+    chat::{agents::Research, file::FileProposal, git::Commit},
     review::ProjectReview,
 };
 
@@ -90,6 +90,13 @@ pub struct ChatView {
     pub sources: Vec<String>,
     pub research: HashMap<usize, Research>,
     pub commit: Option<Commit>,
+    pub file: Option<FileProposal>,
+}
+
+impl ChatView {
+    pub fn confirming(&self) -> bool {
+        self.commit.is_some() || self.file.is_some()
+    }
 }
 
 pub struct Request {
@@ -143,6 +150,7 @@ impl Workspace {
 
 pub fn stop(chat: &mut Conversation, store: &mut Store) {
     chat.view.commit = None;
+    chat.view.file = None;
     if let Some(request) = chat.request.take() {
         finish_research(chat, request.message.1 - 1, store);
         chat.notice = "Stopped".into();
@@ -288,10 +296,30 @@ fn receive(
                 focus_editor |= result.is_ok();
                 let _ = request.confirm.send(result);
             }
+            Update::Apply(Action::FileOperation(operation)) => {
+                let original = request.target.as_ref().is_some_and(|t| {
+                    t.project_root() == session.project_root() && t.matches_tab(session.active())
+                });
+                if !original || chat.view.confirming() {
+                    let _ = request.confirm.send(Err("Return to the original project and tab"));
+                    continue;
+                }
+                let result = match FileProposal::prepare(session, operation) {
+                    Ok(proposal) => {
+                        chat.view.file = Some(proposal);
+                        Ok(Receipt::Pending)
+                    }
+                    Err(error) => {
+                        chat.notice = error.to_string();
+                        Err("File operation unavailable; see local notice")
+                    }
+                };
+                let _ = request.confirm.send(result);
+            }
             Update::Apply(Action::GitDiff) => {
                 let editor = session.active();
                 if !request.target.as_ref().is_some_and(|t| t.matches_tab(editor))
-                    || chat.view.commit.is_some()
+                    || chat.view.confirming()
                 {
                     let _ = request.confirm.send(Err("Return to the original tab and try again"));
                     continue;
@@ -576,6 +604,189 @@ fn streaming_reply_completes_an_alert_without_formatting_the_prompt() {
     rt.frame(0.02);
     for label in ["**literal**", "Tip", "diagram"] {
         assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(label)), "{label}");
+    }
+}
+
+#[test]
+fn file_proposals_require_local_approval_on_the_original_tab() {
+    use std::fs;
+
+    use rune::{Key, KeyEvent, PhysicalKeyCode};
+    use serde_json::json;
+
+    use crate::{K, Mode, Mods};
+
+    let alt = |rt: &mut Runtime<Workspace>, key| {
+        if cfg!(target_os = "macos") {
+            let (physical, text) = match key {
+                'a' => (PhysicalKeyCode::KeyA, "å"),
+                'd' => (PhysicalKeyCode::KeyD, "∂"),
+                _ => unreachable!(),
+            };
+            rt.key_with(
+                KeyEvent { key: Key::Text(text.into()), mods: rune::Mods::ALT },
+                physical,
+                Some(key),
+            );
+        } else {
+            rt.key(KeyEvent { key: Key::Command(key), mods: rune::Mods::ALT });
+        }
+        rt.frame(0.3);
+    };
+    for case in [
+        "create", "decline", "other tab", "move", "save_scratch", "chat decline", "editor decline",
+    ] {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("session.sqlite");
+        let root = dir.path().join("Book");
+        fs::create_dir(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let source = root.join("draft.md");
+        let target = root.join("chapter.md");
+        let draft = "# A rainy morning\n";
+        let preview = "# Chapter one\n\nIt rained all morning.\n"
+            .repeat(if case == "decline" { 25 } else { 1 });
+        let mut session = Session::restore(&db).unwrap();
+        session.open_folder(&root).unwrap();
+        if case == "save_scratch" {
+            session.new_scratch();
+            session.active().replace(0, 0, draft);
+        } else {
+            fs::write(&source, draft).unwrap();
+            session.add(Some(source.clone())).unwrap();
+        }
+        let mut rt = app(session, db, None).headless_runtime((1120., 640.), Env::new(false, 1.));
+        let s = &mut rt.state;
+        s.toggle(Panel::Ed, &mut Tx::default());
+        let (chat, store) = s.chat.conversation(0).unwrap();
+        chat.thread.messages.push(Message::new(Role::User, "Prepare chapter.md"));
+        chat.persist(store);
+        let id = chat.thread.id;
+        let session = s.session.get_mut();
+        let (tab, mut doc) = Document::capture_tabs(session, s.file.clone(), id);
+        let (confirm, replies) = channel();
+        let token = Arc::new(());
+        chat.request = Some(Request {
+            target: Some(tab),
+            document: session.active().buffer.document_id().clone(),
+            message: (id, 1),
+            receipt: false,
+            confirm,
+            receiver: unbounded().1,
+            token: token.clone(),
+        });
+        let next = "Check the opening paragraph";
+        s.chat_paste(next);
+        let mut args = json!({
+            "path":"chapter.md", "operation":"create", "file_id":null, "text":null
+        });
+        let (button, expected) = match case {
+            "move" => {
+                let read = doc.invoke("read_project_file", &json!({"path":"draft.md"}), |_| {
+                    unreachable!()
+                });
+                args["operation"] = json!(case);
+                args["file_id"] = read["file_id"].clone();
+                ("Move file", "From: draft.md")
+            }
+            "save_scratch" => {
+                args["operation"] = json!(case);
+                ("Save scratch", draft)
+            }
+            _ => {
+                args["text"] = json!(preview);
+                (if case == "decline" { "Decline" } else { "Create file" }, preview.as_str())
+            }
+        };
+        let result = doc.invoke("propose_file_operations", &args, |action| {
+            rt.update(|s, tx| s.ed_updates(id, &token, vec![Update::Apply(action)], tx));
+            replies.try_recv().unwrap()
+        });
+        assert_eq!(result, "pending", "{case}");
+        rt.update(|s, tx| {
+            let reply = Update::Text("Please review the proposal below.".into());
+            s.ed_updates(id, &token, vec![reply], tx);
+            s.chat.conversation(id).unwrap().0.request.take();
+            s.chat_paste("unrelated");
+            s.chat_key(K::Enter, Mods::CONTROL, tx);
+            assert_eq!(s.chat.conversation(id).unwrap().0.thread.draft, next);
+            if case == "other tab" {
+                s.session.get_mut().new_scratch();
+            }
+            s.changed(tx);
+        });
+        rt.frame(0.3);
+        assert!(!target.exists());
+        assert_eq!(source.exists(), case != "save_scratch");
+        for value in ["Prepare chapter.md", next, "To: chapter.md", expected] {
+            assert!(
+                rt.elements().iter().any(|e| e.text.as_deref() == Some(value)),
+                "{case}: {value}"
+            );
+        }
+        let [_, history, _, h] = rt.presented(&format!("history-{id}")).unwrap().0;
+        let [_, card, _, height] = rt.presented("file-proposal").unwrap().0;
+        let [_, prompt, _, _] = rt.presented("prompt").unwrap().0;
+        assert!(h > 0. && history + h <= card && card + height <= prompt);
+        assert!(rt.find("prompt-caret").is_none() && rt.state.chat.prompt().is_none());
+        if case == "decline" {
+            let (x, y) = rt.find("file-preview").unwrap();
+            rt.wheel_event(rune::WheelEvent::new(0., -140.).at(x, y));
+            rt.frame(0.3);
+            assert!(rt.scroll_offset_f64("file-preview").unwrap().1 > 0.);
+            assert_eq!(rt.presented("file-proposal").unwrap().0[1], card);
+        }
+        match case {
+            "move" | "chat decline" => {
+                assert!(rt.state.chat_focused);
+                rt.repeat_key(KeyEvent { key: Key::Command('a'), mods: rune::Mods::ALT });
+                rt.frame(0.3);
+                assert!(rt.find("Decline").is_some());
+                alt(&mut rt, if case == "move" { 'a' } else { 'd' });
+            }
+            "save_scratch" | "editor decline" => {
+                rt.update(|s, tx| {
+                    s.focus_editor(tx);
+                    s.session.get_mut().active().set_mode(Mode::Normal);
+                    s.changed(tx);
+                });
+                rt.frame(0.3);
+                if case == "editor decline" {
+                    rt.set_viewport((360., 640.), 1.);
+                    rt.frame(0.3);
+                    assert!(rt.state.panels.ed && rt.find("Decline").is_none());
+                    alt(&mut rt, 'a');
+                    assert!(!target.exists());
+                    rt.update(|s, tx| {
+                        s.panels.reset();
+                        s.session.get_mut().active().set_mode(Mode::Insert);
+                        s.changed(tx);
+                    });
+                    rt.set_viewport((1120., 640.), 1.);
+                    rt.frame(0.3);
+                    alt(&mut rt, 'd');
+                    assert!(rt.find("Decline").is_some());
+                    rt.update(|s, _| s.session.get_mut().active().set_mode(Mode::Normal));
+                }
+                alt(&mut rt, if case == "save_scratch" { 'a' } else { 'd' });
+            }
+            _ => {
+                let (x, y) = rt.find(button).unwrap();
+                rt.pointer_down(x, y);
+                rt.pointer_up(x, y);
+                rt.frame(0.3);
+            }
+        }
+        assert!(rt.find("Decline").is_none());
+        assert_eq!(rt.state.chat.prompt().unwrap().buffer.text(), next);
+        assert_eq!(source.exists(), !matches!(case, "save_scratch" | "move"));
+        match case {
+            "decline" | "chat decline" | "editor decline" | "other tab" => {
+                assert!(!target.exists());
+            }
+            "create" => assert_eq!(fs::read_to_string(target).unwrap(), preview),
+            _ => assert_eq!(fs::read_to_string(target).unwrap(), draft),
+        }
     }
 }
 
