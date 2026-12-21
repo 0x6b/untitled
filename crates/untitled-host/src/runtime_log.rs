@@ -1,10 +1,11 @@
 //! Best-effort diagnostics shared by the terminal and desktop editors.
 
 use std::{
+    backtrace::Backtrace,
     fmt::Write as _,
     fs::{OpenOptions, create_dir_all},
     io::{self, Seek, SeekFrom, Write},
-    panic::{set_hook, take_hook},
+    panic::{PanicHookInfo, set_hook, take_hook},
     path::{Path, PathBuf},
     process::id,
     sync::OnceLock,
@@ -89,6 +90,48 @@ fn record(event: &'static str, level: Level, details: impl FnOnce(&mut String)) 
     }
 }
 
+fn panic_details(line: &mut String, info: &PanicHookInfo<'_>) {
+    if let Some(location) = info.location() {
+        let file = source_name(location.file());
+        let _ = write!(
+            line,
+            " location={file}:{}:{}",
+            location.line(),
+            location.column()
+        );
+    }
+    if let Some(message) = info.payload_as_str() {
+        // Leave room for the stack even if a panic formats a whole buffer.
+        let end = message.floor_char_boundary(4096);
+        let _ = write!(line, " message={:?}", &message[..end]);
+        if end < message.len() {
+            line.push_str(" [truncated]");
+        }
+    }
+    // Full formatting retains addresses even when the distribution has no symbols.
+    line.push_str("\nstack backtrace:");
+    const TRUNCATED: &str = "\n    [truncated]";
+    for frame in format!("{:#}", Backtrace::force_capture()).lines() {
+        let before = line.len();
+        line.push('\n');
+        if let Some(source) = frame.trim_start().strip_prefix("at ") {
+            line.push_str("       at ");
+            line.push_str(source_name(source));
+        } else {
+            line.push_str(frame);
+        }
+        if line.len() + TRUNCATED.len() + 1 > MAX_BYTES as usize {
+            line.truncate(before);
+            line.push_str(TRUNCATED);
+            break;
+        }
+    }
+}
+
+fn source_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
 /// Record a fixed event name. Never include user-controlled data.
 pub fn event(name: &'static str) {
     record(name, Level::Info, |_| {});
@@ -107,7 +150,7 @@ pub fn failure(name: &'static str, error: &io::Error) {
 }
 
 impl LogOptions {
-    /// Run an editor invocation without logging arguments or panic payloads.
+    /// Run an editor invocation with local diagnostics, including panic messages.
     pub fn run(
         self,
         start: &'static str,
@@ -119,7 +162,9 @@ impl LogOptions {
         if LEVEL.set(self.log_level).is_ok() {
             let previous = take_hook();
             set_hook(Box::new(move |info| {
-                record("runtime.panic", Level::Error, |_| {});
+                record("runtime.panic", Level::Error, |line| {
+                    panic_details(line, info)
+                });
                 previous(info);
             }));
         }
@@ -135,6 +180,46 @@ mod tests {
     use tempfile::tempdir;
 
     use super::*;
+
+    // Isolate the process-wide hook and redirect the real log into a temporary directory.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn panic_log_includes_message_and_stack() -> io::Result<()> {
+        if let Ok(message) = std::env::var("UNTITLED_TEST_PANIC") {
+            return LogOptions {
+                log_level: Level::Error,
+            }
+            .run("test.started", || {
+                panic!("invalid cursor: {message}");
+            });
+        }
+        let dir = tempdir()?;
+        let path = dir.path().join("untitled/logs/runtime.log");
+        append(&path, b"old\n")?;
+        OpenOptions::new()
+            .write(true)
+            .open(&path)?
+            .set_len(MAX_BYTES - 128)?;
+        let output = std::process::Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "runtime_log::tests::panic_log_includes_message_and_stack",
+            ])
+            .env("UNTITLED_TEST_PANIC", "42\n次の行")
+            .env("XDG_STATE_HOME", dir.path())
+            .env_remove("RUST_BACKTRACE")
+            .env_remove("RUST_LIB_BACKTRACE")
+            .output()?;
+        assert!(!output.status.success());
+        let log = std::fs::read_to_string(path)?;
+        assert!(log.len() as u64 <= MAX_BYTES);
+        assert!(!log.starts_with("old"));
+        assert!(log.contains("ERROR runtime.panic location=runtime_log.rs:"));
+        assert!(log.contains(" message=\"invalid cursor: 42\\n次の行\"\nstack backtrace:\n"));
+        assert!(log.contains("0x"));
+        assert!(!log.contains(env!("CARGO_MANIFEST_DIR")));
+        Ok(())
+    }
 
     #[test]
     fn reaching_the_limit_keeps_history_until_the_next_record() -> io::Result<()> {
