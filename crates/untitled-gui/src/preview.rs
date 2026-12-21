@@ -162,21 +162,7 @@ impl Server {
         let router = Router::new()
             .route(
                 "/assets/github-markdown.css",
-                get(async || {
-                    (
-                        [("content-type", "text/css; charset=utf-8")],
-                        concat!(
-                            "/*\n",
-                            include_str!("../../../assets/preview/LICENSE-github-markdown-css"),
-                            "\n",
-                            include_str!("../../../assets/preview/LICENSE-gh-mdp"),
-                            "\nAlert icons adapted from Primer Octicons (https://github.com/primer/octicons)\n",
-                            include_str!("../../../assets/preview/LICENSE-octicons"),
-                            "\n*/\n",
-                            include_str!("../../../assets/preview/github-markdown.min.css")
-                        ),
-                    )
-                }),
+                get(async || ([("content-type", "text/css; charset=utf-8")], untitled_markdown::PREVIEW_CSS)),
             )
             .route("/{id}/", get(page))
             .route("/{id}/events", get(events))

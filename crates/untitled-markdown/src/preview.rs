@@ -5,6 +5,19 @@ use serde_yaml_ng::{Mapping, Value};
 
 use crate::Alert;
 
+pub const PREVIEW_CSS: &str = concat!(
+    "/*\n",
+    include_str!("../../../assets/preview/LICENSE-github-markdown-css"),
+    "\n",
+    include_str!("../../../assets/preview/LICENSE-gh-mdp"),
+    "\nAlert icons adapted from Primer Octicons (https://github.com/primer/octicons)\n",
+    include_str!("../../../assets/preview/LICENSE-octicons"),
+    "\n*/\n",
+    include_str!("../../../assets/preview/github-markdown.min.css"),
+    "\n",
+    include_str!("../../../assets/preview/layout.css"),
+);
+
 pub fn alert_title(kind: Alert) -> &'static str {
     match kind {
         Alert::Note => "Note",
