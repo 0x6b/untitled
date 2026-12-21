@@ -485,6 +485,8 @@ fn main() -> Result<()> {
 const OS_IME: bool = !cfg!(feature = "ime");
 
 fn app(mut session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<Workspace> {
+    // Color and cursor boundaries can isolate kanji from the kana Rune uses to infer Japanese.
+    rune::text::set_language(Some("ja"));
     #[cfg(not(test))]
     let ed_dir = config_dir().map(|dir| dir.join("untitled/ed"));
     #[cfg(test)]

@@ -434,6 +434,43 @@ fn mixed_text_stays_on_the_click_grid_after_zoom() {
 }
 
 #[test]
+fn isolated_kanji_use_japanese_glyphs_with_either_font() {
+    use rune::text::{PositionedItem, RichLayoutOptions};
+
+    let mut rt = editor("述係認");
+    for jetbrains in [false, true] {
+        if jetbrains {
+            for key in [Key::Escape, Key::Text(":toggle-font".into()), Key::Enter] {
+                rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+                rt.frame(0.02);
+            }
+        }
+        assert_eq!(rt.state.font.jetbrains, jetbrains);
+        for kanji in ["述", "係", "認"] {
+            let mut glyph = |options| {
+                let layout = rt.core_mut().text.layout_rich_with(
+                    kanji,
+                    &[],
+                    rune::TextStyle::new(16., 400.).mono(),
+                    1.,
+                    None,
+                    options,
+                );
+                let PositionedItem::GlyphRun(run) =
+                    layout.lines().next().unwrap().items().next().unwrap()
+                else {
+                    panic!("missing glyph run for {kanji}");
+                };
+                run.glyphs().next().unwrap().id
+            };
+            let ja = glyph(RichLayoutOptions::new().language("ja"));
+            assert_ne!(ja, glyph(RichLayoutOptions::new().language("zh-CN")), "{kanji}");
+            assert_eq!(glyph(RichLayoutOptions::new()), ja, "{kanji}, JetBrains: {jetbrains}");
+        }
+    }
+}
+
+#[test]
 fn font_commands_restore_independent_choices_without_changing_the_document() {
     let dir = tempdir().unwrap();
     let file = dir.path().join("session.sqlite");
