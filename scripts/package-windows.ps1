@@ -49,6 +49,7 @@ try {
     foreach ($name in $notices.Keys) {
         Copy-Item -LiteralPath $notices[$name] -Destination (Join-Path $licenses $name)
     }
+    Copy-Item -Recurse -LiteralPath 'crates/untitled-backup/web/licenses' -Destination (Join-Path $licenses 'FileKey')
 
     # Keep the license files from the exact packages Cargo compiled, including cached ones.
     $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)

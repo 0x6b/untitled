@@ -1,0 +1,14 @@
+{
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "build": "bun build.ts"
+  },
+  "dependencies": {
+    "@hpke/core": "1.9.0",
+    "@noble/curves": "2.2.0",
+    "@noble/hashes": "2.2.0",
+    "@scure/base": "2.2.0",
+    "@scure/bip39": "2.2.0"
+  }
+}
