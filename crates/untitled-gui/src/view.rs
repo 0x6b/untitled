@@ -511,7 +511,8 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let mut editor = row()
         .key(if preview { "reading" } else { "editor" })
         .size(main, pane_h)
-        .fill(paper);
+        // Repaint over the old panel area without Rune's large opaque-rect fast path.
+        .gradient(paper, paper);
     if let Some(overlay) = overlay {
         // Clip the covered side without moving the document or changing its wrap width.
         let from_left = search || s.chat.reference().is_none();

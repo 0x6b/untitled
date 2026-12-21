@@ -119,6 +119,39 @@ fn quit_commands_close_only_the_tab_and_preserve_project_scratch() {
 }
 
 #[test]
+fn editor_paints_theme_background_across_panel_toggles() {
+    use rune::{color::Color, render::Kind};
+
+    for dark in [false, true] {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("session.sqlite");
+        let mut session = Session::restore(&file).unwrap();
+        add_file(&mut session, dir.path());
+        let theme = session.appearance.theme(dark);
+        let paper = Color::srgb(theme["ui.background"].bg.unwrap()).premul_srgb(1.);
+        let mut rt = app(session, file, None).headless_runtime((1440., 900.), Env::new(dark, 1.));
+        rt.frame(0.);
+        panel_key(&mut rt, 'b'); // Projects start with Explorer open.
+        for (key, panel) in [('b', "files-tree"), ('o', "outline"), ('e', "prompt")] {
+            for open in [true, false] {
+                panel_key(&mut rt, key);
+                assert_eq!(rt.find(panel).is_some(), open);
+                let bounds = rt.presented("editor").unwrap().0;
+                let bg = rt
+                    .instances()
+                    .iter()
+                    .rev()
+                    .find(|i| i.rect == bounds)
+                    .expect("theme background covering the editor");
+                assert_eq!(bg.fill, paper);
+                assert_eq!(bg.kind(), Some(Kind::Gradient));
+                assert_eq!(bg.uv, paper);
+            }
+        }
+    }
+}
+
+#[test]
 fn panels_collapse_left_first_and_only_the_manuscript_grows() {
     let dir = tempdir().unwrap();
     let file = dir.path().join("session.sqlite");
