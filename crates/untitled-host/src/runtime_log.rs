@@ -177,9 +177,14 @@ impl LogOptions {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use tempfile::tempdir;
 
     use super::*;
+
+    // Spawning the panic test child can briefly keep another test's file lock alive.
+    static LOG_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     // Isolate the process-wide hook and redirect the real log into a temporary directory.
     #[cfg(target_os = "linux")]
@@ -193,6 +198,7 @@ mod tests {
                 panic!("invalid cursor: {message}");
             });
         }
+        let _guard = LOG_TEST_LOCK.lock().unwrap();
         let dir = tempdir()?;
         let path = dir.path().join("untitled/logs/runtime.log");
         append(&path, b"old\n")?;
@@ -223,6 +229,7 @@ mod tests {
 
     #[test]
     fn reaching_the_limit_keeps_history_until_the_next_record() -> io::Result<()> {
+        let _guard = LOG_TEST_LOCK.lock().unwrap();
         let dir = tempdir()?;
         let path = dir.path().join("logs/runtime.log");
         let line = b"last before reset\n";
@@ -245,6 +252,7 @@ mod tests {
 
     #[test]
     fn a_contending_writer_cannot_reset_the_log() -> io::Result<()> {
+        let _guard = LOG_TEST_LOCK.lock().unwrap();
         let dir = tempdir()?;
         let path = dir.path().join("runtime.log");
         append(&path, b"old\n")?;
