@@ -251,6 +251,36 @@ fn panel_shortcuts_move_focus_before_hiding_the_target() {
 }
 
 #[test]
+fn current_file_and_heading_keep_their_background_without_the_focus_border() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("session.sqlite");
+    let mut session = Session::restore(&db).unwrap();
+    let draft = dir.path().join("a.md");
+    write(&draft, "# First\n# Second\n").unwrap();
+    write(dir.path().join("b.md"), "# Other\n").unwrap();
+    session.add(Some(draft)).unwrap();
+    session.open_folder(dir.path()).unwrap();
+    let theme = session.appearance.theme(false);
+    let bg = rune::Color::srgb(theme["ui.cursorline"].bg.unwrap()).premul_srgb(1.);
+    let mut rt = app(session, db, None).headless_runtime((1200., 800.), Env::new(false, 1.));
+    rt.frame(0.);
+    for panel in ['o', 'b', 'e'] {
+        panel_key(&mut rt, panel);
+        if panel != 'e' {
+            rt.key(KeyEvent { key: Key::Down, mods: rune::Mods::NONE });
+            rt.frame(0.2);
+        }
+        for key in ["\"a.md\"", "heading-0"] {
+            let bounds = rt.presented(key).unwrap().0.map(f32::round);
+            let row = rt.instances().iter().find(|i| i.rect == bounds && i.fill == bg);
+            let row = row.unwrap_or_else(|| panic!("missing {key} background after {panel}"));
+            assert_eq!(row.kind(), Some(rune::render::Kind::Gradient));
+            assert_eq!(row.uv, bg);
+        }
+    }
+}
+
+#[test]
 fn outline_selection_only_moves_the_editor_when_opened() {
     let src = "# 一\n\n## 二\n\n# 三\n";
     let mut rt = editor(src);

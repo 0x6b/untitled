@@ -1060,7 +1060,9 @@ impl Browser {
                     s.changed(tx);
                 });
             if i + 1 == current {
-                row = row.fill(Color::srgb(metrics.theme["ui.cursorline"].bg.unwrap()));
+                // Keep borderless rows off Rune's large opaque rectangle path.
+                let bg = Color::srgb(metrics.theme["ui.cursorline"].bg.unwrap());
+                row = row.gradient(bg, bg);
             }
             if focused && i + 1 == selected {
                 row = row.border(1., kit.c.border_focus);
@@ -1183,7 +1185,7 @@ impl Browser {
             if s.browser.readable(node) {
                 row = row.radius(0.);
                 if active.as_deref() == Some(info.id) {
-                    row = row.fill(highlight).hover(highlight);
+                    row = row.gradient(highlight, highlight).hover(highlight);
                 }
                 if info.selected && s.browser.focused && s.browser.editing_filter.is_none() {
                     row = row.border(1., border);
