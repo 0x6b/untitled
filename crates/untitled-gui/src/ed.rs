@@ -780,6 +780,122 @@ fn automatic_skill_and_late_resource_link_to_the_original_request() {
 }
 
 #[test]
+fn project_review_from_file_reads_to_inline_decisions() {
+    use serde_json::json;
+    use std::fs;
+
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("session.sqlite");
+    let root = dir.path().join("Book");
+    fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let first = root.join("01.md");
+    let second = root.join("02.md");
+    fs::write(&first, "# 登録手順\n\n新しいユーザを登録します。\n").unwrap();
+    fs::write(&second, "# アカウント設定\n\nユーザの情報を変更できます。\n").unwrap();
+    let mut session = Session::restore(&db).unwrap();
+    session.open_folder(&root).unwrap();
+    session.add(Some(first.clone())).unwrap();
+    let mut rt = app(session, db, None)
+        .headless_runtime((1120., 640.), Env { system_dark: false, scale: 1. });
+    let prompt = "全章の「ユーザ」を「ユーザー」に統一して。";
+    rt.update(|s, tx| {
+        s.toggle(Panel::Ed, tx);
+        s.chat.prompt_mut().unwrap().replace(0, 0, prompt);
+        s.changed(tx);
+    });
+    let click = |rt: &mut Runtime<Workspace>, key| {
+        rt.frame(0.3);
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.3);
+    };
+    let s = &mut rt.state;
+    s.chat.prompt_mut().unwrap().replace(0, prompt.len(), "");
+    let (chat, store) = s.chat.conversation(0).unwrap();
+    chat.thread.messages.push(Message::new(Role::User, prompt));
+    chat.thread.targets.insert(0, "01.md".into());
+    chat.persist(store);
+    let id = chat.thread.id;
+    let (target, mut doc) = Document::capture_tabs(s.session.get_mut(), s.file.clone(), id);
+    let (confirm, replies) = channel();
+    let token = Arc::new(());
+    chat.request = Some(Request {
+        target: Some(target),
+        document: s.session.get_mut().active().buffer.document_id().clone(),
+        message: (id, 1),
+        receipt: false,
+        confirm,
+        receiver: unbounded().1,
+        token: token.clone(),
+    });
+    for path in ["02.md", "01.md"] {
+        let read = doc.invoke("read_project_file", &json!({"path":path}), |_| unreachable!());
+        let args = json!({"files":[{"file_id":read["file_id"],"changes":[{
+            "reason":"本文の表記を「ユーザー」に統一します。",
+            "edits":[{"operation":"replace","original":"ユーザ","replacement":"ユーザー"}]
+        }]}]});
+        let response = doc.invoke("propose_multi_file_edits", &args, |action| {
+            rt.update(|s, tx| s.ed_updates(id, &token, vec![Update::Apply(action)], tx));
+            replies.try_recv().unwrap()
+        });
+        assert_eq!(response, json!({"proposed":1}));
+    }
+    rt.update(|s, tx| {
+        s.ed_updates(
+            id,
+            &token,
+            vec![Update::Text("2 つの章で表記の統一を提案しました。".into())],
+            tx,
+        );
+        s.chat.conversation(id).unwrap().0.request.take();
+        s.changed(tx);
+    });
+    assert!(!rt.state.session.get_mut().tabs.iter().any(|ed| ed.path == second));
+    let alt = |rt: &mut Runtime<Workspace>, key| {
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Command(key),
+            mods: rune::Mods { alt: true, ..rune::Mods::NONE },
+        });
+        rt.frame(0.2);
+    };
+    rt.update(|s, tx| {
+        s.focus_editor(tx);
+        s.session.get_mut().active().set_mode(crate::Mode::Normal);
+        s.changed(tx);
+    });
+    alt(&mut rt, 'n');
+    assert_eq!(rt.state.session.get_mut().active().path, first);
+    assert!(rt.find("floating-review").is_some());
+    click(&mut rt, "review-file-1-02.md");
+    assert_eq!(rt.state.session.get_mut().active().path, second);
+    click(&mut rt, "review-file-1-01.md");
+    assert_eq!(rt.state.session.get_mut().active().path, first);
+    alt(&mut rt, 'n');
+    assert_eq!(rt.state.session.get_mut().active().path, second);
+    rt.update(|s, tx| s.toggle(Panel::Preview, tx));
+    alt(&mut rt, 'p');
+    assert_eq!(rt.state.session.get_mut().active().path, first);
+    alt(&mut rt, 'a');
+    assert_eq!(rt.state.session.get_mut().active().path, second);
+    assert!(rt.state.session.get_mut().active().reading);
+    assert!(rt.find("decline").is_some());
+    alt(&mut rt, 'd');
+    assert!(rt.find("decline").is_none());
+    let (_, store) = rt.state.chat.conversation(id).unwrap();
+    let saved = store.load(id).unwrap();
+    let items = &saved.messages[1].review;
+    assert_eq!((items[0].path.as_deref(), items[0].accepted), (Some("02.md"), Some(false)));
+    assert_eq!((items[1].path.as_deref(), items[1].accepted), (Some("01.md"), Some(true)));
+    assert!(fs::read_to_string(&first).unwrap().contains("ユーザーを"));
+    assert!(fs::read_to_string(&second).unwrap().contains("ユーザの"));
+    click(&mut rt, "review-return-1");
+    assert_eq!(rt.state.session.get_mut().active().path, first);
+}
+
+#[test]
 fn proposals_and_search_respect_the_focused_prompt() {
     use serde_json::json;
 

@@ -1790,14 +1790,16 @@ impl Workspace {
                                 move |s: &Workspace, i| {
                                     let side = s.chat.0.as_ref().unwrap();
                                     match side.row_at(i) {
-                                        Ok(index) => side.message(
-                                            side.main_chat(),
-                                            index,
-                                            &kit,
-                                            &markdown,
-                                            width,
-                                            font,
-                                        ),
+                                        Ok(index) => side
+                                            .message(
+                                                side.main_chat(),
+                                                index,
+                                                &kit,
+                                                &markdown,
+                                                width,
+                                                font,
+                                            )
+                                            .children(s.project_progress(side, index, &kit)),
                                         Err(link) => link.view(side, &kit, width, font),
                                     }
                                 },

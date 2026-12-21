@@ -330,7 +330,17 @@ In `/ed skills`, click a skill or use ↑, ↓ and Enter to edit its `SKILL.md` 
 
 Try “List the headings and find every mention of ‘river’ in this draft.” Ed can read by line number or follow a match into the surrounding paragraphs. The sidebar shows what Ed read for the latest request.
 
-In a project, try “Take the last sentence from the notes tab and insert it after the introduction here.” Ed sends the insertion to [Review](#review-decisions-and-storage) for you to accept or decline. Only the tab active when you sent the request can receive proposals, even if you switch workspaces. **A selection limits edits, not reading.** Ed can read multiple selections in document order and check the text between them, but each edit must stay within one selection. Ed can propose up to 100 non-overlapping edits in one batch.
+In a project, try “Take the last sentence from the notes tab and insert it after the introduction here.” Ed sends the insertion to [Review](#review-decisions-and-storage) for you to accept or decline. By default only the tab active when you sent the request can receive proposals. **A selection limits edits, not reading.** Ed can read multiple selections in document order and check the text between them, but each edit must stay within one selection.
+
+### Project Review
+
+Tell Ed which files to edit, for example “Make the headings in chapters 1 and 2 consistent” or “Use ‘user’ instead of ‘member’ in every chapter except in quotations.” These requests can produce suggestions outside the selection and in unopened project files. Reading a file for context alone does not make it an edit target. The same file filters apply as for reading project files. Ed can send several batches of up to 100 non-overlapping edits each. The reply does not switch tabs.
+
+Click a file name in Ed’s reply to see its first pending change. In Normal mode, if the current tab has no pending review, **Alt+N / Alt+P** start at the first or last pending change in the current conversation’s latest unfinished Project Review. The same keys move between changes in path and text order, opening tabs as needed. **Alt+A / Alt+D** accept or decline the current change set and advance, even at a file boundary. **Switching tabs saves the file you leave**, including normal Markdown formatting. A failed save pauses navigation. Undo works per document. The **↩** link takes you back to the starting tab and caret.
+
+Ed shows pending counts per file. If the source has changed since Ed read it, Review skips stale proposals and marks the file **Recheck**. Ask again for that file.
+
+### Project history and research
 
 In a project, Ed can search project conversations, revisions of open drafts and saved history for files still visible in the project. Your own History search covers all workspaces. GhostText entries omit the browser host, page URL and field ID.
 
