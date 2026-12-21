@@ -60,6 +60,7 @@ pub struct Finding {
 }
 
 struct Item {
+    history_index: usize,
     reason: String,
     markers: Range<usize>,
     fixes: Vec<Fix>,
@@ -140,7 +141,8 @@ impl Review {
         let mut ranges = Vec::with_capacity(findings.len() * 2);
         self.items = findings
             .into_iter()
-            .map(|finding| {
+            .enumerate()
+            .map(|(history_index, finding)| {
                 let start = ranges.len();
                 ranges.push(Some(finding.range.0));
                 let markers = start..ranges.len();
@@ -161,6 +163,7 @@ impl Review {
                     .into_iter()
                     .collect();
                 Item {
+                    history_index,
                     reason: finding.reason,
                     markers,
                     fixes,
@@ -174,6 +177,10 @@ impl Review {
 
     pub fn owns(&self, buffer: &Buffer) -> bool {
         &self.document == buffer.document_id()
+    }
+
+    pub fn message(&self) -> Option<(i64, usize)> {
+        self.ed_message
     }
 
     pub fn belongs_to(&self, thread: i64) -> bool {
@@ -192,10 +199,19 @@ impl Review {
     }
 
     pub fn proposal(buffer: &mut Buffer, changes: Vec<ChangeSet>, message: (i64, usize)) -> Self {
+        Self::indexed_proposal(buffer, changes.into_iter().enumerate(), message)
+    }
+
+    /// Project proposals are displayed in document order, not message history order.
+    pub fn indexed_proposal(
+        buffer: &mut Buffer,
+        changes: impl IntoIterator<Item = (usize, ChangeSet)>,
+        message: (i64, usize),
+    ) -> Self {
         let mut ranges = Vec::new();
         let items = changes
             .into_iter()
-            .map(|change| {
+            .map(|(history_index, change)| {
                 let start = ranges.len();
                 let fixes = change
                     .edits
@@ -207,6 +223,7 @@ impl Review {
                     })
                     .collect();
                 Item {
+                    history_index,
                     reason: change.reason,
                     markers: start..ranges.len(),
                     fixes,
@@ -271,17 +288,27 @@ impl Review {
 
     pub fn step(&mut self, editor: &mut Editor, forward: bool) {
         self.visible = true;
+        if !self.step_within(editor, forward, false) && !self.step_within(editor, forward, true) {
+            self.active = None;
+        }
+    }
+
+    /// Stop at the document boundary so a project review can try the next file before wrapping.
+    pub fn step_within(&mut self, editor: &mut Editor, forward: bool, from_edge: bool) -> bool {
         let ranges = self.ranges.borrow();
         let len = self.items.len();
-        let start = self.active.unwrap_or(if forward { len.saturating_sub(1) } else { 0 });
-        self.active = (1..=len)
-            .map(|n| if forward { (start + n) % len } else { (start + len - n) % len })
-            .find(|&i| self.pending(&ranges, i));
-        if let Some(range) = self.active.and_then(|i| ranges[self.items[i].markers.start].as_ref())
-        {
-            let at = range.start;
-            editor.set_external_selection(at..at);
-        }
+        let active = self.active.filter(|_| !from_edge);
+        let next = if forward {
+            (active.map_or(0, |i| i + 1)..len).find(|&i| self.pending(&ranges, i))
+        } else {
+            (0..active.unwrap_or(len)).rfind(|&i| self.pending(&ranges, i))
+        };
+        let Some(i) = next else { return false };
+        self.visible = true;
+        self.active = Some(i);
+        let at = ranges[self.items[i].markers.start].as_ref().unwrap().start;
+        editor.set_external_selection(at..at);
+        true
     }
 
     /// An edit can invalidate the selected finding without moving the caret to another one.
@@ -333,7 +360,7 @@ impl Review {
         }
         self.items[i].accepted = Some(accept);
         let (thread, position) = self.ed_message?;
-        Some(Decision { thread, position, item: i, accepted: accept })
+        Some(Decision { thread, position, item: self.items[i].history_index, accepted: accept })
     }
 
     pub fn marks(&self) -> Vec<(Range<usize>, bool)> {
