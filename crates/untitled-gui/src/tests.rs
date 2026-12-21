@@ -1399,6 +1399,43 @@ fn precise_wheels_accumulate_separately_for_tabs_and_zoom() {
 }
 
 #[test]
+fn proposal_text_matches_the_manuscript_across_zoom_changes() {
+    let before = "答えが無い項目は、一覧で返す。";
+    let after = "答えがない項目は、一覧で返す。";
+    let mut rt = editor(&format!("\n回答の形式\n{before}"));
+    rt.update(|s, tx| {
+        let ed = s.session.get_mut().active();
+        ed.set_mode(Mode::Normal);
+        let end = ed.buffer.text().len();
+        let change = ChangeSet {
+            reason: "表記を統一".into(),
+            edits: vec![(end - before.len()..end, after.into())],
+        };
+        let review = Review::proposal(&mut ed.buffer, vec![change], (1, 0));
+        s.reviews.get_mut().insert(ed.buffer.document_id().clone(), review);
+        s.changed(tx);
+    });
+    for (key, size) in [('0', 16.), ('=', 18.), ('-', 16.), ('-', 14.), ('0', 16.)] {
+        rt.key(KeyEvent { key: Key::Command(key), mods: rune::Mods::CTRL });
+        rt.frame(0.2);
+        let elements = rt.elements();
+        let label = |value: &str| {
+            elements.iter().rev().find(|e| e.text.as_deref() == Some(value)).unwrap()
+        };
+        let body = label("回答の形式");
+        assert_eq!(body.text_style.as_ref().unwrap().size, size);
+        for value in [before, after] {
+            let diff = label(value);
+            assert_eq!(diff.text_style, body.text_style);
+            assert_eq!(diff.text_color, body.text_color);
+        }
+        let [_, top, _, height] = rt.presented("source-changes").unwrap().0;
+        let [_, card, _, _] = rt.presented("floating-review").unwrap().0;
+        assert!(top + height <= card);
+    }
+}
+
+#[test]
 fn proposal_shortcuts_navigate_and_decide_in_both_central_modes() {
     for (reading, named) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut rt = editor("雨\n\n雪");

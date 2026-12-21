@@ -465,7 +465,7 @@ impl Workspace {
                         let reviews = s.reviews.borrow();
                         let review = &reviews[editor.buffer.document_id()];
                         if p.rows.is_empty() && !review.preview().fixes.is_empty() {
-                            section = section.child(source_changes(review, &kit_for_row));
+                            section = section.child(source_changes(review, &kit_for_row, m));
                         }
                         let (card, _) =
                             review.card(s, &kit_for_row, m, (width - 16., f32::INFINITY), editor);

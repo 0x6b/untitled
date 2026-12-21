@@ -136,8 +136,9 @@ pub fn change_frame(color: Color) -> El {
         .border_sides([0., 0., 0., 3.], color)
 }
 
-pub fn source_changes(review: &Review, kit: &Kit) -> El {
+pub fn source_changes(review: &Review, kit: &Kit, m: Metrics) -> El {
     let (red, green) = change_colors(kit);
+    let ink = Color::srgb(m.theme["ui.text"].fg.unwrap());
     let mut blocks = col().key("source-changes").w_full().gap(6.);
     for fix in review.preview().fixes {
         let before = preview_text(&fix.before);
@@ -147,7 +148,7 @@ pub fn source_changes(review: &Review, kit: &Kit) -> El {
             if !value.is_empty() {
                 let spans = ranges
                     .into_iter()
-                    .map(|r| Span::new(r.start, r.end).color(color))
+                    .map(|r| Span::new(r.start, r.end).bg(color.alpha(0.16), 0.))
                     .collect::<Vec<_>>();
                 blocks = blocks.child(
                     change_frame(color).child(
@@ -155,8 +156,8 @@ pub fn source_changes(review: &Review, kit: &Kit) -> El {
                             .spans(spans)
                             .w_full()
                             .wrap_anywhere()
-                            .font(kit.ty.mono)
-                            .color(kit.c.text_base)
+                            .font(m.grid_font(m.mono()))
+                            .color(ink)
                             .selectable(true),
                     ),
                 );

@@ -362,8 +362,12 @@ impl Workspace {
             let end = to_display(range.end);
             let line_end = cells.text[end..].find('\n').map_or(cells.text.len(), |n| end + n);
             let end = cells.at(line_end).row;
+            // Allow two text lines per fix plus frame padding and gaps, even when zoomed out.
+            let fixes = review.preview().fixes.len().min(3);
+            let per_fix = 2. * (m.mono().line_px() + 12.) + 6. + 8.;
+            let diff_height = fixes as f32 * per_fix;
             // Keep two manuscript rows and at least three rows for the card and its padding.
-            let diff_rows = (review.preview().fixes.len().min(3) * 3).min(rows - 5);
+            let diff_rows = ((diff_height / line).ceil() as usize).min(rows - 5);
             let limit = (rows - 2 - diff_rows) as f32 * line - 12.;
             let (element, pixels) = review.card(self, kit, m, (w, limit), ed);
             card = Some(element);
@@ -648,7 +652,7 @@ impl Workspace {
                     .grow(1.)
                     .min_h(0.)
                     .scroll(ScrollSpec::default())
-                    .child(source_changes(review, kit))
+                    .child(source_changes(review, kit, m))
                     .scroll_bar(kit)
             });
             page = page.child(
