@@ -218,6 +218,12 @@ impl Workspace {
         ed.buffer.configure_layout(WIDE, 2);
         let margin = ed.buffer.gutter(cols);
         let left = 13. + margin as f32 * cw;
+        let rewrap = ed.wrap_cols != cols - margin;
+        let resized = rewrap || rows > ed.rows;
+        let anchor = (rewrap && ed.top > 0).then(|| {
+            let previous = ed.buffer.layout(ed.wrap_cols);
+            previous.row_start(ed.top.min(previous.last_row()))
+        });
         ed.wrap_cols = cols - margin;
         ed.rows = rows;
         let prefix = ed
@@ -319,11 +325,12 @@ impl Workspace {
             usize::from(caret.row == cells.last_row())
         }
         .min(rows - 1);
-        let mut top = cells
-            .at(to_display(original.row_start(ed.top.min(original.last_row()))))
-            .row
-            .min(caret.row)
-            .max((caret.row + 1).saturating_sub(rows - reserved));
+        let start = anchor.unwrap_or_else(|| original.row_start(ed.top.min(original.last_row())));
+        let mut top = cells.at(to_display(start)).row.min(caret.row);
+        if resized {
+            top = top.min((cells.last_row() + 2).saturating_sub(rows));
+        }
+        top = top.max((caret.row + 1).saturating_sub(rows - reserved));
         let mut images = ImageRows::default();
         let motion = self.wheel[p].motion.as_ref().filter(|scroll| {
             !cx.is_reduced_motion()
