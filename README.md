@@ -55,6 +55,23 @@ See the [usage guide](docs/USAGE.md) for commands, [tabs](docs/USAGE.md#tabs), a
 
 For source builds, see the [terminal editor](crates/untitled-tui/README.md), [desktop editor](crates/untitled-gui/README.md), or [shared library](crates/untitled-core/README.md). Add `--no-default-features` to omit the built-in IME and its dictionary; in the desktop build this also disables textlint unless you add `--features textlint`.
 
+## Back up and restore
+
+Quit both editors first. Either binary accepts both commands. If an editor or another backup or restore is running, the command exits before opening the browser or touching the backup.
+
+```console
+$ untitled --backup
+$ ut --restore untitled-backup-20261221T093015Z.zip.filekey
+```
+
+`--backup` opens a local page in your default browser. Create a passkey with a [PRF-capable provider](https://github.com/RockwellShah/filekey/blob/0ef38e8231894112e92d93c3a30470093ae77546/docs/web.md), then select that same passkey to verify it. **Keep the 24 recovery words somewhere safe, separate from your backups.** Anyone with those words can decrypt your backups. If you lose both the passkey and the words, untitled cannot recover your data. For subsequent backups, choose **Use existing passkey**.
+
+The command writes one encrypted `.zip.filekey` file in the current directory. There is no plaintext ZIP option. The [bundled FileKey code](crates/untitled-backup/web/README.md) runs locally without contacting filekey.app. Its passkeys belong to `localhost`, shared with other local apps across ports. Only approve prompts on the page opened by the command you just ran. The local server stops on completion, cancellation or after 15 minutes.
+
+The backup includes Scratch, drafts, edit history, workspaces, Ed conversations and review records, Ed guidance and skills, IME learning and dictionary, and display settings. It excludes external files and images, Git repositories, credentials, logs, caches, migration snapshots and NES request logs. History and conversations can still contain sensitive text. Back up your project files separately and restore them to the same paths. The ZIP and its uncompressed contents must each fit within 512 MiB; untitled processes them in memory.
+
+`--restore` accepts the original passkey or recovery words. Check the creation time, untitled and FileKey versions, destinations and retirement paths before confirming. Restore replaces all editor data together, without merging. Each existing `untitled` directory becomes a sibling named `untitled.before-restore-<UTC timestamp>`, including files excluded from the backup. **Those directories still contain the original unencrypted data.** Keep them private and remove them yourself after checking the result. If the switch is interrupted, the next launch attempts to roll it back before opening the editor.
+
 ## Runtime logs
 
 Both editors write local diagnostics to the same file:

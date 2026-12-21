@@ -15,11 +15,17 @@ use untitled_host::runtime_log::LogOptions;
 struct Args {
     #[command(flatten)]
     log: LogOptions,
+    #[command(flatten)]
+    backup: untitled_backup::Options,
     #[arg(value_name = "PATH")]
     paths: Vec<PathBuf>,
 }
 
 fn main() -> Result<()> {
     let args = Args::parse();
+    if args.backup.requested() {
+        return args.backup.run();
+    }
+    let _guard = untitled_backup::lock_editor()?;
     args.log.run("ut.started", || run(args.paths))
 }

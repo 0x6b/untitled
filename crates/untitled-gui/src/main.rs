@@ -381,6 +381,8 @@ impl Workspace {
 struct Args {
     #[command(flatten)]
     log: LogOptions,
+    #[command(flatten)]
+    backup: untitled_backup::Options,
     #[cfg(windows)]
     /// Write the Windows file association script to the current directory.
     #[arg(long, group = "utility", conflicts_with = "paths")]
@@ -416,6 +418,11 @@ fn main() -> Result<()> {
         attach_console();
         err.exit()
     });
+    if args.backup.requested() {
+        #[cfg(windows)]
+        attach_console();
+        return args.backup.run();
+    }
     #[cfg(windows)]
     if args.write_file_association_script {
         use std::{env::current_dir, fs::File, io::Write};
@@ -432,13 +439,15 @@ fn main() -> Result<()> {
         attach_console();
         return args.log.run("untitled.open_tab", || open(&path));
     }
+    let (_guard, file, _lock) = match untitled_backup::lock_editor()
+        .and_then(|guard| Session::lock().map(|(file, lock)| (guard, file, lock)))
+    {
+        Err(e) if e.kind() == ErrorKind::WouldBlock && !args.paths.is_empty() => {
+            return forward(&session_path()?.with_file_name("gui.endpoint"), &args.paths);
+        }
+        result => result?,
+    };
     args.log.run("untitled.started", || {
-        let (file, _lock) = match Session::lock() {
-            Err(e) if e.kind() == ErrorKind::WouldBlock && !args.paths.is_empty() => {
-                return forward(&session_path()?.with_file_name("gui.endpoint"), &args.paths);
-            }
-            result => result?,
-        };
         let (endpoint, requests) = Endpoint::create()?;
         let _registration = endpoint.publish(&file.with_file_name("gui.endpoint"))?;
         let session = Session::open_locked(&file, args.paths, debug)?;
