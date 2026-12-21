@@ -31,6 +31,7 @@ reqwest.workspace = true
 rio-vt.workspace = true
 rune.workspace = true
 rune-kit.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 textlint-v8 = { workspace = true, optional = true }

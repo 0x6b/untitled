@@ -145,6 +145,8 @@ commands!(GuiCommand {
     PreviousReview: "goto-previous-finding",
     AcceptReview: "accept-finding",
     DeclineReview: "decline-finding",
+    ToggleFont: "toggle-font",
+    ToggleLigatures: "toggle-ligatures",
     ZoomIn: "zoom-in",
     ZoomOut: "zoom-out",
     ZoomReset: "zoom-reset",

@@ -404,19 +404,70 @@ fn clicks_and_drags_below_text_keep_the_column_on_the_last_row() {
 
 #[test]
 fn mixed_text_stays_on_the_click_grid_after_zoom() {
-    let prefix = "東京abc京都".repeat(5);
+    let prefix = "東京===京都".repeat(5);
     for (zoom, cw, line) in [(0, 9., 22.), (1, 10.125, 25.)] {
-        let mut rt = editor(&format!("\n{prefix}駅\n"));
-        rt.state.session.get_mut().zoom_steps = zoom;
+        for (col, offset) in [(4., 6), (5., 7), (6., 8), (7., 9), (55., prefix.len())] {
+            let mut rt = editor(&format!("\n{prefix}駅\n"));
+            if zoom == 1 {
+                let mut wheel = WheelEvent::new(0., 22.).at(120., 110.).precise(true);
+                wheel.mods.ctrl = true;
+                rt.wheel_event(wheel);
+                rt.frame(0.02);
+                rt.frame(0.5);
+            }
+            for key in [Key::Escape, Key::Text(":toggle-font".into()), Key::Enter] {
+                rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+                rt.frame(0.02);
+            }
+            assert!(rt.state.font.jetbrains);
+            assert_eq!(rt.state.session.get_mut().zoom_steps, zoom);
+            let x = 13. + (4. + col + 0.25) * cw;
+            let y = rt.find("tabs").unwrap().1 * 2. + 1.5 * line;
+            let hit = rt.text_at_in("pane-0", x, y, false).unwrap();
+            assert_eq!(hit.offset(), offset, "zoom {zoom}, column {col}");
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.02);
+            assert_eq!(rt.state.session.get_mut().active().buffer.head(), 1 + offset);
+        }
+    }
+}
+
+#[test]
+fn font_commands_restore_independent_choices_without_changing_the_document() {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("session.sqlite");
+    let open = || {
+        let mut session = Session::default();
+        session.new_scratch();
+        session.active().replace(0, 0, "東京===京都");
+        session.active().set_external_selection(7..7);
+        let mut rt = app(session, file.clone(), None)
+            .headless_runtime((760., 420.), Env { system_dark: false, scale: 1. });
+        rt.frame(0.);
+        rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
         rt.frame(0.02);
-        let x = 13. + (4. + 5. * 11. + 0.25) * cw;
-        let y = rt.find("tabs").unwrap().1 * 2. + 1.5 * line;
-        let hit = rt.text_at_in("pane-0", x, y, false).unwrap();
-        assert_eq!(hit.offset(), prefix.len());
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-        rt.frame(0.02);
-        assert_eq!(rt.state.session.get_mut().active().buffer.head(), 1 + prefix.len());
+        rt
+    };
+    let mut rt = open();
+    assert!(!rt.state.font.jetbrains && rt.state.font.ligatures);
+    for (prefix, jetbrains, ligatures) in [
+        (":toggle-fo", true, true),
+        (":toggle-lig", true, false),
+        (":toggle-fo", false, false),
+    ] {
+        let head = rt.state.session.get_mut().active().buffer.head();
+        for key in [Key::Text(prefix.into()), Key::Tab, Key::Enter] {
+            rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+            rt.frame(0.02);
+        }
+        assert_eq!((rt.state.font.jetbrains, rt.state.font.ligatures), (jetbrains, ligatures));
+        let ed = rt.state.session.get_mut().active();
+        assert_eq!(ed.buffer.text(), "東京===京都");
+        assert_eq!(ed.buffer.head(), head);
+        drop(rt);
+        rt = open();
+        assert_eq!((rt.state.font.jetbrains, rt.state.font.ligatures), (jetbrains, ligatures));
     }
 }
 

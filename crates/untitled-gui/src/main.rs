@@ -4,6 +4,7 @@ mod chat;
 mod colors;
 mod context;
 mod ed;
+mod font;
 mod ghosttext;
 mod inline_images;
 mod input;
@@ -57,6 +58,7 @@ use context::Menu;
 use crossterm::event::{KeyCode as K, KeyModifiers as Mods};
 #[cfg(not(test))]
 use dirs::config_dir;
+use font::Font;
 use ghosttext::GhostText;
 use inline_images::Images;
 use input::ShiftTap;
@@ -120,6 +122,7 @@ struct Workspace {
     session: RefCell<Session>,
     last_focus: (DocumentId, bool),
     file: PathBuf,
+    font: Font,
     handle: AppHandle<Self>,
     register: Vec<String>,
     clipboard: RichClipboard,
@@ -496,7 +499,8 @@ fn app(mut session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<W
         #[cfg(not(target_os = "macos"))]
         include_bytes!("../../../assets/fonts/NotoColorEmoji.ttf"),
     ];
-    spec.families = ("Warpnine Mono", "Warpnine Mono");
+    let font = Font::load(&file);
+    spec.families = (font.families(), font.families());
     let app = App::new(spec).titlebar(
         Titlebar::new(TITLE_HEIGHT)
             .own_frame(true)
@@ -517,6 +521,7 @@ fn app(mut session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<W
             last_focus: (session.active().buffer.document_id().clone(), false),
             session: RefCell::new(session),
             file,
+            font,
             handle,
             endpoint,
             register: Vec::new(),

@@ -242,6 +242,20 @@ impl Workspace {
                 }
                 .into();
             }
+            ToggleFont | ToggleLigatures => {
+                if command == ToggleFont {
+                    self.font.jetbrains = !self.font.jetbrains;
+                    tx.set_font_families(self.font.families(), self.font.families());
+                } else {
+                    self.font.ligatures = !self.font.ligatures;
+                }
+                let state = if self.font.ligatures { "on" } else { "off" };
+                session.active().msg = match self.font.save(&self.file) {
+                    Ok(()) if self.font.jetbrains => format!("JetBrains Mono · Ligatures {state}"),
+                    Ok(()) => format!("Warpnine Mono · JetBrains ligatures {state}"),
+                    Err(e) => format!("Font changed but not saved: {e}"),
+                };
+            }
             ZoomIn => self.zoom(1),
             ZoomOut => self.zoom(-1),
             ZoomReset => self.session.get_mut().zoom_steps = 0,

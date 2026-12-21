@@ -8060,6 +8060,7 @@ dependencies = [
  "rio-vt",
  "rune",
  "rune-kit",
+ "serde",
  "serde_json",
  "tempfile",
  "textlint-v8",

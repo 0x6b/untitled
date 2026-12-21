@@ -82,7 +82,7 @@ impl PaintedCell<'_> {
     }
 }
 
-fn render_row(cells: &[PaintedCell<'_>], m: Metrics) -> El {
+fn render_row(cells: &[PaintedCell<'_>], m: Metrics, ligatures: bool) -> El {
     let end = cells.last().unwrap();
     let mut row = el().size((end.col + end.width.max(1)) as f32 * m.cell, m.line);
     for run in cells.chunk_by(|a, b| {
@@ -111,7 +111,13 @@ fn render_row(cells: &[PaintedCell<'_>], m: Metrics) -> El {
         if first.batchable() {
             let face = m.grid_font(face);
             let value: String = run.iter().map(|c| c.value).collect();
-            glyph = glyph.child(text(value).nowrap().font(face).color(first.color));
+            let len = value.len();
+            let mut label = text(value).nowrap().font(face).color(first.color);
+            if ligatures {
+                // Rune disables calt on mono styles. Override it without losing the cell grid.
+                label = label.span_style(rune::SpanStyle::new(0, len).feature(*b"calt", 1));
+            }
+            glyph = glyph.child(label);
         } else if !first.value.trim().is_empty() {
             let mut label = text(first.value.to_owned()).font(face).color(first.color);
             if first.strike {
@@ -631,8 +637,9 @@ impl Workspace {
             if visible.peek().is_none_or(|next| next.row != c.row) {
                 // Keep viewport position, relative line numbers and hit testing outside the memo.
                 let key = format!("text-{p}-{}", c.row);
-                let version = (&painted_row, font.to_bits(), cw.to_bits(), line.to_bits());
-                let content = memo(key, version, || render_row(&painted_row, m));
+                let ligatures = self.font.jetbrains && self.font.ligatures;
+                let version = (&painted_row, font.to_bits(), cw.to_bits(), line.to_bits(), ligatures);
+                let content = memo(key, version, || render_row(&painted_row, m, ligatures));
                 page = page.child(content.absolute(left, y));
                 painted_row.clear();
             }
