@@ -290,9 +290,12 @@ impl Workspace {
         if self.browser_focused {
             return self.browser.ime(ev);
         }
-        if !self.chat_focused
-            && matches!(self.session.get_mut().active().mode(), Mode::Normal | Mode::Select)
-        {
+        let mode = if self.chat_focused {
+            self.chat.prompt().map(|p| p.mode())
+        } else {
+            Some(self.session.get_mut().active().mode())
+        };
+        if matches!(mode, Some(Mode::Normal | Mode::Select)) {
             return false;
         }
         match ev {

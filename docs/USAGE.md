@@ -269,7 +269,7 @@ If Ed reports `recorded …, but index update failed` or `recorded …, but HEAD
 
 Click the speech bubble in Ed’s header to keep your main draft in place, or send `/btw` to open a side chat inline. Send `/btw Could the two notebooks be a clue?` to ask immediately. Open a speech-bubble row to continue it in the shared message box. Only one row opens at a time. While it’s open, the shaded box sends to BTW and keeps its own draft. Ed sees the conversation and recorded Review decisions as they were at the fork, plus subsequent messages in the side chat. It has no tools in BTW. Quote manuscript text explicitly with Ctrl+Q. Ctrl+C stops only the current reply.
 
-Click the header bubble again or press Esc to return. To bring a passage back, press Tab, select text in the message reader and press `q`. Ed appends the quote to the main draft without sending it. Ctrl+L marks each side chat with a speech bubble under its original conversation. Enter resumes it with its own draft. Ed stores the snapshot and side messages locally in `chat.sqlite`. Side messages are searchable as past conversations, but aren't added to the main chat or its handoff automatically.
+Click the header bubble again or press Esc in Normal mode to return. To bring a passage back, press Tab, select text in the message reader and press `q`. Ed appends the quote to the main draft without sending it. Ctrl+L marks each side chat with a speech bubble under its original conversation. Enter resumes it with its own draft. Ed stores the snapshot and side messages locally in `chat.sqlite`. Side messages are searchable as past conversations, but aren't added to the main chat or its handoff automatically.
 
 Send `/handoff` alone to continue in a new conversation for the same document. The ring suggests it at 80% usage. Nothing switches automatically. Finish any reply and linked Review first. Ed sends the conversation and available Review decisions to the chat model without tools. It generates an **Editorial brief** and titles for both conversations, keeping manual titles. The latest comparison stays intact. Press Esc or Ctrl+C to discard a pending result. Editing the command or leaving the prompt also cancels it. An API call already in progress may still incur charges.
 
@@ -369,19 +369,21 @@ Click the search icon or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> (<k
 
 Drafts and the message reader use the editor's Markdown syntax colors. While you read a message, the counter at the bottom shows its position in the conversation (for example, `2/5`). If a reply is still streaming, you read a snapshot. Return to the draft and press <kbd>Tab</kbd> again to see the latest text.
 
+The desktop message box starts in Insert mode (`INS`). Press `Esc` for Normal (`NOR`), then `v` for Select (`SEL`). Use manuscript keys such as `w`, `b`, `e`, `y`, `d`, `p` and `c`, or press `i` or `a` to resume typing. The draft shares the manuscript’s register but has its own undo and redo history (`u` and `U`).
+
 | Key | Action |
 | --- | --- |
 | <kbd>Ctrl</kbd>+<kbd>N</kbd> | Start a conversation associated with the active document, including scratch and GhostText drafts. |
 | <kbd>Ctrl</kbd>+<kbd>L</kbd> | List conversations, current document first. A dot marks an unsent draft. Use <kbd>j</kbd> / <kbd>k</kbd> and <kbd>Enter</kbd> to resume, or <kbd>Esc</kbd> to go back. |
 | <kbd>Ctrl</kbd>+<kbd>Q</kbd> | Quote the editor's primary selection in the draft without sending it. |
-| <kbd>Enter</kbd> / <kbd>Ctrl</kbd>+<kbd>V</kbd> | Insert a newline / paste text. The built-in Japanese input works here too. |
-| <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Send the draft. If no reply arrived, press again with an empty draft to retry. |
+| <kbd>Enter</kbd> / <kbd>Ctrl</kbd>+<kbd>V</kbd> | Insert a newline in Insert mode / paste text. The built-in Japanese input works here too. |
+| <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Send the whole draft from any mode. If no reply arrived, press again with an empty draft to retry. |
 | <kbd>Ctrl</kbd>+<kbd>C</kbd> | Stop receiving a reply and keep the text received so far. Proposals already in Review and tabs already opened stay in place. Wait for the reply to finish or stop it before using Ctrl+N or Ctrl+L. Switching manuscript tabs lets the reply continue. |
 | <kbd>Tab</kbd> | Read the latest message. <kbd>&#91;</kbd> / <kbd>&#93;</kbd> move between messages. Streaming continues without moving the selection. |
 | <kbd>h</kbd> / <kbd>j</kbd> / <kbd>k</kbd> / <kbd>l</kbd>, <kbd>w</kbd>, <kbd>b</kbd>, <kbd>e</kbd>, <kbd>v</kbd>, <kbd>x</kbd> | Move, select or extend by line in the read-only message. |
 | <kbd>y</kbd> / <kbd>Y</kbd> | Copy the selection / entire message as plain text to the register and system clipboard. |
 | <kbd>Tab</kbd> or <kbd>Esc</kbd> while reading | Return to the draft. |
-| <kbd>Esc</kbd> in the draft | Focus the manuscript without hiding Ed. Use <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> to hide Ed directly. |
+| <kbd>Esc</kbd> in the draft | Return to Normal from Insert or Select. Press again to focus the manuscript without hiding Ed. Use <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> to hide Ed directly. |
 
 Project tabs, including scratch drafts, share the selected conversation and unsent draft. Other tabs keep individual conversations. After a restart, Ed opens the most recently updated conversation for the project or document, or a blank one if none exists. Replies in progress continue in their original conversations. Opening a conversation from History, search or a handoff link selects or reopens its project or document. Earlier individual conversations remain separate and are read-only while their files belong to a project.
 

@@ -181,8 +181,6 @@ impl Sidebar {
         };
         self.resume(parent);
         if let Some(quote) = quote {
-            let end = self.prompt.cmd.len();
-            self.prompt.prompt_replace(end..end, "");
             self.insert_quote(&quote);
             self.save();
         }
@@ -232,7 +230,7 @@ fn inline_btw_switches_one_composer_at_the_original_fork() {
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(0.02);
-        assert_eq!(rt.state.chat.prompt().unwrap().cmd, draft);
+        assert_eq!(rt.state.chat.prompt().unwrap().buffer.text(), draft);
         assert_eq!(
             rt.elements()
                 .iter()
@@ -276,7 +274,7 @@ fn side_chat_reopens_with_frozen_context_and_quotes_only_selected_text() {
         side.insert("別の下書き");
         side.save();
         side.back_to_main(None);
-        assert_eq!(side.prompt.cmd, "本筋の下書き");
+        assert_eq!(side.prompt.buffer.text(), "本筋の下書き");
         assert_eq!(ed::messages(&side.chats.active.thread).len(), 1);
         assert_eq!(side.chats.active.thread.messages[0].review[0].accepted, None);
         side.chats
@@ -304,14 +302,14 @@ fn side_chat_reopens_with_frozen_context_and_quotes_only_selected_text() {
         assert_eq!(input[0].content, "青い手帳");
         assert!(input[1].content.ends_with("伏線にする？"));
         assert_eq!(input[2].content, "緑の表紙を見せる");
-        assert_eq!(side.prompt.cmd, "別の下書き");
+        assert_eq!(side.prompt.buffer.text(), "別の下書き");
         side.read(1);
         let Screen::Read { editor, .. } = &mut side.screen else { panic!() };
         editor.set_external_selection(0.."緑の表紙".len());
         s.chat_key(K::Char('q'), Mods::NONE, tx);
         let side = s.chat.0.as_ref().unwrap();
         assert_eq!(side.chats.active.thread.id, parent);
-        assert_eq!(side.prompt.cmd, "本筋の下書き\n> 緑の表紙\n");
+        assert_eq!(side.prompt.buffer.text(), "本筋の下書き\n> 緑の表紙\n");
         assert_eq!(side.chats.active.thread.messages.len(), 2);
         assert!(!side.chats.active.running());
     });

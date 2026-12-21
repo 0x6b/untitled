@@ -57,7 +57,7 @@ impl Sidebar {
         let pending = self.handoff.insert(Arc::new(Pending {
             source: Branch { thread: thread.id, count: thread.messages.len() },
             decisions: thread.decision_count(),
-            command: self.prompt.cmd.clone(),
+            command: self.prompt.buffer.text().to_owned(),
         }));
         Arc::downgrade(pending)
     }
@@ -78,7 +78,7 @@ impl Sidebar {
             || self.chats.active.running()
             || self.chats.active.unsaved
             || !matches!(self.screen, Screen::Compose)
-            || self.prompt.cmd != pending.command
+            || self.prompt.buffer.text() != pending.command
             || composing
             || self.prompt.has_japanese_preedit()
         {
@@ -294,7 +294,7 @@ mod tests {
         rt.frame(0.1);
         assert!(!rt.state.chat.handing_off());
         assert!(rt.state.chat_focused);
-        assert_eq!(rt.state.chat.prompt().unwrap().cmd, "/handoff");
+        assert_eq!(rt.state.chat.prompt().unwrap().buffer.text(), "/handoff");
     }
 
     #[test]
@@ -335,7 +335,7 @@ mod tests {
             assert!(side.handoff.is_some());
             side.finish_handoff(&retry, Err("timeout".into()), false);
             assert_eq!(side.chats.active.notice, "timeout");
-            assert_eq!(side.prompt.cmd, "/handoff");
+            assert_eq!(side.prompt.buffer.text(), "/handoff");
             let stale = side.begin_handoff();
             side.clear_command();
             side.insert("別の下書き");
@@ -352,7 +352,7 @@ mod tests {
             let current = side.begin_handoff();
             side.finish_handoff(&current, brief(), false);
             assert_eq!(side.chats.active.thread.id, 2);
-            assert!(side.prompt.cmd.is_empty());
+            assert!(side.prompt.buffer.text().is_empty());
             assert_eq!(side.chats.store.load(1).unwrap().messages.len(), 1);
             assert!(side.chats.store.find("/handoff").unwrap().is_empty());
         });

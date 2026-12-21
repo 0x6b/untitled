@@ -19,7 +19,7 @@ use rune_kit::{
 };
 use untitled_assistant::definitions::Definitions;
 use untitled_core::{
-    editor::{Editor, Mode, session::Session},
+    editor::{Editor, Mode, Pending as EditorPending, action::Action, session::Session},
     theme::{Theme, highlight_scopes},
     uri::Uri,
 };
@@ -164,11 +164,17 @@ impl Sidebar {
         self.history.close();
         self.replies.get_mut().clear();
         self.completion = Default::default();
-        self.prompt = Editor::default();
-        self.prompt.set_mode(Mode::Files);
-        self.prompt.rows = 12;
-        self.prompt.cmd.clone_from(&self.chats.active.thread.draft);
+        self.prompt = Self::draft_editor(self.chats.active.thread.draft.clone());
         self.refresh_links();
+    }
+
+    fn draft_editor(draft: String) -> Editor {
+        let end = draft.len();
+        let mut editor = Editor::from_text(draft);
+        editor.set_mode(Mode::Insert);
+        editor.set_external_selection(end..end);
+        editor.rows = 6;
+        editor
     }
 
     fn navigate(&mut self, session: &mut Session, thread: Thread) {
@@ -194,25 +200,24 @@ impl Sidebar {
     }
 
     fn save(&mut self) {
-        if self.handoff.as_ref().is_some_and(|h| h.command != self.prompt.cmd) {
+        let text = self.prompt.buffer.text();
+        if self.handoff.as_ref().is_some_and(|h| h.command != text) {
             self.handoff = None;
         }
         // Local commands and the skill picker don't belong in conversation history.
-        let local = local_command(&self.prompt.cmd).is_some();
-        let draft = if local { "" } else { &self.prompt.cmd };
+        let draft = if local_command(text).is_some() { "" } else { text };
         if self.chats.save_draft(draft) {
             self.refresh_links();
         }
     }
 
     fn clear_command(&mut self) {
-        self.prompt.prompt_replace(0..self.prompt.cmd.len(), "");
+        self.prompt = Self::draft_editor(String::new());
         self.save();
     }
 
     fn insert(&mut self, value: &str) {
-        let pos = self.prompt.prompt_pos();
-        self.prompt.prompt_replace(pos..pos, value);
+        self.prompt.clipboard_paste(value.to_owned());
     }
 
     fn quote(&mut self, editor: &Editor) {
@@ -226,7 +231,7 @@ impl Sidebar {
             return;
         }
         let mut quote = String::new();
-        let prefix = &self.prompt.cmd[..self.prompt.prompt_pos()];
+        let prefix = &self.prompt.buffer.text()[..self.prompt.buffer.head()];
         if !prefix.is_empty() && !prefix.ends_with('\n') {
             quote.push('\n');
         }
@@ -334,8 +339,9 @@ impl Sidebar {
             if let Screen::Read { search, .. } = &mut self.screen {
                 *search = Some(find);
             }
-        } else if let Some(at) = self.prompt.cmd.find(&find.input.cmd) {
-            self.prompt.prompt_replace(at..at, "");
+        } else if let Some(at) = self.prompt.buffer.text().find(&find.input.cmd) {
+            self.prompt.set_mode(Mode::Insert);
+            self.prompt.set_external_selection(at..at);
         }
     }
 }
@@ -397,7 +403,7 @@ impl Chat {
         self.0.as_ref().is_some_and(|chat| {
             chat.chats.active.thread.id == id
                 && matches!(chat.screen, Screen::Compose)
-                && (chat.target.is_none() || chat.prompt.cmd.is_empty())
+                && (chat.target.is_none() || chat.prompt.buffer.text().is_empty())
                 && !chat.prompt.has_japanese_preedit()
         })
     }
@@ -476,6 +482,10 @@ impl Workspace {
                 .map_or_else(|_| editor.title(), |path| path.display().to_string())
         });
         chat.has_selection = session.active().external_selections().next().is_some();
+        if self.chat_focused && !chat.focused && chat.prompt.mode() != Mode::Insert {
+            chat.prompt.set_mode(Mode::Normal);
+            chat.prompt.run_action(Action::AppendMode, &mut self.register);
+        }
         chat.focused = self.chat_focused;
         if !self.panels.ed || !chat.focused || !matches!(chat.screen, Screen::Compose) {
             chat.handoff = None;
@@ -599,13 +609,13 @@ impl Workspace {
             self.session.get_mut().active().msg = "Open an editable conversation first".into();
             return;
         }
-        if chat.chats.active.view.commit.is_some() || local_command(&chat.prompt.cmd).is_some() {
+        if chat.chats.active.view.commit.is_some() || local_command(chat.prompt.buffer.text()).is_some() {
             self.session.get_mut().active().msg = "Finish the Ed command first".into();
             return;
         }
         chat.history.close();
         chat.screen = Screen::Compose;
-        let prefix = &chat.prompt.cmd[..chat.prompt.prompt_pos()];
+        let prefix = &chat.prompt.buffer.text()[..chat.prompt.buffer.head()];
         if !prefix.is_empty() && !prefix.ends_with('\n') {
             quote.insert(0, '\n');
         }
@@ -664,7 +674,7 @@ impl Workspace {
         if chat.handoff.is_some() {
             return;
         }
-        if let Some(("btw", question)) = local_command(&chat.prompt.cmd) {
+        if let Some(("btw", question)) = local_command(chat.prompt.buffer.text()) {
             let question = question.to_owned();
             if !chat.begin_btw(question) {
                 return;
@@ -673,7 +683,7 @@ impl Workspace {
                 chat.reveal_input(tx);
                 return;
             }
-        } else if let Some((name, arg)) = local_command(&chat.prompt.cmd) {
+        } else if let Some((name, arg)) = local_command(chat.prompt.buffer.text()) {
             let result = match name {
                 "back" if arg.is_empty() && chat.chats.active.thread.btw.is_some() => {
                     return chat.back_to_main(None);
@@ -743,9 +753,9 @@ impl Workspace {
         if chat.chats.active.running() {
             return;
         }
-        let sending = !chat.prompt.cmd.trim().is_empty();
+        let sending = !chat.prompt.buffer.text().trim().is_empty();
         if sending {
-            match ed::web_query(&chat.prompt.cmd) {
+            match ed::web_query(chat.prompt.buffer.text()) {
                 Ok(Some(_)) if chat.chats.active.thread.btw.is_some() => {
                     chat.chats.active.notice = "Use /web in the main chat".into();
                     return;
@@ -758,7 +768,7 @@ impl Workspace {
             }
         }
         let manual = if sending {
-            manual_skill(&chat.prompt.cmd)
+            manual_skill(chat.prompt.buffer.text())
         } else if chat.chats.active.awaiting_reply() {
             let thread = &chat.chats.active.thread;
             if let Some(target) = thread.target(thread.messages.len() - 1)
@@ -791,7 +801,7 @@ impl Workspace {
             }
         };
         if sending {
-            let mut message = Message::new(Role::User, chat.prompt.cmd.clone());
+            let mut message = Message::new(Role::User, chat.prompt.buffer.text());
             message.skill = manual.map(|name| SkillUse {
                 name: name.to_owned(),
                 automatic: false,
@@ -805,7 +815,7 @@ impl Workspace {
             }
             thread.messages.push(message);
             thread.draft.clear();
-            chat.prompt.prompt_replace(0..chat.prompt.cmd.len(), "");
+            chat.prompt = Sidebar::draft_editor(String::new());
             chat.chats.active.persist(&mut chat.chats.store);
         }
         if chat.chats.active.unsaved || !chat.chats.active.awaiting_reply() {
@@ -1054,6 +1064,12 @@ impl Workspace {
                     (K::Esc, _) if chat.handoff.take().is_some() => {
                         chat.chats.active.notice = "Stopped".into();
                     }
+                    (K::Esc, _) if !chat.chats.detached()
+                        && (chat.prompt.mode() != Mode::Normal
+                            || chat.prompt.pending() != EditorPending::None) =>
+                    {
+                        chat.prompt.key_with_register(K::Esc, &mut self.register);
+                    }
                     (K::Esc, _) if chat.chats.active.thread.btw.is_some() => {
                         chat.back_to_main(None);
                         return true;
@@ -1072,17 +1088,16 @@ impl Workspace {
                         }
                         return true;
                     }
-                    (K::Enter, Mods::NONE | Mods::SHIFT) => chat.insert("\n"),
-                    (K::Up | K::Down, Mods::NONE) => {
-                        let layout = RowIndex::default().layout(&chat.prompt.cmd, chat.cols.get());
-                        let cursor = layout.at(chat.prompt.prompt_pos());
+                    (K::Up | K::Down, Mods::NONE) if chat.prompt.mode() == Mode::Insert => {
+                        let layout = chat.prompt.buffer.layout(chat.cols.get());
+                        let cursor = layout.at(chat.prompt.buffer.head());
                         let row = if key == K::Up {
                             cursor.row.saturating_sub(1)
                         } else {
                             (cursor.row + 1).min(layout.last_row())
                         };
                         let at = layout.at_col(row, cursor.col).at;
-                        chat.prompt.prompt_replace(at..at, "");
+                        chat.prompt.set_external_selection(at..at);
                     }
                     (K::Char('q'), Mods::CONTROL) => chat.quote(self.session.get_mut().active()),
                     (K::Char('v'), Mods::CONTROL | Mods::SUPER) => {
@@ -1091,9 +1106,8 @@ impl Workspace {
                             s.chat_follow();
                         });
                     }
-                    (K::Char(c), Mods::NONE | Mods::SHIFT) => chat.insert(&c.to_string()),
                     _ => {
-                        chat.prompt.prompt_key(key, mods);
+                        draft_key(&mut chat.prompt, key, mods, &mut self.register);
                     }
                 }
                 if !chat.chats.detached() {
@@ -1102,6 +1116,37 @@ impl Workspace {
             }
         }
         true
+    }
+}
+
+fn draft_key(editor: &mut Editor, key: K, mods: Mods, register: &mut Vec<String>) {
+    let mode = editor.mode();
+    if mode == Mode::Insert {
+        match (key, mods) {
+            (K::Char(c @ ('b' | 'f')), Mods::CONTROL) => {
+                editor.key_with_register(if c == 'b' { K::Left } else { K::Right }, register);
+                return;
+            }
+            (K::Home, Mods::NONE) | (K::Char('a'), Mods::CONTROL) => {
+                editor.set_external_selection(0..0);
+                return;
+            }
+            (K::End, Mods::NONE) | (K::Char('e'), Mods::CONTROL) => {
+                let end = editor.buffer.text().len();
+                editor.set_external_selection(end..end);
+                return;
+            }
+            _ => (),
+        }
+    }
+    if matches!(mods, Mods::NONE | Mods::SHIFT) {
+        editor.key_with_register(key, register);
+    } else if !editor.modified_key(key, mods) && mods == Mods::CONTROL && let K::Char(c) = key {
+        editor.control(c);
+    }
+    // The composer has no command line, regex prompt or shell prompt.
+    if !editor.mode().is_editing() {
+        editor.set_mode(mode);
     }
 }
 
@@ -1759,9 +1804,14 @@ impl Workspace {
         if (chat.view.commit.is_some() || !matches!(side.screen, Screen::History))
             && let Some(input) = self.chat.prompt()
         {
-            let mut value = input.cmd.clone();
-            let mut caret = input.prompt_pos();
-            if side.focused {
+            let mode = input.mode();
+            let (mut value, mut caret) = if mode.is_editing() {
+                (input.buffer.text().to_owned(), input.buffer.head())
+            } else {
+                (input.cmd.clone(), input.prompt_pos())
+            };
+            let navigating = matches!(mode, Mode::Normal | Mode::Select);
+            if side.focused && !navigating {
                 let local = input.japanese_preedit();
                 let preedit = local.as_deref().unwrap_or(marked);
                 value.insert_str(caret, preedit);
@@ -1806,7 +1856,7 @@ impl Workspace {
                     } else if finding {
                         "Search messages and drafts…"
                     } else if btw && !chat.running() {
-                        "Reply to BTW… · Esc to return"
+                        "Reply to BTW… · Esc in Normal to return"
                     } else if !chat.running() {
                         "Ctrl+Enter to send"
                     } else if chat.awaiting_reply() {
@@ -1816,7 +1866,8 @@ impl Workspace {
                     };
                     text(hint).font(style).color(kit.c.text_muted).pl(3.).truncate()
                 } else {
-                    styled(&value, range.clone(), None, theme, style)
+                    let selection = navigating.then(|| input.buffer.primary_range());
+                    styled(&value, range.clone(), selection, theme, style)
                 };
                 let mut line_view = row().h(line).w_full().items_center().child(content);
                 if side.focused && cursor.row == i {
@@ -1826,13 +1877,14 @@ impl Workspace {
                         style,
                         Default::default(),
                     );
-                    line_view = line_view.child(
-                        el().size(2., line)
-                            .key("prompt-caret")
-                            .ime_cursor()
-                            .fill(caret_color(theme, input.japanese_enabled()))
-                            .absolute(x, 0.),
-                    );
+                    let color = caret_color(theme, input.japanese_enabled());
+                    let bar = el().key("prompt-caret");
+                    let width = cell * cursor.width.max(1) as f32;
+                    line_view = line_view.child(match mode {
+                        Mode::Normal => bar.size(width, line).fill(color.alpha(0.45)).absolute(x, 0.),
+                        Mode::Select => bar.size(width, 3.).fill(color).absolute(x, line - 3.),
+                        _ => bar.size(2., line).ime_cursor().fill(color).absolute(x, 0.),
+                    });
                 }
                 prompt = prompt.child(line_view);
             }
@@ -1900,6 +1952,67 @@ mod tests {
     use crate::tests;
 
     #[test]
+    fn ctrl_enter_submits_the_whole_draft_in_each_mode() {
+        let dir = tempdir().unwrap();
+        let mut rt = tests::editor("原稿");
+        rt.update(|s, tx| {
+            s.file = dir.path().join("session.sqlite");
+            s.toggle(Panel::Ed, tx);
+            for mode in [Mode::Insert, Mode::Normal, Mode::Select] {
+                s.chat_paste("/search 第三章");
+                if mode != Mode::Insert {
+                    s.chat_key(K::Esc, Mods::NONE, tx);
+                }
+                if mode == Mode::Select {
+                    s.chat_key(K::Char('v'), Mods::NONE, tx);
+                    s.chat_key(K::Char('h'), Mods::NONE, tx);
+                }
+                assert!(s.chat.prompt().unwrap().mode() == mode);
+                s.chat_key(K::Enter, Mods::CONTROL, tx);
+                let Screen::Find(search) = &s.chat.0.as_ref().unwrap().screen else { panic!() };
+                assert_eq!(search.query, "第三章");
+                s.chat_key(K::Esc, Mods::NONE, tx);
+                let draft = s.chat.prompt().unwrap();
+                assert!(draft.mode() == Mode::Insert && draft.buffer.text().is_empty());
+            }
+        });
+    }
+
+    #[test]
+    fn draft_edits_use_the_editor_register_and_independent_undo_history() {
+        let dir = tempdir().unwrap();
+        let mut rt = tests::editor("原稿");
+        rt.update(|s, tx| {
+            s.file = dir.path().join("session.sqlite");
+            s.toggle(Panel::Ed, tx);
+        });
+        let press = |rt: &mut Runtime<Workspace>, key, mode, expected: &str| {
+            rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+            rt.frame(0.02);
+            let draft = rt.state.chat.prompt().unwrap();
+            assert!(draft.mode() == mode);
+            assert_eq!(draft.buffer.text(), expected);
+            assert_eq!(rt.state.chat.0.as_ref().unwrap().chats.active.thread.draft, expected);
+        };
+        press(&mut rt, Key::Text("abc日本".into()), Mode::Insert, "abc日本");
+        press(&mut rt, Key::Escape, Mode::Normal, "abc日本");
+        press(&mut rt, Key::Text("vh".into()), Mode::Select, "abc日本");
+        press(&mut rt, Key::Text("d".into()), Mode::Normal, "abc");
+        assert_eq!(rt.state.register, ["日本"]);
+        press(&mut rt, Key::Text("u".into()), Mode::Normal, "abc日本");
+        press(&mut rt, Key::Text("U".into()), Mode::Normal, "abc");
+        press(&mut rt, Key::Text("p".into()), Mode::Normal, "abc日本");
+        press(&mut rt, Key::Text("A!".into()), Mode::Insert, "abc日本!");
+        press(&mut rt, Key::Escape, Mode::Normal, "abc日本!");
+        rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
+        rt.frame(0.02);
+        assert!(!rt.state.chat_focused);
+        assert_eq!(rt.state.session.get_mut().active().buffer.text(), "原稿");
+        rt.update(|s, tx| s.show_ed(tx));
+        press(&mut rt, Key::Text("続".into()), Mode::Insert, "abc日本!続");
+    }
+
+    #[test]
     fn header_names_current_document_and_bubbles_identify_other_documents() {
         let dir = tempdir().unwrap();
         let mut rt = tests::editor("abc");
@@ -1947,7 +2060,7 @@ mod tests {
         check(&mut rt, "日本語でもできるEd42確認");
         rt.ime(rune::Ime::Commit("確認".into()));
         check(&mut rt, "日本語でもできるEd42確認");
-        assert_eq!(rt.state.chat.prompt().unwrap().cmd, "日本語でもできるEd42確認？");
+        assert_eq!(rt.state.chat.prompt().unwrap().buffer.text(), "日本語でもできるEd42確認？");
     }
 
     #[test]
@@ -1991,21 +2104,21 @@ mod tests {
         press(&mut rt, Key::Escape);
         assert!(rt.state.chat_focused);
         assert!(rt.find("ed-completion").is_none());
-        assert_eq!(rt.state.chat.prompt().unwrap().cmd, "/");
+        assert_eq!(rt.state.chat.prompt().unwrap().buffer.text(), "/");
         press(&mut rt, Key::Text("se".into()));
         assert!(rt.find("complete-/search").is_some());
         assert!(rt.find("complete-/new").is_none());
         press(&mut rt, Key::Tab);
-        assert_eq!(rt.state.chat.prompt().unwrap().cmd, "/search ");
+        assert_eq!(rt.state.chat.prompt().unwrap().buffer.text(), "/search ");
         assert!(rt.find("ed-completion").is_none());
         assert!(!rt.state.chat.searching());
         rt.state.chat.0.as_mut().unwrap().clear_command();
         press(&mut rt, Key::Text("/we".into()));
         press(&mut rt, Key::Tab);
-        assert_eq!(rt.state.chat.prompt().unwrap().cmd, "/web ");
+        assert_eq!(rt.state.chat.prompt().unwrap().buffer.text(), "/web ");
         press(&mut rt, Key::Text("$ver".into()));
         press(&mut rt, Key::Tab);
-        let prompt = &rt.state.chat.prompt().unwrap().cmd;
+        let prompt = rt.state.chat.prompt().unwrap().buffer.text();
         assert_eq!(prompt, "/web $verify ");
         assert_eq!(manual_skill(prompt), Some("verify"));
         assert!(local_command(prompt).is_none());
@@ -2028,7 +2141,7 @@ mod tests {
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(0.02);
-        assert_eq!(rt.state.chat.prompt().unwrap().cmd, "/ed reload");
+        assert_eq!(rt.state.chat.prompt().unwrap().buffer.text(), "/ed reload");
         assert!(rt.find("ed-completion").is_none());
         let side = rt.state.chat.0.as_ref().unwrap();
         assert!(side.chats.active.thread.messages.is_empty() && !side.chats.active.running());
@@ -2069,21 +2182,21 @@ mod tests {
             ] {
                 s.chat_paste(input);
                 s.chat_key(K::Tab, Mods::NONE, tx);
-                assert_eq!(s.chat.prompt().unwrap().cmd, expected);
+                assert_eq!(s.chat.prompt().unwrap().buffer.text(), expected);
                 s.chat.0.as_mut().unwrap().clear_command();
             }
             s.chat_paste("$t");
             s.chat_key(K::Tab, Mods::NONE, tx);
-            assert_eq!(s.chat.prompt().unwrap().cmd, "$ti");
+            assert_eq!(s.chat.prompt().unwrap().buffer.text(), "$ti");
             s.chat_key(K::Down, Mods::NONE, tx);
             s.chat_key(K::Up, Mods::NONE, tx);
-            assert_eq!(s.chat.prompt().unwrap().cmd, "$ti");
+            assert_eq!(s.chat.prompt().unwrap().buffer.text(), "$ti");
             s.chat_key(K::Tab, Mods::NONE, tx);
-            assert_eq!(s.chat.prompt().unwrap().cmd, "$title ");
+            assert_eq!(s.chat.prompt().unwrap().buffer.text(), "$title ");
             s.chat_paste("第一章");
             s.chat_key(K::Enter, Mods::NONE, tx);
-            assert_eq!(s.chat.prompt().unwrap().cmd, "$title 第一章\n");
-            assert_eq!(manual_skill(&s.chat.prompt().unwrap().cmd), Some("title"));
+            assert_eq!(s.chat.prompt().unwrap().buffer.text(), "$title 第一章\n");
+            assert_eq!(manual_skill(s.chat.prompt().unwrap().buffer.text()), Some("title"));
             assert_eq!(manual_skill("本文 $title"), None);
             assert_eq!(manual_skill("/title"), None);
             assert!(!s.chat.0.as_ref().unwrap().chats.active.running());
@@ -2137,7 +2250,7 @@ mod tests {
             assert!(rt.state.editor_menu.is_none());
         };
         click(&mut rt, "cancel-ed-restore");
-        assert_eq!(rt.state.chat.prompt().unwrap().cmd, command);
+        assert_eq!(rt.state.chat.prompt().unwrap().buffer.text(), command);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "custom");
         rt.update(|s, tx| {
             s.chat_key(K::Enter, Mods::CONTROL, tx);
@@ -2173,7 +2286,7 @@ mod tests {
         let session = rt.state.session.get_mut();
         assert_eq!(session.active().buffer.text(), std::fs::read_to_string(skill).unwrap());
         assert_eq!(session.tabs.iter().find(|ed| ed.path == path).unwrap().buffer.text(), restored);
-        assert!(rt.state.chat.prompt().unwrap().cmd.is_empty());
+        assert!(rt.state.chat.prompt().unwrap().buffer.text().is_empty());
         rt.update(|s, tx| {
             s.chat_paste(command);
             s.chat_key(K::Enter, Mods::CONTROL, tx);
@@ -2197,7 +2310,7 @@ mod tests {
             for input in ["/", "$", "/ed", "/ed reload", "/ed skills"] {
                 submit(s, tx, input);
                 let side = s.chat.0.as_ref().unwrap();
-                assert!(side.prompt.cmd.is_empty());
+                assert!(side.prompt.buffer.text().is_empty());
                 assert!(side.chats.store.summaries().unwrap().is_empty());
                 if matches!(input, "$" | "/ed skills") {
                     let Screen::Skills { entries, selected } = &side.screen else { panic!() };
@@ -2251,7 +2364,7 @@ mod tests {
                 s.chat_paste(input);
                 s.chat_key(K::Enter, Mods::CONTROL, tx);
                 let side = s.chat.0.as_ref().unwrap();
-                assert_eq!(side.prompt.cmd, input);
+                assert_eq!(side.prompt.buffer.text(), input);
                 assert!(
                     side.chats.active.thread.messages.is_empty() && !side.chats.active.running()
                 );
@@ -2304,7 +2417,7 @@ mod tests {
         });
         tests::finish_search(&mut rt);
         assert!(!rt.state.chat_focused);
-        assert_eq!(rt.state.chat.prompt().unwrap().cmd, "pending");
+        assert_eq!(rt.state.chat.prompt().unwrap().buffer.text(), "pending");
         assert!(rt.find("file-overlay").unwrap().0 < rt.find("prompt").unwrap().0);
         assert!(rt.find("search-message").is_some());
         assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("question")));
@@ -2316,11 +2429,11 @@ mod tests {
             assert!(!s.chat_focused);
             assert_eq!(s.session.get_mut().active().search_chat(), Some(result));
             let chat = s.chat.0.as_ref().unwrap();
-            let draft = &chat.prompt.cmd;
+            let draft = chat.prompt.buffer.text();
             assert!(draft.starts_with("pending\n"));
             let link = Uri::Chat(result.0, Some(result.1)).markdown("Ed › question");
             assert_eq!(draft.matches(&format!("{link}\n\n> a needle\n\n")).count(), 2);
-            assert_eq!(*draft, chat.chats.active.thread.draft);
+            assert_eq!(draft, chat.chats.active.thread.draft);
         });
         rt.key(KeyEvent { key: Key::Enter, mods: rune::Mods::NONE });
         rt.frame(0.1);
@@ -2371,7 +2484,7 @@ mod tests {
             assert_eq!(s.chat_link().unwrap(), message.markdown("Ed › New title"));
             s.open_uri_chat(id, None, tx);
             assert_eq!(s.chat_link().unwrap(), conversation.markdown("Ed › New title"));
-            assert_eq!(s.chat.prompt().unwrap().cmd, "pending");
+            assert_eq!(s.chat.prompt().unwrap().buffer.text(), "pending");
             let chat = s.chat.0.as_mut().unwrap();
             chat.chats
                 .active
@@ -2537,7 +2650,7 @@ mod tests {
         for (name, expected) in
             [("copy-chat-message", "`犬`\n"), ("copy-chat", "## You\n\n**猫**\n\n## Ed\n\n`犬`\n")]
         {
-            for key in [Key::Escape, Key::Escape, Key::Text(format!(":{name}")), Key::Enter] {
+            for key in [Key::Escape, Key::Escape, Key::Escape, Key::Text(format!(":{name}")), Key::Enter] {
                 rt.key(KeyEvent { key, mods: rune::Mods::NONE });
                 rt.frame(0.02);
             }
@@ -2639,16 +2752,16 @@ mod tests {
         assert_eq!(s.session.get_mut().active().persistent_document_id(), Some(id.as_str()));
         s.close(1, LastTab::NewScratch, tx);
         s.show_ed(tx);
-        assert_eq!(s.chat.prompt().unwrap().cmd, "別の下書き");
+        assert_eq!(s.chat.prompt().unwrap().buffer.text(), "別の下書き");
         s.chat_command(GuiCommand::FindChats, tx);
         s.chat_paste("構想メモ");
         s.chat_key(K::Enter, Mods::NONE, tx);
         s.chat_key(K::Tab, Mods::NONE, tx);
-        assert_eq!(s.chat.prompt().unwrap().cmd, "親の下書き");
+        assert_eq!(s.chat.prompt().unwrap().buffer.text(), "親の下書き");
         assert_eq!(s.session.get_mut().active().persistent_document_id(), Some(id.as_str()));
         s.session.get_mut().panes.select(0);
         s.chat_follow();
-        assert_eq!(s.chat.prompt().unwrap().cmd, "別の下書き");
+        assert_eq!(s.chat.prompt().unwrap().buffer.text(), "別の下書き");
         let side = s.chat.0.as_mut().unwrap();
         let mut missing = Thread {
             document: Some("missing".into()),
@@ -2668,7 +2781,7 @@ mod tests {
         assert_eq!(s.session.get_mut().active().persistent_document_id(), Some(id.as_str()));
         s.session.get_mut().panes.select(0);
         s.chat_follow();
-        assert_eq!(s.chat.prompt().unwrap().cmd, "別の下書き");
+        assert_eq!(s.chat.prompt().unwrap().buffer.text(), "別の下書き");
     }
 
     #[test]
@@ -2693,24 +2806,24 @@ mod tests {
         s.chat_follow();
         let target = s.chat.0.as_ref().unwrap().target.as_deref().unwrap();
         assert_eq!(target, relative.to_str().unwrap());
-        assert!(s.chat.prompt().unwrap().cmd.is_empty());
+        assert!(s.chat.prompt().unwrap().buffer.text().is_empty());
         s.chat_paste("project draft");
         let first = s.chat.0.as_ref().unwrap().chats.active.thread.id;
         s.session.get_mut().new_scratch();
         s.chat_follow();
         let side = s.chat.0.as_ref().unwrap();
         assert_eq!(side.target, Some(s.session.get_mut().active().title()));
-        assert_eq!(side.prompt.cmd, "project draft");
+        assert_eq!(side.prompt.buffer.text(), "project draft");
         s.chat_command(GuiCommand::NewChat, tx);
         s.chat_paste("second draft");
         let side = s.chat.0.as_mut().unwrap();
         side.open_thread(s.session.get_mut(), first, None, tx);
         s.session.get_mut().open_folder(&other).unwrap();
         s.chat_follow();
-        assert!(s.chat.prompt().unwrap().cmd.is_empty());
+        assert!(s.chat.prompt().unwrap().buffer.text().is_empty());
         s.session.get_mut().open_folder(&root).unwrap();
         s.chat_follow();
-        assert_eq!(s.chat.prompt().unwrap().cmd, "project draft");
+        assert_eq!(s.chat.prompt().unwrap().buffer.text(), "project draft");
         let side = s.chat.0.as_mut().unwrap();
         side.open_thread(s.session.get_mut(), old, None, tx);
         s.chat_follow();
@@ -2751,12 +2864,12 @@ mod tests {
         assert!(!s.chat.can_leave_prompt(first));
         s.session.get_mut().new_scratch();
         s.chat_follow();
-        assert!(s.chat.0.as_ref().unwrap().prompt.cmd.is_empty());
+        assert!(s.chat.0.as_ref().unwrap().prompt.buffer.text().is_empty());
         s.session.get_mut().panes.select(0);
         s.chat_follow();
-        assert_eq!(s.chat.0.as_ref().unwrap().prompt.cmd, "first\n> 猫\n");
+        assert_eq!(s.chat.0.as_ref().unwrap().prompt.buffer.text(), "first\n> 猫\n");
         s.chat = Chat::default();
         s.chat_open();
-        assert_eq!(s.chat.0.as_ref().unwrap().prompt.cmd, "second");
+        assert_eq!(s.chat.0.as_ref().unwrap().prompt.buffer.text(), "second");
     }
 }

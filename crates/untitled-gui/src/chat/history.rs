@@ -474,7 +474,7 @@ mod tests {
         assert_eq!(side.chats.active.thread.id, 5);
         press(&mut rt, Key::Enter);
         let side = rt.state.chat.0.as_ref().unwrap();
-        assert_eq!(side.prompt.cmd, "下書き");
+        assert_eq!(side.prompt.buffer.text(), "下書き");
         assert_eq!(side.chats.active.thread.messages.len(), 151);
         assert!(rt.find("copy-message-0").is_some());
         assert!(rt.find("copy-message-150").is_none());
@@ -521,7 +521,7 @@ mod tests {
         press(&mut rt, Key::Enter);
         let side = rt.state.chat.0.as_mut().unwrap();
         assert_eq!(side.chats.active.thread.id, 2);
-        assert_eq!(side.prompt.cmd, "別の会話");
+        assert_eq!(side.prompt.buffer.text(), "別の会話");
     }
 
     #[test]

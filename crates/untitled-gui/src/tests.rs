@@ -546,10 +546,10 @@ fn compact_editor_routes_input_to_the_focused_pane_and_panel() {
     rt.frame(0.2);
     rt.key(KeyEvent { key: Key::Command('b'), mods: rune::Mods::CTRL });
     rt.frame(0.2);
-    assert_eq!(rt.state.chat.prompt().unwrap().prompt_pos(), 4);
+    assert_eq!(rt.state.chat.prompt().unwrap().buffer.head(), 4);
     rt.key(KeyEvent { key: Key::Command('e'), mods: rune::Mods::CTRL });
     rt.frame(0.2);
-    assert_eq!(rt.state.chat.prompt().unwrap().prompt_pos(), 5);
+    assert_eq!(rt.state.chat.prompt().unwrap().buffer.head(), 5);
     assert!(rt.find("pane-1").is_some());
     assert!(rt.find("prompt").is_some());
     assert_eq!(rt.find("status-bar"), Some(status));
@@ -1136,17 +1136,17 @@ fn space_r_quotes_into_ed_without_sending_or_changing_the_selection() {
         rt.frame(0.2);
     }
     assert!(rt.state.chat_focused);
-    assert_eq!(rt.state.chat.prompt().unwrap().cmd, "> 京都の朝\n> 雨の夜\n");
+    assert_eq!(rt.state.chat.prompt().unwrap().buffer.text(), "> 京都の朝\n> 雨の夜\n");
     assert_eq!(rt.state.session.get_mut().active().external_selection(), selection);
     assert!(rt.state.reviews.get_mut().is_empty());
     assert!(GuiCommand::lookup("review").is_none());
     rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
     rt.frame(0.2);
-    for key in [Key::Text(":quote".into()), Key::Enter] {
+    for key in [Key::Escape, Key::Text(":quote".into()), Key::Enter] {
         rt.key(KeyEvent { key, mods: rune::Mods::NONE });
         rt.frame(0.2);
     }
-    assert_eq!(rt.state.chat.prompt().unwrap().cmd, "> 京都の朝\n> 雨の夜\n".repeat(2));
+    assert_eq!(rt.state.chat.prompt().unwrap().buffer.text(), "> 京都の朝\n> 雨の夜\n".repeat(2));
 }
 
 #[test]
@@ -1159,7 +1159,7 @@ fn context_menu_quotes_the_selection_and_targets_the_clicked_task() {
     right_click(&mut rt, 72., TITLE_HEIGHT + 11.);
     assert!(rt.find("Review Selection").is_none());
     choose(&mut rt, "Quote in Ed");
-    assert_eq!(rt.state.chat.prompt().unwrap().cmd, "> 京都の朝\n");
+    assert_eq!(rt.state.chat.prompt().unwrap().buffer.text(), "> 京都の朝\n");
     right_click(&mut rt, 79., TITLE_HEIGHT + 55.);
     assert!(rt.find("Quote in Ed").is_none());
     choose(&mut rt, "Toggle Task");
@@ -1697,7 +1697,7 @@ fn kana_and_eisuu_route_to_the_active_prompt_and_click_confirms_only_conversion(
             "filter" => rt.state.browser.editing_filter.as_deref().unwrap(),
             _ => rt.state.session.get_mut().active(),
         };
-        let value = if name == "document" { ed.buffer.text() } else { &ed.cmd };
+        let value = if ed.mode().is_editing() { ed.buffer.text() } else { &ed.cmd };
         assert!(!value.is_ascii(), "{name}: {value}");
     }
 }

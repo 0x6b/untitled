@@ -39,15 +39,16 @@ impl Completion {
     }
 
     pub(super) fn update(&mut self, input: &Editor, definitions: Option<&Definitions>, btw: bool) {
-        let cmd = &input.cmd;
-        if !cmd.starts_with(['/', '$']) || input.prompt_pos() != cmd.len() || cmd.contains('\n') {
+        let cmd = input.buffer.text();
+        if input.mode() != Mode::Insert || !cmd.starts_with(['/', '$'])
+            || input.buffer.head() != cmd.len() || cmd.contains('\n') {
             *self = Self::default();
             return;
         }
-        if self.query == *cmd {
+        if self.query == cmd {
             return;
         }
-        self.query.clone_from(cmd);
+        cmd.clone_into(&mut self.query);
         self.dismiss();
         let web_skill = cmd.strip_prefix("/web $");
         let management = cmd == "/ed" || cmd.starts_with("/ed ");
@@ -100,7 +101,7 @@ impl Completion {
         if matches!(name.as_str(), "/search" | "/btw" | "/ed" | "/web") || name.contains('$') {
             value.push(' ');
         }
-        input.prompt_replace(0..input.cmd.len(), &value);
+        input.replace(0, input.buffer.text().len(), &value);
         self.items.clear();
         self.query.clear();
         if value != "/ed " {
@@ -130,8 +131,8 @@ impl Completion {
                         prefix = &prefix[..prefix.len() - 1];
                     }
                 }
-                if prefix.starts_with(&input.cmd) {
-                    input.prompt_replace(0..input.cmd.len(), prefix);
+                if prefix.starts_with(input.buffer.text()) {
+                    input.replace(0, input.buffer.text().len(), prefix);
                 }
             }
             _ => return false,

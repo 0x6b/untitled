@@ -113,7 +113,7 @@ impl Workspace {
             && self.chat_focused
             && self.preedit.is_empty()
             && self.chat.can_leave_prompt(id);
-        let can_search = can_focus && self.chat.prompt().is_some_and(|p| p.cmd.is_empty());
+        let can_search = can_focus && self.chat.prompt().is_some_and(|p| p.buffer.text().is_empty());
         let Some((chat, store)) = self.chat.conversation(id) else {
             return;
         };
@@ -700,7 +700,7 @@ fn automatic_skill_and_late_resource_link_to_the_original_request() {
     rt.frame(0.05);
     assert!(rt.find("cited-line").unwrap().1 > first);
     assert_eq!(rt.state.session.get_mut().active().buffer.text(), "draft");
-    assert_eq!(rt.state.chat.prompt().unwrap().cmd, "次の質問");
+    assert_eq!(rt.state.chat.prompt().unwrap().buffer.text(), "次の質問");
     assert_eq!(rt.state.session.get_mut().tabs.len(), 1);
     let (x, y) = rt.find("close-preview").unwrap();
     rt.pointer_move(x, y);
@@ -798,7 +798,7 @@ fn proposals_and_search_respect_the_focused_prompt() {
                     assert!(result["error"].is_string());
                     assert!(!ed.global_search());
                     assert!(s.chat_focused);
-                    assert_eq!(s.chat.prompt().unwrap().cmd, "pending");
+                    assert_eq!(s.chat.prompt().unwrap().buffer.text(), "pending");
                 }
                 continue;
             }
@@ -855,8 +855,8 @@ fn proposals_and_search_respect_the_focused_prompt() {
             assert_eq!(saved.target(1), Some(saved.targets[&0].as_str()));
             assert!(s.session.get_mut().active().buffer.text().is_empty());
             if case == "project tab" {
-                assert_eq!(s.chat.prompt().unwrap().cmd, "next request");
-                s.chat.prompt_mut().unwrap().cmd = "/handoff".into();
+                assert_eq!(s.chat.prompt().unwrap().buffer.text(), "next request");
+                s.chat.prompt_mut().unwrap().replace(0, "next request".len(), "/handoff");
                 s.chat_command(GuiCommand::SendChat, tx);
                 assert!(s.chat.conversation(id).unwrap().0.notice.contains("Finish Review"));
                 s.close_project(false, tx);
