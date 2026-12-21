@@ -1,6 +1,47 @@
 use super::*;
 use tempfile::tempdir;
 
+#[test]
+fn restored_scratch_keeps_its_ed_thread_and_ime_learning() -> io::Result<()> {
+    use crate::restore::Plan;
+    use untitled_core::editor::session::Session;
+    use untitled_store::{chat, ime};
+
+    let dir = tempdir()?;
+    let roots = roots(&dir.path().canonicalize()?);
+    fs::create_dir_all(&roots.state)?;
+    let db = roots.state.join("session.sqlite");
+    let mut session = Session::restore(&db)?;
+    session.add(None)?;
+    session.active().paste_markdown(Ok("原稿".into()));
+    session.persist(&db)?;
+    let mut thread = chat::Thread {
+        document: Some(session.active().persistent_document_id().unwrap().into()),
+        draft: "未送信".into(),
+        ..Default::default()
+    };
+    drop(session);
+    chat::Store::open(&chat::path(&db))?.save(&mut thread)?;
+    let mut learning = ime::Rows::default();
+    learning
+        .candidates
+        .push_back(("げんこう".into(), "原稿".into()));
+    ime::Store::open(&db)?.0.save(&learning)?;
+    let bytes = create(&roots)?;
+    Plan::new(&roots)?.apply(&inspect(&bytes)?)?;
+    let mut session = Session::restore(&db)?;
+    assert_eq!(session.active().buffer.text(), "原稿");
+    let document = session.active().persistent_document_id().unwrap();
+    assert_eq!(
+        chat::Store::open(&chat::path(&db))?
+            .latest(Some(document))?
+            .unwrap()
+            .draft,
+        "未送信"
+    );
+    assert_eq!(ime::Store::open(&db)?.1.candidates, learning.candidates);
+    Ok(())
+}
 
 fn roots(dir: &Path) -> Roots {
     Roots {
