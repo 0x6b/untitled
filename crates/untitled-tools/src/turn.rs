@@ -15,7 +15,7 @@ use untitled_core::{
 
 use super::{
     lines::{Lines, Matches, Outline, SelectionPage, TextPage, excerpt},
-    project::Project,
+    project::{Project, ProjectEdits},
     tools::{
         self, CreateScratch, Cursor, Find, GetOutline, Page, ProposeEdits, ReadConversation,
         ReadDocument, ReadProjectFile, ReadRevision, ReadUri, Scope, Search, SearchConversations,
@@ -47,6 +47,10 @@ pub struct Target {
 }
 
 impl Target {
+    pub fn project_root(&self) -> Option<&std::path::Path> {
+        self.project.as_deref()
+    }
+
     pub fn matches_tab(&self, editor: &Editor) -> bool {
         self.document == *editor.buffer.document_id() && self.path == editor.path
     }
@@ -81,7 +85,7 @@ pub struct ProposedEdit {
     set: usize,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ChangeSet {
     pub reason: String,
     pub edits: Vec<(Range<usize>, String)>,
@@ -92,6 +96,7 @@ pub enum Action {
     ShowSearch(String),
     CommitMessage(String),
     Edits { edits: Vec<ProposedEdit>, reasons: Vec<String> },
+    ProjectEdits(Vec<ProjectEdits>),
     Scratch(String),
     Open(String),
 }
@@ -100,7 +105,9 @@ impl Document {
     pub fn tools(&self) -> Vec<Tool> {
         let mut tools = tools::tools(self.selected);
         if self.project.is_none() {
-            tools.retain(|tool| !matches!(tool.name, "search_project" | "read_project_file"));
+            tools.retain(|tool| {
+                !matches!(tool.name, "search_project" | "read_project_file" | "propose_multi_file_edits")
+            });
         }
         tools
     }
@@ -116,6 +123,7 @@ impl Document {
         doc.legacy_chat = !session.workspace_enabled();
         doc.project = session.project_root().map(|root| Project {
             root: root.to_owned(),
+            review: Default::default(),
             open: session
                 .tabs
                 .iter()
@@ -239,11 +247,7 @@ impl Document {
                 }
                 .and_then(|p| p.to_str())
                 .ok_or("Project text unavailable; use a path from search_project")?;
-                self.read_project_file(&ReadProjectFile {
-                    path: path.into(),
-                    start_line,
-                    end_line,
-                })?
+                self.project_page(&ReadProjectFile { path: path.into(), start_line, end_line })?.2
             }
             Uri::Chat(conversation_id, position) => {
                 let page = self.read_conversation(&ReadConversation {
@@ -358,13 +362,24 @@ impl Document {
     }
 
     pub(super) fn propose_edits(&self, args: ProposeEdits) -> ToolResult<Action> {
+        let (edits, reasons) =
+            Self::prepare_edits(&self.active.text, &self.scopes, self.selected, args)?;
+        Ok(Action::Edits { edits, reasons })
+    }
+
+    fn prepare_edits(
+        text: &str,
+        scopes: &[Range<usize>],
+        selected: bool,
+        args: ProposeEdits,
+    ) -> ToolResult<(Vec<ProposedEdit>, Vec<String>)> {
         if args.changes.is_empty()
             || args.changes.iter().any(|c| c.edits.is_empty())
             || args.changes.iter().map(|c| c.edits.len()).sum::<usize>() > 100
         {
             return Err("Expected nonempty change sets with 1 to 100 edits in total");
         }
-        let lines = Lines::new(&self.active.text);
+        let lines = Lines::new(text);
         let mut edits = Vec::new();
         let mut reasons = Vec::new();
         for (set, change) in args.changes.into_iter().enumerate() {
@@ -374,17 +389,18 @@ impl Document {
                     return Err("Use a separate edit for each original line");
                 }
                 let index = match item.selection_id {
-                    Some(id) if self.selected && (1..=self.scopes.len()).contains(&id) => id - 1,
-                    None if self.scopes.len() == 1 => 0,
+                    Some(id) if selected && (1..=scopes.len()).contains(&id) => id - 1,
+                    None if scopes.len() == 1 => 0,
+                    _ if !selected => return Err("Use null selection_id without a selection"),
                     _ => {
                         return Err(
                             "Use a selection_id from read_selection, or null without a selection",
                         );
                     }
                 };
-                let scope = &self.scopes[index];
+                let scope = &scopes[index];
                 let range = lines.locate(&item, scope)?;
-                if self.active.text[scope.clone()][range.clone()] == item.replacement {
+                if text[scope.clone()][range.clone()] == item.replacement {
                     return Err("Unchanged passage");
                 }
                 edits.push(ProposedEdit {
@@ -401,7 +417,14 @@ impl Document {
         }) {
             return Err("Overlapping changes");
         }
-        Ok(Action::Edits { edits, reasons })
+        Ok((edits, reasons))
+    }
+
+    pub(super) fn project_changes(text: &str, args: ProposeEdits) -> ToolResult<Vec<ChangeSet>> {
+        let scope = 0..text.len();
+        let (edits, reasons) =
+            Self::prepare_edits(text, std::slice::from_ref(&scope), false, args)?;
+        collect_changes(text, &[Some(scope)], edits, reasons)
     }
 }
 
@@ -421,6 +444,7 @@ impl Action {
             return Err("Original tab is no longer in the active workspace.");
         }
         match self {
+            Action::ProjectEdits(_) => Err("Project review requires the graphical editor"),
             Action::ShowSearch(_) => Err("The Search panel requires a focused chat"),
             Action::GitDiff | Action::CommitMessage(_) => Err("Git confirmation is unavailable"),
             Action::Open(id) => {
@@ -453,40 +477,44 @@ impl Action {
                 }) {
                     return Err("Text changed. A new turn is needed to read the updated draft.");
                 }
-                let boundary =
-                    |at| GraphemeCursor::new(at, text.len(), true).is_boundary(text, 0) == Ok(true);
-                let mut proposal: Vec<_> = reasons
-                    .into_iter()
-                    .map(|reason| ChangeSet { reason, edits: Vec::new() })
-                    .collect();
-                let mut last_start = None;
-                for ProposedEdit { scope, range, replacement, set } in edits {
-                    let scope = scopes
-                        .get(scope)
-                        .and_then(Option::as_ref)
-                        .ok_or("Outside selection")?;
-                    if text[scope.clone()].get(range.clone()).is_none() {
-                        return Err("Outside selection");
-                    }
-                    let range = scope.start + range.start..scope.start + range.end;
-                    if !boundary(range.start) || !boundary(range.end) {
-                        return Err("Edit would split a character. Include the full grapheme.");
-                    }
-                    // Removing a gap can bring two insertion points together.
-                    if last_start == Some(range.start) {
-                        return Err("Overlapping changes");
-                    }
-                    last_start = Some(range.start);
-                    proposal[set].edits.push((range, replacement));
-                }
+                let proposal = collect_changes(text, &scopes, edits, reasons)?;
                 drop(scopes);
-                proposal.sort_by_key(|change| change.edits[0].0.start);
                 let count = proposal.len();
                 propose(editor, proposal)?;
                 Ok(Receipt::Proposed(count))
             }
         }
     }
+}
+
+fn collect_changes(
+    text: &str,
+    scopes: &[Option<Range<usize>>],
+    edits: Vec<ProposedEdit>,
+    reasons: Vec<String>,
+) -> ToolResult<Vec<ChangeSet>> {
+    let boundary = |at| GraphemeCursor::new(at, text.len(), true).is_boundary(text, 0) == Ok(true);
+    let mut proposal: Vec<_> =
+        reasons.into_iter().map(|reason| ChangeSet { reason, edits: Vec::new() }).collect();
+    let mut last_start = None;
+    for ProposedEdit { scope, range, replacement, set } in edits {
+        let scope = scopes.get(scope).and_then(Option::as_ref).ok_or("Outside selection")?;
+        if text[scope.clone()].get(range.clone()).is_none() {
+            return Err("Outside selection");
+        }
+        let range = scope.start + range.start..scope.start + range.end;
+        if !boundary(range.start) || !boundary(range.end) {
+            return Err("Edit would split a character. Include the full grapheme.");
+        }
+        // Removing a gap can bring two insertion points together.
+        if last_start == Some(range.start) {
+            return Err("Overlapping changes");
+        }
+        last_start = Some(range.start);
+        proposal[set].edits.push((range, replacement));
+    }
+    proposal.sort_by_key(|change| change.edits[0].0.start);
+    Ok(proposal)
 }
 
 #[cfg(test)]
@@ -723,6 +751,66 @@ mod tests {
     }
 
     #[test]
+    fn project_review_requires_issued_ids_and_commits_ranges_only_after_delivery() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        write(root.join("a"), "e\u{301}雨\n雪").unwrap();
+        write(root.join("b"), "風").unwrap();
+        let mut session = Session::default();
+        let propose = "propose_multi_file_edits";
+        let (_, local) = Document::capture_tabs(&mut draft(), PathBuf::new(), 1);
+        assert!(local.tools().iter().all(|t| t.name != propose));
+        assert!(local.tools().iter().any(|t| t.name == "propose_edits"));
+        session.open_folder(&root).unwrap();
+        let (target, mut doc) = Document::capture_tabs(&mut session, PathBuf::new(), 1);
+        let read = "read_project_file";
+        let path = json!({"path":"a"});
+        assert!(doc.tools().iter().any(|t| t.name == propose));
+        assert!(doc.tools().iter().any(|t| t.name == "propose_edits"));
+        assert!(doc.call("propose_edits", &json!({"changes":[]}))["error"].is_string());
+        let uri = Uri::project(&root, "a".as_ref()).to_string();
+        assert!(doc.call("read_uri", &json!({"uri":uri})).get("file_id").is_none());
+        let file = |id: &Value, original: &str| {
+            json!({"file_id":id,"changes":[{
+                "reason":"tone", "edits":[{"operation":"replace","original":original,"replacement":"晴"}]
+            }]})
+        };
+        let a = doc.call(read, &path);
+        let b = doc.call(read, &json!({"path":"b"}));
+        let id = &a["file_id"];
+        assert!(id.is_string());
+        write(root.join("a"), "changed").unwrap();
+        assert_eq!(doc.call(read, &path), a);
+        let rain = file(id, "雨");
+        let wind = file(&b["file_id"], "風");
+        for bad in [file(&json!("a"), "雨"), file(id, "e"), rain.clone()] {
+            assert!(doc.call(propose, &json!({"files":[rain,bad]}))["error"].is_string());
+        }
+        let batch = json!({"files":[rain,wind]});
+        assert!(
+            doc.dispatch(propose, &batch, |action| action.apply(
+                &target,
+                &mut session,
+                |_, _| unreachable!()
+            ))
+            .is_err()
+        );
+        let receipt = doc.invoke(propose, &batch, |action| {
+            let Action::ProjectEdits(files) = action else { panic!() };
+            assert_eq!(files.len(), 2);
+            assert_eq!(files[0].path, root.join("a"));
+            assert_eq!(*files[0].text, "e\u{301}雨\n雪");
+            assert_eq!(files[0].changes[0].edits, [(3..6, "晴".to_string())]);
+            assert_eq!(files[1].path, root.join("b"));
+            Ok(Receipt::Proposed(2))
+        });
+        assert_eq!(receipt, json!({"proposed":2}));
+        assert!(doc.call(propose, &batch)["error"].is_string());
+        let more = json!({"files":[file(id,"雪")]});
+        assert_eq!(doc.invoke(propose, &more, |_| Ok(Receipt::Proposed(1))), json!({"proposed":1}));
+    }
+
+    #[test]
     fn project_search_and_read_share_filters_and_prefer_snapshots() {
         let dir = tempdir().unwrap();
         let root = dir.path().join("project");
@@ -790,6 +878,7 @@ mod tests {
                 ["text"],
             "雨の夜\n"
         );
+        assert!(crate::valid_project_file(&root, &root.join("unopened")));
         for name in [
             "ignored",
             "ignored2",
@@ -802,6 +891,9 @@ mod tests {
             "notes/../unopened",
             root.join("unopened").to_str().unwrap(),
         ] {
+            if !std::path::Path::new(name).is_absolute() {
+                assert!(!crate::valid_project_file(&root, &root.join(name)));
+            }
             assert!(
                 doc.call("read_project_file", &json!({"path":name}))["error"].is_string(),
                 "{name}"

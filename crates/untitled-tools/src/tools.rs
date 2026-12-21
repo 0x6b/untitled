@@ -3,7 +3,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use untitled_core::editor::archive::Kind;
 
-use super::{Action, Document, Receipt, ToolResult, history::*, lines::*, project::ProjectFile};
+use super::{
+    Action, Document, Receipt, ToolResult,
+    history::*,
+    lines::*,
+    project::{ProjectFile, ProjectPage},
+};
 
 const DOCUMENT: &str = "Document UUID from list_documents, or null for the current tab.";
 const LINE: &str = "1-based document line; null leaves this bound open.";
@@ -133,7 +138,7 @@ pub(super) enum Operation {
 #[serde(deny_unknown_fields)]
 pub(super) struct Edit {
     pub operation: Operation,
-    /// Copy selection_id from read_selection for each edit. Use null without a selection.
+    /// Copy selection_id for selection edits. Use null for file edits.
     #[schemars(range(min = 1))]
     pub selection_id: Option<usize>,
     #[schemars(description = LINE, range(min = 1))]
@@ -157,6 +162,22 @@ pub(super) struct ChangeSet {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ProposeEdits {
+    #[schemars(length(min = 1, max = 100))]
+    pub changes: Vec<ChangeSet>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ProposeMultiFileEdits {
+    #[schemars(length(min = 1, max = 100))]
+    pub files: Vec<FileChanges>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FileChanges {
+    /// Copy from read_project_file in this turn. List each file once per batch.
+    pub file_id: String,
     #[schemars(length(min = 1, max = 100))]
     pub changes: Vec<ChangeSet>,
 }
@@ -406,6 +427,7 @@ macro_rules! tools {
         pub fn tools(selected: bool) -> Vec<Tool> {
             let mut tools = vec![
                 definition::<GitDiff>("read_git_diff", selected, ""),
+                definition::<ProposeMultiFileEdits>("propose_multi_file_edits", false, ""),
                 $(definition::<$input>(stringify!($read), selected, &shape(&schema::<$output>(SchemaSettings::default().for_serialize()))),)*
                 $(definition::<$args>(stringify!($action), selected, ""),)*
             ];
@@ -425,6 +447,10 @@ macro_rules! tools {
                 if !args.is_object() { return Err("Expected a JSON object"); }
                 let invalid = |_| "Invalid arguments. Check the tool's field names, types and allowed values.";
                 match name {
+                    "propose_multi_file_edits" => {
+                        let batch = ProposeMultiFileEdits::deserialize(args).map_err(invalid)?;
+                        Ok(json!(self.propose_multi_file_edits(batch, apply)?))
+                    },
                     "search" if args["source"] == "panel" => {
                         let search = Search::deserialize(args).map_err(invalid)?;
                         check_search_query(&search.query)?;
@@ -465,7 +491,7 @@ tools! {
         read_uri(ReadUri) -> Value,
         search(Search) -> Value,
         search_project(SearchProject) -> Page<ProjectFile>,
-        read_project_file(ReadProjectFile) -> TextPage,
+        read_project_file(ReadProjectFile) -> ProjectPage,
         read_selection(Cursor) -> SelectionPage,
         get_outline(GetOutline) -> Outline,
         find(Find) -> Matches,

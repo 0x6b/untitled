@@ -10,7 +10,7 @@ After `read_git_diff` in this turn, suggest a one-line subject in the writer's l
 
 ## read_document
 
-Read an open tab as of send time, including unsaved text, by inclusive line range. Other tabs are read-only. Returns `{output}`. Up to 200 lines or 32 KiB. If more text is needed, use a non-null `next_line` as `start_line`.
+Read an open tab as of send time, including unsaved text, by inclusive line range. Returns `{output}`. Up to 200 lines or 32 KiB. If more text is needed, use a non-null `next_line` as `start_line`.
 
 ## read_uri
 
@@ -30,7 +30,13 @@ List Project text files with null `query`, or find the first line per file conta
 
 ## read_project_file
 
-Read an inclusive line range without opening a tab. Use the exact relative `path` from `search_project`. Returns `{output}` as in `read_document`. Open files reflect send time; others are read from disk on demand.
+Read an inclusive line range without opening a tab. Use the exact relative `path` from `search_project`. Returns `{output}` including a `file_id` valid for this turn. Open files reflect send time; others reflect the first read this turn.
+
+## propose_multi_file_edits
+
+Propose up to 100 edits per call for explicitly requested Project files beyond the active tab. For local edits use `propose_edits`. Use `read_project_file` for each `file_id`. Use null `selection_id` and match `original` exactly once in the inclusive line range of that file's original snapshot. For insertions, keep `original` as the anchor and supply only the addition. For deletion, replace with an empty string. Group edits into one change set only if they must be accepted together.
+
+Returns `{proposed:count}` for pending change sets in this batch. An error rejects the whole batch. Continue with more batches as needed, without overlapping earlier proposals.
 
 ## read_selection
 
@@ -72,7 +78,7 @@ Read a saved report using `research_id` from `list_research`. Returns `{output}`
 
 ## list_documents
 
-List accessible documents with editor history or open tabs. Returns `{output}`. Saved revision number `current` and Unix milliseconds `updated_at` are null before the first checkpoint. Use `read_document` when `closed` is false. Only the active tab accepts edits.
+List accessible documents with editor history or open tabs. Returns `{output}`. Saved revision number `current` and Unix milliseconds `updated_at` are null before the first checkpoint. Use `read_document` when `closed` is false.
 
 ## search_history
 
