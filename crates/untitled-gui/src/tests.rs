@@ -1797,15 +1797,49 @@ fn proposal_text_matches_the_manuscript_across_zoom_changes() {
         };
         let body = label("回答の形式");
         assert_eq!(body.text_style.as_ref().unwrap().size, size);
-        for value in [before, after] {
-            let diff = label(value);
-            assert_eq!(diff.text_style, body.text_style);
-            assert_eq!(diff.text_color, body.text_color);
-        }
-        let [_, top, _, height] = rt.presented("source-changes").unwrap().0;
+        let diff = label(after);
+        assert_eq!(diff.text_style, body.text_style);
+        assert_eq!(diff.text_color, body.text_color);
+        assert_eq!(diff.rect[0], body.rect[0]);
+        let [left, top, _, height] = rt.presented("source-changes").unwrap().0;
+        assert!(!elements.iter().any(|e| e.rect[1] >= top && e.text.as_deref() == Some(before)));
+        let [_, y, _, line] = rt.presented("text-0-2").unwrap().0;
+        assert!(elements.iter().any(|e| e.rect == [left, y, review::DIFF_BORDER, line]));
         let [_, card, _, _] = rt.presented("floating-review").unwrap().0;
         assert!(top + height <= card);
     }
+}
+
+#[test]
+fn editor_shows_a_multiline_deletion_only_in_the_manuscript() {
+    let original = "前文\n削除\n対象\n後文";
+    let mut rt = editor(original);
+    rt.update(|s, tx| {
+        let ed = s.session.get_mut().active();
+        ed.set_mode(Mode::Normal);
+        let start = original.find('削').unwrap();
+        ed.set_external_selection(start..start);
+        let change = ChangeSet {
+            reason: "重複を削除".into(),
+            edits: vec![(start..original.find('後').unwrap(), String::new())],
+        };
+        let review = Review::proposal(&mut ed.buffer, vec![change], (1, 0));
+        s.reviews.get_mut().insert(ed.buffer.document_id().clone(), review);
+        s.changed(tx);
+    });
+    rt.frame(0.2);
+    assert!(rt.find("source-changes").is_none());
+    let (_, first) = rt.find("text-0-1").unwrap();
+    let (_, last) = rt.find("text-0-2").unwrap();
+    let (_, card) = rt.find("floating-review").unwrap();
+    let (_, next) = rt.find("text-0-3").unwrap();
+    assert!(first < last && last < card && card < next);
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), original);
+    let (x, y) = rt.find("accept").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.2);
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), "前文\n後文");
 }
 
 #[test]

@@ -2,7 +2,7 @@ mod project;
 
 #[cfg(feature = "textlint")]
 use std::thread::spawn;
-use std::{borrow::Cow, fmt::Write as _};
+use std::{borrow::Cow, fmt::Write as _, ops::Range};
 
 pub use project::ProjectReview;
 use rune::{
@@ -158,7 +158,8 @@ pub fn change_colors(kit: &Kit) -> (Color, Color) {
     (Color::srgb(red), Color::srgb(green))
 }
 
-const DIFF_PADDING: f32 = 6.;
+pub const DIFF_PADDING: f32 = 6.;
+pub const DIFF_BORDER: f32 = 3.;
 const DIFF_GAP: f32 = 6.;
 
 pub fn change_frame(color: Color) -> El {
@@ -166,19 +167,77 @@ pub fn change_frame(color: Color) -> El {
         .w_full()
         .padding(DIFF_PADDING)
         .fill(color.alpha(0.10))
-        .border_sides([0., 0., 0., 3.], color)
+        .border_sides([0., 0., 0., DIFF_BORDER], color)
 }
 
-pub fn source_height(review: &Review, m: Metrics, width: f32) -> f32 {
-    let inner = (width - 2. * DIFF_PADDING).max(1.);
-    let mut height = 0.;
-    for fix in review.preview().fixes {
-        for value in [&fix.before, &fix.after] {
-            if value.is_empty() {
-                continue;
+struct ChangeBlock {
+    value: String,
+    color: Color,
+    spans: Vec<Span>,
+}
+
+#[derive(Default)]
+pub struct SourceDiff {
+    pub original: Range<usize>,
+    pub removed: Vec<usize>,
+    blocks: Vec<ChangeBlock>,
+}
+
+impl SourceDiff {
+    pub fn editor(review: &Review, kit: &Kit) -> Self {
+        // Linked edits can be pages apart. Keep each original next to its replacement.
+        let mut diff = Self::default();
+        if let Some([(range, _)]) = review.proposed_edits().as_deref() {
+            diff.original = range.clone();
+        }
+        diff.prepare(review, kit);
+        diff
+    }
+
+    fn prepare(&mut self, review: &Review, kit: &Kit) {
+        let (red, green) = change_colors(kit);
+        for fix in review.preview().fixes {
+            let after = preview_text(&fix.after);
+            let before = preview_text(&fix.before);
+            let (removed, added) = changes(&before, &after);
+            if self.original.is_empty() {
+                self.push(before, red, removed);
+            } else if matches!(before, Cow::Borrowed(_)) {
+                self.removed = removed.into_iter().map(|r| self.original.start + r.start).collect();
+            } else {
+                // A trailing ↵ takes more bytes than either LF or CRLF in the manuscript.
+                let mut removed = removed.into_iter().peekable();
+                let offsets = before.grapheme_indices(true).zip(fix.before.grapheme_indices(true));
+                for ((at, _), (byte, _)) in offsets {
+                    if removed.next_if(|r| r.start == at).is_some() {
+                        self.removed.push(self.original.start + byte);
+                    }
+                }
             }
+            self.push(after, green, added);
+        }
+    }
+
+    fn push(&mut self, value: Cow<'_, str>, color: Color, ranges: Vec<Range<usize>>) {
+        if !value.is_empty() {
+            let spans = ranges
+                .into_iter()
+                .map(|r| Span::new(r.start, r.end).bg(color.alpha(0.16), 0.))
+                .collect();
+            self.blocks.push(ChangeBlock { value: value.into_owned(), color, spans });
+        }
+    }
+
+    pub fn has_blocks(&self) -> bool {
+        !self.blocks.is_empty()
+    }
+
+    pub fn height(&self, m: Metrics, width: f32) -> f32 {
+        let inner = (width - 2. * DIFF_PADDING).max(1.);
+        let mut height = 0.;
+        for block in &self.blocks {
             let (_, body) = measure_with(
-                &preview_text(value),
+                &block.value,
                 &[],
                 m.grid_font(m.mono()),
                 Some(inner),
@@ -189,39 +248,33 @@ pub fn source_height(review: &Review, m: Metrics, width: f32) -> f32 {
             }
             height += body.ceil() + 2. * DIFF_PADDING;
         }
+        height
     }
-    height
+
+    pub fn render(self, m: Metrics) -> El {
+        let ink = Color::srgb(m.theme["ui.text"].fg.unwrap());
+        let mut blocks = col().key("source-changes").w_full().gap(DIFF_GAP);
+        for block in self.blocks {
+            blocks = blocks.child(
+                change_frame(block.color).child(
+                    text(block.value)
+                        .spans(block.spans)
+                        .w_full()
+                        .wrap_anywhere()
+                        .font(m.grid_font(m.mono()))
+                        .color(ink)
+                        .selectable(true),
+                ),
+            );
+        }
+        blocks
+    }
 }
 
 pub fn source_changes(review: &Review, kit: &Kit, m: Metrics) -> El {
-    let (red, green) = change_colors(kit);
-    let ink = Color::srgb(m.theme["ui.text"].fg.unwrap());
-    let mut blocks = col().key("source-changes").w_full().gap(DIFF_GAP);
-    for fix in review.preview().fixes {
-        let before = preview_text(&fix.before);
-        let after = preview_text(&fix.after);
-        let (removed, added) = changes(&before, &after);
-        for (value, color, ranges) in [(before, red, removed), (after, green, added)] {
-            if !value.is_empty() {
-                let spans = ranges
-                    .into_iter()
-                    .map(|r| Span::new(r.start, r.end).bg(color.alpha(0.16), 0.))
-                    .collect::<Vec<_>>();
-                blocks = blocks.child(
-                    change_frame(color).child(
-                        text(value.into_owned())
-                            .spans(spans)
-                            .w_full()
-                            .wrap_anywhere()
-                            .font(m.grid_font(m.mono()))
-                            .color(ink)
-                            .selectable(true),
-                    ),
-                );
-            }
-        }
-    }
-    blocks
+    let mut diff = SourceDiff::default();
+    diff.prepare(review, kit);
+    diff.render(m)
 }
 
 pub trait ReviewCard {

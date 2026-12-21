@@ -8,7 +8,7 @@ use std::{
 
 use context::Menu;
 use inline_images::{HEIGHT, ImageRows, InlineImage};
-use review::source_changes;
+use review::{DIFF_BORDER, DIFF_PADDING, SourceDiff};
 use rune::{
     Cursor, Cx, El, KeyEvent, Mods, Phase, ScrollSpec, Span, TextStyle, col, color::Color, el,
     memo, row, text,
@@ -75,12 +75,15 @@ struct PaintedCell<'a> {
     background: Option<Color>,
     bar: Option<(Color, bool)>,
     underline: bool,
-    strike: bool,
+    strike: Option<Color>,
 }
 
 impl PaintedCell<'_> {
     fn batchable(&self) -> bool {
-        self.bar.is_none() && !self.underline && !self.strike && grid_glyph(self.value, self.width)
+        self.bar.is_none()
+            && !self.underline
+            && self.strike.is_none()
+            && grid_glyph(self.value, self.width)
     }
 }
 
@@ -124,8 +127,8 @@ fn render_row(cells: &[PaintedCell<'_>], m: Metrics, ligatures: bool) -> El {
             glyph = glyph.child(label);
         } else if !first.value.trim().is_empty() {
             let mut label = text(first.value.to_owned()).font(face).color(first.color);
-            if first.strike {
-                label = label.strike(0, first.value.len(), None);
+            if let Some(color) = first.strike {
+                label = label.strike(0, first.value.len(), Some(color));
             }
             if first.underline {
                 glyph =
@@ -366,20 +369,38 @@ impl Workspace {
         let review = reviews
             .get(ed.buffer.document_id())
             .filter(|r| r.visible && !self.terminal.borrow().visible());
-        let w = (width - left - 10.).max(1.);
+        let frame_left = left - DIFF_PADDING;
+        let w = (width - frame_left - 10.).max(1.);
+        let mut source_diff = SourceDiff::default();
+        let mut original_rows = 0..0;
+        let (red, _) = review::change_colors(kit);
         let mut card = None;
         if focused
             && display.is_none()
             && rows >= 6
             && let Some(review) = review
         {
-            let range = review.active_marker().unwrap_or(head.at..head.at);
-            let start = cells.at(to_display(range.start)).row;
+            source_diff = SourceDiff::editor(review, kit);
+            let range = if source_diff.original.is_empty() {
+                review.active_marker().unwrap_or(head.at..head.at)
+            } else {
+                source_diff.original.clone()
+            };
+            let begin = to_display(range.start);
+            let start = cells.at(begin).row;
             // Don't split a wrapped line at the end of the changed phrase.
             let end = to_display(range.end);
-            let line_end = cells.text[end..].find('\n').map_or(cells.text.len(), |n| end + n);
-            let end = cells.at(line_end).row;
-            let diff = review::source_height(review, m, w);
+            let last = cells.at(end).row;
+            if !source_diff.original.is_empty() {
+                original_rows = start..last + usize::from(cells.row_start(last) < end);
+            }
+            let end = if range.start < range.end && cells.text[..end].ends_with('\n') {
+                last - 1
+            } else {
+                let line_end = cells.text[end..].find('\n').map_or(cells.text.len(), |n| end + n);
+                cells.at(line_end).row
+            };
+            let diff = source_diff.height(m, w);
             let diff = if diff > 0. { diff + 8. } else { 0. };
             // Leave two manuscript rows. Share overflow between the diff and the reason.
             let available = (rows - 2) as f32 * line - 12.;
@@ -540,6 +561,9 @@ impl Workspace {
                         .child(text(number).font(m.mono()).color(Color::srgb(style.fg.unwrap()))),
                 );
             }
+            if c.row_start && original_rows.contains(&c.row) {
+                page = page.child(el().size(DIFF_BORDER, line).fill(red).absolute(frame_left, y));
+            }
             let cursor = if !focused {
                 None
             } else if c.at == caret.at {
@@ -558,6 +582,8 @@ impl Workspace {
             let mut fg = style.and_then(|v| v.fg).map_or(ink, Color::srgb);
             let mut background = None;
             let mut bar = None;
+            let marked = source_diff.original.contains(&byte);
+            let removed = marked && source_diff.removed.binary_search(&byte).is_ok();
             let predicted = local.is_some() && (suggestion.is_some() || prediction.contains(&c.at));
             let scope = if predicted {
                 None
@@ -570,6 +596,9 @@ impl Workspace {
                     ed.buffer.highlight_with_carets(byte, ed.mode() != Mode::Insert)
             {
                 Some(if primary { "ui.selection.primary" } else { "ui.selection" })
+            } else if marked {
+                background = Some(red.alpha(if removed { 0.26 } else { 0.10 }));
+                None
             } else if let Some(active) = mark.as_mut().and_then(|f| f(byte)) {
                 Some(if active { "review.active" } else { "review.mark" })
             } else if labels.contains(at) {
@@ -638,7 +667,11 @@ impl Workspace {
                 bar,
                 underline: style.is_some_and(|v| v.underline)
                     || clause.as_ref().is_some_and(|r| r.contains(&c.at)),
-                strike: style.is_some_and(|v| v.strikethrough),
+                strike: if removed {
+                    Some(red)
+                } else {
+                    style.is_some_and(|v| v.strikethrough).then_some(fg)
+                },
             });
             if visible.peek().is_none_or(|next| next.row != c.row) {
                 // Keep viewport position, relative line numbers and hit testing outside the memo.
@@ -658,21 +691,21 @@ impl Workspace {
         {
             let review = review.unwrap();
             let y = (images.text_top(at) + 1 - y0 + offset) as f32 - clipped;
-            let diff = (!review.preview().fixes.is_empty()).then(|| {
+            let diff = source_diff.has_blocks().then(|| {
                 col()
                     .key(format!("ed-diff-{:?}", review.preview().active))
                     .w_full()
                     .grow(1.)
                     .min_h(0.)
                     .scroll(ScrollSpec::default())
-                    .child(source_changes(review, kit, m))
+                    .child(source_diff.render(m))
                     .scroll_bar(kit)
             });
             Some(
                 col()
                     .key("editor-proposal")
                     .size(w, count as f32 * line)
-                    .absolute(left, y * line)
+                    .absolute(frame_left, y * line)
                     .py(6.)
                     .gap(8.)
                     .children(diff)
