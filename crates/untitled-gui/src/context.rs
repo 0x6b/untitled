@@ -1,3 +1,4 @@
+use std::path::Path;
 #[cfg(any(target_os = "macos", windows))]
 use std::process::Command;
 
@@ -17,7 +18,7 @@ const LINKS: [(&str, &str, bool); 2] = [("Copy Link", "y", false), ("Copy Permal
 
 pub enum Menu {
     Editor(PointerPress, EditContext),
-    ExplorerFile(PointerPress, PathBuf),
+    Explorer(PointerPress, PathBuf, bool),
     PreviewLink(PointerPress, String),
     Tab(PointerPress, usize),
     ConfirmClose(HashSet<DocumentId>),
@@ -172,27 +173,7 @@ impl Menu {
                 return;
             }
             Self::Tab(point, i) => Self::tab_menu(session, point, i),
-            Self::ExplorerFile(point, ref path) => {
-                let mut menu = context_menu("explorer-file", el(), Some(point)).label("File");
-                let can_permalink = absolute(path).is_ok_and(|path| {
-                    session.all_tabs().any(|ed| ed.path == path && ed.can_permalink())
-                });
-                for (label, shortcut, permanent) in LINKS {
-                    if permanent && !can_permalink {
-                        continue;
-                    }
-                    let path = path.clone();
-                    menu =
-                        menu.item(MenuItem::new(label).key(label).shortcut(shortcut).on_select_tx(
-                            move |s: &mut Workspace, tx| {
-                                s.editor_menu = None;
-                                s.copy_browser_file(&path, permanent);
-                                s.changed(tx);
-                            },
-                        ));
-                }
-                menu
-            }
+            Self::Explorer(point, ref path, dir) => Self::explorer_menu(session, point, path, dir),
             Self::PreviewLink(point, ref address) => {
                 let url = address.clone();
                 let copy = address.clone();
@@ -212,6 +193,48 @@ impl Menu {
         menu.padding(3.)
             .on_close(|s: &mut Workspace| s.editor_menu = None)
             .build_overlay(&kit, layer);
+    }
+
+    fn explorer_menu(
+        session: &Session,
+        point: PointerPress,
+        path: &Path,
+        dir: bool,
+    ) -> rune_kit::Menu {
+        let prompt = |label, command| {
+            let path = path.to_owned();
+            item(label, "", move |s, _| s.prompt_explorer_file(command, &path, dir))
+        };
+        let mut menu = context_menu("explorer-file", el(), Some(point))
+            .label(if dir { "Folder" } else { "File" })
+            .item(prompt("New File…", Builtin::NewFile));
+        if session.tabs.get(session.panes.active()).is_some_and(|e| e.path.as_os_str().is_empty()) {
+            menu = menu.item(prompt("Save Scratch As…", Builtin::Write));
+        }
+        if !dir {
+            menu = menu
+                .item(prompt("Rename File…", Builtin::RenameFile))
+                .item(prompt("Move File…", Builtin::MoveFile))
+                .separator();
+            let can_permalink = absolute(path).is_ok_and(|path| {
+                session.all_tabs().any(|ed| ed.path == path && ed.can_permalink())
+            });
+            for (label, shortcut, permanent) in LINKS {
+                if permanent && !can_permalink {
+                    continue;
+                }
+                let path = path.to_owned();
+                menu = menu.item(MenuItem::new(label).key(label).shortcut(shortcut).on_select_tx(
+                    move |s: &mut Workspace, tx| {
+                        s.editor_menu = None;
+                        s.copy_browser_file(&path, permanent);
+                        s.changed(tx);
+                    },
+                ));
+            }
+        }
+        let path = path.to_owned();
+        menu.separator().item(item("Reveal in File Manager", "", move |s, _| s.reveal_path(&path)))
     }
 
     fn link_items(
@@ -389,13 +412,53 @@ impl Menu {
 }
 
 impl Workspace {
+    fn prompt_explorer_file(&mut self, command: Builtin, path: &Path, dir: bool) {
+        let session = self.session.get_mut();
+        let Some(root) = session.project_root() else { return };
+        let moving = matches!(command, Builtin::RenameFile | Builtin::MoveFile);
+        let target = if moving || dir { path } else { path.parent().unwrap() };
+        let Some(relative) = target.strip_prefix(root).ok().and_then(Path::to_str) else {
+            session.active().msg = "Expected a UTF-8 Project path".into();
+            return;
+        };
+        let mut relative = relative.replace(std::path::MAIN_SEPARATOR, "/");
+        if moving {
+            if !path.is_file() || !path.canonicalize().is_ok_and(|p| p == path) {
+                session.active().msg = "Project file unavailable".into();
+                return;
+            }
+            if let Err(err) = session.add(Some(path.to_owned())) {
+                session.active().msg = err.to_string();
+                return;
+            }
+        } else if !relative.is_empty() {
+            relative.push('/');
+        }
+        session.prompt_file_command(command, &relative);
+        if moving {
+            let ed = session.active();
+            let name = path.file_name().unwrap().len();
+            let offset = if command == Builtin::RenameFile {
+                path.file_stem().unwrap().len()
+            } else {
+                0
+            };
+            ed.prompt_cursor = Some(ed.cmd.len() - name + offset);
+        }
+    }
+
     pub(super) fn reveal_file(&mut self, i: usize) {
         let session = self.session.get_mut();
         let ed = &session.tabs[i];
-        let Some(path) = ed.path.parent().map(|_| &ed.path) else {
+        if ed.path.parent().is_none() {
             session.active().msg = "No file for this tab".into();
             return;
-        };
+        }
+        let path = ed.path.clone();
+        self.reveal_path(&path);
+    }
+
+    fn reveal_path(&mut self, path: &Path) {
         #[cfg(windows)]
         let result = Command::new("explorer.exe")
             .arg("/select,")
@@ -405,9 +468,9 @@ impl Workspace {
         #[cfg(target_os = "macos")]
         let result = Command::new("open").arg("-R").arg(path).spawn().map(drop);
         #[cfg(not(any(windows, target_os = "macos")))]
-        let result = open_external(path.parent().unwrap());
+        let result = open_external(path.parent().unwrap_or(path));
         if let Err(e) = result {
-            session.active().msg = e.to_string();
+            self.session.get_mut().active().msg = e.to_string();
         }
     }
 

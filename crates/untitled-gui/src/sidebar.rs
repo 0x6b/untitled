@@ -333,6 +333,10 @@ impl Browser {
         } else if self.active.as_deref() == path {
             return;
         } else {
+            // The move command can finish before the directory watcher reports the old path.
+            if let Some(previous) = self.active.take().filter(|p| !p.exists()) {
+                self.refresh(&[previous].into());
+            }
             self.editing_filter = None;
             self.filter.clear();
             self.apply_filter();
@@ -1102,14 +1106,24 @@ impl Browser {
             s.session.get_mut().active().cancel_japanese();
             s.browser.focused = true;
         };
-        let mut panel = col().key("file-browser").clip_soft(0.).on_press(focus).on_mount(
-            |s: &mut Workspace, tx| {
+        let root_menu = move |s: &mut Workspace, point, tx: &mut Tx| {
+            if !s.composing() {
+                focus(s, tx);
+                s.editor_menu = Some(Menu::Explorer(point, s.browser.dir.clone(), true));
+                s.changed(tx);
+            }
+        };
+        let mut panel = col()
+            .key("file-browser")
+            .clip_soft(0.)
+            .on_press(focus)
+            .on_secondary_press(root_menu)
+            .on_mount(|s: &mut Workspace, tx| {
                 let b = &s.browser;
                 if let Some(path) = &b.active {
                     tx.scroll_into_view_in("files-tree", b.id(path));
                 }
-            },
-        );
+            });
         let eye = metrics
             .panel_button(kit, &EYE)
             .label("Preview (p)")
@@ -1174,21 +1188,18 @@ impl Browser {
                 if info.selected && s.browser.focused && s.browser.editing_filter.is_none() {
                     row = row.border(1., border);
                 }
-                if !node.dir {
-                    let id = node.path.clone();
-                    return row.on_secondary_press(move |s: &mut Workspace, point, tx| {
-                        if s.composing() {
-                            return;
-                        }
-                        focus(s, tx);
-                        s.browser.tree.select(&id);
-                        if let Some((false, path)) = s.browser.selected() {
-                            s.editor_menu = Some(Menu::ExplorerFile(point, path.to_owned()));
-                            s.changed(tx);
-                        }
-                    });
-                }
-                return row;
+                let id = node.path.clone();
+                return row.on_secondary_press(move |s: &mut Workspace, point, tx| {
+                    if s.composing() {
+                        return;
+                    }
+                    focus(s, tx);
+                    s.browser.tree.select(&id);
+                    if let Some((dir, path)) = s.browser.selected() {
+                        s.editor_menu = Some(Menu::Explorer(point, path.to_owned(), dir));
+                        s.changed(tx);
+                    }
+                });
             }
             // Filter once per batch of binaries discovered by Rune's virtual rows.
             let id = node.path.clone();

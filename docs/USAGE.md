@@ -429,6 +429,8 @@ Outline hides when there are no headings. If both panels are visible, drag the d
 | <kbd>j</kbd> / <kbd>k</kbd> or ↓ / ↑ | Move the selection down / up. |
 | <kbd>l</kbd>, → or <kbd>Enter</kbd> | Expand or collapse the folder, or open the file in an editor tab. |
 | Click an entry | Toggle a folder or open a file. While preview is on, clicking a file only selects it for preview. Press <kbd>Enter</kbd> or <kbd>l</kbd> to open it. |
+| Right-click a file | Choose **Rename File…** or **Move File…** to open the clicked file and edit its destination in the command palette. **Reveal in File Manager** acts on the clicked file without opening it in a tab. |
+| Right-click a folder, file or empty space | Choose **New File…** or, with a scratch tab active, **Save Scratch As…**. The palette starts in the folder, the file’s parent or the project root, respectively. |
 | <kbd>h</kbd> or ← | Collapse the selected folder if expanded, otherwise collapse its parent up to the project root. |
 | <kbd>o</kbd> | Open the selected folder or the selected file’s parent in the system file manager. |
 | <kbd>/</kbd> | Filter names as you type by case-insensitive substring. Use <kbd>F2</kbd> to toggle built-in Japanese input. <kbd>Enter</kbd> applies the filter after any pending composition is confirmed; <kbd>Esc</kbd> cancels filter editing. |

@@ -1208,6 +1208,64 @@ fn file_picker_shortcuts_take_priority_over_save_and_paste() {
 }
 
 #[test]
+fn explorer_file_menu_targets_clicked_entry_and_waits_for_enter() {
+    let dir = temp_project().unwrap();
+    let folder = dir.path().join("chapters");
+    create_dir(&folder).unwrap();
+    let draft = dir.path().join("draft.md");
+    write(&draft, "Chapter one\n").unwrap();
+    let mut rt = editor("");
+    focus_explorer(&mut rt, dir.path());
+    rt.update(|s, tx| {
+        s.session.get_mut().new_scratch();
+        s.session.get_mut().active().replace(0, 0, "Notes\n");
+        s.changed(tx);
+    });
+    rt.frame(0.2);
+    let press = |rt: &mut Runtime<Workspace>, key| {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.2);
+    };
+    let (_, y) = rt.find("\"chapters\"").unwrap();
+    right_click(&mut rt, 88., y);
+    assert!(rt.find("Rename File…").is_none());
+    assert!(rt.find("Reveal in File Manager").is_some());
+    choose(&mut rt, "Save Scratch As…");
+    assert_eq!(rt.state.session.get_mut().active().cmd, "w chapters/");
+    press(&mut rt, Key::Text("notes.md".into()));
+    press(&mut rt, Key::Enter);
+    assert_eq!(std::fs::read_to_string(folder.join("notes.md")).unwrap(), "Notes\n");
+
+    let (_, y) = rt.find("\"draft.md\"").unwrap();
+    right_click(&mut rt, 88., y);
+    for label in ["New File…", "Rename File…", "Copy Link", "Reveal in File Manager"] {
+        assert!(rt.find(label).is_some(), "{label}");
+    }
+    assert!(rt.find("Save Scratch As…").is_none());
+    choose(&mut rt, "Move File…");
+    assert_eq!(rt.state.session.get_mut().active().cmd, "move-file draft.md");
+    press(&mut rt, Key::Text("chapters/".into()));
+    assert!(draft.exists());
+    press(&mut rt, Key::Enter);
+    assert!(!draft.exists());
+    assert_eq!(rt.state.session.get_mut().active().path, folder.join("draft.md"));
+    assert!(rt.find("\"draft.md\"").is_none());
+    let (_, y) = rt.find("\"chapters\"/\"draft.md\"").unwrap();
+    right_click(&mut rt, 88., y);
+    choose(&mut rt, "Rename File…");
+    press(&mut rt, Key::Text("-2".into()));
+    assert_eq!(rt.state.session.get_mut().active().cmd, "rename-file chapters/draft-2.md");
+    press(&mut rt, Key::Escape);
+    assert!(folder.join("draft.md").exists());
+    right_click(&mut rt, 90., 260.);
+    choose(&mut rt, "New File…");
+    assert_eq!(rt.state.session.get_mut().active().cmd, "new-file ");
+    press(&mut rt, Key::Text("intro.md".into()));
+    press(&mut rt, Key::Enter);
+    assert!(dir.path().join("intro.md").is_file());
+}
+
+#[test]
 fn explorer_requires_a_project_and_stays_visible_for_project_scratch() {
     let dir = tempdir().unwrap();
     let mut rt = editor("# 新規\n");
