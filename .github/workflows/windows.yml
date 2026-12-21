@@ -29,7 +29,8 @@ jobs:
         shell: pwsh
         run: |
           $raw = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/pgo-raw"
-          $env:RUSTFLAGS = "-Cprofile-generate=$($raw.FullName) -Cllvm-args=-vp-counters-per-site=16 --cfg=untitled_pgo_train"
+          # MSVC LINK pads the ARM64 profile names section, corrupting .profraw (llvm/llvm-project#243922).
+          $env:RUSTFLAGS = "-Clinker=rust-lld -Clinker-flavor=lld-link -Cprofile-generate=$($raw.FullName) -Cllvm-args=-vp-counters-per-site=16 --cfg=untitled_pgo_train"
           cargo +stable-aarch64-pc-windows-msvc build --profile dist --locked -p untitled-gui --bin untitled --target aarch64-pc-windows-msvc --target-dir "$env:RUNNER_TEMP/instrumented"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Train editor, IME and textlint and merge profiles
