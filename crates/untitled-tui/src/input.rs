@@ -326,6 +326,34 @@ fn clipboard(
 }
 
 #[test]
+fn empty_project_ignores_tab_shortcuts_and_accepts_manual_scratch() {
+    use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers as M};
+
+    let mut session = Session::default();
+    session.open_folder(&std::env::current_dir().unwrap()).unwrap();
+    let mut input = Input::default();
+    let mut checkpoint = Checkpoint::new();
+    for (key, mods) in [
+        (Char('i'), M::NONE),
+        (Tab, M::CONTROL),
+        (Char('1'), M::CONTROL),
+        (Char(' '), M::NONE),
+        (Char('n'), M::NONE),
+    ] {
+        assert!(session.tabs.is_empty());
+        input.handle(
+            Event::Key(KeyEvent::new(key, mods)),
+            &mut session,
+            Frame { tab_hits: Vec::new(), text_rects: [None, None], clock_deadline: None },
+            &mut sink(),
+            &mut checkpoint,
+        );
+    }
+    assert_eq!(session.tabs.len(), 1);
+    assert_eq!(session.active().title(), "[scratch]");
+}
+
+#[test]
 fn tab_wheel_cycles_in_display_order_even_past_clipped_tabs() {
     use crossterm::event::MouseEvent;
 

@@ -452,6 +452,7 @@ fn copied_links_follow_the_document_and_preserve_line_ranges() -> Result<()> {
     let dir = tempdir()?;
     let db = dir.path().join("session.sqlite");
     let mut s = Session::open_locked(&db, vec![dir.path().to_owned()], |_| {})?;
+    s.new_scratch();
     let ed = s.active();
     ed.replace(0, 0, "一\n二\n三\n四");
     ed.set_external_selection(4..12);

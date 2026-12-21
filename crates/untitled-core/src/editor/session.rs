@@ -511,7 +511,7 @@ impl Session {
         for path in paths {
             session.open_argument(path)?;
         }
-        if session.tabs.is_empty() {
+        if session.tabs.is_empty() && session.project_root().is_none() {
             session.add(None)?;
             session.active().set_mode(Mode::Insert);
         }

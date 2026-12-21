@@ -442,9 +442,6 @@ impl Session {
         }
         self.parked
             .retain(|w| !w.tabs.is_empty() || matches!(w.id, Project(_)));
-        if self.tabs.is_empty() {
-            self.new_scratch();
-        }
         Ok(())
     }
 
@@ -601,6 +598,7 @@ mod tests {
         let dir = tempdir()?;
         let db = dir.path().join("session.sqlite");
         let mut s = Session::open_locked(&db, vec![dir.path().to_owned()], |_| {})?;
+        s.new_scratch();
         s.active().replace(0, 0, "chapter");
         let weak = Arc::downgrade(&s.active().buffer.snapshot());
         s.new_scratch();
@@ -626,6 +624,7 @@ mod tests {
         let dir = tempdir()?;
         let db = dir.path().join("session.sqlite");
         let mut s = Session::open_locked(&db, vec![dir.path().to_owned()], |_| {})?;
+        s.new_scratch();
         s.active().replace(0, 0, "in progress");
         rename(&db, dir.path().join("offline"))?;
         assert!(s.close_folder().is_err());
@@ -640,6 +639,7 @@ mod tests {
         let dir = tempdir()?;
         let db = dir.path().join("session.sqlite");
         let mut s = Session::open_locked(&db, vec![dir.path().to_owned()], |_| {})?;
+        s.new_scratch();
         s.active().replace(0, 0, "別案");
         s.close_tab(&db, LastTab::NewScratch)?;
         s.close_folder()?;
@@ -663,6 +663,7 @@ mod tests {
         assert!(s.open_argument(bad).is_err());
         assert!(s.open_folder(dir.path()).is_err());
         let original = s.conversation_scope();
+        s.new_scratch();
         s.active().replace(0, 0, "notes");
         s.save_as(dir.path().join("notes.txt").to_str().unwrap())?;
         assert_eq!(s.workspace_id(), &Files);

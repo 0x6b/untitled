@@ -47,10 +47,52 @@ pub(super) fn focus_explorer(rt: &mut Runtime<Workspace>, dir: &Path) {
 }
 
 #[test]
+fn empty_project_accepts_keys_and_workspace_switches_before_opening_a_file() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("session.sqlite");
+    let root = dir.path().join("Novel");
+    create_dir(&root).unwrap();
+    let path = root.join("chapter.md");
+    write(&path, "chapter").unwrap();
+    let session = Session::open_locked(&db, vec![root.clone()], |_| {}).unwrap();
+    assert!(session.tabs.is_empty());
+    assert_eq!(session.last_scratch_number, 0);
+    session.persist(&db).unwrap();
+    let session = Session::open_locked(&db, vec![], |_| {}).unwrap();
+    assert_eq!(session.project_root(), Some(root.as_path()));
+    let mut rt = app(session, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
+    rt.frame(0.);
+    let press = |rt: &mut Runtime<Workspace>, key, mods| {
+        rt.key(KeyEvent { key, mods });
+        rt.frame(0.1);
+    };
+    let plain = rune::Mods::NONE;
+    for key in [Key::Text("ia".into()), Key::Tab, Key::Escape, Key::Enter] {
+        press(&mut rt, key, plain);
+    }
+    press(&mut rt, Key::Tab, rune::Mods::CTRL);
+    press(&mut rt, Key::Command('9'), rune::Mods::CTRL);
+    assert!(rt.find("files-tree").is_some());
+    assert!(rt.state.session.get_mut().tabs.is_empty());
+    press(&mut rt, Key::Text(" WScratch".into()), plain);
+    press(&mut rt, Key::Enter, plain);
+    assert_eq!(rt.state.current, WorkspaceId::Scratch);
+    rt.update(|s, tx| s.open_files(&[root], tx));
+    rt.frame(0.1);
+    assert!(rt.state.session.get_mut().tabs.is_empty());
+    press(&mut rt, Key::Text(" fchapter".into()), plain);
+    press(&mut rt, Key::Enter, plain);
+    let s = rt.state.session.get_mut();
+    assert_eq!(s.tabs.len(), 1);
+    assert_eq!(s.active().path, path);
+}
+
+#[test]
 fn quit_commands_close_only_the_tab_and_preserve_project_scratch() {
     let dir = tempdir().unwrap();
     let db = dir.path().join("session.sqlite");
-    let session = Session::open_locked(&db, vec![dir.path().to_owned()], |_| {}).unwrap();
+    let mut session = Session::open_locked(&db, vec![dir.path().to_owned()], |_| {}).unwrap();
+    session.new_scratch();
     let mut rt = app(session, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
     rt.frame(0.);
     let command = |rt: &mut Runtime<Workspace>, text: &str| {

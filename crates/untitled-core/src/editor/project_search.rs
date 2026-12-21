@@ -750,6 +750,7 @@ mod tests {
         let dir = tempdir()?;
         let db = dir.path().join("session.sqlite");
         let mut s = Session::open_locked(&db, vec![dir.path().to_owned()], |_| {})?;
+        s.new_scratch();
         let line = format!("{}rain fell", "猫".repeat(140));
         s.active().replace(0, 0, &format!("# 草稿\n## 天気\n{line}"));
         let id = s.active().persistent_document_id().unwrap().to_owned();
@@ -806,6 +807,7 @@ mod tests {
         let project = dir.path().join("Novel");
         create_dir(&project)?;
         let mut s = Session::open_locked(&db, vec![project.clone()], |_| {})?;
+        s.new_scratch();
         s.active().replace(0, 0, "old rain");
         s.active().key(K::Esc);
         s.active().key(K::Char('i'));

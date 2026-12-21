@@ -745,6 +745,7 @@ fn proposals_and_search_respect_the_focused_prompt() {
         session.new_scratch();
         if matches!(case, "project tab" | "parked project") {
             session.open_folder(dir.path()).unwrap();
+            session.new_scratch();
         }
         session.active().replace(0, 0, "朝は雨");
         session.active().set_external_selection(0..0);

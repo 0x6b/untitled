@@ -898,9 +898,8 @@ mod tests {
         for project in [false, true] {
             if project {
                 session.open_folder(&root).unwrap();
-            } else {
-                session.add(None).unwrap();
             }
+            session.add(None).unwrap();
             let mut past = Thread {
                 document: session.conversation_scope(),
                 messages: vec![Message::new(Role::User, "secret in scope")],
@@ -994,6 +993,7 @@ mod tests {
         let db = dir.path().join("session.sqlite");
         let mut session = Session::restore(&db).unwrap();
         session.open_folder(dir.path()).unwrap();
+        session.new_scratch();
         let i = session.panes.active();
         session.active().replace(0, 0, "保存済み");
         session.persist(&db).unwrap();
