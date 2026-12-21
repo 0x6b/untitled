@@ -1245,6 +1245,13 @@ pub(super) fn search_preview(
 }
 
 impl Sidebar {
+    fn header_target(&self) -> Option<&str> {
+        if self.chats.detached() || self.chats.active.thread.btw.is_some() {
+            return None;
+        }
+        self.target.as_deref()
+    }
+
     fn message(
         &self,
         chat: &Conversation,
@@ -1260,10 +1267,16 @@ impl Sidebar {
         let content = m.content.trim_matches(['\r', '\n']);
         let detail = TextStyle::new(font * (10. / 14.), 400.).mono();
         let mut item = col().w_full().hover_group_pointer();
-        if let Some(target) = chat.thread.target(i) {
-            let label = if m.role == Role::User { "Target" } else { "Review in" };
-            let name = text(format!("{label}: {target}"))
-                .font(detail)
+        if let Some(target) = chat.thread.target(i)
+            && (m.role != Role::User || Some(target) != self.header_target())
+        {
+            let label = if m.role == Role::User {
+                target.to_owned()
+            } else {
+                format!("Review in: {target}")
+            };
+            let name = text(label)
+                .font(MarkdownView::body_font(font))
                 .color(kit.c.text_muted)
                 .wrap_anywhere();
             item = item.child(if m.role == Role::User { name.self_end() } else { name });
@@ -1661,19 +1674,22 @@ impl Workspace {
                     let copy = metrics.panel_button(&COPY);
                     actions = actions.child(copy_button(kit, copy, chat.thread.id, None));
                 }
-                panel = panel.header(
-                    SidebarHeader::new(if !btw && selection && !side.chats.detached() {
-                        "Ed · Selection"
-                    } else {
-                        "Ed"
-                    })
-                    .action(actions)
-                    .build(kit)
-                    .h(line)
-                    .pt(0.)
-                    .radius(0.)
-                    .fill(kit.c.layer_02),
-                );
+                let title = if !btw && selection && !side.chats.detached() {
+                    "Ed · Selection"
+                } else {
+                    "Ed"
+                };
+                let header = if let Some(target) = side.header_target() {
+                    let mut header_kit = kit.clone();
+                    header_kit.ty.text_xsmall_medium = MarkdownView::body_font(font);
+                    SidebarHeader::new(format!("{title} · {target}"))
+                        .action(actions)
+                        .build(&header_kit)
+                        .help(target.to_owned())
+                } else {
+                    SidebarHeader::new(title).action(actions).build(kit)
+                };
+                panel = panel.header(header.h(line).pt(0.).radius(0.).fill(kit.c.layer_02));
                 let main = side.main_chat();
                 let count = main.thread.messages.len() + side.links.len();
                 body = body
@@ -1818,17 +1834,6 @@ impl Workspace {
                 content = content.child(field.pt(6.).child(prompt));
             } else {
                 let mut field = field.pb(4.).gap(4.);
-                if let Some(target) = &side.target
-                    && !btw
-                {
-                    field = field.child(
-                        text(format!("Project · Target: {target}"))
-                            .font(kit.ty.ui)
-                            .color(kit.c.text_muted)
-                            .help(target.clone())
-                            .truncate(),
-                    );
-                }
                 if side.focused
                     && marked.is_empty()
                     && !input.has_japanese_preedit()
@@ -1884,6 +1889,31 @@ mod tests {
     use crate::app;
     #[cfg(test)]
     use crate::tests;
+
+    #[test]
+    fn header_names_current_document_and_bubbles_identify_other_documents() {
+        let dir = tempdir().unwrap();
+        let mut rt = tests::editor("abc");
+        rt.update(|s, tx| {
+            s.file = dir.path().join("session.sqlite");
+            s.toggle(Panel::Ed, tx);
+            let thread = &mut s.chat.0.as_mut().unwrap().chats.active.thread;
+            thread.targets.insert(0, "draft.md".into());
+            thread.messages.push(Message::new(Role::User, "hello"));
+        });
+        for target in ["draft.md", "原稿.md"] {
+            rt.update(move |s, tx| {
+                s.chat.0.as_mut().unwrap().target = Some(target.into());
+                tx.instant();
+            });
+            rt.frame(0.02);
+            let elements = rt.elements();
+            let shows = |value: &str| elements.iter().any(|e| e.text.as_deref() == Some(value));
+            assert!(shows(&format!("Ed · {target}")));
+            assert!(shows("hello"));
+            assert_eq!(shows("draft.md"), target != "draft.md");
+        }
+    }
 
     #[test]
     fn send_chat_from_the_manuscript_saves_before_dispatch() {
