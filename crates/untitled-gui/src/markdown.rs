@@ -197,6 +197,10 @@ impl MarkdownView {
         let layout = if horizontal { row().gap(16.) } else { col().gap(12.) };
         layout
             .w_full()
+            .mt(6.)
+            .mb(6.)
+            .py(10.)
+            .border_sides([1., 0., 1., 0.], self.border)
             .children(choices.iter().zip('A'..='Z').map(|((title, content), letter)| {
                 let badge = row()
                     .items_center()
