@@ -184,10 +184,8 @@ impl Workspace {
                     session.active().msg = "Open a folder to use Explorer".into();
                     return;
                 }
-                self.focus_editor(tx);
-                self.panels.files = true;
                 self.panels.reset();
-                self.browser_focused = true;
+                self.focus_explorer(tx);
                 self.changed(tx);
                 self.file_command(command);
             }
@@ -548,6 +546,10 @@ impl Workspace {
                 if !tx.key_repeat() {
                     match cmd {
                         GuiCommand::Chat => self.toggle_chat_prompt(tx),
+                        GuiCommand::ToggleFiles if !self.browser_focused && self.panels.files => {
+                            self.panels.reset();
+                            self.focus_explorer(tx);
+                        }
                         _ => self.gui(cmd, tx),
                     }
                 }

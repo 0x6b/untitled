@@ -567,7 +567,6 @@ fn held_files_actions_only_repeat_as_filter_text() {
     rt.update(|s, tx| s.changed(tx));
     rt.frame(0.2);
     panel_key(&mut rt, 'b');
-    panel_key(&mut rt, 'b');
     assert!(rt.state.browser_focused);
     press(&mut rt, Key::Text("p".into()));
     repeat_key(&mut rt, PhysicalKeyCode::KeyP, Key::Text("p".into()));
@@ -694,14 +693,20 @@ impl Workspace {
             self.session.get_mut().prompt_open_folder();
             return;
         }
-        self.panels.files = !self.panels.files;
-        if self.panels.files {
-            self.focus_editor(tx);
-            self.session.get_mut().active().cancel_japanese();
-            self.browser_focused = true;
-        } else if self.browser_focused {
+        if !self.panels.files {
+            return self.focus_explorer(tx);
+        }
+        self.panels.files = false;
+        if self.browser_focused {
             self.focus_editor(tx);
         }
+    }
+
+    pub(super) fn focus_explorer(&mut self, tx: &mut Tx) {
+        self.focus_editor(tx);
+        self.session.get_mut().active().cancel_japanese();
+        self.panels.files = true;
+        self.browser_focused = true;
     }
 
     fn open_browser_entry(&mut self, path: &Path, directory: bool) {
@@ -1099,9 +1104,10 @@ impl Browser {
         let mut style =
             TreeStyle::from_kit(kit).label(metrics.mono(), kit.c.text_base, kit.c.text_base);
         style.row_height = line;
-        style.selected = Color::srgb(theme["ui.cursorline"].bg.unwrap());
+        style.selected = Color::TRANSPARENT;
         let active = self.active.as_deref().map(|path| self.id(path));
-        let accent = kit.c.text_accent;
+        let highlight = Color::srgb(theme["ui.cursorline"].bg.unwrap());
+        let border = kit.c.border_focus;
         let tree = Tree::new(
             |s: &Workspace| &s.browser.tree,
             |s: &mut Workspace| &mut s.browser.tree,
@@ -1110,16 +1116,16 @@ impl Browser {
         .name("Explorer")
         .style(style)
         .scroll_bar(true)
-        .row(move |node, row| {
-            let item = TreeItem::file(node, row);
-            if !row.selected && active.as_deref() == Some(row.id) {
-                item.icon_color(accent)
-            } else {
-                item
-            }
-        })
-        .row_el(move |s, node, _, row| {
+        .row(TreeItem::file)
+        .row_el(move |s, node, info, mut row| {
             if s.browser.readable(node) {
+                row = row.radius(0.);
+                if active.as_deref() == Some(info.id) {
+                    row = row.fill(highlight).hover(highlight);
+                }
+                if info.selected && s.browser.focused && s.browser.editing_filter.is_none() {
+                    row = row.border(1., border);
+                }
                 if !node.dir {
                     let id = node.path.clone();
                     return row.on_secondary_press(move |s: &mut Workspace, point, tx| {

@@ -43,7 +43,6 @@ pub(super) fn focus_explorer(rt: &mut Runtime<Workspace>, dir: &Path) {
         s.changed(tx);
     });
     panel_key(rt, 'b');
-    panel_key(rt, 'b');
 }
 
 #[test]
@@ -131,7 +130,10 @@ fn editor_paints_theme_background_across_panel_toggles() {
         let paper = Color::srgb(theme["ui.background"].bg.unwrap()).premul_srgb(1.);
         let mut rt = app(session, file, None).headless_runtime((1440., 900.), Env::new(dark, 1.));
         rt.frame(0.);
-        panel_key(&mut rt, 'b'); // Projects start with Explorer open.
+        panel_key(&mut rt, 'b'); // Focus the already visible Explorer.
+        assert!(rt.find("files-tree").is_some());
+        panel_key(&mut rt, 'b');
+        assert!(rt.find("files-tree").is_none());
         for (key, panel) in [('b', "files-tree"), ('o', "outline"), ('e', "prompt")] {
             for open in [true, false] {
                 panel_key(&mut rt, key);
