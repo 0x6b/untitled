@@ -274,6 +274,26 @@ fn only_y_confirms_reload_and_other_keys_are_consumed() {
 }
 
 #[test]
+fn tab_nests_empty_list_items_at_end_of_document() {
+    let mut rt = editor("");
+    let mut press = |key, shift, expected: &str| {
+        rt.key(KeyEvent { key, mods: rune::Mods { shift, ..rune::Mods::NONE } });
+        rt.frame(0.02);
+        let ed = rt.state.session.get_mut().active();
+        assert_eq!(ed.buffer.text(), expected);
+        assert_eq!(ed.buffer.head(), expected.len());
+    };
+    press(Key::Text("- bullet 1".into()), false, "- bullet 1");
+    press(Key::Enter, false, "- bullet 1\n- ");
+    press(Key::Tab, false, "- bullet 1\n  - ");
+    press(Key::Text("bullet 2".into()), false, "- bullet 1\n  - bullet 2");
+    let list = "- bullet 1\n  - bullet 2\n";
+    press(Key::Enter, false, &format!("{list}  - "));
+    press(Key::Tab, false, &format!("{list}    - "));
+    press(Key::Text("子".into()), false, &format!("{list}    - 子"));
+}
+
+#[test]
 fn held_tab_moves_through_markdown_cells() {
     let text = "| 猫 | 色 | 数 |\n| --- | --- | --- |\n";
     let mut rt = editor(text);

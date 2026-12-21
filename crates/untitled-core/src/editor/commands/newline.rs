@@ -65,6 +65,14 @@ pub(super) fn list_tab(
     if marker == end {
         return None;
     }
+    // At EOF the parser can put a bare marker under ERROR instead of list_item.
+    // Give it a temporary body so Tab can find the previous item and its width.
+    let mut completed = MarkdownTree::default();
+    let root = if end == text.len() && root.has_error() && line.ends_with([' ', '\t']) {
+        completed.tree(&format!("{text}x")).root_node()
+    } else {
+        root
+    };
     let node = root.named_descendant_for_byte_range(marker, marker + 1)?;
     if !node.kind().starts_with("list_marker_") {
         return None;
@@ -86,7 +94,7 @@ pub(super) fn list_tab(
         } else {
             item.prev_named_sibling()?
         };
-        let other = other.named_child(0)?;
+        let other = other.named_child(0).filter(|n| n.kind().starts_with("list_marker_"))?;
         let other_line = other.start_position().row;
         let other_start = doc.line_to_byte(other_line);
         let other_end = doc.char_to_byte(line_end_char_index(&doc.slice(..), other_line));
