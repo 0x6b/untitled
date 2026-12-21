@@ -827,6 +827,32 @@ pub(super) fn editor(text: &str) -> Runtime<Workspace> {
 }
 
 #[test]
+fn select_all_paints_long_runs_and_newlines_without_the_opaque_rect_fast_path() {
+    let text = "## 優先して見直したい点\n\n短文\n終";
+    let mut rt = editor(text);
+    for key in [Key::Escape, Key::Text("%".into())] {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.1);
+    }
+    let session = rt.state.session.get_mut();
+    assert_eq!(session.active().external_selection(), 0..text.len());
+    let bg = rune::Color::srgb(session.appearance.theme(false)["ui.selection.primary"].bg.unwrap());
+    let mut backgrounds = rt.instances().iter().filter(|i| {
+        i.fill == bg.premul(1.) || i.fill == bg.premul_srgb(1.)
+    });
+    let heading = backgrounds.next().unwrap();
+    let newline = backgrounds.next().unwrap();
+    let blank = backgrounds.next().unwrap();
+    assert_eq!(heading.rect[2], 23. * newline.rect[2]);
+    assert_eq!(heading.rect[0] + heading.rect[2], newline.rect[0]);
+    assert_eq!(blank.rect[1], heading.rect[1] + heading.rect[3]);
+    for i in [heading, newline, blank] {
+        assert_eq!(i.kind(), Some(rune::render::Kind::Gradient));
+        assert_eq!(i.fill, i.uv);
+    }
+}
+
+#[test]
 fn leaving_a_document_saves_only_that_file_and_respects_external_edits() {
     use std::fs::read_to_string;
 

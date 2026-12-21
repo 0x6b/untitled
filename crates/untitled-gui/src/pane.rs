@@ -101,7 +101,9 @@ fn render_row(cells: &[PaintedCell<'_>], m: Metrics, ligatures: bool) -> El {
             .center()
             .absolute(first.col as f32 * m.cell, 0.);
         if let Some(bg) = first.background {
-            glyph = glyph.fill(bg);
+            // Keep long selections on the same paint path as short runs and newlines.
+            // Rune can promote opaque fills from 4096 device pixels to a separate pipeline.
+            glyph = glyph.gradient(bg, bg);
         }
         if let Some((bg, insert)) = first.bar {
             let (w, h) = if insert { (2., m.line) } else { (width, 3.) };
