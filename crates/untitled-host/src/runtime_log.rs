@@ -69,7 +69,7 @@ fn append(path: &Path, line: &[u8]) -> io::Result<()> {
     file.write_all(line)
 }
 
-fn record(event: &'static str, level: Level, kind: Option<io::ErrorKind>) {
+fn record(event: &'static str, level: Level, details: impl FnOnce(&mut String)) {
     if level > LEVEL.get().copied().unwrap_or(Level::Off) {
         return;
     }
@@ -83,9 +83,7 @@ fn record(event: &'static str, level: Level, kind: Option<io::ErrorKind>) {
             Level::Debug => "DEBUG",
         };
         let mut line = format!("{now} pid={pid} {level} {event}");
-        if let Some(kind) = kind {
-            let _ = write!(line, " kind={kind:?}");
-        }
+        details(&mut line);
         line.push('\n');
         let _ = append(&path, line.as_bytes());
     }
@@ -93,17 +91,19 @@ fn record(event: &'static str, level: Level, kind: Option<io::ErrorKind>) {
 
 /// Record a fixed event name. Never include user-controlled data.
 pub fn event(name: &'static str) {
-    record(name, Level::Info, None);
+    record(name, Level::Info, |_| {});
 }
 
 /// Record a fixed event name only when verbose diagnostics are enabled.
 pub fn debug(name: &'static str) {
-    record(name, Level::Debug, None);
+    record(name, Level::Debug, |_| {});
 }
 
 /// Record an I/O error category without formatting its message or cause chain.
 pub fn failure(name: &'static str, error: &io::Error) {
-    record(name, Level::Error, Some(error.kind()));
+    record(name, Level::Error, |line| {
+        let _ = write!(line, " kind={:?}", error.kind());
+    });
 }
 
 impl LogOptions {
@@ -119,7 +119,7 @@ impl LogOptions {
         if LEVEL.set(self.log_level).is_ok() {
             let previous = take_hook();
             set_hook(Box::new(move |info| {
-                record("runtime.panic", Level::Error, None);
+                record("runtime.panic", Level::Error, |_| {});
                 previous(info);
             }));
         }
