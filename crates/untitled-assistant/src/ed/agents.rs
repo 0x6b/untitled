@@ -315,6 +315,7 @@ mod tests {
         assert!(Document::is_read("read_conversation"));
         for name in [
             "propose_edits",
+            "propose_file_operations",
             "create_scratch",
             "open_document",
             "restore_revision",

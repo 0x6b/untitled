@@ -8,7 +8,7 @@ use untitled_core::{
     editor::{
         DocumentId, Editor, TrackedRanges,
         archive::{Kind, describe},
-        session::Session,
+        session::{FileOperation, Session},
     },
     uri::Uri,
 };
@@ -97,6 +97,7 @@ pub enum Action {
     CommitMessage(String),
     Edits { edits: Vec<ProposedEdit>, reasons: Vec<String> },
     ProjectEdits(Vec<ProjectEdits>),
+    FileOperation(FileOperation),
     Scratch(String),
     Open(String),
 }
@@ -106,7 +107,13 @@ impl Document {
         let mut tools = tools::tools(self.selected);
         if self.project.is_none() {
             tools.retain(|tool| {
-                !matches!(tool.name, "search_project" | "read_project_file" | "propose_multi_file_edits")
+                !matches!(
+                    tool.name,
+                    "search_project"
+                        | "read_project_file"
+                        | "propose_multi_file_edits"
+                        | "propose_file_operations"
+                )
             });
         }
         tools
@@ -354,6 +361,40 @@ impl Document {
         Ok(groups)
     }
 
+    pub(super) fn propose_file_operations(
+        &self,
+        args: tools::ProposeFileOperations,
+    ) -> ToolResult<Action> {
+        use tools::FileOperationKind::{Create, Move, SaveScratch};
+
+        let project = self.project.as_ref().ok_or("No active Project")?;
+        let path = args.path;
+        let operation = match (args.operation, args.file_id, args.text) {
+            (Create, None, Some(text)) => FileOperation::Create { path, text },
+            (Move, Some(id), None) => {
+                let source = project.review.path(&id)?;
+                let from = source
+                    .strip_prefix(&project.root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                #[cfg(windows)]
+                let from = from.replace('\\', "/");
+                FileOperation::Move { from, path, text: project.open[source].clone() }
+            }
+            (SaveScratch, None, None) => {
+                if !matches!(self.active.kind, Kind::Scratch) {
+                    return Err("Only the current Project scratch tab can be saved");
+                }
+                FileOperation::SaveScratch { path, text: self.active.text.clone() }
+            }
+            (Create, ..) => return Err("Create requires text and null file_id"),
+            (Move, ..) => return Err("Move requires file_id and null text"),
+            (SaveScratch, ..) => return Err("Save scratch requires null file_id and null text"),
+        };
+        Ok(Action::FileOperation(operation))
+    }
+
     pub(super) fn create_scratch(&self, args: CreateScratch) -> ToolResult<Action> {
         if args.text.trim().is_empty() {
             return Err("Empty draft");
@@ -445,6 +486,7 @@ impl Action {
         }
         match self {
             Action::ProjectEdits(_) => Err("Project review requires the graphical editor"),
+            Action::FileOperation(_) => Err("File confirmation requires the graphical editor"),
             Action::ShowSearch(_) => Err("The Search panel requires a focused chat"),
             Action::GitDiff | Action::CommitMessage(_) => Err("Git confirmation is unavailable"),
             Action::Open(id) => {
@@ -748,6 +790,97 @@ mod tests {
         for args in [json!({"query":" "}), json!({"query":"雨", "cursor":1})] {
             assert!(doc.call("search", &args)["error"].is_string());
         }
+    }
+
+    #[test]
+    fn file_proposals_require_a_project_and_consume_one_action_only_on_delivery() {
+        let name = "propose_file_operations";
+        let create = json!({"operation":"create","path":"new.md","file_id":null,"text":"雨"});
+        let (_, mut local) = Document::capture_tabs(&mut draft(), PathBuf::new(), 1);
+        assert!(local.tools().iter().all(|t| t.name != name));
+        assert!(local.call(name, &create)["error"].is_string());
+
+        let dir = tempdir().unwrap();
+        let mut session = Session::default();
+        session.open_folder(dir.path()).unwrap();
+        let (target, mut doc) = Document::capture_tabs(&mut session, PathBuf::new(), 1);
+        assert!(doc.tools().iter().any(|t| t.name == name));
+        for invalid in [
+            json!({"operation":"create","path":"new.md"}),
+            json!({"operation":"create","path":"new.md","text":"x","file_id":"a"}),
+            json!({"operation":"move","path":"new.md","file_id":"a"}),
+            json!({"operation":"save_scratch","path":"new.md","text":"x"}),
+            json!({"operations":[create,create]}),
+        ] {
+            assert!(doc.call(name, &invalid)["error"].is_string());
+        }
+        assert!(
+            doc.dispatch(name, &create, |action| {
+                action.apply(&target, &mut session, |_, _| unreachable!())
+            })
+            .is_err()
+        );
+        let result = doc.invoke(name, &create, |action| {
+            let Action::FileOperation(FileOperation::Create { path, text }) = action else {
+                panic!()
+            };
+            assert_eq!(path, "new.md");
+            assert_eq!(text, "雨");
+            Ok(Receipt::Pending)
+        });
+        assert_eq!(result, "pending");
+        assert!(doc.call(name, &create)["error"].is_string());
+        assert!(!dir.path().join("new.md").exists());
+    }
+
+    #[test]
+    fn file_proposals_use_only_issued_move_sources_and_the_active_scratch_snapshot() {
+        let name = "propose_file_operations";
+        let dir = tempdir().unwrap();
+        let source = dir.path().join("old.md");
+        write(&source, "one\ntwo").unwrap();
+        let mut session = Session::default();
+        session.open_folder(dir.path()).unwrap();
+        session.add(Some(source.clone())).unwrap();
+        let (_, mut doc) = Document::capture_tabs(&mut session, PathBuf::new(), 1);
+        let save = json!({"operation":"save_scratch","path":"draft.md","file_id":null,"text":null});
+        assert!(doc.call(name, &save)["error"].is_string());
+        let read = doc.call("read_project_file", &json!({"path":"old.md","end_line":1}));
+        let mut args =
+            json!({"operation":"move","path":"new.md","file_id":read["file_id"],"text":null});
+        session.active().replace(0, 3, "changed");
+        let (_, mut next) = Document::capture_tabs(&mut session, PathBuf::new(), 1);
+        assert!(next.call(name, &args)["error"].is_string());
+        args["text"] = json!("substitute");
+        assert!(doc.call(name, &args)["error"].is_string());
+        args["text"] = Value::Null;
+        let result = doc.invoke(name, &args, |action| {
+            let Action::FileOperation(FileOperation::Move { from, path, text }) = action else {
+                panic!()
+            };
+            assert_eq!(from, "old.md");
+            assert_eq!(path, "new.md");
+            assert_eq!(*text, "one\ntwo");
+            Ok(Receipt::Pending)
+        });
+        assert_eq!(result, "pending");
+
+        session.add(None).unwrap();
+        session.active().replace(0, 0, "draft");
+        let (_, mut doc) = Document::capture_tabs(&mut session, PathBuf::new(), 1);
+        session.active().replace(0, 5, "changed");
+        session.active().ghosttext_connected = true;
+        let (_, mut ghost) = Document::capture_tabs(&mut session, PathBuf::new(), 1);
+        assert!(ghost.call(name, &save)["error"].is_string());
+        let result = doc.invoke(name, &save, |action| {
+            let Action::FileOperation(FileOperation::SaveScratch { path, text }) = action else {
+                panic!()
+            };
+            assert_eq!(path, "draft.md");
+            assert_eq!(*text, "draft");
+            Ok(Receipt::Pending)
+        });
+        assert_eq!(result, "pending");
     }
 
     #[test]

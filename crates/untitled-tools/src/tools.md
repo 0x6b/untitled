@@ -32,6 +32,10 @@ List Project text files with null `query`, or find the first line per file conta
 
 Read an inclusive line range without opening a tab. Use the exact relative `path` from `search_project`. Returns `{output}` including a `file_id` valid for this turn. Open files reflect send time; others reflect the first read this turn.
 
+## propose_file_operations
+
+Propose one Project file operation at a new path. Use `create` for new text, `move` to move or rename a file without editing it, or `save_scratch` to save the entire current Project scratch tab as it was at send time. Returns `pending` for local confirmation. No file has changed yet.
+
 ## propose_multi_file_edits
 
 Propose up to 100 edits per call for explicitly requested Project files beyond the active tab. For local edits use `propose_edits`. Use `read_project_file` for each `file_id`. Use null `selection_id` and match `original` exactly once in the inclusive line range of that file's original snapshot. For insertions, keep `original` as the anchor and supply only the addition. For deletion, replace with an empty string. Group edits into one change set only if they must be accepted together.

@@ -103,6 +103,26 @@ pub(super) struct ReadProjectFile {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum FileOperationKind {
+    Create,
+    Move,
+    SaveScratch,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ProposeFileOperations {
+    pub operation: FileOperationKind,
+    /// New destination relative to the Project root, e.g. chapters/intro.md.
+    pub path: String,
+    /// Move only: source file_id from read_project_file this turn. Otherwise null.
+    pub file_id: Option<String>,
+    /// Create only: complete contents of the new file. Otherwise null.
+    pub text: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Cursor {
     #[schemars(description = CURSOR)]
@@ -507,6 +527,7 @@ tools! {
     }
     actions {
         propose_git_commit(CommitMessage),
+        propose_file_operations(ProposeFileOperations),
         propose_edits(ProposeEdits),
         create_scratch(CreateScratch),
         restore_revision(RestoreRevision),

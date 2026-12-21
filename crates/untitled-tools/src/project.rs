@@ -44,6 +44,12 @@ pub(super) struct Review {
     proposed: HashMap<PathBuf, Vec<Range<usize>>>,
 }
 
+impl Review {
+    pub(super) fn path(&self, file_id: &str) -> ToolResult<&PathBuf> {
+        self.ids.get(file_id).ok_or("Use a file_id from read_project_file this turn")
+    }
+}
+
 #[derive(Serialize, JsonSchema)]
 pub(super) struct ProjectPage {
     #[serde(flatten)]
@@ -207,10 +213,7 @@ impl Document {
         let mut batch = Vec::new();
         let mut pending = HashMap::new();
         for file in args.files {
-            let path = review
-                .ids
-                .get(&file.file_id)
-                .ok_or("Use a file_id from read_project_file this turn")?;
+            let path = review.path(&file.file_id)?;
             let text = project.open[path].clone();
             let changes = Self::project_changes(&text, ProposeEdits { changes: file.changes })?;
             let mut ranges = review.proposed.get(path).cloned().unwrap_or_default();
