@@ -86,6 +86,12 @@ pub struct MarkdownView {
 }
 
 impl MarkdownView {
+    pub(super) fn body_font(size: f32) -> TextStyle {
+        TextStyle::new(size, 400.).family(Family::Named(
+            "-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, Noto Sans, DejaVu Sans",
+        ))
+    }
+
     pub fn new(kit: &Kit, width: f32, chat_font: Option<f32>) -> Self {
         let color = |light, dark| Color::srgb(if kit.dark { dark } else { light });
         let compact = chat_font.is_some();
@@ -98,9 +104,7 @@ impl MarkdownView {
         let border = color(0xd1d9e0, 0x3d444d);
         let link = color(0x0969da, 0x4493f8);
         let size = chat_font.unwrap_or(16.);
-        let body = TextStyle::new(size, 400.).lh(size * if compact { 1.4 } else { 1.5 }).family(Family::Named(
-            "-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, Noto Sans, DejaVu Sans",
-        ));
+        let body = Self::body_font(size).lh(size * if compact { 1.4 } else { 1.5 });
         // Match assets/preview/github-markdown.min.css and the overrides in preview.html.
         let mut style = MarkdownStyle::from_kit(kit)
             .diagram_max_width(width - 16.)

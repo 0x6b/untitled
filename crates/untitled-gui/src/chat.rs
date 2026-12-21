@@ -1220,7 +1220,7 @@ pub(super) fn search_preview(
         let hits = content.match_indices(&ed.cmd).map(|(i, value)| i..i + value.len());
         let mut item = if message.role == Role::User {
             let plain = text(content.to_owned())
-                .font(kit.ty.ui)
+                .font(MarkdownView::body_font(font))
                 .color(kit.c.text_base)
                 .wrap_anywhere()
                 .selectable(true)
@@ -1270,7 +1270,7 @@ impl Sidebar {
         }
         if m.role == Role::User {
             let bubble = user_bubble(kit, width);
-            let style = kit.ty.ui;
+            let style = MarkdownView::body_font(font);
             let ink = kit.c.text_base;
             let plain = move |s: &str| {
                 text(s.to_owned())
