@@ -228,10 +228,6 @@ impl SourceDiff {
         }
     }
 
-    pub fn has_blocks(&self) -> bool {
-        !self.blocks.is_empty()
-    }
-
     pub fn height(&self, m: Metrics, width: f32) -> f32 {
         let inner = (width - 2. * DIFF_PADDING).max(1.);
         let mut height = 0.;

@@ -1801,12 +1801,14 @@ fn proposal_text_matches_the_manuscript_across_zoom_changes() {
         assert_eq!(diff.text_style, body.text_style);
         assert_eq!(diff.text_color, body.text_color);
         assert_eq!(diff.rect[0], body.rect[0]);
-        let [left, top, _, height] = rt.presented("source-changes").unwrap().0;
+        let [left, top, _, _] = rt.presented("source-changes").unwrap().0;
         assert!(!elements.iter().any(|e| e.rect[1] >= top && e.text.as_deref() == Some(before)));
         let [_, y, _, line] = rt.presented("text-0-2").unwrap().0;
         assert!(elements.iter().any(|e| e.rect == [left, y, review::DIFF_BORDER, line]));
-        let [_, card, _, _] = rt.presented("floating-review").unwrap().0;
-        assert!(top + height <= card);
+        let [card_left, card, _, height] = rt.presented("floating-review").unwrap().0;
+        assert_eq!(card_left, left);
+        assert!(body.rect[1] + body.rect[3] <= card);
+        assert!(card + height <= y && y + line <= top);
     }
 }
 
@@ -1833,7 +1835,7 @@ fn editor_shows_a_multiline_deletion_only_in_the_manuscript() {
     let (_, last) = rt.find("text-0-2").unwrap();
     let (_, card) = rt.find("floating-review").unwrap();
     let (_, next) = rt.find("text-0-3").unwrap();
-    assert!(first < last && last < card && card < next);
+    assert!(card < first && first < last && last < next);
     assert_eq!(rt.state.session.get_mut().active().buffer.text(), original);
     let (x, y) = rt.find("accept").unwrap();
     rt.pointer_down(x, y);
@@ -2030,11 +2032,12 @@ fn editor_keeps_proposal_below_wrapped_text_and_maps_clicks_past_the_card() {
     });
     rt.frame(0.2);
     assert!(rt.find("bottom-resize").is_none());
-    let (_, first) = rt.find("text-0-1").unwrap();
+    let [_, first, _, _] = rt.presented("text-0-0").unwrap().0;
+    let (_, wrapped) = rt.find("text-0-1").unwrap();
     let (_, change) = rt.find("source-changes").unwrap();
     let [_, card, _, height] = rt.presented("floating-review").unwrap().0;
     let (_, next) = rt.find("text-0-2").unwrap();
-    assert!(first < change && change < card && card + height < next);
+    assert!(card + height <= first && first < wrapped && wrapped < change && change < next);
     rt.pointer_down(15., next);
     rt.pointer_up(15., next);
     rt.frame(0.2);

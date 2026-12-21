@@ -388,7 +388,9 @@ impl Workspace {
             };
             let begin = to_display(range.start);
             let start = cells.at(begin).row;
-            // Don't split a wrapped line at the end of the changed phrase.
+            // Keep wrapped lines together on both sides of the proposal.
+            let line_start = cells.text[..begin].rfind('\n').map_or(0, |n| n + 1);
+            let first = cells.at(line_start).row;
             let end = to_display(range.end);
             let last = cells.at(end).row;
             if !source_diff.original.is_empty() {
@@ -400,16 +402,24 @@ impl Workspace {
                 let line_end = cells.text[end..].find('\n').map_or(cells.text.len(), |n| end + n);
                 cells.at(line_end).row
             };
+            // Reserve whole rows independently so neither panel covers editable text.
             let diff = source_diff.height(m, w);
-            let diff = if diff > 0. { diff + 8. } else { 0. };
-            // Leave two manuscript rows. Share overflow between the diff and the reason.
-            let available = (rows - 2) as f32 * line - 12.;
-            let limit = (available - diff.min(available / 2.)).max(3. * line - 12.);
+            let diff_rows = if diff > 0. { ((diff + 12.) / line).ceil() as usize } else { 0 };
+            let available = (rows - 2).saturating_sub(end - first).max(4);
+            // Keep at least one replacement line and its padding visible on short screens.
+            let max_card_rows = (available - diff_rows.min(2)).max(3);
+            let limit = max_card_rows as f32 * line - 12.;
             let (element, pixels) = review.card(self, kit, m, (w, limit), ed);
-            card = Some(element);
-            let height = (((pixels + diff + 12.) / line).ceil() as usize).min(rows - 2);
-            let at = if end - start + height + 2 <= rows { end } else { start };
-            images.review = Some((at, height));
+            let card_rows = (((pixels + 12.) / line).ceil() as usize).min(max_card_rows);
+            let at = if start - first + card_rows + 2 <= rows { first } else { start };
+            images.card = Some((at, card_rows));
+            card = Some((element, pixels));
+            if diff_rows > 0 {
+                images.diff = Some((end, diff_rows.min(available - card_rows)));
+            }
+            if caret.row == start {
+                top = top.min(at);
+            }
         }
         let heading = |r| {
             if rows - reserved <= HEIGHT + 1 {
@@ -418,7 +428,7 @@ impl Workspace {
             labels.heading_before(boundary(cells.row_start(r)))
         };
         let mut bottom = images.text_top(caret.row);
-        if let Some((at, height)) = images.review
+        if let Some((at, height)) = images.diff
             && at >= caret.row
             && at - caret.row + height + 2 <= rows
         {
@@ -686,30 +696,36 @@ impl Workspace {
         if let Some(cursor) = overlay_cursor {
             page = page.child(cursor);
         }
-        let proposal = if let Some((at, count)) = images.review
+        let reason = if let Some((at, count)) = images.card
+            && (top..end).contains(&at)
+        {
+            let (element, pixels) = card.unwrap();
+            let y = (images.row_top(at) - y0 + offset) as f32 - clipped;
+            let margin = (count as f32 * line - pixels) / 2.;
+            Some(element.w(w).items_start().absolute(frame_left, y * line + margin))
+        } else {
+            None
+        };
+        let proposal = if let Some((at, count)) = images.diff
             && (top..end).contains(&at)
         {
             let review = review.unwrap();
             let y = (images.text_top(at) + 1 - y0 + offset) as f32 - clipped;
-            let diff = source_diff.has_blocks().then(|| {
-                col()
-                    .key(format!("ed-diff-{:?}", review.preview().active))
-                    .w_full()
-                    .grow(1.)
-                    .min_h(0.)
-                    .scroll(ScrollSpec::default())
-                    .child(source_diff.render(m))
-                    .scroll_bar(kit)
-            });
+            let diff = col()
+                .key(format!("ed-diff-{:?}", review.preview().active))
+                .w_full()
+                .grow(1.)
+                .min_h(0.)
+                .scroll(ScrollSpec::default())
+                .child(source_diff.render(m))
+                .scroll_bar(kit);
             Some(
                 col()
                     .key("editor-proposal")
                     .size(w, count as f32 * line)
                     .absolute(frame_left, y * line)
                     .py(6.)
-                    .gap(8.)
-                    .children(diff)
-                    .children(card),
+                    .child(diff),
             )
         } else {
             None
@@ -999,8 +1015,13 @@ impl Workspace {
             help = key_help::overlay(kit, prefix, width, y.max(height - y - line), p);
         }
         // The diff and reason must receive wheel events before the manuscript does.
-        let proposal = proposal.map(|panel| {
-            col().size(width, height).absolute(0., 0.).clip_soft(0.).child(panel)
+        let proposal = (reason.is_some() || proposal.is_some()).then(|| {
+            col()
+                .size(width, height)
+                .absolute(0., 0.)
+                .clip_soft(0.)
+                .children(reason)
+                .children(proposal)
         });
         let page = col().size(width, height).child(page).children(proposal).children(help);
         let m = m.compact();
