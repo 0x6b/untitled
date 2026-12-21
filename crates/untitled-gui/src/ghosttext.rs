@@ -109,16 +109,6 @@ impl Workspace {
         self.ghosttext.listener = Some((runtime, bridge));
     }
 
-    fn activate_ghosttext_tab(&mut self, index: usize, tx: &mut Tx) {
-        if self.composing() {
-            return;
-        }
-        self.session.get_mut().switch_to_ghosttext();
-        self.session.get_mut().panes.select(index);
-        self.focus_editor(tx);
-        self.handle.focus();
-    }
-
     fn connect_ghosttext(&mut self, connection: Connection, tx: &mut Tx) {
         if self.composing() && !connection.resume {
             return;
@@ -216,7 +206,8 @@ impl Workspace {
         if resume {
             session.route_resumed_ghosttext(&document);
         } else {
-            self.activate_ghosttext_tab(index, tx);
+            self.focus_editor(tx);
+            self.handle.focus();
         }
         self.changed(tx);
     }
@@ -338,14 +329,10 @@ impl Workspace {
         }
         if let Some(document) = &activate
             && !self.composing()
+            && self.session.get_mut().select_ghosttext_tab(document)
         {
-            let session = self.session.get_mut();
-            session.switch_to_ghosttext();
-            if let Some(index) =
-                session.tabs.iter().position(|e| e.buffer.document_id() == document)
-            {
-                self.activate_ghosttext_tab(index, tx);
-            }
+            self.focus_editor(tx);
+            self.handle.focus();
         }
         if draft_changed || activate.is_some() {
             self.changed(tx);
@@ -418,7 +405,7 @@ fn ghosttext_connect_and_resume_keep_scratch_drafts_separate() {
         let mut rt = super::app(session, db.clone(), None)
             .headless_runtime((900., 520.), Env::new(true, 1.));
         rt.frame(0.);
-        let (_browser, incoming) = async_channel::bounded(1);
+        let (browser, incoming) = async_channel::bounded(1);
         let (outgoing, replies) = async_channel::bounded(1);
         let connection = Connection {
             text: "browser".into(),
@@ -437,11 +424,12 @@ fn ghosttext_connect_and_resume_keep_scratch_drafts_separate() {
         rt.update(|s, tx| s.connect_ghosttext(connection, tx));
         rt.frame(0.1);
         assert!(matches!(replies.try_recv(), Ok(EditorUpdate::Accept)));
-        let s = rt.state.session.get_mut();
         if background {
-            assert_eq!(s.project_root(), Some(dir.path()));
-            s.switch_to_ghosttext();
+            assert_eq!(rt.state.session.get_mut().project_root(), Some(dir.path()));
+            browser.try_send(serde_json::from_str(r#"{"activate":true}"#).unwrap()).unwrap();
+            rt.update(|s, tx| assert!(s.poll_ghosttext(tx)));
         }
+        let s = rt.state.session.get_mut();
         assert_eq!(s.workspace_name(), "GhostText", "resume={resume}");
         assert_eq!(s.tabs.len(), 1);
         assert!(s.active().ghosttext_connected);
@@ -452,4 +440,44 @@ fn ghosttext_connect_and_resume_keep_scratch_drafts_separate() {
         assert_eq!(s.tabs[0].buffer.text(), "first");
         assert_eq!(s.tabs[1].buffer.text(), "second");
     }
+}
+
+#[test]
+fn activation_of_a_field_outside_ghosttext_keeps_the_current_tab() {
+    use rune::{Env, Key, KeyEvent, Mods};
+    use untitled_core::{editor::session::Session, test_support::tempdir};
+
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("session.sqlite");
+    let mut session = Session::open_locked(&db, vec![], |_| {}).unwrap();
+    // Recreate a reconnected field whose restored draft is still in Scratch.
+    let editor = session.active();
+    editor.ghosttext_connected = true;
+    let document = editor.buffer.document_id().clone();
+    let (browser, incoming) = async_channel::bounded(1);
+    let (outgoing, _replies) = async_channel::bounded(1);
+    let field = GhostField {
+        incoming,
+        outgoing,
+        last: editor.buffer.snapshot(),
+        last_selection: editor.external_selection(),
+        can_focus: false,
+        can_submit: false,
+        favicon: None,
+    };
+    session.new_scratch();
+    let current = session.active().buffer.document_id().clone();
+    let mut rt = super::app(session, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
+    rt.frame(0.);
+    rt.state.ghosttext.fields.insert(document, field);
+    browser.try_send(serde_json::from_str(r#"{"activate":true}"#).unwrap()).unwrap();
+    rt.update(|s, tx| assert!(s.poll_ghosttext(tx)));
+    rt.frame(0.1);
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods::NONE });
+    rt.frame(0.2);
+    drop(browser);
+    rt.update(|s, tx| assert!(s.poll_ghosttext(tx)));
+    let s = rt.state.session.get_mut();
+    assert_eq!(s.workspace_name(), "Scratch");
+    assert!(s.active().buffer.document_id() == &current);
 }

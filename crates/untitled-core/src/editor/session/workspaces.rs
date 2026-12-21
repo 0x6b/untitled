@@ -283,6 +283,25 @@ impl Session {
         }
     }
 
+    pub fn select_ghosttext_tab(&mut self, document: &DocumentId) -> bool {
+        // Switching first could leave the editor in an empty workspace.
+        let tabs = match &self.workspace {
+            None | Some(GhostText) => &self.tabs,
+            Some(_) => {
+                let Some(w) = self.parked.iter().find(|w| w.id == GhostText) else {
+                    return false;
+                };
+                &w.tabs
+            }
+        };
+        let Some(index) = tabs.iter().position(|e| e.buffer.document_id() == document) else {
+            return false;
+        };
+        self.switch_to_ghosttext();
+        self.panes.select(index);
+        true
+    }
+
     /// A restored browser draft lives in Scratch until the browser confirms the match.
     pub fn route_resumed_ghosttext(&mut self, document: &DocumentId) {
         let matches = |e: &Editor| e.buffer.document_id() == document;
