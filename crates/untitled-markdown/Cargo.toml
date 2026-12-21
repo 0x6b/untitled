@@ -8,3 +8,4 @@ license.workspace = true
 ammonia.workspace = true
 pulldown-cmark = { workspace = true, features = ["html"] }
 regex.workspace = true
+serde_yaml_ng.workspace = true

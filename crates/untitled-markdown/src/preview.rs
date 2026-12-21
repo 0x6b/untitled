@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag};
+use serde_yaml_ng::Mapping;
 
 use crate::Alert;
 
@@ -22,6 +23,31 @@ pub(crate) fn parser(markdown: &str) -> Parser<'_> {
             | Options::ENABLE_STRIKETHROUGH
             | Options::ENABLE_GFM,
     )
+}
+
+/// Byte offset after the closing line (including its newline) of a leading YAML mapping.
+pub fn front_matter_end(markdown: &str) -> Option<usize> {
+    front_matter(markdown).map(|(_, end)| end)
+}
+
+// Match the YAML fences used by pulldown-cmark without parsing the entire
+// document or treating horizontal rules in the body as metadata delimiters.
+fn front_matter(markdown: &str) -> Option<(Mapping, usize)> {
+    markdown.strip_prefix("---")?;
+    let mut lines = markdown.split_inclusive('\n');
+    let opening = lines.next()?;
+    if opening.trim_end() != "---" {
+        return None;
+    }
+    let mut end = opening.len();
+    for line in lines {
+        if matches!(line.trim_end(), "---" | "...") {
+            let fields: Mapping = serde_yaml_ng::from_str(&markdown[opening.len()..end]).ok()?;
+            return (!fields.is_empty()).then_some((fields, end + line.len()));
+        }
+        end += line.len();
+    }
+    None
 }
 
 pub enum Section {
