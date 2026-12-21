@@ -28,8 +28,11 @@ impl Workspace {
         let request = match Handoff::prepare(thread, pending.map(|(_, review)| review)) {
             Ok(request) => request,
             Err(error) => {
-                let editor = pending.map_or(&session.tabs[session.panes.active()], |(e, _)| e);
-                side.chats.active.notice = format!("{} · {error}", editor.title());
+                let title = pending
+                    .map(|(e, _)| e)
+                    .or_else(|| session.tabs.get(session.panes.active()))
+                    .map_or_else(|| session.workspace_name(), Editor::title);
+                side.chats.active.notice = format!("{title} · {error}");
                 return;
             }
         };

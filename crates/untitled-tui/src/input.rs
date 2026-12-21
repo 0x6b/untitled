@@ -117,6 +117,9 @@ impl Input {
             }
         }
         if let Event::Mouse(m) = event {
+            if session.tabs.is_empty() {
+                return Action::None;
+            }
             let Frame { tab_hits, text_rects, .. } = frame;
             if m.row == 0 {
                 *last_click = None;
@@ -264,7 +267,9 @@ impl Input {
                 return Action::Command(outcome);
             }
             session.active().key_with_register(key.code, register);
-        } else if let Event::Paste(s) = event {
+        } else if let Event::Paste(s) = event
+            && (!session.tabs.is_empty() || !session.active().mode().is_editing())
+        {
             session.active().clipboard_paste(s);
         }
         Action::None

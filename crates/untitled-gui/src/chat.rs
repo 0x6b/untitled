@@ -462,7 +462,7 @@ impl Workspace {
     pub fn chat_follow(&mut self) {
         let Some(chat) = &mut self.chat.0 else { return };
         let session = self.session.get_mut();
-        if session.tabs.is_empty() {
+        if session.tabs.is_empty() && session.project_root().is_none() {
             chat.handoff = None;
             return;
         }
@@ -475,13 +475,14 @@ impl Workspace {
                 return;
             }
         }
-        chat.target = session.project_root().map(|root| {
-            let editor = &session.tabs[session.panes.active()];
-            editor
-                .path
-                .strip_prefix(root)
-                .map_or_else(|_| editor.title(), |path| path.display().to_string())
-        });
+        chat.target = session.project_root().zip(session.tabs.get(session.panes.active())).map(
+            |(root, editor)| {
+                editor
+                    .path
+                    .strip_prefix(root)
+                    .map_or_else(|_| editor.title(), |path| path.display().to_string())
+            },
+        );
         chat.has_selection = session.active().external_selections().next().is_some();
         if self.chat_focused && !chat.focused && chat.prompt.mode() != Mode::Insert {
             chat.prompt.set_mode(Mode::Normal);

@@ -351,7 +351,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             && s.lightbox.is_none()
             && session.active().pending() != Pending::Reload,
     );
-    if session.tabs.is_empty() {
+    if session.tabs.is_empty() && session.project_root().is_none() {
         return el();
     }
     let (width, height) = cx.window_size();
@@ -408,9 +408,19 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let pane_h = if terminal { available - panel_h } else { h };
     let panes = session.panes;
     s.previews.borrow_mut().sync(&session.tabs);
-    let (mut content, status) = if preview {
+    let (mut content, status) = if session.tabs.is_empty() || preview {
         let ed = session.active();
-        let label = if s.previews.borrow().prefix { "Space …" } else { "Preview" };
+        let (body, label) = if preview {
+            let label = if s.previews.borrow().prefix { "Space …" } else { "Preview" };
+            (s.embedded_preview(ed, &kit, main, m), label.to_owned())
+        } else {
+            let label = if ed.mode().is_editing() {
+                ed.msg.clone()
+            } else {
+                ed.prompt_display(&s.preedit).0
+            };
+            (el().size(main, pane_h), label)
+        };
         let bar = row()
             .key("status-bar")
             .size(status_width, line)
@@ -418,7 +428,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .clip_soft(0.)
             .pl(5.)
             .child(text(label).font(m.mono()).color(kit.c.text_muted).grow(1.));
-        (s.embedded_preview(ed, &kit, main, m), Some(bar))
+        (body, Some(bar))
     } else if panes.tabs().len() == 1 {
         s.pane(&mut session, cx, &kit, 0, m, (left, 0., main, pane_h))
     } else {
@@ -724,7 +734,8 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             }
             let value = content.text();
             if value.is_empty() {
-                if !s.terminal.get_mut().focused()
+                if !s.session.get_mut().tabs.is_empty()
+                    && !s.terminal.get_mut().focused()
                     && !s.chat_focused
                     && !s.browser_focused
                     && let Some(image) = content.image()
@@ -740,7 +751,9 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 s.chat_paste(value);
             } else if s.browser_focused {
                 s.browser.paste(value);
-            } else {
+            } else if !s.session.get_mut().tabs.is_empty()
+                || !s.session.get_mut().active().mode().is_editing()
+            {
                 s.before_suggestion_input();
                 s.session.get_mut().active().clipboard_paste(value.to_owned());
             }

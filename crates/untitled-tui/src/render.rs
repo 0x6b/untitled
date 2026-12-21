@@ -103,13 +103,14 @@ fn tab_bar(session: &Session, order: &TabOrder, width: usize, theme: &Theme) -> 
         ""
     };
     let tabs = order.displayed(session);
-    let active = tabs.iter().position(|&i| i == session.panes.active()).unwrap();
+    let active = tabs.iter().position(|&i| i == session.panes.active()).unwrap_or_default();
     let labels: Vec<_> = tabs
         .iter()
         .map(|&i| format!(" {} ", tab_title(&session.tabs[i])))
         .collect();
     let mut start = active;
-    let mut spare = width.saturating_sub(labels[active].width() + prefix.width());
+    let mut spare =
+        width.saturating_sub(labels.get(active).map_or(0, |s| s.width()) + prefix.width());
     while start > 0 && labels[start - 1].width() <= spare {
         spare -= labels[start - 1].width();
         start -= 1;
@@ -813,15 +814,11 @@ impl Renderer {
                 (true, false, _) => (first, 0, w - first, h),
             };
             let rect = (rect.0, rect.1 + 1, rect.2, rect.3);
-            let (text, clock) = draw(
-                &mut session.tabs[session.panes.tabs()[p]],
-                out,
-                &mut self.panes[p],
-                theme,
-                p == session.panes.focus(),
-                rect,
-                weather,
-            )?;
+            let focused = p == session.panes.focus();
+            let editor =
+                if focused { session.active() } else { &mut session.tabs[session.panes.tabs()[p]] };
+            let (text, clock) =
+                draw(editor, out, &mut self.panes[p], theme, focused, rect, weather)?;
             clock_deadline = clock.or(clock_deadline);
             text_rects[p] = Some(text);
         }

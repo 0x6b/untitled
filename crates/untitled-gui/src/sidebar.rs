@@ -317,7 +317,7 @@ impl Browser {
             }
             return;
         };
-        let path = file_path(&session.tabs[session.panes.active()]);
+        let path = session.tabs.get(session.panes.active()).and_then(file_path);
         self.follow(root, path, session.display.file_browser_order, focused);
         self.sync(tx);
     }

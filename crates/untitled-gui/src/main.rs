@@ -210,9 +210,6 @@ impl Workspace {
 
     fn save_on_focus_change(&mut self) {
         let session = self.session.get_mut();
-        if session.tabs.is_empty() {
-            return;
-        }
         let current = session.active().buffer.document_id().clone();
         let (previous, was_in_chat) = &self.last_focus;
         if self.preedit.is_empty() && (previous != &current || (self.chat_focused && !was_in_chat))
@@ -224,7 +221,8 @@ impl Workspace {
 
     fn changed(&mut self, tx: &mut Tx) {
         tx.instant();
-        if self.session.get_mut().tabs.is_empty() {
+        let session = self.session.get_mut();
+        if session.tabs.is_empty() && session.project_root().is_none() {
             return;
         }
         self.save_on_focus_change();
@@ -483,7 +481,7 @@ fn main() -> Result<()> {
 // Switching to direct input must not hand composition back to the system IME.
 const OS_IME: bool = !cfg!(feature = "ime");
 
-fn app(session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<Workspace> {
+fn app(mut session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<Workspace> {
     #[cfg(not(test))]
     let ed_dir = config_dir().map(|dir| dir.join("untitled/ed"));
     #[cfg(test)]
@@ -514,7 +512,7 @@ fn app(session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<Works
                 panels.files = session.project_root().is_some();
                 panels
             },
-            last_focus: (session.tabs[session.panes.active()].buffer.document_id().clone(), false),
+            last_focus: (session.active().buffer.document_id().clone(), false),
             session: RefCell::new(session),
             file,
             handle,

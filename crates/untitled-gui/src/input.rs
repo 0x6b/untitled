@@ -113,6 +113,9 @@ impl Workspace {
 
     pub fn toggle(&mut self, panel: Panel, tx: &mut Tx) {
         if panel == Panel::Preview {
+            if self.session.get_mut().tabs.is_empty() {
+                return;
+            }
             let ed = self.session.get_mut().active();
             if !ed.reading && (!ed.mode().is_editing() || ed.has_japanese_preedit()) {
                 return;
@@ -140,6 +143,11 @@ impl Workspace {
     pub(super) fn gui(&mut self, command: GuiCommand, tx: &mut Tx) {
         use GuiCommand::*;
         let session = self.session.get_mut();
+        if session.tabs.is_empty()
+            && matches!(command, RevealFile | Browser | ClipboardPaste | OpenPreview | Quote)
+        {
+            return;
+        }
         match command {
             RevealFile => {
                 let i = session.panes.active();
