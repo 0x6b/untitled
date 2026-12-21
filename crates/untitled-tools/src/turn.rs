@@ -892,7 +892,13 @@ mod tests {
             root.join("unopened").to_str().unwrap(),
         ] {
             if !std::path::Path::new(name).is_absolute() {
-                assert!(!crate::valid_project_file(&root, &root.join(name)));
+                // Joining onto a verbatim Windows root would resolve `..` before validation.
+                let mut candidate = root.clone();
+                for part in name.split('/') {
+                    candidate.as_mut_os_string().push(std::path::MAIN_SEPARATOR_STR);
+                    candidate.as_mut_os_string().push(part);
+                }
+                assert!(!crate::valid_project_file(&root, &candidate), "{name}");
             }
             assert!(
                 doc.call("read_project_file", &json!({"path":name}))["error"].is_string(),
