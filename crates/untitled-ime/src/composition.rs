@@ -535,15 +535,20 @@ impl JapaneseInput {
         )
     }
     fn start_conversion(&mut self) {
+        self.conversion = Some(self.build_conversion());
+        self.form = None;
+    }
+
+    fn build_conversion(&self) -> Conversion {
         if self.prefix.is_empty() {
-            self.conversion = Some(self.convert_run());
+            self.convert_run()
         } else {
             let mut clauses = Vec::new();
             let mut suffix = String::new();
             let mut runs = self
                 .prefix
                 .iter()
-                .chain(once(&*self))
+                .chain(once(self))
                 .filter(|run| !run.raw.is_empty())
                 .peekable();
             while let Some(run) = runs.next() {
@@ -559,23 +564,16 @@ impl JapaneseInput {
                     }
                 }
             }
-            self.conversion =
-                Some(if let Some(active) = clauses.iter().position(Clause::is_convertible) {
-                    Conversion {
-                        clauses,
-                        active,
-                        suffix,
-                        initial_boundaries: Vec::new(),
-                    }
-                } else {
-                    // Shift-Space explicitly requests conversion of an English-only reading.
-                    let mut run = Self { literal: true, ..Self::default() };
-                    run.raw = clauses.iter().map(Clause::text).collect();
-                    run.update_reading();
-                    run.convert_run()
-                });
+            if let Some(active) = clauses.iter().position(Clause::is_convertible) {
+                Conversion { clauses, active, suffix, initial_boundaries: Vec::new() }
+            } else {
+                // Shift-Space explicitly requests conversion of an English-only reading.
+                let mut run = Self { literal: true, ..Self::default() };
+                run.raw = clauses.iter().map(Clause::text).collect();
+                run.update_reading();
+                run.convert_run()
+            }
         }
-        self.form = None;
     }
 
     fn convert_run(&self) -> Conversion {
@@ -686,13 +684,7 @@ impl JapaneseInput {
 
     fn preview(&self) -> Cow<'_, str> {
         if let Some(conversion) = &self.conversion {
-            return conversion
-                .clauses
-                .iter()
-                .map(Clause::text)
-                .chain([conversion.suffix.as_str()])
-                .collect::<String>()
-                .into();
+            return conversion.text().into();
         }
         let current = match self.form {
             Some(Form::Hiragana) => Cow::Owned(kana(&self.raw.to_ascii_lowercase())),
@@ -820,6 +812,10 @@ fn promote_learned_candidate(reading: &str, candidates: &mut [String]) -> bool {
 }
 
 impl Conversion {
+    fn text(&self) -> String {
+        self.clauses.iter().map(Clause::text).chain([self.suffix.as_str()]).collect()
+    }
+
     fn active(&self) -> &Candidates {
         let Clause::Convertible(c) = &self.clauses[self.active] else { unreachable!() };
         c
