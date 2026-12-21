@@ -5,7 +5,7 @@ use crossterm::event::ModifierKeyCode;
 use inline_images::paste;
 use io::{Error, Result};
 use rune::{Clause, Ime, Key, KeyEvent, PhysicalKeyCode};
-use untitled_core::editor::InputOrigin;
+use untitled_core::editor::{Editor, InputOrigin};
 
 use super::*;
 
@@ -291,7 +291,7 @@ impl Workspace {
             return self.browser.ime(ev);
         }
         let mode = if self.chat_focused {
-            self.chat.prompt().map(|p| p.mode())
+            self.chat.prompt().map(Editor::mode)
         } else {
             Some(self.session.get_mut().active().mode())
         };

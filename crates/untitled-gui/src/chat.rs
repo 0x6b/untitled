@@ -869,7 +869,7 @@ impl Workspace {
             ReadChat => chat.read(latest),
             FindChat | FindChats => chat.find(command == FindChats),
             StopChat if chat.handoff.take().is_some() => {
-                chat.chats.active.notice = "Stopped".into()
+                chat.chats.active.notice = "Stopped".into();
             }
             StopChat => crate::ed::stop(&mut chat.chats.active, &mut chat.chats.store),
             SendChat => {
@@ -1084,7 +1084,7 @@ impl Workspace {
                         tx.blur();
                     }
                     (K::Tab, _) => {
-                        chat.read(chat.chats.active.thread.messages.len().saturating_sub(1))
+                        chat.read(chat.chats.active.thread.messages.len().saturating_sub(1));
                     }
                     (K::Enter, Mods::CONTROL) => {
                         if !tx.key_repeat() {

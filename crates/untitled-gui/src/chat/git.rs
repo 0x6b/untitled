@@ -267,7 +267,7 @@ impl Workspace {
         }
         match (key, mods) {
             (K::Esc, _) | (K::Char('c'), Mods::CONTROL) => {
-                stop(&mut side.chats.active, &mut side.chats.store)
+                stop(&mut side.chats.active, &mut side.chats.store);
             }
             (K::Char('v'), Mods::CONTROL | Mods::SUPER) => {
                 tx.read_clipboard(|s: &mut Workspace, value, _| {

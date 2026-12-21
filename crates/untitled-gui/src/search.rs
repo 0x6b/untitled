@@ -197,7 +197,7 @@ pub(super) fn panel(
                     }
                 })
                 .on_double_press(|s: &mut Workspace, tx: &mut Tx| {
-                    dispatch(s, Key::Enter, Mods::NONE, tx)
+                    dispatch(s, Key::Enter, Mods::NONE, tx);
                 }),
         );
     }
