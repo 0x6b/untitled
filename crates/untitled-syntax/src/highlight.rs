@@ -275,12 +275,35 @@ pub fn highlight_file_scopes(
     if visible.is_empty() {
         return Vec::new();
     }
-    let (grammar, window) = if json {
-        ("json", 0..text.len())
-    } else {
-        ("markdown", highlight_window(text, &visible, |s| parse_markdown(s, None)).0)
+    if json {
+        return scopes(text, visible, "json", 0..text.len());
+    }
+    with_front_matter(text, visible, |body, visible| {
+        let (window, _) = highlight_window(body, &visible, |s| parse_markdown(s, None));
+        scopes(body, visible, "markdown", window)
+    })
+}
+
+pub(super) fn with_front_matter(
+    text: &str,
+    visible: Range<usize>,
+    markdown: impl FnOnce(&str, Range<usize>) -> Vec<(Range<usize>, usize)>,
+) -> Vec<(Range<usize>, usize)> {
+    let Some(end) = untitled_markdown::front_matter_end(text) else {
+        return markdown(text, visible);
     };
-    scopes(text, visible, grammar, window)
+    let mut out = if visible.start < end {
+        scopes(text, visible.clone(), "yaml", 0..end)
+    } else {
+        Vec::new()
+    };
+    if visible.end > end {
+        let local = visible.start.saturating_sub(end)..visible.end - end;
+        out.extend(markdown(&text[end..], local).into_iter().map(|(range, style)| {
+            (end + range.start..end + range.end, style)
+        }));
+    }
+    out
 }
 
 pub(super) fn scopes(
@@ -289,9 +312,19 @@ pub(super) fn scopes(
     grammar: &str,
     window: Range<usize>,
 ) -> Vec<(Range<usize>, usize)> {
+    // tree-sitter-md otherwise swallows everything between two leading rules
+    // as minus_metadata, even when the shared detector rejected it as YAML.
+    let source = &text[window.clone()];
+    let padded;
+    let (source, offset) = if grammar == "markdown" && source.starts_with("---") {
+        padded = format!("\n{source}");
+        (padded.as_str(), 1)
+    } else {
+        (source, 0)
+    };
     let mut highlighter = Highlighter::new();
     let events = highlighter
-        .highlight(&GRAMMARS[grammar], &text.as_bytes()[window.clone()], None, None, |name| {
+        .highlight(&GRAMMARS[grammar], source.as_bytes(), None, None, |name| {
             GRAMMARS.get(name)
         })
         .unwrap();
@@ -304,7 +337,8 @@ pub(super) fn scopes(
                 stack.pop();
             }
             HighlightEvent::Source { start, end } => {
-                let (start, end) = (window.start + start, window.start + end);
+                let start = window.start + start.saturating_sub(offset);
+                let end = window.start + end.saturating_sub(offset);
                 if end > visible.start && start < visible.end {
                     out.push((
                         start.max(visible.start)..end.min(visible.end),
@@ -329,7 +363,40 @@ fn highlights(text: &str, visible: Range<usize>) -> Vec<(Range<usize>, Style)> {
 }
 
 #[test]
-fn bundled_queries_color_real_tokens_in_all_three_languages() {
+fn front_matter_tracks_edits_without_swallowing_markdown() {
+    let mut cache = crate::HighlightCache::default();
+    let body = "---\n\n# 本文\n\n---\n\n小見出し\n---\n";
+    for (header, yaml) in [
+        ("", false),
+        ("---\ntitle: 春\ndraft: true\n---\n", true),
+        ("---\ntitle: [\ndraft: true\n---\n", false),
+        ("---\r\ntitle: 初夏\r\ndraft: true\r\n...\r\n", true),
+        ("", false),
+    ] {
+        let text = format!("{header}{body}");
+        let spans = cache.highlight(&text, 0..text.len(), false);
+        let check = |at: usize, name: &str| {
+            let expected = LIGHT.scopes.keys().position(|s| s == name).unwrap();
+            let cached = spans.iter().find(|(range, _)| range.contains(&at)).unwrap().1;
+            assert_eq!(cached, expected, "{text:?} at {at}: {name}");
+            assert_eq!(highlight_scopes(&text, at..at + 1), [(at..at + 1, expected)]);
+        };
+        check(header.len(), "punctuation.special");
+        check(text.find("本文").unwrap(), "markup.heading.1");
+        check(text.find("小見出し").unwrap(), "markup.heading.2");
+        check(0, "punctuation.special");
+        if yaml {
+            check(text.find("title").unwrap(), "variable.other.member");
+            check(text.find(": ").unwrap() + 2, "string");
+            check(text.find("true").unwrap(), "constant.builtin.boolean");
+        } else if !header.is_empty() {
+            check(text.find("title").unwrap(), "markup.heading.2");
+        }
+    }
+}
+
+#[test]
+fn bundled_queries_color_real_tokens() {
     for (source, token, fg) in [
         ("# 日本語\n\n`code`", "code", 0x4c6b24),
         ("```json\n{\"日本語\": true}\n```", "true", 0x008700),

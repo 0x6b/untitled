@@ -4,6 +4,7 @@ use tree_sitter::{InputEdit, Node, Point, Tree};
 
 use super::highlight::{
     CHUNK, MarkdownTree, highlight_file_scopes, highlight_window, parse_markdown, restart, scopes,
+    with_front_matter,
 };
 
 type Spans = Vec<(Range<usize>, usize)>;
@@ -34,6 +35,10 @@ impl HighlightCache {
             *self = Self::default();
             return highlight_file_scopes(text, visible, json);
         }
+        with_front_matter(text, visible, |body, visible| self.highlight_body(body, visible))
+    }
+
+    fn highlight_body(&mut self, text: &str, visible: Range<usize>) -> Spans {
         let (window, tree) = highlight_window(text, &visible, |s| self.parse(s));
         let slice = &text[window.clone()];
         // A single long line or open fence can prevent any restart point.

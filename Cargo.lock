@@ -8208,6 +8208,7 @@ dependencies = [
  "tree-sitter-md",
  "tree-sitter-toml-ng",
  "tree-sitter-yaml",
+ "untitled-markdown",
 ]
 
 [[package]]
