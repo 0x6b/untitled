@@ -1057,6 +1057,11 @@ fn japanese_live_preedit_survives_arrow_keys_without_committing() {
         assert!(e.japanese_key(K::Char(c), M::NONE));
     }
     assert_eq!(e.japanese_preedit().as_deref(), Some("日本語w"));
+    for (key, mods) in [(K::Tab, M::NONE), (K::BackTab, M::SHIFT)] {
+        assert!(e.japanese_key(key, mods));
+        assert_eq!(e.japanese_preedit().as_deref(), Some("日本語w"));
+        assert!(e.japanese_active_clause().is_none());
+    }
     for mods in [M::NONE, M::SHIFT, M::CONTROL] {
         for key in arrows {
             assert!(e.japanese_key(key, mods), "{key:?} with {mods:?} reached the editor");
@@ -1296,16 +1301,51 @@ fn typing_after_japanese_punctuation_confirms_the_selected_candidate() {
 
 #[cfg(feature = "ime")]
 #[test]
+fn japanese_tabs_cycle_over_literal_runs_in_both_directions() {
+    use KeyModifiers as M;
+    let mut e = Editor::default();
+    assert!(e.japanese_key(K::F(2), M::NONE));
+    for c in "nihongoXhenkanYgakkou".chars() {
+        let mods = if c.is_ascii_uppercase() { M::SHIFT } else { M::NONE };
+        assert!(e.japanese_key(K::Char(c), mods));
+    }
+    for (mods, clauses) in [
+        (M::NONE, ["変換", "学校", "日本語"]),
+        (M::SHIFT, ["学校", "変換", "日本語"]),
+    ] {
+        for clause in clauses {
+            assert!(e.japanese_key(K::Tab, mods));
+            let text = e.japanese_preedit().unwrap();
+            assert_eq!(text, "日本語X変換Y学校");
+            assert_eq!(&text[e.japanese_active_clause().unwrap()], clause);
+            assert!(e.buffer.text.is_empty());
+        }
+    }
+}
+
+#[cfg(feature = "ime")]
+#[test]
 fn japanese_clause_focus_resize_and_cancel_leave_the_buffer_untouched() {
     use KeyModifiers as M;
     let mut e = Editor { rows: 12, ..Default::default() };
     e.key(K::Char('i'));
     assert!(e.japanese_key(K::F(2), M::NONE));
-    for c in "kyouhaiitenkidesune ".chars() {
+    for c in "kyouhaiitenkidesune".chars() {
         assert!(e.japanese_key(K::Char(c), M::NONE));
     }
     let focused =
         |e: &Editor| e.japanese_preedit().unwrap()[e.japanese_active_clause().unwrap()].to_owned();
+    let live = e.japanese_preedit().unwrap().into_owned();
+    assert!(e.japanese_key(K::BackTab, M::SHIFT));
+    assert_eq!(focused(&e), "天気ですね");
+    assert!(e.japanese_key(K::Tab, M::NONE));
+    assert_eq!(focused(&e), "強はいい");
+    assert!(e.japanese_key(K::Up, M::NONE));
+    assert_eq!(focused(&e), "強はいい");
+    assert!(e.japanese_key(K::Tab, M::NONE));
+    assert_eq!(e.japanese_preedit().unwrap(), live);
+    assert_eq!(focused(&e), "天気ですね");
+    assert!(e.japanese_key(K::BackTab, M::NONE));
     assert_eq!(focused(&e), "強はいい");
     assert!(e.japanese_key(K::Char(' '), M::NONE));
     let edited = focused(&e);
@@ -1317,10 +1357,18 @@ fn japanese_clause_focus_resize_and_cancel_leave_the_buffer_untouched() {
         (e.japanese_preedit().map(Cow::into_owned), e.japanese_active_clause(), e.menu_rows(12))
     };
     let before = snapshot(&mut e);
+    for back in [K::Tab, K::BackTab] {
+        assert!(e.japanese_key(back, M::SHIFT));
+        assert_eq!(focused(&e), edited);
+        assert!(e.japanese_key(back, M::SHIFT));
+        assert_eq!(snapshot(&mut e), before);
+        assert!(e.japanese_key(K::Tab, M::NONE));
+        assert_eq!(focused(&e), edited);
+        assert!(e.japanese_key(K::Tab, M::NONE));
+        assert_eq!(snapshot(&mut e), before);
+    }
     for (key, modifiers) in [
-        (K::Tab, M::NONE),
-        (K::Tab, M::SHIFT),
-        (K::BackTab, M::SHIFT),
+        (K::Down, M::NONE),
         (K::Char('l'), M::CONTROL),
         (K::Char(';'), M::CONTROL),
         (K::Char('\''), M::CONTROL),

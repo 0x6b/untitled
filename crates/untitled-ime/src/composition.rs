@@ -308,6 +308,27 @@ impl JapaneseInput {
             match (key, mods) {
                 (K::Char('h'), KeyModifiers::CONTROL) => (K::Backspace, KeyModifiers::NONE),
                 (K::Char('m'), KeyModifiers::CONTROL) => (K::Enter, KeyModifiers::NONE),
+                (K::Tab | K::BackTab, KeyModifiers::NONE | KeyModifiers::SHIFT) => {
+                    if self.conversion.is_none() {
+                        if self.reverted
+                            || self.form.is_some()
+                            || (self.prefix.is_empty() && self.live_clauses.is_empty())
+                        {
+                            return Ignored;
+                        }
+                        // Explicit conversion can respell a live preview (e.g. an unfinished syllable).
+                        let conversion = self.build_conversion();
+                        if conversion.readings().nth(1).is_none()
+                            || conversion.text() != self.preview()
+                        {
+                            return Ignored;
+                        }
+                        self.conversion = Some(conversion);
+                    }
+                    let backwards = key == K::BackTab || mods == KeyModifiers::SHIFT;
+                    self.conversion.as_mut().unwrap().cycle_clause(backwards);
+                    return Handled(None);
+                }
                 _ => (key, mods),
             }
         } else {
@@ -824,6 +845,17 @@ impl Conversion {
     fn active_mut(&mut self) -> &mut Candidates {
         let Clause::Convertible(c) = &mut self.clauses[self.active] else { unreachable!() };
         c
+    }
+
+    fn cycle_clause(&mut self, backwards: bool) {
+        let len = self.clauses.len();
+        let step = if backwards { len - 1 } else { 1 };
+        loop {
+            self.active = (self.active + step) % len;
+            if self.clauses[self.active].is_convertible() {
+                break;
+            }
+        }
     }
 
     fn readings(&self) -> impl Iterator<Item = &str> {

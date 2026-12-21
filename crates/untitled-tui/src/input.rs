@@ -490,6 +490,15 @@ fn tab_shortcuts_keep_candidates_and_live_input_separate() {
     session.panes.select(2);
     press(&mut session, KeyCode::F(2), KeyModifiers::NONE);
     press(&mut session, KeyCode::Char('a'), KeyModifiers::NONE);
+    for (key, mods) in [
+        (KeyCode::Tab, KeyModifiers::NONE),
+        (KeyCode::BackTab, KeyModifiers::SHIFT),
+    ] {
+        press(&mut session, key, mods);
+        assert_eq!(session.active().buffer.text(), "");
+        assert_eq!(session.active().japanese_preedit().as_deref(), Some("あ"));
+        assert!(session.active().japanese_active_clause().is_none());
+    }
     press(&mut session, KeyCode::BackTab, KeyModifiers::CONTROL);
     assert_eq!(session.panes.active(), 0);
     assert!(session.active().japanese_active_clause().is_some());
@@ -503,6 +512,8 @@ fn tab_shortcuts_keep_candidates_and_live_input_separate() {
     press(&mut session, KeyCode::Enter, KeyModifiers::NONE);
     assert_eq!(session.tabs[0].buffer.text(), selected);
     assert!(session.tabs[2].buffer.text().is_empty());
+    press(&mut session, KeyCode::Tab, KeyModifiers::NONE);
+    assert_eq!(session.tabs[0].buffer.text(), format!("{selected}\t"));
 }
 
 #[cfg(all(test, feature = "ime"))]

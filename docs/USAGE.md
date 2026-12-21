@@ -160,6 +160,7 @@ In the desktop editor, clicking the indentation before a wrapped continuation pl
 | Tap <kbd>Shift</kbd> alone | Literal English started by an uppercase key reported without Shift | Confirm the English and resume kana input. |
 | <kbd>Space</kbd> | Japanese text pending | Open candidates or select the next candidate. With English-looking input, confirm it as typed and insert an ASCII space instead. |
 | <kbd>Shift</kbd>+<kbd>Space</kbd> | Japanese text pending | Select the previous candidate or explicitly open candidates, even for English-looking input. |
+| <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> | Japanese text pending | Cycle forward / backward through clauses. From live conversion, Tab opens candidates on the second clause and Shift+Tab on the last, only if there are multiple clauses and the text can stay unchanged. On desktop, Tab accepts a visible phrase prediction first. |
 | <kbd>Up</kbd> / <kbd>Down</kbd> | Candidate panel | Move to the previous / next clause without losing selections. |
 | <kbd>Left</kbd> / <kbd>Right</kbd> | Candidate panel | Shorten / lengthen the focused clause by one reading character; reconvert only the affected clauses. |
 | <kbd>Up</kbd> / <kbd>Down</kbd> / <kbd>Left</kbd> / <kbd>Right</kbd> | Preedit without a candidate panel | Keep the pending text without confirming it or moving the editor caret. |
