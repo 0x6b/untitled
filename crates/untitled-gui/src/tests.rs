@@ -119,7 +119,7 @@ fn quit_commands_close_only_the_tab_and_preserve_project_scratch() {
 }
 
 #[test]
-fn panels_collapse_in_order_and_restore_without_reflowing_the_manuscript() {
+fn panels_collapse_left_first_and_only_the_manuscript_grows() {
     let dir = tempdir().unwrap();
     let file = dir.path().join("session.sqlite");
     let mut session = Session::restore(&file).unwrap();
@@ -139,17 +139,21 @@ fn panels_collapse_in_order_and_restore_without_reflowing_the_manuscript() {
         rt.key(KeyEvent { key, mods: rune::Mods::NONE });
         rt.frame(0.2);
     }
-    for (width, left, ed) in [
-        (1440., 220., true),
-        (1200., 0., true),
-        (900., 0., false),
-        (550., 0., false),
-        (1440., 220., true),
+    for (width, left, manuscript, ed) in [
+        (1440., 220., 740., true),
+        (1600., 220., 900., true),
+        (1520., 140., 900., true),
+        (1600., 140., 980., true),
+        (1400., 0., 980., true),
+        (1480., 0., 1060., true),
+        (900., 0., 900., false),
+        (550., 0., 550., false),
+        (1440., 0., 1440., false),
     ] {
         rt.set_viewport((width, 900.), 1.);
         rt.frame(0.2);
         let [x, _, w, _] = rt.presented("preview").unwrap().0;
-        assert_eq!((x, w), (left, if ed { 740. } else { width }));
+        assert_eq!((x, w), (left, manuscript));
         assert_eq!(rt.find("files-tree").is_some(), left > 0.);
         assert_eq!(rt.find("outline").is_some(), left > 0.);
         assert!(rt.find("editor").is_none());
@@ -1919,6 +1923,9 @@ fn file_splitter_tracks_window_distance_across_redraws() {
     rt.pointer_up(x - 80., y);
     rt.frame(0.02);
     assert!((rt.find("sidebar-resize").unwrap().0 - (x - 80.)).abs() < 1.);
+    rt.set_viewport((1040., 420.), 1.);
+    rt.frame(0.02);
+    assert_eq!(rt.find("sidebar-resize").unwrap().0, x - 80.);
 
     let select = |rt: &mut Runtime<Workspace>, key: &str| {
         let (x, y) = rt.find(key).unwrap();

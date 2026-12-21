@@ -18,10 +18,8 @@ pub struct Panels {
     pub search_width: Option<f32>,
     pub left: RefCell<PaneState>,
     pub right: RefCell<PaneState>,
-    // Only explicit toggles and divider drags change the reference layout. Resizing
-    // the window must not overwrite the user's widths or forget collapsed panes.
-    reference: Cell<Option<Widths>>,
-    visible: Cell<Widths>,
+    // Window changes start from the last frame, not the saved divider positions.
+    visible: Cell<Option<Widths>>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -29,11 +27,13 @@ pub struct Widths {
     pub files: f32,
     pub editor: f32,
     pub ed: f32,
+    left: bool,
+    search: bool,
 }
 
 impl Panels {
     pub fn resize(&mut self, panel: Panel, size: f32) {
-        let mut w = self.visible.get();
+        let Some(mut w) = self.visible.get() else { return };
         match panel {
             Panel::Files | Panel::Outline => {
                 w.editor += w.files - size;
@@ -45,34 +45,29 @@ impl Panels {
             }
             Panel::Preview => unreachable!("preview uses the editor area"),
         }
-        // Keep any automatically hidden panels in the reference for expansion.
-        if let Some(base) = self.reference.get()
-            && w.files == 0.
-        {
-            w.files = base.files;
-        }
-        self.reference.set(Some(w));
+        self.visible.set(Some(w));
     }
 
     pub fn reset(&mut self) {
-        self.reference.set(None);
+        self.visible.set(None);
     }
 
     pub fn layout(&self, width: f32, display: DisplaySettings, left: bool, search: bool) -> Widths {
         let default_ed = (width / 3.).round().clamp(420., 640.);
-        let base = self.reference.get().unwrap_or_else(|| {
-            let mut w = Widths::default();
+        let previous = self.visible.get().filter(|w| w.left == left && w.search == search);
+        let mut w = previous.unwrap_or_else(|| {
+            let mut w = Widths { left, search, ..Default::default() };
             let reserve = (width * 0.25).ceil();
             let budget = width - reserve;
             if self.ed {
-                let files = if self.files || self.outline { MIN_FILES } else { 0. };
+                let files = if left { MIN_FILES } else { 0. };
                 w.ed = display
                     .sidebar_width
                     .unwrap_or(default_ed)
                     .round()
                     .clamp(MIN_ED, (budget - files).max(MIN_ED));
             }
-            if self.files || self.outline {
+            if left {
                 w.files = display
                     .files_width
                     .unwrap_or(FILES)
@@ -80,38 +75,26 @@ impl Panels {
                     .clamp(MIN_FILES, (budget - w.ed).max(MIN_FILES));
             }
             w.editor = (width - w.ed - w.files).max(reserve);
-            self.reference.set(Some(w));
             w
         });
-        let mut w = base;
-        let mut spare = width - base.editor - base.ed - base.files;
-        for (size, min) in [(&mut w.files, MIN_FILES), (&mut w.ed, MIN_ED)] {
-            if spare >= 0. || *size == 0. {
-                continue;
-            }
-            let available = *size + spare;
-            *size = if available >= min { available } else { 0. };
-            spare = available - *size;
-        }
-        if w.ed > 0. {
-            w.ed += spare;
-        } else if w.files > 0. {
-            w.files += spare;
-        } else {
-            w.editor = width;
-        }
         if search {
             // Search temporarily replaces Explorer, even when Explorer is collapsed.
-            let target = self.search_width.unwrap_or(300.).max(MIN_FILES);
+            let target = previous.map(|w| w.files).or(self.search_width).unwrap_or(300.);
             w.files = target.min((width - w.ed - width * 0.25).max(MIN_FILES)).min(width);
             if width - w.files - w.ed < width * 0.2 {
                 w.ed = 0.;
             }
-            w.editor = width - w.files - w.ed;
-        } else if !left {
-            w.editor += w.files;
-            w.files = 0.;
+        } else if width < w.editor + w.files + w.ed {
+            let budget = width - w.editor;
+            w.files = w.files.min(budget - w.ed);
+            if w.files < MIN_FILES {
+                w.files = 0.;
+                if w.ed > 0. {
+                    w.ed = if budget >= MIN_ED { budget } else { 0. };
+                }
+            }
         }
+        w.editor = width - w.files - w.ed;
         for (state, size, default, min) in
             [(&self.left, w.files, FILES, MIN_FILES), (&self.right, w.ed, default_ed, MIN_ED)]
         {
@@ -124,7 +107,7 @@ impl Panels {
                     .auto_collapse(false);
             }
         }
-        self.visible.set(w);
+        self.visible.set(Some(w));
         w
     }
 }

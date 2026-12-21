@@ -568,8 +568,8 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                         s.panels.search_width = Some(size);
                     } else {
                         s.session.get_mut().display.files_width = Some(size);
-                        s.panels.resize(Panel::Files, size);
                     }
+                    s.panels.resize(Panel::Files, size);
                     s.changed(tx);
                 });
         }
