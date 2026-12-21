@@ -109,7 +109,8 @@ impl Editor {
         let leaf = arg.rsplit(is_separator).next().unwrap();
         let dir = &arg[..arg.len() - leaf.len()];
         let start = self.cmd.len() - leaf.len();
-        let Ok(entries) = read_dir(if dir.is_empty() { "." } else { dir }) else {
+        let dir = if dir.is_empty() { "." } else { dir };
+        let Ok(entries) = read_dir(self.command_path(dir)) else {
             return;
         };
         let atom = fuzzy(leaf);

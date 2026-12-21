@@ -439,13 +439,15 @@ impl Session {
                 Err(err) => self.active().msg = err.to_string(),
             },
             Builtin::Open if !arg.is_empty() => {
-                if let Err(err) = self.add(Some(arg.into())) {
+                let path = self.active().command_path(arg);
+                if let Err(err) = self.add(Some(path)) {
                     self.active().msg = err.to_string();
                 }
             }
             Builtin::OpenProject if arg.is_empty() => self.prompt_open_folder(),
             Builtin::OpenProject => {
-                if let Err(err) = self.open_folder(arg.as_ref()) {
+                let path = self.active().command_path(arg);
+                if let Err(err) = self.open_folder(&path) {
                     self.active().msg = err.to_string();
                 }
             }
@@ -605,7 +607,8 @@ impl Editor {
             Version => self.msg = concat!("Untitled ", env!("CARGO_PKG_VERSION")).into(),
             Open if arg.is_empty() => self.msg = "Use :open PATH".into(),
             Open => {
-                if let Err(err) = absolute(arg.as_ref()).and_then(|path| self.switch_to(&path)) {
+                let path = self.command_path(arg);
+                if let Err(err) = absolute(&path).and_then(|path| self.switch_to(&path)) {
                     self.msg = err.to_string();
                 }
             }

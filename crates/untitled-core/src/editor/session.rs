@@ -292,9 +292,15 @@ impl Editor {
         *self = next;
         Ok(())
     }
+    pub(super) fn command_path(&self, arg: &str) -> PathBuf {
+        match &self.workspace_root {
+            Some(root) => root.join(arg),
+            None => PathBuf::from(arg),
+        }
+    }
     pub(super) fn save_file(&mut self, arg: &str) -> Result<()> {
         let path = if !arg.is_empty() {
-            absolute(Path::new(arg))?
+            absolute(&self.command_path(arg))?
         } else if self.path.as_os_str().is_empty() {
             return Err(Error::other("Use :w PATH to name this tab"));
         } else {
@@ -833,7 +839,7 @@ impl Session {
         prepare_session(self, path, None)
     }
     pub(super) fn save_as(&mut self, arg: &str) -> Result<()> {
-        let path = absolute(arg.as_ref())?;
+        let path = absolute(&self.active().command_path(arg))?;
         let from = &self.tabs[self.panes.active()].path;
         if *from != path
             && let Some(history) = &self.sqlite_history
@@ -1526,6 +1532,63 @@ fn command_completion_ranks_prefix_then_substring_then_fuzzy() {
     }
     assert!(e.completion_key(K::Tab, GuiCommand::NAMES));
     assert_eq!(e.cmd, "toggle-input-origins");
+}
+
+#[test]
+fn open_commands_complete_and_open_relative_to_the_current_project() -> Result<()> {
+    let dir = tempdir()?;
+    let root = dir.path().join("first");
+    let next = dir.path().join("second");
+    create_dir_all(&root)?;
+    create_dir_all(&next)?;
+    write(dir.path().join("second.txt"), "not a folder")?;
+    write(next.join("notes.md"), "second project\n")?;
+    let db = dir.path().join("session.sqlite");
+    let mut s = Session::open_locked(&db, vec![root], |_| {})?;
+    s.prompt_open_folder();
+    s.active().cmd.push_str("../sec");
+    s.active().key(K::Tab);
+    assert_eq!(s.active().cmd, format!("open-folder ../second{MAIN_SEPARATOR}"));
+    assert_eq!(s.submit_command(&mut Vec::new(), |_| unreachable!()), Outcome::Done);
+    assert_eq!(s.project_root(), Some(next.as_path()));
+
+    let e = s.active();
+    e.set_mode(Mode::Command);
+    e.cmd = "open not".into();
+    e.key(K::Tab);
+    assert_eq!(e.cmd, "open notes.md");
+    assert_eq!(s.submit_command(&mut Vec::new(), |_| unreachable!()), Outcome::Done);
+    assert_eq!(s.active().path, next.join("notes.md"));
+    assert_eq!(s.active().buffer.text(), "second project\n");
+    Ok(())
+}
+
+#[test]
+fn write_commands_complete_and_save_relative_to_the_open_project() -> Result<()> {
+    let dir = tempdir()?;
+    let root = dir.path().join("project");
+    let drafts = root.join("下書き");
+    create_dir_all(&drafts)?;
+    assert_ne!(root, std::env::current_dir()?);
+    let db = dir.path().join("session.sqlite");
+    let mut s = Session::open_locked(&db, vec![root], |_| {})?;
+    for (verb, outcome) in [("w", Outcome::Done), ("wq", Outcome::Close(LastTab::Exit))] {
+        s.new_scratch();
+        let e = s.active();
+        e.replace(0, 0, "本文\n");
+        e.key(K::Esc);
+        for c in format!(":{verb} 下").chars() {
+            e.key(K::Char(c));
+        }
+        e.key(K::Tab);
+        assert_eq!(e.cmd, format!("{verb} 下書き{MAIN_SEPARATOR}"));
+        e.cmd.push_str(&format!("{verb}.md"));
+        assert_eq!(s.submit_command(&mut Vec::new(), |_| unreachable!()), outcome);
+        let path = drafts.join(format!("{verb}.md"));
+        assert_eq!(fs::read_to_string(&path)?, "本文\n");
+        assert_eq!(s.active().path, path.canonicalize()?);
+    }
+    Ok(())
 }
 
 #[test]
