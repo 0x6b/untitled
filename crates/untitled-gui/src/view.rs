@@ -571,7 +571,10 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .build(&kit);
     }
     let body = if left > 0. || widths.ed > 0. {
+        // Paint only the docks in the panel color, using the same path as the editor.
+        let surface = kit.c.layer_01;
         let mut split = SplitView::new(editor)
+            .no_background()
             .titlebar(false)
             .flat_main(true)
             .sidebar_padding(0., 0.)
@@ -585,7 +588,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 .sidebar(
                     &s.panels.left.borrow(),
                     |s: &mut Workspace| s.panels.left.get_mut(),
-                    files,
+                    files.gradient(surface, surface),
                 )
                 .on_sidebar_width_change_tx(move |s: &mut Workspace, size, tx| {
                     if search {
@@ -603,7 +606,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 .inspector(
                     &s.panels.right.borrow(),
                     |s: &mut Workspace| s.panels.right.get_mut(),
-                    chat,
+                    chat.gradient(surface, surface),
                 )
                 .on_inspector_width_change_tx(|s: &mut Workspace, size, tx| {
                     s.session.get_mut().display.sidebar_width = Some(size);

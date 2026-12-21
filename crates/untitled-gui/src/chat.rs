@@ -2002,7 +2002,7 @@ impl Workspace {
                 label(notice).font(kit.ty.ui_compact).key("ed-notice").w_full().px(8.).wrap(),
             );
         }
-        panel.body(content.children(bottom)).build(kit).fill(kit.c.layer_01)
+        panel.body(content.children(bottom)).build(kit)
     }
 }
 

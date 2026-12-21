@@ -128,6 +128,8 @@ fn editor_paints_theme_background_across_panel_toggles() {
         add_file(&mut session, dir.path());
         let theme = session.appearance.theme(dark);
         let paper = Color::srgb(theme["ui.background"].bg.unwrap()).premul_srgb(1.);
+        let surface = rune_kit::Kit::neutral(dark).c.layer_01.premul_srgb(1.);
+        assert_ne!(surface, paper);
         let mut rt = app(session, file, None).headless_runtime((1440., 900.), Env::new(dark, 1.));
         rt.frame(0.);
         panel_key(&mut rt, 'b'); // Focus the already visible Explorer.
@@ -138,16 +140,24 @@ fn editor_paints_theme_background_across_panel_toggles() {
             for open in [true, false] {
                 panel_key(&mut rt, key);
                 assert_eq!(rt.find(panel).is_some(), open);
-                let bounds = rt.presented("editor").unwrap().0;
-                let bg = rt
-                    .instances()
-                    .iter()
-                    .rev()
-                    .find(|i| i.rect == bounds)
-                    .expect("theme background covering the editor");
-                assert_eq!(bg.fill, paper);
-                assert_eq!(bg.kind(), Some(Kind::Gradient));
-                assert_eq!(bg.uv, paper);
+                let side = if key == 'e' { "inspector-pane" } else { "sidebar-pane" };
+                assert_eq!(rt.find(side).is_some(), open);
+                let check = |name: &str, color: [f32; 4]| {
+                    let bounds = rt.presented(name).unwrap().0;
+                    let bg = rt
+                        .instances()
+                        .iter()
+                        .rev()
+                        .find(|i| i.rect == bounds)
+                        .unwrap_or_else(|| panic!("missing {name} background at {bounds:?}"));
+                    assert_eq!(bg.fill, color, "{name}");
+                    assert_eq!(bg.kind(), Some(Kind::Gradient), "{name}");
+                    assert_eq!(bg.uv, color, "{name}");
+                };
+                check("editor", paper);
+                if open {
+                    check(side, surface);
+                }
             }
         }
     }

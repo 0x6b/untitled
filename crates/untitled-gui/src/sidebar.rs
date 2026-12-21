@@ -1070,7 +1070,6 @@ impl Browser {
             list = list.child(row);
         }
         let outline = col()
-            .fill(kit.c.layer_01)
             .child(metrics.panel_header(kit, SidebarHeader::new("Outline")))
             .child(list.scroll_bar(kit));
         let Some(files) = files else { return outline };
@@ -1239,7 +1238,6 @@ impl Browser {
             .header(header)
             .body(panel)
             .build(kit)
-            .fill(kit.c.layer_01)
     }
 
     pub fn overlay(&self, width: f32, height: f32, metrics: Metrics, kit: &Kit) -> Option<El> {
