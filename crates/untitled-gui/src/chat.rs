@@ -1993,6 +1993,8 @@ mod tests {
             assert!(draft.mode() == mode);
             assert_eq!(draft.buffer.text(), expected);
             assert_eq!(rt.state.chat.0.as_ref().unwrap().chats.active.thread.draft, expected);
+            let label = untitled_presentation::mode_badge(mode).unwrap().0;
+            assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(label)));
         };
         press(&mut rt, Key::Text("abc日本".into()), Mode::Insert, "abc日本");
         press(&mut rt, Key::Escape, Mode::Normal, "abc日本");
@@ -2007,6 +2009,7 @@ mod tests {
         rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
         rt.frame(0.02);
         assert!(!rt.state.chat_focused);
+        assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("INS")));
         assert_eq!(rt.state.session.get_mut().active().buffer.text(), "原稿");
         rt.update(|s, tx| s.show_ed(tx));
         press(&mut rt, Key::Text("続".into()), Mode::Insert, "abc日本!続");

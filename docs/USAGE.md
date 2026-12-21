@@ -369,7 +369,7 @@ Click the search icon or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> (<k
 
 Drafts and the message reader use the editor's Markdown syntax colors. While you read a message, the counter at the bottom shows its position in the conversation (for example, `2/5`). If a reply is still streaming, you read a snapshot. Return to the draft and press <kbd>Tab</kbd> again to see the latest text.
 
-The desktop message box starts in Insert mode (`INS`). Press `Esc` for Normal (`NOR`), then `v` for Select (`SEL`). Use manuscript keys such as `w`, `b`, `e`, `y`, `d`, `p` and `c`, or press `i` or `a` to resume typing. The draft shares the manuscript’s register but has its own undo and redo history (`u` and `U`).
+The desktop message box starts in Insert mode (`INS`). Press `Esc` for Normal (`NOR`), then `v` for Select (`SEL`). The mode indicator at the bottom left follows focus between the manuscript and the message box. Use manuscript keys such as `w`, `b`, `e`, `y`, `d`, `p` and `c`, or press `i` or `a` to resume typing. The draft shares the manuscript’s register but has its own undo and redo history (`u` and `U`).
 
 | Key | Action |
 | --- | --- |

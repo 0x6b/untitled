@@ -901,9 +901,11 @@ impl Workspace {
             .clip_soft(0.);
         let overflow = m.overflow_message(ed);
         let mut caret = None;
+        let chat_input = self.chat.prompt().filter(|_| self.chat_focused);
+        let mode = chat_input.map(Editor::mode).filter(|m| m.is_editing()).unwrap_or(ed.mode());
         let mut status = if palette {
             String::new()
-        } else if let Some((label, scope)) = mode_badge(ed.mode()) {
+        } else if let Some((label, scope)) = mode_badge(mode) {
             bar = bar.pl(5.).child(
                 Badge::new(label)
                     .colors(
@@ -980,7 +982,7 @@ impl Workspace {
                 .color(Color::srgb(style.fg.unwrap())),
         );
         let ime = if self.chat_focused {
-            self.chat.prompt().map(Editor::japanese_enabled)
+            chat_input.map(Editor::japanese_enabled)
         } else if self.browser_focused {
             self.browser.editing_filter.as_ref().map(|e| e.japanese_enabled())
         } else if editing && (ed.mode() == Mode::Insert || palette || prompt) {
