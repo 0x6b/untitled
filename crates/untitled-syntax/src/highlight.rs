@@ -171,6 +171,12 @@ static GRAMMARS: LazyLock<BTreeMap<&str, HighlightConfiguration>> = LazyLock::ne
             "",
         ),
         (
+            "yaml",
+            tree_sitter_yaml::LANGUAGE,
+            include_str!("../../../assets/queries/yaml.scm"),
+            "",
+        ),
+        (
             "markdown",
             tree_sitter_md::LANGUAGE,
             include_str!("../../../assets/queries/markdown.scm"),
