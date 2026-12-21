@@ -30,6 +30,8 @@ use super::*;
 
 mod timing;
 
+const SCROLL_WIDTH: f32 = 12.;
+
 #[derive(Default)]
 pub struct Caret {
     painted: Option<Position>,
@@ -213,7 +215,7 @@ impl Workspace {
         let suggestion = if editing { self.nes.display(session) } else { None };
         let tab = session.panes.tabs()[p];
         let ed = &mut session.tabs[tab];
-        let cols = ((width - 13.) / cw).max(1.) as usize;
+        let cols = ((width - 13. - SCROLL_WIDTH) / cw).max(1.) as usize;
         let rows = (height / line).max(1.) as usize;
         ed.buffer.configure_layout(WIDE, 2);
         let margin = ed.buffer.gutter(cols);
@@ -858,6 +860,61 @@ impl Workspace {
                 }
                 s.changed(tx);
             });
+        // The manuscript only mounts visible rows, so a Rune scroll viewport can't
+        // measure its extent. Include the same EOF padding as wheel scrolling.
+        let total = cells.last_row() + 1 + usize::from(ed.rows > 1);
+        if total > ed.rows && height > 0. {
+            let max_top = total - ed.rows;
+            let minimum = 24_f32.min(height / 2.);
+            let thumb = (height * ed.rows as f32 / total as f32).max(minimum);
+            let travel = height - thumb;
+            let y = travel * ((top as f32 + clipped) / max_top as f32).min(1.);
+            let track = el()
+                .key(format!("editor-scroll-{p}"))
+                .size(SCROLL_WIDTH, height)
+                .absolute(width - SCROLL_WIDTH, 0.)
+                .child(
+                    el().key(format!("editor-thumb-{p}"))
+                        .size(8., thumb)
+                        .absolute(2., y)
+                        .radius(4.)
+                        .fill(kit.c.border_strong)
+                        .hover_fill(kit.c.text_muted),
+                )
+                .on_drag(move |s: &mut Workspace, d, tx| {
+                    if s.composing() || d.cancelled() {
+                        return;
+                    }
+                    let session = s.session.get_mut();
+                    let ed = &mut session.tabs[tab];
+                    if !ed.mode().is_editing() || ed.has_japanese_preedit() {
+                        return;
+                    }
+                    if d.phase == Phase::Down {
+                        session.panes.focus_on(p);
+                        s.wheel[p] = Wheel::default();
+                        s.caret.get_mut().moving = None;
+                        d.data = if (y..=y + thumb).contains(&d.y) { d.y - y } else { thumb / 2. };
+                    }
+                    let fraction = ((d.y - d.data) / travel).clamp(0., 1.);
+                    let mut target = (fraction * max_top as f32).round() as usize;
+                    if compact {
+                        let map = &mut s.panes[p].get_mut().map;
+                        let layout = map.index.layout(&map.text, ed.wrap_cols);
+                        let start = layout.row_start(target.min(layout.last_row()));
+                        let at = map.source_boundary(start);
+                        target = ed.buffer.layout(ed.wrap_cols).at(at).row;
+                    }
+                    ed.scroll_rows(target as isize - ed.top as isize, 1);
+                    s.browser.wheel_anchor =
+                        Some((ed.buffer.text_version().clone(), ed.buffer.head()));
+                    if d.phase == Phase::Down {
+                        s.focus_editor(tx);
+                    }
+                    s.changed(tx);
+                });
+            page = page.child(track);
+        }
         if let Some(range) = clause
             && !menu.is_empty()
         {

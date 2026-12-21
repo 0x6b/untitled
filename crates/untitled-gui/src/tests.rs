@@ -848,6 +848,34 @@ fn wheel_down_moves_the_viewport_toward_the_end_of_the_document() {
     assert_eq!(rt.state.session.get_mut().active().top, 3);
 }
 
+#[test]
+fn editor_thumb_tracks_wrapped_rows_across_resize_and_drag() {
+    let mut rt = editor(&"あ".repeat(480));
+    let thumb = "editor-thumb-0";
+    assert!(rt.find(thumb).is_none());
+    rt.set_viewport((400., 420.), 1.);
+    rt.frame(0.02);
+    let (x, y) = rt.find(thumb).unwrap();
+    let (_, middle) = rt.find("editor-scroll-0").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_move(x, middle);
+    rt.frame(0.02);
+    let halfway = rt.state.session.get_mut().active().top;
+    assert!(halfway > 0);
+    rt.pointer_move(x, 420.);
+    rt.pointer_up(x, 420.);
+    rt.frame(0.02);
+    let ed = rt.state.session.get_mut().active();
+    let bottom = ed.buffer.layout(ed.wrap_cols).last_row() + 2 - ed.rows;
+    assert_eq!(ed.top, bottom);
+    assert!(bottom.abs_diff(2 * halfway) <= 1);
+    assert!(rt.find(thumb).unwrap().1 > middle);
+    rt.set_viewport((760., 420.), 1.);
+    rt.frame(0.02);
+    assert!(rt.find(thumb).is_none());
+    assert_eq!(rt.state.session.get_mut().active().top, 0);
+}
+
 pub(super) fn editor(text: &str) -> Runtime<Workspace> {
     let mut session = Session::default();
     session.new_scratch();
