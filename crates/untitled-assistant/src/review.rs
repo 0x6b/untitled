@@ -230,6 +230,7 @@ impl Review {
         self.items
             .iter()
             .map(|item| ReviewItem {
+                path: None,
                 edits: item
                     .fixes
                     .iter()

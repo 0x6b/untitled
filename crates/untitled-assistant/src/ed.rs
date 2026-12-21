@@ -241,9 +241,13 @@ fn annotated(
         .enumerate()
         .map(|(position, source)| {
             let mut message = plain_message(source);
-            if let Some(target) = source.target(position, targets) {
+            let paths: std::collections::BTreeSet<_> =
+                source.review.iter().filter_map(|item| item.path.as_deref()).collect();
+            if !paths.is_empty() {
+                write!(message.content, "\n\nProposed edits in: {}", json!(paths)).unwrap();
+            } else if let Some(target) = source.target(position, targets) {
                 let label = match source.role {
-                    chat::Role::User => "Target document for this request",
+                    chat::Role::User => "Active document when sent",
                     chat::Role::Assistant => "Proposed edits in",
                 };
                 write!(message.content, "\n\n{label}: {}", json!(target)).unwrap();
@@ -255,6 +259,9 @@ fn annotated(
                 .filter_map(|(i, item)| {
                     let decision = if item.accepted? { "accepted" } else { "declined" };
                     let mut record = json!({"review_item": i + 1, "decision": decision});
+                    if let Some(path) = &item.path {
+                        record["path"] = json!(path);
+                    }
                     if Some(position) == latest {
                         record["edits"] = json!(item.edits);
                     }
@@ -347,9 +354,11 @@ mod tests {
             ..Default::default()
         };
         store.save(&mut thread).unwrap();
-        thread.messages[1]
-            .review
-            .push(chat::ReviewItem { edits: vec![], accepted: None });
+        thread.messages[1].review.push(chat::ReviewItem {
+            path: None,
+            edits: vec![],
+            accepted: None,
+        });
         store.save(&mut thread).unwrap();
         thread.messages[1].content = "提案しました".into();
         store.save(&mut thread).unwrap();
@@ -692,7 +701,9 @@ mod tests {
                 replacement: format!("{}寂しかった\n\"", "雪".repeat(8200)),
             },
         ];
-        reply.review.push(ReviewItem { edits: edits.clone(), accepted: None });
+        reply
+            .review
+            .push(ReviewItem { path: None, edits: edits.clone(), accepted: None });
         let mut root = Thread { messages: vec![reply], ..Default::default() };
         store.save(&mut root).unwrap();
         let a = store.handoff(&root, "原稿", "子A".into()).unwrap();
@@ -710,10 +721,8 @@ mod tests {
         let grandchild = store.handoff(&a, "子A", "孫".into()).unwrap();
         let mut later = chat::Message::new(chat::Role::Assistant, "次");
         later.review.push(ReviewItem {
-            edits: vec![Edit {
-                original: "分岐後".into(),
-                replacement: "追記".into(),
-            }],
+            path: None,
+            edits: vec![Edit { original: "分岐後".into(), replacement: "追記".into() }],
             accepted: None,
         });
         root.messages.push(later);

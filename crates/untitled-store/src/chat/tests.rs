@@ -235,6 +235,7 @@ fn side_chat_search_returns_only_the_branch_within_document_scope() -> Result<()
         ..Default::default()
     };
     store.save(&mut main)?;
+    store.execute("ALTER TABLE review_items DROP COLUMN path")?;
     store.drop_research_schema()?;
     store.execute("ALTER TABLE threads DROP COLUMN btw_parent")?;
     store.execute("ALTER TABLE threads DROP COLUMN btw_snapshot")?;
@@ -401,6 +402,36 @@ fn review_migration_does_not_infer_decisions_or_rewrite_briefs() -> Result<()> {
 }
 
 #[test]
+fn streamed_project_reviews_append_without_overwriting_decisions() -> Result<()> {
+    let dir = tempdir()?;
+    let db = dir.path().join("chat.sqlite");
+    let mut store = Store::open(&db)?;
+    let change = |path: &str, replacement: &str| ReviewItem {
+        path: Some(path.into()),
+        edits: vec![Edit { original: "雨".into(), replacement: replacement.into() }],
+        accepted: None,
+    };
+    let mut reply = Message::new(Role::Assistant, "Suggestions");
+    reply.review.push(change("one.md", "雪"));
+    let mut thread = Thread { messages: vec![reply], ..Default::default() };
+    store.save(&mut thread)?;
+    assert_eq!(store.load(thread.id)?, thread);
+    store.decide(Decision { thread: thread.id, position: 0, item: 0, accepted: true })?;
+    thread.messages[0].review.push(change("draft/two.md", "霧"));
+    store.save(&mut thread)?;
+    drop(store);
+
+    thread.messages[0].review[0].accepted = Some(true);
+    assert_eq!(Store::open(&db)?.load(thread.id)?, thread);
+    let hits = search_lineage(&db, thread.id, "霧", 0, 10)?;
+    assert_eq!(hits[0].review_item, Some(2));
+    let detail = review_detail(&db, thread.id, thread.id, 0, 1, 0, 1024)?;
+    assert_eq!(detail[0].decision.as_deref(), Some("accepted"));
+    assert_eq!(detail[0].text, to_string(&thread.messages[0].review[0].edits)?);
+    Ok(())
+}
+
+#[test]
 fn review_and_receipt_commit_together_and_survive_stream_replacement() -> Result<()> {
     let dir = tempdir()?;
     let db = dir.path().join("chat.sqlite");
@@ -408,6 +439,7 @@ fn review_and_receipt_commit_together_and_survive_stream_replacement() -> Result
     let mut reply = Message::new(Role::Assistant, "Sent suggestions to Review.");
     reply.review = vec![
         ReviewItem {
+            path: None,
             edits: vec![Edit { original: "雨".into(), replacement: "雪".into() }],
             accepted: None
         };
@@ -425,6 +457,7 @@ fn review_and_receipt_commit_together_and_survive_stream_replacement() -> Result
     store.save(&mut thread)?;
     thread.messages[0].content = "提案しました".into();
     store.save(&mut thread)?;
+    store.execute("ALTER TABLE review_items DROP COLUMN path")?;
     store.drop_research_schema()?;
     store.execute("ALTER TABLE threads DROP COLUMN btw_parent")?;
     store.execute("ALTER TABLE threads DROP COLUMN btw_snapshot")?;

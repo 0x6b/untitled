@@ -209,6 +209,7 @@ mod tests {
         let path = dir.path().join("chat.sqlite");
         let mut store = Store::open(&path).unwrap();
         let item = |word: &str| ReviewItem {
+            path: None,
             edits: vec![Edit {
                 original: format!("before-{word}"),
                 replacement: format!("after-{word}"),

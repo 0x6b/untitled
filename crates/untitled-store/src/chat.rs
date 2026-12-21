@@ -86,6 +86,9 @@ pub struct Edit {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewItem {
+    /// Project-relative file, absent for single-document reviews.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     pub edits: Vec<Edit>,
     pub accepted: Option<bool>,
 }
@@ -240,19 +243,21 @@ impl ThreadRow {
             })
             .collect();
         let rows = sql::query(
-            "SELECT position, item, edits, accepted FROM review_items
+            "SELECT position, item, path, edits, accepted FROM review_items
              WHERE thread_id = ?1 ORDER BY position, item",
         )
         .bind(self.id)
         .exec(&mut *db)
         .await?;
         for row in rows {
-            let (position, item, edits, accepted) = <(i64, i64, String, Option<i64>)>::load(row)?;
+            let (position, item, path, edits, accepted) =
+                <(i64, i64, Option<String>, String, Option<i64>)>::load(row)?;
             let message = messages
                 .get_mut(position as usize)
                 .filter(|m| m.role == Role::Assistant && m.review.len() == item as usize)
                 .ok_or_else(|| toasty::Error::invalid_statement("Invalid review position"))?;
             message.review.push(ReviewItem {
+                path,
                 edits: from_str(&edits)
                     .map_err(|_| toasty::Error::invalid_statement("Invalid review edits"))?,
                 accepted: accepted.map(|v| v != 0),
@@ -329,6 +334,7 @@ const REVIEWS: &str = "CREATE TABLE review_items (
     PRIMARY KEY (thread_id, position, item),
     FOREIGN KEY (thread_id, position) REFERENCES messages(thread_id, position)
 )";
+const REVIEW_PATH: &str = "ALTER TABLE review_items ADD COLUMN path TEXT";
 
 // Never reuse a deleted report's sequence: handoffs retain their original cutoff.
 const RESEARCH: &str = "CREATE TABLE research (
@@ -371,6 +377,7 @@ const CREATE: &[&str] = &[
         PRIMARY KEY (thread_id, position)
     )",
     REVIEWS,
+    REVIEW_PATH,
     RESEARCH,
     SKILL_USES,
     MESSAGE_TARGETS,
@@ -399,6 +406,7 @@ const MIGRATIONS: &[&[&str]] = &[
         "ALTER TABLE threads ADD COLUMN btw_snapshot TEXT",
     ],
     &[RESEARCH, "ALTER TABLE threads ADD COLUMN parent_research INTEGER NOT NULL DEFAULT 0"],
+    &[REVIEW_PATH],
 ];
 
 impl Store {
@@ -810,27 +818,28 @@ impl Store {
                             .bind(to_string(record).unwrap()).exec(&mut tx).await?;
                     }
                 }
-                // A tool call may arrive after the first chunk of the assistant's reply.
+                // Streaming tool calls append batches. Never rewrite earlier decisions.
                 for (position, m) in thread.messages.iter().enumerate().skip(start.saturating_sub(1)) {
                     if m.review.is_empty() {
                         continue;
                     }
-                    if position < start {
-                        let existing = sql::query(
-                            "SELECT 1 FROM review_items WHERE thread_id = ?1 AND position = ?2 LIMIT 1",
+                    let saved = if position < start {
+                        let rows = sql::query(
+                            "SELECT COUNT(*) FROM review_items WHERE thread_id = ?1 AND position = ?2",
                         )
                         .bind(id).bind(position as i64).exec(&mut tx).await?;
-                        if !existing.is_empty() {
-                            continue;
-                        }
-                    }
-                    for (item, change) in m.review.iter().enumerate() {
-                        sql::query("INSERT INTO review_items(thread_id, position, item, edits)
-                                    VALUES (?1, ?2, ?3, ?4)")
+                        scalar::<i64>(rows)? as usize
+                    } else {
+                        0
+                    };
+                    for (item, change) in m.review.iter().enumerate().skip(saved) {
+                        sql::query("INSERT INTO review_items(thread_id, position, item, edits, path)
+                                    VALUES (?1, ?2, ?3, ?4, ?5)")
                             .bind(id)
                             .bind(position as i64)
                             .bind(item as i64)
                             .bind(to_string(&change.edits).unwrap())
+                            .bind_typed(change.path.as_deref(), Type::Text)
                             .exec(&mut tx)
                             .await?;
                     }

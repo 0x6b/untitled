@@ -51,7 +51,7 @@ fn stores_adopt_unversioned_data_and_refuse_newer_versions() -> Result<()> {
         open()?;
         let version = match name {
             "session" => 2,
-            "chat" => 9,
+            "chat" => 10,
             _ => 1,
         };
         assert_eq!(sql(&path, &["PRAGMA user_version"])?, version);
@@ -115,7 +115,7 @@ fn workspace_backups_are_required_once_before_upgrading() -> Result<()> {
     let dir = tempdir()?;
     let parent = dir.path().join("user's data");
     fs::create_dir(&parent)?;
-    for (name, version, current) in [("session", 1, 2), ("chat", 6, 9)] {
+    for (name, version, current) in [("session", 1, 2), ("chat", 6, 10)] {
         let path = parent.join(format!("{name}.sqlite"));
         let backup = parent.join(format!("{name}.pre-workspace.sqlite"));
         let open = || match name {
@@ -133,6 +133,7 @@ fn workspace_backups_are_required_once_before_upgrading() -> Result<()> {
             let stamp = format!("PRAGMA user_version={version}");
             let mut setup = vec![change];
             if name == "chat" {
+                setup.push("ALTER TABLE review_items DROP COLUMN path");
                 setup.push("DROP TABLE research");
                 setup.push("ALTER TABLE threads DROP COLUMN parent_research");
                 setup.push("DROP TABLE message_targets");

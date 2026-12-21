@@ -258,7 +258,7 @@ fn side_chat_reopens_with_frozen_context_and_quotes_only_selected_text() {
         s.toggle(Panel::Ed, tx);
         let side = s.chat.0.as_mut().unwrap();
         let mut answer = Message::new(Role::Assistant, "青い手帳");
-        answer.review.push(ReviewItem { edits: vec![], accepted: None });
+        answer.review.push(ReviewItem { path: None, edits: vec![], accepted: None });
         side.chats.active.thread.messages.push(answer);
         side.insert("本筋の下書き");
         side.save();
