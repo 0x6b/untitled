@@ -64,6 +64,7 @@ pub(super) fn links(skill: &SkillUse, reply: &str, kit: &Kit) -> El {
     let mut list =
         col()
             .w_full()
+            .gap(4.)
             .child(link(format!("Skill: ${} · {mode}", skill.name), None, None));
     let destinations: Vec<_> = link_destinations(reply).collect();
     for path in &skill.resources {

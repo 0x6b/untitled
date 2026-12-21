@@ -1318,7 +1318,7 @@ impl Sidebar {
         let m = &messages[i];
         let content = m.content.trim_matches(['\r', '\n']);
         let detail = kit.ty.ui_compact;
-        let mut item = col().w_full().hover_group_pointer();
+        let mut item = col().w_full().gap(4.).hover_group_pointer();
         if let Some(target) = chat.thread.target(i)
             && (m.role != Role::User || Some(target) != self.header_target())
         {
@@ -1493,7 +1493,7 @@ impl Workspace {
         let mut chat_kit = kit.clone();
         let body_font = MarkdownView::body_font(font);
         chat_kit.ty.ui = body_font;
-        chat_kit.ty.ui_compact = MarkdownView::body_font(font * (11. / 14.));
+        chat_kit.ty.ui_compact = MarkdownView::body_font(font * (11. / 14.)).lh(font * (16. / 14.));
         chat_kit.ty.text_small_medium = body_font;
         chat_kit.ty.text_xsmall_medium = body_font;
         let kit = &chat_kit;
