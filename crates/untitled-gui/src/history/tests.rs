@@ -255,6 +255,13 @@ fn project_history_compares_both_directions_and_opens_a_copy() {
         press(&mut rt, Key::Text(key.into()));
     }
     assert_eq!(rt.state.history.tree.cursor().unwrap(), format!("{doc}:r2"));
+    wait(&mut rt, |s| {
+        let h = &s.history;
+        let counts =
+            |r| h.stats.get(&format!("{doc}:r{r}"), &h.local[0].0, &Version::Local(r), r - 1);
+        counts(2) == super::stats::Counts::Ready(1, 1)
+            && counts(1) == super::stats::Counts::Ready(1, 0)
+    });
     wait(&mut rt, |s| s.history.content.is_some());
     let content = |rt: &Runtime<Workspace>| rt.state.history.content.clone().unwrap().unwrap();
     assert_eq!(content(&rt), "second\n");

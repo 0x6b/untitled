@@ -5,7 +5,7 @@ use rune_kit::{
     shell::{Sidebar, SplitPane},
 };
 
-use super::{History, Preview, Version};
+use super::{History, Preview, Version, stats::Counts};
 use crate::{
     K, Menu, Mods, Panel, SidebarFocus, Workspace,
     review::change_colors,
@@ -73,9 +73,12 @@ impl History {
         style.selected = Color::TRANSPARENT;
         let size = kit.text_size(16.);
         let ink = kit.c.icon_muted;
+        let (removed, added) = change_colors(kit);
+        let font = m.compact().mono();
         let highlight = Color::srgb(m.theme["ui.cursorline"].bg.unwrap());
         let border = kit.c.border_focus;
         let pinned = self.pinned.clone();
+        let excerpts = self.stats.excerpts.clone();
         let tree = Tree::new(
             |s: &Workspace| &s.history.tree,
             |s: &mut Workspace| &mut s.history.tree,
@@ -85,7 +88,13 @@ impl History {
         .style(style)
         .scroll_bar(true)
         .row(move |entry, info| {
-            let label = entry.row_label();
+            let mut label = entry.row_label();
+            if entry.commit.is_none()
+                && let Some(text) = excerpts.borrow().get(info.id)
+            {
+                label.push(' ');
+                label.push_str(text);
+            }
             let mut item = TreeItem::new(label);
             if info.depth > 0 {
                 // Keep the icon slot on history rows, but not on day headings or Current.
@@ -111,10 +120,33 @@ impl History {
             let id = info.id.to_owned();
             let mut help = entry.label.clone();
             if let Version::Local(revision) = version {
+                if commit.is_none()
+                    && let Some(text) = s.history.stats.excerpts.borrow().get(&id)
+                {
+                    help.push(' ');
+                    help.push_str(text);
+                }
                 help.push_str(&format!("\nr{revision} · Parent r{}", entry.parent));
             }
             if let Some(v) = commit {
                 help.push_str(&format!("\n{} · Copy commit hash (y)", v.label));
+            }
+            if !matches!(version, Version::Current) {
+                let source = commit.map(|v| Version::Commit(v.clone()));
+                let counts = s.history.stats.get(
+                    &id,
+                    &entry.file,
+                    source.as_ref().unwrap_or(version),
+                    entry.parent,
+                );
+                let stat = |value: String, color| text(value).font(font).color(color);
+                row = match counts {
+                    Counts::Ready(a, d) => row
+                        .child(stat(format!("+{a}"), added))
+                        .child(stat(format!("−{d}"), removed)),
+                    Counts::Pending => row.child(stat("…".into(), ink)),
+                    Counts::Unavailable => row.child(stat("—".into(), ink)),
+                };
             }
             row.help(help).on_secondary_press(move |s: &mut Workspace, point, tx| {
                 if s.composing() {

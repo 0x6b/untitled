@@ -1,3 +1,4 @@
+mod stats;
 #[cfg(test)]
 mod tests;
 mod timeline;
@@ -60,6 +61,7 @@ pub(super) struct History {
     commits: Vec<(PathBuf, FileVersion)>,
     tree: TreeModel<Entry>,
     groups: std::collections::HashMap<String, Vec<usize>>,
+    stats: stats::Stats,
     split: Option<f32>,
     pinned: Option<String>,
     preview: Option<Preview>,
@@ -134,6 +136,7 @@ impl Workspace {
             self.editor_menu = None;
         }
         let Some(root) = root else { return };
+        h.stats = stats::Stats::start(self.file.clone(), &h.scan, self.handle.clone());
         h.rebuild();
         {
             h.scanning = true;
