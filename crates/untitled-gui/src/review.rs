@@ -67,8 +67,15 @@ impl Workspace {
             GuiCommand::Lint => self.start_lint(),
             #[cfg(feature = "textlint")]
             GuiCommand::LintProject => self.start_project_lint(),
+            #[cfg(feature = "textlint")]
+            GuiCommand::StopLint => {
+                self.lint_run = None;
+                self.project_lint = None;
+                self.reviews.get_mut().retain(|_, review| review.message().is_some());
+                self.session.get_mut().active().msg = "Lint stopped".into();
+            }
             #[cfg(not(feature = "textlint"))]
-            GuiCommand::Lint | GuiCommand::LintProject => {
+            GuiCommand::Lint | GuiCommand::LintProject | GuiCommand::StopLint => {
                 self.session.get_mut().active().msg =
                     "Lint requires a build with the textlint feature".into();
             }
@@ -146,6 +153,9 @@ impl Workspace {
         }
         let handle = self.handle.clone();
         spawn(move || {
+            if token.strong_count() == 0 {
+                return;
+            }
             let (text, result) =
                 Builder::new_current_thread().build().unwrap().block_on(lint(text));
             handle.update(move |s, tx| {

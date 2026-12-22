@@ -506,6 +506,97 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "textlint")]
+    fn stop_lint_invalidates_the_buffer_worker_and_allows_a_fresh_run() {
+        use std::time::{Duration, Instant};
+
+        let mut rt = crate::tests::editor("三回試します。\n");
+        let s = &mut rt.state;
+        let id = s.session.get_mut().active().buffer.document_id().clone();
+        s.review_command(GuiCommand::Lint);
+        let first = s.reviews.get_mut()[&id].token();
+        s.review_command(GuiCommand::StopLint);
+        assert!(first.upgrade().is_none());
+        s.review_command(GuiCommand::Lint);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while rt.state.reviews.get_mut()[&id].pending_count() == 0 {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(10));
+            rt.drain_headless_handle_updates();
+        }
+        rt.frame(0.2);
+        assert!(rt.find("floating-review").is_some());
+        rt.update(|s, tx| {
+            s.review_command(GuiCommand::StopLint);
+            s.changed(tx);
+        });
+        rt.frame(0.2);
+        assert!(rt.find("floating-review").is_none());
+        assert!(rt.state.reviews.get_mut().is_empty());
+    }
+
+    #[test]
+    #[cfg(feature = "textlint")]
+    fn stop_lint_clears_open_and_queued_findings_but_keeps_ed_and_accepted_text() {
+        use rune::{Key, KeyEvent, Mods};
+
+        let dir = temp_project().unwrap();
+        let root = dir.path();
+        let db = root.join("session.sqlite");
+        for name in ["a.md", "b.md", "c.md", "d.md"] {
+            fs::write(root.join(name), "abcdefgh\n").unwrap();
+        }
+        let mut session = Session::open_locked(&db, vec![root.into()], |_| {}).unwrap();
+        session.add(Some(root.join("a.md"))).unwrap();
+        let mut rt =
+            crate::app(session, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
+        rt.frame(0.);
+        let s = &mut rt.state;
+        let message = (12, 3);
+        let mut ed_project = ProjectReview::new(root.into());
+        ed_project.append(
+            Some(message),
+            vec![proposal(root, "a.md", 1), proposal(root, "b.md", 2)],
+            0,
+        );
+        s.project_reviews.insert(message, ed_project);
+        s.visit_project_review(message, None, true);
+        s.review_command(GuiCommand::Lint);
+
+        s.session.get_mut().add(Some(root.join("c.md"))).unwrap();
+        let mut lint = ProjectReview::new(root.into());
+        lint.append(
+            None,
+            vec![proposal(root, "c.md", 0), proposal(root, "c.md", 5), proposal(root, "d.md", 0)],
+            0,
+        );
+        let ed = s.session.get_mut().active();
+        lint.attach_lint(ed, s.reviews.get_mut());
+        let id = ed.buffer.document_id().clone();
+        s.project_lint = Some(lint);
+        s.review_command(GuiCommand::NextReview);
+        s.decide_review(true);
+        assert_eq!(s.reviews.get_mut()[&id].pending_count(), 1);
+        assert_eq!(s.project_lint.as_ref().unwrap().queued_paths().count(), 1);
+        s.review_command(GuiCommand::LintProject);
+        let run = Arc::downgrade(s.lint_run.as_ref().unwrap());
+        for key in [Key::Text(":stop-lint".into()), Key::Enter] {
+            rt.key(KeyEvent { key, mods: Mods::NONE });
+        }
+        rt.frame(0.2);
+        let s = &mut rt.state;
+        assert!(run.upgrade().is_none());
+        assert!(s.project_lint.is_none());
+        assert!(!s.reviews.get_mut().contains_key(&id));
+        assert_eq!(s.session.get_mut().active().buffer.text(), "Xbcdefgh\n");
+        assert_eq!(fs::read_to_string(root.join("c.md")).unwrap(), "abcdefgh\n");
+        assert_eq!(
+            s.project_reviews[&message].progress(s.reviews.get_mut()),
+            [("a.md".into(), 1, false), ("b.md".into(), 1, false)]
+        );
+    }
+
+    #[test]
     fn project_steps_wrap_in_path_order_and_decisions_keep_tool_order() {
         let dir = temp_project().unwrap();
         let root = dir.path();

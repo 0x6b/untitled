@@ -576,6 +576,7 @@ Each tab keeps its own review, including your place and whether the card is visi
 | <kbd>Space</kbd> <kbd>r</kbd> / `:quote` | GUI | Quote the primary selection in [Ed](#desktop-chat) without sending it. |
 | `:lint` | GUI (`textlint` feature) | Check the current Markdown buffer locally. |
 | `:lint-project` | GUI (`textlint` feature) | Check Markdown in the open folder. Explorer marks files with pending findings. Use Alt+N and Alt+P to move between findings across files. |
+| `:stop-lint` | GUI (`textlint` feature) | Stop all lint checks in the current workspace and clear lint findings from tabs and Explorer. Accepted edits and Ed proposals stay in place. |
 | Move the primary cursor onto a review marker | GUI, review visible | Show the finding and any suggested fix. |
 | <kbd>Alt</kbd>+<kbd>n</kbd> / `:goto-next-finding`, <kbd>Alt</kbd>+<kbd>p</kbd> / `:goto-previous-finding` | GUI, Normal, Select or preview | Jump to the next / previous pending finding and show its reason and diff. |
 | <kbd>Alt</kbd>+<kbd>a</kbd> / <kbd>Alt</kbd>+<kbd>d</kbd> | GUI, review open | Accept (one <kbd>u</kbd> step) or decline. In Normal or Select mode, move the primary cursor onto a pending marker first. In preview, the shortcuts act on the selected finding even when its card is offscreen. |
