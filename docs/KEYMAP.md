@@ -292,6 +292,8 @@ Accessed by typing <kbd>Space</kbd> in [normal mode](#normal-mode).
 
 This layer is a kludge of mappings, mostly pickers.
 
+In untitled, <kbd>Space</kbd> <kbd>n</kbd> (`:new`) always creates a draft in Scratch. Use <kbd>Space</kbd> <kbd>N</kbd> (`:new-in-project`) for a draft in the [current project](USAGE.md#workspaces). Outside a project, both shortcuts create a draft in Scratch.
+
 | Key | Description | Command | untitled support |
 | ----- | ----------- | ------- | --- |
 | <kbd>f</kbd> | Open file picker at LSP workspace root | `file-picker` | △ Uses the Git root instead of the LSP workspace root |

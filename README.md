@@ -12,6 +12,7 @@ A minimal Markdown editor, just for my needs.
 - [Paste a URL over selected text](docs/USAGE.md#markdown-paste) to make a Markdown link.
 - Both editors share a local SQLite session that restores open tabs, splits, cursor positions, and unnamed drafts. When a tab resumes from its saved state, undo and redo pick up where you left off within the editor's usual history limit. SQLite also retains older revisions and branches left behind when you undo and then edit. The editor has no branch browser, and redo follows only the active branch.
 - Files save when you switch documents, focus Ed, or leave the window (with terminal focus reporting). External changes reload when there are no unsaved edits.
+- Press `Space n` (`:new`) for an independent draft in Scratch or `Space N` (`:new-in-project`) for a draft in the current project. Outside a project, both open a new draft in Scratch.
 - Every empty scratch tab shows the local date, time, and current weather in Celsius. [wttr.in](https://wttr.in) estimates the location from the connection's IP address; no document text or device location is sent. If weather is unavailable, only the clock is shown.
 - Built-in [light](assets/themes/warpnine-odyssey.toml) and [dark](assets/themes/warpnine-odyssey-dark.toml) Warpnine Odyssey themes. The desktop editor prefers bundled Warpnine Sans, Warpnine Mono, JetBrains Mono and Noto Color Emoji. It can use system fonts for missing glyphs. The terminal editor uses the terminal's font.
 - The tab bar and each pane's status bar stay visible in Insert mode.

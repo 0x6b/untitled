@@ -70,13 +70,13 @@ A workspace groups the tabs and split panes you see together in one window. Swit
 | GhostText | Text fields connected from a browser. | Each tab has its own conversation. Ed cannot read other tabs. |
 | Project | Files under a folder you opened and scratch drafts you create there. Each project appears under its folder name. | Tabs share the selected conversation and unsent message. Ed can also [read unopened project files](#what-ed-can-read). |
 
-For example, open the `Novel` folder to discuss `01.md` and `02.md` in the same conversation. Press `Space n` in `Novel` to sketch a different ending in a project scratch draft. Ed can refer to both chapters while you work on the ending. If you ask for edits there and switch to `02.md` before Ed replies, the proposal still goes to the scratch draft.
+For example, open the `Novel` folder to discuss `01.md` and `02.md` in the same conversation. Press `Space N` (`:new-in-project`) in `Novel` to sketch a different ending in a project draft. Ed can refer to both chapters while you work on the ending. If you ask for edits there and switch to `02.md` before Ed replies, the proposal still goes to the draft.
 
-For an unrelated note, switch to **Scratch** with `Space W` first. Use the empty draft there or press `Space n` to create another. Switch back to `Novel` to resume the chapter discussion.
+For an unrelated note, press `Space n` (`:new`) from any workspace. This opens a fresh draft in **Scratch** with its own conversation. Use `Space W` to return to `Novel` and resume the chapter discussion.
 
 Pass a directory to `untitled` or `ut`, or run `:open-folder PATH`, to open a project. Each project has its own tabs, splits and scratch drafts. Opening a folder brings existing tabs under that path into the project. Close an overlapping project first. Saving under a new path moves the tab to the workspace that owns the destination.
 
-Outside a project, `Space n` creates a draft in Scratch. `:close-folder` moves a project to Recent and returns to Files or Scratch. Open that project again to resume it.
+`:close-folder` moves a project to Recent and returns to Files or Scratch. Open that project again to resume it.
 
 Switching keeps the project and its terminal running. **Close Folder** saves the project to the session database before releasing its tabs from memory. If saving fails, the project stays open. Finish pending Ed requests and reviews first. If the built-in shell is running, even in a hidden panel, the desktop editor asks before ending it. Cancel to keep the shell and its commands running. Reopening a project restores the drafts, splits, selections and undo history, but does not restart the shell. Renaming the folder outside untitled does not move its conversations.
 
@@ -120,13 +120,15 @@ Use `:close-other-tabs` to keep the active tab or `:close-all-tabs` to leave one
 
 <kbd>Ctrl</kbd>+<kbd>1</kbd> through <kbd>Ctrl</kbd>+<kbd>8</kbd> select tabs from left to right in the focused pane. <kbd>Ctrl</kbd>+<kbd>9</kbd> always selects the rightmost tab, as does any number greater than the tab count. `:select-tab 9` selects position 9 exactly. Use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd> on macOS. These shortcuts also work in Insert mode and in terminals that report the modifier separately.
 
-In either editor, `:reopen-closed-tab` reopens the most recently closed tab. Repeat to reopen older tabs, even after restarting. Named files reopen from disk; unnamed and GhostText drafts reopen with their previous text. On desktop, <kbd>Ctrl</kbd>+<kbd>T</kbd> opens a new draft and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> reopens the last closed tab. Use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd> on macOS.
+In either editor, `:reopen-closed-tab` reopens the most recently closed tab. Repeat to reopen older tabs, even after restarting. Named files reopen from disk; unnamed and GhostText drafts reopen with their previous text. On desktop, <kbd>Ctrl</kbd>+<kbd>T</kbd> opens a new draft in Scratch and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> reopens the last closed tab. Use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd> on macOS. The **+** button adds a draft to the current project or, outside a project, to Scratch.
 
 | Key or command | Where | Action |
 |---|---|---|
-| <kbd>Space</kbd> <kbd>n</kbd> / <kbd>Space</kbd> <kbd>q</kbd> | GUI and terminal, Normal or Select | Open an untitled tab in Insert mode / close the current tab without saving (`:q!`). |
+| <kbd>Space</kbd> <kbd>n</kbd> / `:new` | GUI and terminal, Normal or Select | Switch to Scratch and open a new draft in Insert mode. |
+| <kbd>Space</kbd> <kbd>N</kbd> / `:new-in-project` | GUI and terminal, Normal or Select | Open a new draft in Insert mode in the current project or, outside a project, in Scratch. |
+| <kbd>Space</kbd> <kbd>q</kbd> / `:q!` | GUI and terminal, Normal or Select | Close the current tab without saving. |
 | Middle-click a tab | GUI and terminal | Close that tab without saving, like <kbd>Space</kbd> <kbd>q</kbd>. |
-| `:open PATH` / `:new` | GUI or terminal | Select or open a file tab / append an untitled tab. |
+| `:open PATH` | GUI or terminal | Select or open a file tab. |
 | `:new-file PATH` | GUI or terminal | Create an empty file in the current project and open it. |
 | `:rename-file PATH` / `:move-file PATH` | GUI or terminal | Rename or move the current project file, keeping its history and unsaved edits. |
 | `:w PATH` | GUI or terminal | Name and save a scratch tab, or save a file under a new name. |
