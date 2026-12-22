@@ -120,6 +120,7 @@ enum SidebarFocus {
 
 #[derive(Default)]
 struct InactiveView {
+    project_lint: Option<review::ProjectReview>,
     terminal: Terminal,
     browser: Browser,
     explorer: bool,
@@ -150,6 +151,9 @@ struct Workspace {
     sidebar_focus: Option<SidebarFocus>,
     reviews: RefCell<HashMap<DocumentId, Review>>,
     project_reviews: HashMap<(i64, usize), review::ProjectReview>,
+    project_lint: Option<review::ProjectReview>,
+    #[cfg(feature = "textlint")]
+    lint_run: Option<std::sync::Arc<()>>,
     terminal: RefCell<Terminal>,
     browser: Browser,
     git: git_marks::Git,
@@ -272,9 +276,12 @@ impl Workspace {
             });
             self.browser.blur();
             self.terminal.get_mut().blur();
+            #[cfg(feature = "textlint")]
+            self.lint_run.take();
             self.inactive.insert(
                 previous,
                 InactiveView {
+                    project_lint: replace(&mut self.project_lint, next.project_lint),
                     browser: replace(&mut self.browser, next.browser),
                     terminal: self.terminal.replace(next.terminal),
                     tabs: replace(&mut self.tab_order, next.tabs),
@@ -301,6 +308,9 @@ impl Workspace {
         }
         session.active().check_image_label();
         let ed = session.active();
+        if let Some(project) = &mut self.project_lint {
+            project.attach_lint(ed, self.reviews.get_mut());
+        }
         if self
             .browser
             .wheel_anchor
@@ -576,6 +586,9 @@ fn app(mut session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<W
             sidebar_focus: None,
             reviews: Default::default(),
             project_reviews: Default::default(),
+            project_lint: None,
+            #[cfg(feature = "textlint")]
+            lint_run: None,
             terminal: Default::default(),
             browser: Default::default(),
             git: Default::default(),

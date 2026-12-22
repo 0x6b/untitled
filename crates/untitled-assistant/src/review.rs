@@ -59,6 +59,31 @@ pub struct Finding {
     pub fix: Option<(GraphemeRange, String)>,
 }
 
+/// Ed marks each edit. A diagnostic can mark a different range or have no edit.
+pub struct Proposal {
+    change: ChangeSet,
+    marker: Option<GraphemeRange>,
+}
+
+impl From<ChangeSet> for Proposal {
+    fn from(change: ChangeSet) -> Self {
+        Self { change, marker: None }
+    }
+}
+
+impl From<Finding> for Proposal {
+    fn from(finding: Finding) -> Self {
+        let edits = finding.fix.into_iter().map(|(range, after)| (range.0, after)).collect();
+        Self { change: ChangeSet { reason: finding.reason, edits }, marker: Some(finding.range) }
+    }
+}
+
+impl Proposal {
+    fn start(&self) -> usize {
+        self.marker.as_ref().map_or_else(|| self.change.edits[0].0.start, |r| r.0.start)
+    }
+}
+
 struct Item {
     history_index: usize,
     reason: String,
@@ -126,7 +151,7 @@ impl Review {
         result: Result<Vec<Finding>, String>,
     ) {
         let scope = self.ranges.borrow_mut().pop().flatten();
-        let mut findings = match result {
+        let findings = match result {
             Ok(findings) => findings,
             Err(message) => {
                 self.status = Status::Failed(message);
@@ -137,41 +162,10 @@ impl Review {
             self.status = Status::Changed;
             return;
         }
-        findings.sort_by_key(|finding| finding.range.0.start);
-        let mut ranges = Vec::with_capacity(findings.len() * 2);
-        self.items = findings
-            .into_iter()
-            .enumerate()
-            .map(|(history_index, finding)| {
-                let start = ranges.len();
-                ranges.push(Some(finding.range.0));
-                let markers = start..ranges.len();
-                // A lint fix may cover more text than its marker.
-                let fixes = finding
-                    .fix
-                    .and_then(|(GraphemeRange(range), after)| {
-                        let before = text.get(range.clone())?;
-                        (before != after).then(|| {
-                            ranges.push(Some(range));
-                            Fix {
-                                range: ranges.len() - 1,
-                                before: before.to_owned(),
-                                after,
-                            }
-                        })
-                    })
-                    .into_iter()
-                    .collect();
-                Item {
-                    history_index,
-                    reason: finding.reason,
-                    markers,
-                    fixes,
-                    accepted: None,
-                }
-            })
-            .collect();
-        self.ranges = buffer.track_ranges(ranges);
+        let changes = findings.into_iter().map(Proposal::from).enumerate().collect();
+        let ready = Self::indexed_proposal(buffer, changes, None);
+        self.items = ready.items;
+        self.ranges = ready.ranges;
         self.status = Status::Ready;
     }
 
@@ -199,33 +193,53 @@ impl Review {
     }
 
     pub fn proposal(buffer: &mut Buffer, changes: Vec<ChangeSet>, message: (i64, usize)) -> Self {
-        Self::indexed_proposal(buffer, changes.into_iter().enumerate(), message)
+        Self::from_proposals(
+            buffer,
+            changes.into_iter().map(Proposal::from).enumerate(),
+            Some(message),
+        )
     }
 
     /// Project proposals are displayed in document order, not message history order.
     pub fn indexed_proposal(
         buffer: &mut Buffer,
-        changes: impl IntoIterator<Item = (usize, ChangeSet)>,
-        message: (i64, usize),
+        mut changes: Vec<(usize, Proposal)>,
+        message: Option<(i64, usize)>,
+    ) -> Self {
+        changes.sort_by_key(|(_, proposal)| proposal.start());
+        Self::from_proposals(buffer, changes, message)
+    }
+
+    fn from_proposals(
+        buffer: &mut Buffer,
+        changes: impl IntoIterator<Item = (usize, Proposal)>,
+        message: Option<(i64, usize)>,
     ) -> Self {
         let mut ranges = Vec::new();
         let items = changes
             .into_iter()
-            .map(|(history_index, change)| {
+            .map(|(history_index, Proposal { change, marker })| {
                 let start = ranges.len();
+                let diagnostic = marker.is_some();
+                if let Some(marker) = marker {
+                    ranges.push(Some(marker.0));
+                }
                 let fixes = change
                     .edits
                     .into_iter()
-                    .map(|(range, after)| {
-                        let before = buffer.text()[range.clone()].to_owned();
+                    .filter_map(|(range, after)| {
+                        let before = &buffer.text()[range.clone()];
+                        if diagnostic && before == after {
+                            return None;
+                        }
                         ranges.push(Some(range));
-                        Fix { range: ranges.len() - 1, before, after }
+                        Some(Fix { range: ranges.len() - 1, before: before.to_owned(), after })
                     })
                     .collect();
                 Item {
                     history_index,
                     reason: change.reason,
-                    markers: start..ranges.len(),
+                    markers: start..if diagnostic { start + 1 } else { ranges.len() },
                     fixes,
                     accepted: None,
                 }
@@ -233,12 +247,12 @@ impl Review {
             .collect();
         Self {
             token: Arc::new(()),
-            ed_message: Some(message),
+            ed_message: message,
             document: buffer.document_id().clone(),
             ranges: buffer.track_ranges(ranges),
             visible: true,
             items,
-            active: Some(0),
+            active: message.map(|_| 0),
             status: Status::Ready,
         }
     }

@@ -1132,6 +1132,7 @@ impl Browser {
                 state
                     .project_reviews
                     .values()
+                    .chain(state.project_lint.iter())
                     .flat_map(|project| project.queued_paths().map(Path::to_owned)),
             )
             .collect();

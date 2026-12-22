@@ -419,7 +419,7 @@ fn receive(
                 projects
                     .entry(key)
                     .or_insert_with(|| ProjectReview::new(root.to_owned()))
-                    .append(files, offset);
+                    .append(Some(key), files, offset);
                 let _ = request
                     .confirm
                     .send(Ok(Receipt::Proposed(items.len() - offset)));

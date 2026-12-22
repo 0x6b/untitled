@@ -32,10 +32,10 @@ pub(super) struct Project {
 }
 
 #[derive(Clone)]
-pub struct ProjectEdits {
+pub struct ProjectEdits<C = ChangeSet> {
     pub path: PathBuf,
     pub text: Arc<String>,
-    pub changes: Vec<ChangeSet>,
+    pub changes: Vec<C>,
 }
 
 #[derive(Clone, Default)]

@@ -33,19 +33,17 @@ impl Workspace {
         if accept && review.preview().fixes.is_empty() {
             return;
         }
-        let message = review.message();
-        if let Some(key) = message
-            && let Some(project) = self.project_reviews.get_mut(&key)
+        let mut project =
+            ProjectReview::for_review(review, &mut self.project_reviews, &mut self.project_lint);
+        if let Some(project) = project.as_deref_mut()
             && !project.check_active(ed, review)
         {
-            self.step_project_review(key, true);
+            project.step(self.session.get_mut(), self.reviews.get_mut(), true);
             return;
         }
         ed.set_mode(Mode::Normal);
         ed.set_external_selection(marker.start..marker.start);
         let decision = review.decide(ed, accept);
-        let advance =
-            message.filter(|key| decision.is_some() && self.project_reviews.contains_key(key));
         if let Some(decision) = decision
             && !self.chat.record(decision)
         {
@@ -54,8 +52,10 @@ impl Workspace {
         if review.pending_count() == 0 {
             review.visible = false;
         }
-        if let Some(message) = advance {
-            self.step_project_review(message, true);
+        if let Some(project) = project
+            && review.active_marker().is_none()
+        {
+            project.step(self.session.get_mut(), self.reviews.get_mut(), true);
         } else if review.visible && review.active_marker().is_none() {
             review.step(ed, true);
         }
@@ -72,12 +72,28 @@ impl Workspace {
             }
             GuiCommand::ToggleReview | GuiCommand::NextReview | GuiCommand::PreviousReview => {
                 let id = self.session.get_mut().active().buffer.document_id().clone();
+                let forward = cmd == GuiCommand::NextReview;
                 if cmd != GuiCommand::ToggleReview
                     && !self.reviews.get_mut().get(&id).is_some_and(Review::busy)
-                    && let Some(message) = self.pending_chat_review()
                 {
-                    self.visit_project_review(message, None, cmd == GuiCommand::NextReview);
-                    return;
+                    if let Some(message) = self.pending_chat_review() {
+                        self.visit_project_review(message, None, forward);
+                        return;
+                    }
+                    if let Some(project) = &mut self.project_lint
+                        && project.pending(self.reviews.get_mut())
+                    {
+                        project.visit(
+                            self.session.get_mut(),
+                            self.reviews.get_mut(),
+                            None,
+                            forward,
+                        );
+                        if self.terminal.get_mut().visible() {
+                            self.toggle_terminal();
+                        }
+                        return;
+                    }
                 }
                 let editor = self.session.get_mut().active();
                 let reviews = self.reviews.get_mut();
@@ -85,13 +101,15 @@ impl Workspace {
                     let terminal = self.terminal.get_mut().visible();
                     if cmd == GuiCommand::ToggleReview {
                         review.visible = terminal || !review.visible;
-                    } else if let Some(message) = review.message()
-                        && let Some(project) = self.project_reviews.get_mut(&message)
-                    {
+                    } else if let Some(project) = ProjectReview::for_review(
+                        review,
+                        &mut self.project_reviews,
+                        &mut self.project_lint,
+                    ) {
                         project.check_active(editor, review);
-                        self.step_project_review(message, cmd == GuiCommand::NextReview);
+                        project.step(self.session.get_mut(), reviews, forward);
                     } else {
-                        review.step(editor, cmd == GuiCommand::NextReview);
+                        review.step(editor, forward);
                     }
                     if terminal {
                         self.toggle_terminal();

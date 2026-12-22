@@ -8,7 +8,7 @@ use std::{
 
 use untitled_assistant::{
     ed::{ProjectEdits, valid_project_file},
-    review::{ChangeSet, Review},
+    review::{Proposal, Review},
 };
 use untitled_core::editor::{DocumentId, Editor, Mode, session::Session};
 
@@ -29,8 +29,13 @@ struct File {
     state: State,
 }
 
+struct Pending {
+    message: Option<Message>,
+    changes: Vec<(usize, Proposal)>,
+}
+
 enum State {
-    Queued(Arc<String>, Vec<(usize, ChangeSet)>),
+    Queued(Arc<String>, Pending),
     Open(DocumentId, Weak<()>),
     Done,
     Stale,
@@ -39,11 +44,10 @@ enum State {
 impl File {
     fn pending(&self, reviews: &Reviews) -> Option<usize> {
         match &self.state {
-            State::Queued(_, changes) => Some(changes.len()),
-            State::Open(id, token) => reviews
-                .get(id)
-                .filter(|r| token.ptr_eq(&r.token()))
-                .map(Review::pending_count),
+            State::Queued(_, pending) => Some(pending.changes.len()),
+            State::Open(id, token) => {
+                reviews.get(id).filter(|r| token.ptr_eq(&r.token())).map(Review::pending_count)
+            }
             State::Done => Some(0),
             State::Stale => None,
         }
@@ -60,13 +64,16 @@ impl File {
         }
     }
 
-    fn visit(
-        &mut self,
-        session: &mut Session,
-        reviews: &mut Reviews,
-        message: Message,
-        forward: bool,
-    ) -> bool {
+    fn attach(&mut self, ed: &mut Editor, reviews: &mut Reviews) {
+        let State::Queued(_, pending) = &mut self.state else { return };
+        let review =
+            Review::indexed_proposal(&mut ed.buffer, take(&mut pending.changes), pending.message);
+        let id = ed.buffer.document_id().clone();
+        self.state = State::Open(id.clone(), review.token());
+        reviews.insert(id, review);
+    }
+
+    fn visit(&mut self, session: &mut Session, reviews: &mut Reviews, forward: bool) -> bool {
         let panes = session.panes;
         if let Some(index) = session.tabs.iter().position(|ed| ed.path == self.path) {
             session.panes.select(index);
@@ -84,15 +91,9 @@ impl File {
             session.panes = panes;
             return false;
         }
-        let id = ed.buffer.document_id().clone();
-        if let State::Queued(_, changes) = &mut self.state {
-            changes.sort_by_key(|(_, change)| change.edits[0].0.start);
-            let review = Review::indexed_proposal(&mut ed.buffer, take(changes), message);
-            self.state = State::Open(id.clone(), review.token());
-            reviews.insert(id.clone(), review);
-        }
+        self.attach(ed, reviews);
         ed.set_mode(Mode::Normal);
-        reviews.get_mut(&id).unwrap().step_within(ed, forward, true)
+        reviews.get_mut(ed.buffer.document_id()).unwrap().step_within(ed, forward, true)
     }
 }
 
@@ -128,9 +129,40 @@ fn save_before_leaving(ed: &mut Editor, root: &Path) -> bool {
 }
 
 impl ProjectReview {
+    pub(super) fn for_review<'a>(
+        review: &Review,
+        projects: &'a mut HashMap<Message, Self>,
+        lint: &'a mut Option<Self>,
+    ) -> Option<&'a mut Self> {
+        if let Some(message) = review.message() {
+            return projects.get_mut(&message);
+        }
+        lint.as_mut().filter(|project| project.owns(review))
+    }
+
+    fn owns(&self, review: &Review) -> bool {
+        let current = review.token();
+        self.files
+            .iter()
+            .any(|file| matches!(&file.state, State::Open(_, token) if token.ptr_eq(&current)))
+    }
+
+    pub(crate) fn attach_lint(&mut self, ed: &mut Editor, reviews: &mut Reviews) {
+        let Ok(i) = self.files.binary_search_by(|f| f.path.cmp(&ed.path)) else { return };
+        let file = &mut self.files[i];
+        if matches!(file.state, State::Queued(..)) {
+            if file.matches(ed, reviews) && disk_matches(ed) {
+                file.attach(ed, reviews);
+            } else {
+                file.state = State::Stale;
+                ed.msg = "Skipped changed or busy file. Run :lint-project again.".into();
+            }
+        }
+    }
+
     pub fn queued_paths(&self) -> impl Iterator<Item = &Path> {
         self.files.iter().filter_map(|file| match &file.state {
-            State::Queued(_, changes) if !changes.is_empty() => Some(file.path.as_path()),
+            State::Queued(_, _) => Some(file.path.as_path()),
             _ => None,
         })
     }
@@ -152,26 +184,35 @@ impl ProjectReview {
         Self { root, files: Vec::new(), origin: None }
     }
 
-    pub fn append(&mut self, files: Vec<ProjectEdits>, mut offset: usize) {
+    pub fn append(
+        &mut self,
+        message: Option<Message>,
+        files: Vec<ProjectEdits<impl Into<Proposal>>>,
+        mut offset: usize,
+    ) {
         for ProjectEdits { path, text, changes } in files {
             let start = offset;
             offset += changes.len();
             let Ok(relative) = path.strip_prefix(&self.root) else { continue };
             let relative = relative.to_string_lossy().into_owned();
-            let indexed = (start..offset).zip(changes);
-            match self.files.binary_search_by(|file| file.relative.cmp(&relative)) {
+            let indexed = (start..offset).zip(changes.into_iter().map(Into::into));
+            match self.files.binary_search_by(|file| file.path.cmp(&path)) {
                 Ok(i) => {
                     if let State::Queued(original, previous) = &mut self.files[i].state
                         && *original == text
                     {
-                        previous.extend(indexed);
+                        previous.changes.extend(indexed);
                     } else {
                         self.files[i].state = State::Stale;
                     }
                 }
                 Err(i) => self.files.insert(
                     i,
-                    File { relative, path, state: State::Queued(text, indexed.collect()) },
+                    File {
+                        relative,
+                        path,
+                        state: State::Queued(text, Pending { message, changes: indexed.collect() }),
+                    },
                 ),
             }
         }
@@ -206,7 +247,6 @@ impl ProjectReview {
         &mut self,
         session: &mut Session,
         reviews: &mut Reviews,
-        message: Message,
         start: usize,
         count: usize,
         forward: bool,
@@ -229,7 +269,7 @@ impl ProjectReview {
                 if ed.path != file.path && !save_before_leaving(ed, &self.root) {
                     return;
                 }
-                if file.visit(session, reviews, message, forward) {
+                if file.visit(session, reviews, forward) {
                     if has_tab {
                         self.origin.get_or_insert(origin);
                     }
@@ -243,51 +283,51 @@ impl ProjectReview {
             session.active().msg = format!("Skipped stale review: {}", file.relative);
         }
     }
-}
 
-impl Workspace {
-    pub fn visit_project_review(&mut self, message: Message, path: Option<&str>, forward: bool) {
-        let Some(project) = self.project_reviews.get_mut(&message) else { return };
+    pub(super) fn visit(
+        &mut self,
+        session: &mut Session,
+        reviews: &mut Reviews,
+        path: Option<&str>,
+        forward: bool,
+    ) {
         let (start, count) = if let Some(path) = path {
-            let Some(i) = project.files.iter().position(|file| file.relative == path) else {
+            let Some(i) = self.files.iter().position(|file| file.relative == path) else {
                 return;
             };
             (i, 1)
         } else {
-            let len = project.files.len();
+            let len = self.files.len();
             (if forward { 0 } else { len.saturating_sub(1) }, len)
         };
-        project.navigate(
-            self.session.get_mut(),
-            self.reviews.get_mut(),
-            message,
-            start,
-            count,
-            forward,
-        );
-        if self.terminal.get_mut().visible() {
-            self.toggle_terminal();
-        }
+        self.navigate(session, reviews, start, count, forward);
     }
 
-    pub(super) fn step_project_review(&mut self, message: Message, forward: bool) {
-        let Some(project) = self.project_reviews.get_mut(&message) else { return };
-        let session = self.session.get_mut();
-        let reviews = self.reviews.get_mut();
+    pub(super) fn step(&mut self, session: &mut Session, reviews: &mut Reviews, forward: bool) {
         let ed = session.active();
-        let Some(i) = project.files.iter().position(|file| file.path == ed.path) else { return };
+        let Some(i) = self.files.iter().position(|file| file.path == ed.path) else { return };
         let review = reviews.get_mut(ed.buffer.document_id()).unwrap();
         if !review.busy() {
-            project.files[i].state = State::Done;
-        } else if matches!(project.files[i].state, State::Stale) {
+            self.files[i].state = State::Done;
+        } else if matches!(self.files[i].state, State::Stale) {
             reviews.remove(ed.buffer.document_id());
             ed.msg = "File changed. Project review skipped.".into();
         } else if review.step_within(ed, forward, false) {
             return;
         }
-        let len = project.files.len();
+        let len = self.files.len();
         let start = if forward { i + 1 } else { i + len - 1 };
-        project.navigate(session, reviews, message, start, len, forward);
+        self.navigate(session, reviews, start, len, forward);
+    }
+}
+
+impl Workspace {
+    pub fn visit_project_review(&mut self, message: Message, path: Option<&str>, forward: bool) {
+        let Some(project) = self.project_reviews.get_mut(&message) else { return };
+        project.visit(self.session.get_mut(), self.reviews.get_mut(), path, forward);
+        if self.terminal.get_mut().visible() {
+            self.toggle_terminal();
+        }
     }
 
     pub fn return_from_review(&mut self, message: Message) {
@@ -316,6 +356,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use rune::Env;
+    use untitled_assistant::review::ChangeSet;
     use untitled_core::{editor::named::GuiCommand, test_support::temp_project};
 
     use super::*;
@@ -344,8 +385,16 @@ mod tests {
         let s = &mut rt.state;
         let message = (12, 3);
         let mut project = ProjectReview::new(root.into());
-        project.append(vec![proposal(root, "c.txt", 2), proposal(root, "a.txt", 6)], 0);
-        project.append(vec![proposal(root, "a.txt", 1), proposal(root, "b.txt", 4)], 2);
+        project.append(
+            Some(message),
+            vec![proposal(root, "c.txt", 2), proposal(root, "a.txt", 6)],
+            0,
+        );
+        project.append(
+            Some(message),
+            vec![proposal(root, "a.txt", 1), proposal(root, "b.txt", 4)],
+            2,
+        );
         s.project_reviews.insert(message, project);
         fs::write(root.join("b.txt"), "changed").unwrap();
         s.visit_project_review(message, None, true);
@@ -394,7 +443,11 @@ mod tests {
         let s = &mut rt.state;
         let message = (5, 1);
         let mut project = ProjectReview::new(root.into());
-        project.append(vec![proposal(root, "a.txt", 1), proposal(root, "b.txt", 2)], 0);
+        project.append(
+            Some(message),
+            vec![proposal(root, "a.txt", 1), proposal(root, "b.txt", 2)],
+            0,
+        );
         s.project_reviews.insert(message, project);
         s.visit_project_review(message, Some("b.txt"), true);
         s.session.get_mut().active().replace(0, 0, "draft");
@@ -426,6 +479,7 @@ mod tests {
         s.reviews.get_mut().insert(id.clone(), lint);
         let mut project = ProjectReview::new(root.into());
         project.append(
+            Some((1, 1)),
             vec![
                 proposal(root, "a.txt", 1),
                 proposal(root, "b.txt", 2),
