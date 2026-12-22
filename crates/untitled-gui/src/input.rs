@@ -343,7 +343,7 @@ impl Workspace {
             // Keep the caret and IME anchor in step with each preedit update.
             tx.instant();
         }
-        if self.preedit.is_empty() && self.deferred_disk.is_some() {
+        if self.ready_to_sync() {
             self.changed(tx);
         }
         true

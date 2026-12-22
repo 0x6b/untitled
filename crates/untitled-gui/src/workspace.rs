@@ -1,7 +1,9 @@
 mod checkpoint;
 mod close;
+mod disk;
+
 use std::{
-    cell::RefCell, collections::{HashMap, HashSet}, io::Error, mem::replace, ops::Range, path::PathBuf,
+    cell::RefCell, collections::HashMap, io::Error, mem::replace, ops::Range, path::PathBuf,
     rc::Rc, thread::spawn, time::SystemTime,
 };
 
@@ -16,7 +18,7 @@ use untitled_core::{
         DocumentId, Pending,
         session::{Session, WorkspaceId},
     },
-    watch::{refresh, save_on_leave, sync},
+    watch::sync,
 };
 use untitled_host::{
     clipboard::RichClipboard, runtime_log::failure, startup::Weather, watch::DiskWatch,
@@ -70,11 +72,6 @@ struct InactiveView {
     tabs: TabOrder,
 }
 
-pub(super) struct DeferredSync {
-    document: DocumentId,
-    save: bool,
-}
-
 pub(super) struct Workspace {
     pub(super) current: WorkspaceId,
     inactive: HashMap<WorkspaceId, InactiveView>,
@@ -116,7 +113,7 @@ pub(super) struct Workspace {
     pub(super) tab_drag: TabDragState,
     pub(super) endpoint: Option<Endpoint>,
     watch: Option<DiskWatch>,
-    pub(super) deferred_disk: Option<DeferredSync>,
+    deferred_disk: Option<disk::DeferredSync>,
     checkpoint: checkpoint::Checkpoint,
     pub(super) searching: bool,
     pub(super) search_wheel: f32,
@@ -175,43 +172,10 @@ impl Workspace {
 
     fn ready(&mut self, tx: &mut Tx) {
         *self.weather.get_mut() = Weather::Idle;
-        let handle = self.handle.clone();
-        self.watch = Some(DiskWatch::new(move |paths| {
-            let mut paths: HashSet<_> = paths.into_iter().collect();
-            handle.update_if(move |s, tx| {
-                let session = s.session.get_mut();
-                if !s.preedit.is_empty()
-                    && !s.chat_focused
-                    && !session.tabs.is_empty()
-                    && paths.remove(&session.active().path)
-                {
-                    s.deferred_disk.get_or_insert_with(|| DeferredSync {
-                        document: session.active().buffer.document_id().clone(),
-                        save: false,
-                    });
-                }
-                let files = s.panels.files && s.browser.refresh(&paths);
-                let changed = refresh(&mut session.tabs, &paths, failure) || files;
-                if changed {
-                    s.changed(tx);
-                }
-                changed
-            });
-        }));
+        self.watch_files();
         self.start_ghosttext();
         self.changed(tx);
         self.poll_git();
-    }
-
-    pub(super) fn save_on_focus_change(&mut self) {
-        let session = self.session.get_mut();
-        let current = session.active().buffer.document_id().clone();
-        let (previous, was_in_chat) = &self.last_focus;
-        if self.preedit.is_empty() && (previous != &current || (self.chat_focused && !was_in_chat))
-        {
-            save_on_leave(session.all_tabs_mut(), previous, failure);
-        }
-        self.last_focus = (current, self.chat_focused);
     }
 
     pub(super) fn changed(&mut self, tx: &mut Tx) {
@@ -222,7 +186,9 @@ impl Workspace {
         }
         self.save_on_focus_change();
         self.sync_workspace(tx);
+        self.resume_disk_sync();
         self.sync_editor(tx);
+        self.track_folders();
         self.schedule_search_poll();
         self.chat_follow();
         self.sync_ghosttext();
@@ -236,6 +202,15 @@ impl Workspace {
         } else {
             self.inactive.get_mut(id).map(|view| (&mut view.terminal, false))
         }
+    }
+
+    fn window_focus(&mut self, active: bool, tx: &mut Tx) {
+        self.shift_tap = ShiftTap::Idle;
+        if !active {
+            self.editor_menu = None;
+        }
+        self.suggestion_focus(active);
+        self.sync_on_focus(active, tx);
     }
 
     fn sync_workspace(&mut self, tx: &mut Tx) {
@@ -272,12 +247,6 @@ impl Workspace {
 
     fn sync_editor(&mut self, tx: &mut Tx) {
         let session = self.session.get_mut();
-        if self.preedit.is_empty()
-            && let Some(pending) = self.deferred_disk.take()
-        {
-            let tab = session.all_tabs_mut().find(|ed| ed.buffer.document_id() == &pending.document);
-            sync(tab, pending.save, failure);
-        }
         session.active().check_image_label();
         let ed = session.active();
         if let Some(project) = &mut self.project_lint {
@@ -316,10 +285,6 @@ impl Workspace {
         tx.scroll_into_view(format!("t-{}", session.panes.active()));
         if let Some(title) = session.active().changed_window_title(&mut self.title) {
             tx.set_title(title);
-        }
-        if let Some(watch) = &mut self.watch {
-            let folders = self.browser.folders().filter(|_| self.panels.files);
-            watch.track(session.tabs.iter().filter_map(|e| e.path.parent()).chain(folders));
         }
     }
 }
@@ -417,33 +382,6 @@ pub(super) fn app(
         .on_open_files(Workspace::open_files)
         .on_key_capture(Workspace::key)
         .on_modifiers(Workspace::modifiers)
-        .on_focus(|s, active, tx| {
-            s.shift_tap = ShiftTap::Idle;
-            if !active {
-                s.editor_menu = None;
-            }
-            s.suggestion_focus(active);
-            let session = s.session.get_mut();
-            let composing = (!s.preedit.is_empty() && !s.chat_focused && !session.tabs.is_empty())
-                .then(|| session.panes.active());
-            if let Some(i) = composing {
-                // Rune finishes composition after the blur callback. Keep the save
-                // request even if a watcher or focus gain also requests a refresh.
-                let pending = s.deferred_disk.get_or_insert_with(|| DeferredSync {
-                    document: session.tabs[i].buffer.document_id().clone(),
-                    save: false,
-                });
-                pending.save |= !active;
-            }
-            let tabs = session
-                .tabs
-                .iter_mut()
-                .enumerate()
-                .filter_map(|(i, ed)| (Some(i) != composing).then_some(ed));
-            let result = sync(tabs, !active, failure);
-            if result.changed || result.failed {
-                s.changed(tx);
-            }
-        })
+        .on_focus(Workspace::window_focus)
         .on_quit_request(Workspace::quit)
 }
