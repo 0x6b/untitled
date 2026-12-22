@@ -1,7 +1,8 @@
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     fmt::Write,
     iter::once,
+    ops::Range,
     rc::Rc,
     time::{Duration, SystemTime},
 };
@@ -372,8 +373,11 @@ impl Workspace {
             .filter(|r| r.visible && !self.terminal.borrow().visible());
         let frame_left = left - DIFF_PADDING;
         let w = (width - frame_left - 10.).max(1.);
-        let mut source_diff = SourceDiff::default();
-        let mut original_rows = 0..0;
+        let mut diffs = Vec::new();
+        let mut caret_diff = None;
+        let mut originals = Vec::new();
+        let mut original_rows = Vec::new();
+        let mut removed_bytes = Vec::new();
         let (red, _) = review::change_colors(kit);
         let mut card = None;
         if focused
@@ -381,31 +385,59 @@ impl Workspace {
             && rows >= 6
             && let Some(review) = review
         {
-            source_diff = SourceDiff::editor(review, kit);
-            let range = if source_diff.original.is_empty() {
-                review.active_marker().unwrap_or(head.at..head.at)
-            } else {
-                source_diff.original.clone()
+            let mut edits: Vec<_> = review
+                .proposed_edits()
+                .unwrap_or_default()
+                .into_iter()
+                .zip(review.preview().fixes)
+                .map(|((range, _), fix)| (range, fix))
+                .collect();
+            edits.sort_by_key(|(range, _)| range.start);
+            let range = edits
+                .first()
+                .map(|(range, _)| range.clone())
+                .or_else(|| review.active_marker())
+                .unwrap_or(head.at..head.at);
+            // A replacement follows the whole wrapped line, including when the fix consumes LF.
+            let end_row = |range: &Range<usize>| {
+                let end = to_display(range.end);
+                if !range.is_empty() && cells.text[..end].ends_with('\n') {
+                    cells.at(end).row - 1
+                } else {
+                    let line_end =
+                        cells.text[end..].find('\n').map_or(cells.text.len(), |n| end + n);
+                    cells.at(line_end).row
+                }
             };
             let begin = to_display(range.start);
             let start = cells.at(begin).row;
-            // Keep wrapped lines together on both sides of the proposal.
             let line_start = cells.text[..begin].rfind('\n').map_or(0, |n| n + 1);
             let first = cells.at(line_start).row;
-            let end = to_display(range.end);
-            let last = cells.at(end).row;
-            if !source_diff.original.is_empty() {
-                original_rows = start..last + usize::from(cells.row_start(last) < end);
+            let end = end_row(&range);
+            let mut groups = BTreeMap::<usize, SourceDiff>::new();
+            for (range, fix) in edits {
+                let row = cells.at(to_display(range.start)).row;
+                let at = end_row(&range);
+                if (row..=at).contains(&caret.row) {
+                    caret_diff = Some(at);
+                }
+                let group = groups.entry(at).or_default();
+                removed_bytes.extend(group.prepare(fix, kit, Some(range.start)));
+                if !range.is_empty() {
+                    let limit = to_display(range.end);
+                    let last = cells.at(limit).row;
+                    original_rows.push(row..last + usize::from(cells.row_start(last) < limit));
+                    originals.push(range);
+                }
             }
-            let end = if range.start < range.end && cells.text[..end].ends_with('\n') {
-                last - 1
-            } else {
-                let line_end = cells.text[end..].find('\n').map_or(cells.text.len(), |n| end + n);
-                cells.at(line_end).row
-            };
             // Reserve whole rows independently so neither panel covers editable text.
-            let diff = source_diff.height(m, w);
-            let diff_rows = if diff > 0. { ((diff + 12.) / line).ceil() as usize } else { 0 };
+            for (at, group) in groups {
+                let pixels = group.height(m, w);
+                if pixels > 0. {
+                    diffs.push((at, ((pixels + 12.) / line).ceil() as usize, group));
+                }
+            }
+            let diff_rows = diffs.first().filter(|d| d.0 == end).map_or(0, |d| d.1);
             let available = (rows - 2).saturating_sub(end - first).max(4);
             // Keep at least one replacement line and its padding visible on short screens.
             let max_card_rows = (available - diff_rows.min(2)).max(3);
@@ -415,8 +447,10 @@ impl Workspace {
             let at = if start - first + card_rows + 2 <= rows { first } else { start };
             images.card = Some((at, card_rows));
             card = Some((element, pixels));
-            if diff_rows > 0 {
-                images.diff = Some((end, diff_rows.min(available - card_rows)));
+            for (row, count, _) in &mut diffs {
+                let limit = if *row == end { available - card_rows } else { rows - 2 };
+                *count = (*count).min(limit);
+                images.add_diff(*row, *count);
             }
             if caret.row == start {
                 top = top.min(at);
@@ -429,8 +463,7 @@ impl Workspace {
             labels.heading_before(boundary(cells.row_start(r)))
         };
         let mut bottom = images.text_top(caret.row);
-        if let Some((at, height)) = images.diff
-            && at >= caret.row
+        if let Some(&(at, height, _)) = diffs.iter().find(|d| Some(d.0) == caret_diff)
             && at - caret.row + height + 2 <= rows
         {
             bottom = images.text_top(at) + height;
@@ -580,7 +613,7 @@ impl Workspace {
                         .child(text(number).font(m.mono()).color(Color::srgb(style.fg.unwrap()))),
                 );
             }
-            if c.row_start && original_rows.contains(&c.row) {
+            if c.row_start && original_rows.iter().any(|r| r.contains(&c.row)) {
                 page = page.child(el().size(DIFF_BORDER, line).fill(red).absolute(frame_left, y));
             }
             let cursor = if !focused {
@@ -601,8 +634,9 @@ impl Workspace {
             let mut fg = style.and_then(|v| v.fg).map_or(ink, Color::srgb);
             let mut background = None;
             let mut bar = None;
-            let marked = source_diff.original.contains(&byte);
-            let removed = marked && source_diff.removed.binary_search(&byte).is_ok();
+            let i = originals.partition_point(|r| r.end <= byte);
+            let marked = originals.get(i).is_some_and(|r| r.contains(&byte));
+            let removed = marked && removed_bytes.binary_search(&byte).is_ok();
             let predicted = local.is_some() && (suggestion.is_some() || prediction.contains(&c.at));
             let scope = if predicted {
                 None
@@ -715,30 +749,30 @@ impl Workspace {
         } else {
             None
         };
-        let proposal = if let Some((at, count)) = images.diff
-            && (top..end).contains(&at)
-        {
+        let mut proposals = Vec::new();
+        for (i, (at, count, source_diff)) in diffs.into_iter().enumerate() {
+            if !(top..end).contains(&at) {
+                continue;
+            }
             let review = review.unwrap();
             let y = (images.text_top(at) + 1 - y0 + offset) as f32 - clipped;
             let diff = col()
-                .key(format!("ed-diff-{:?}", review.preview().active))
+                .key(format!("ed-diff-{:?}-{i}", review.preview().active))
                 .w_full()
                 .grow(1.)
                 .min_h(0.)
                 .scroll(ScrollSpec::default())
                 .child(source_diff.render(m))
                 .scroll_bar(kit);
-            Some(
+            proposals.push(
                 col()
-                    .key("editor-proposal")
+                    .key(format!("editor-proposal-{i}"))
                     .size(w, count as f32 * line)
                     .absolute(frame_left, y * line)
                     .py(6.)
                     .child(diff),
-            )
-        } else {
-            None
-        };
+            );
+        }
         if display.is_none()
             && let Some(row) = startup_clock_row(ed, ed.wrap_cols, rows)
         {
@@ -1024,13 +1058,13 @@ impl Workspace {
             help = key_help::overlay(kit, prefix, width, y.max(height - y - line), p);
         }
         // The diff and reason must receive wheel events before the manuscript does.
-        let proposal = (reason.is_some() || proposal.is_some()).then(|| {
+        let proposal = (reason.is_some() || !proposals.is_empty()).then(|| {
             col()
                 .size(width, height)
                 .absolute(0., 0.)
                 .clip_soft(0.)
                 .children(reason)
-                .children(proposal)
+                .children(proposals)
         });
         let page = col().size(width, height).child(page).children(proposal).children(help);
         let m = m.compact();

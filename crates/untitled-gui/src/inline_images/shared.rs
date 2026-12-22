@@ -384,9 +384,9 @@ pub struct InlineImage {
 #[derive(Default)]
 pub struct ImageRows {
     pub images: Vec<InlineImage>,
-    // Non-editable space before the first source row and after the last, in row units.
     pub card: Option<(usize, usize)>,
-    pub diff: Option<(usize, usize)>,
+    // Source row and cumulative height of all replacements through that row.
+    diffs: Vec<(usize, usize)>,
 }
 
 impl ImageRows {
@@ -397,14 +397,17 @@ impl ImageRows {
             .map(|i| &self.images[i])
     }
 
+    pub fn add_diff(&mut self, row: usize, height: usize) {
+        let total = self.diffs.last().map_or(0, |&(_, h)| h);
+        self.diffs.push((row, total + height));
+    }
+
     // Coordinates are in ordinary text-row heights, measured from the document origin.
     pub fn row_top(&self, row: usize) -> usize {
-        let gap: usize = [self.card, self.diff]
-            .into_iter()
-            .flatten()
-            .filter_map(|(at, h)| (at < row).then_some(h))
-            .sum();
-        row + HEIGHT * self.images.partition_point(|i| i.row < row) + gap
+        let card = self.card.filter(|&(at, _)| at < row).map_or(0, |(_, h)| h);
+        let n = self.diffs.partition_point(|&(at, _)| at < row);
+        let diffs = self.diffs[..n].last().map_or(0, |&(_, h)| h);
+        row + HEIGHT * self.images.partition_point(|i| i.row < row) + card + diffs
     }
 
     pub fn text_top(&self, row: usize) -> usize {
@@ -430,10 +433,15 @@ impl ImageRows {
     }
 
     pub fn row_at(&self, mut y: usize) -> usize {
-        // Remove gaps from bottom to top so each start is still in document coordinates.
-        let diff = self.diff.map(|(at, h)| (at, self.text_top(at) + 1, h));
-        let card = self.card.map(|(at, h)| (at, self.row_top(at), h));
-        for (at, start, height) in [diff, card].into_iter().flatten() {
+        let n = self.diffs.partition_point(|&(at, _)| self.text_top(at) < y);
+        if let Some(&(at, total)) = self.diffs[..n].last() {
+            if y < self.row_top(at + 1) {
+                return at;
+            }
+            y -= total;
+        }
+        if let Some((at, height)) = self.card {
+            let start = self.row_top(at);
             if y >= start {
                 if y < start + height {
                     return at;
@@ -456,14 +464,15 @@ impl ImageRows {
 
 #[test]
 fn review_gaps_scroll_with_their_source_rows() {
-    let rows = ImageRows {
+    let mut rows = ImageRows {
         card: Some((1, 4)),
-        diff: Some((3, 2)),
         ..Default::default()
     };
+    rows.add_diff(3, 2);
+    rows.add_diff(4, 3);
     assert_eq!([0, 1, 2, 3, 4].map(|r| rows.text_top(r)), [0, 5, 6, 7, 10]);
-    let mapped = (0..=10).map(|y| rows.row_at(y)).collect::<Vec<_>>();
-    assert_eq!(mapped, [0, 1, 1, 1, 1, 1, 2, 3, 3, 3, 4]);
+    let mapped = (0..=14).map(|y| rows.row_at(y)).collect::<Vec<_>>();
+    assert_eq!(mapped, [0, 1, 1, 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5]);
     assert_eq!(rows.scroll_frame(0, 0., 4, 0.7), (1, 2.));
     assert_eq!(rows.scroll_frame(4, 0., 0, 0.9), (3, 2.));
 }

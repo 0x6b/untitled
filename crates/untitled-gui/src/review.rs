@@ -18,7 +18,7 @@ use rune_kit::{
 #[cfg(feature = "textlint")]
 use tokio::runtime::Builder;
 use unicode_segmentation::UnicodeSegmentation;
-use untitled_assistant::review::{Review, Source, Status, changes};
+use untitled_assistant::review::{Fix, Review, Source, Status, changes};
 use untitled_core::editor::{Editor, named::GuiCommand};
 
 #[cfg(feature = "textlint")]
@@ -178,44 +178,34 @@ struct ChangeBlock {
 
 #[derive(Default)]
 pub struct SourceDiff {
-    pub original: Range<usize>,
-    pub removed: Vec<usize>,
     blocks: Vec<ChangeBlock>,
 }
 
 impl SourceDiff {
-    pub fn editor(review: &Review, kit: &Kit) -> Self {
-        // Linked edits can be pages apart. Keep each original next to its replacement.
-        let mut diff = Self::default();
-        if let Some([(range, _)]) = review.proposed_edits().as_deref() {
-            diff.original = range.clone();
-        }
-        diff.prepare(review, kit);
-        diff
-    }
-
-    fn prepare(&mut self, review: &Review, kit: &Kit) {
+    pub fn prepare(&mut self, fix: &Fix, kit: &Kit, original: Option<usize>) -> Vec<usize> {
         let (red, green) = change_colors(kit);
-        for fix in review.preview().fixes {
-            let after = preview_text(&fix.after);
-            let before = preview_text(&fix.before);
-            let (removed, added) = changes(&before, &after);
-            if self.original.is_empty() {
-                self.push(before, red, removed);
-            } else if matches!(before, Cow::Borrowed(_)) {
-                self.removed = removed.into_iter().map(|r| self.original.start + r.start).collect();
+        let after = preview_text(&fix.after);
+        let before = preview_text(&fix.before);
+        let (removed, added) = changes(&before, &after);
+        let mut bytes = Vec::new();
+        if let Some(start) = original {
+            if matches!(before, Cow::Borrowed(_)) {
+                bytes.extend(removed.into_iter().map(|r| start + r.start));
             } else {
                 // A trailing ↵ takes more bytes than either LF or CRLF in the manuscript.
                 let mut removed = removed.into_iter().peekable();
                 let offsets = before.grapheme_indices(true).zip(fix.before.grapheme_indices(true));
                 for ((at, _), (byte, _)) in offsets {
                     if removed.next_if(|r| r.start == at).is_some() {
-                        self.removed.push(self.original.start + byte);
+                        bytes.push(start + byte);
                     }
                 }
             }
-            self.push(after, green, added);
+        } else {
+            self.push(before, red, removed);
         }
+        self.push(after, green, added);
+        bytes
     }
 
     fn push(&mut self, value: Cow<'_, str>, color: Color, ranges: Vec<Range<usize>>) {
@@ -269,7 +259,9 @@ impl SourceDiff {
 
 pub fn source_changes(review: &Review, kit: &Kit, m: Metrics) -> El {
     let mut diff = SourceDiff::default();
-    diff.prepare(review, kit);
+    for fix in review.preview().fixes {
+        diff.prepare(fix, kit, None);
+    }
     diff.render(m)
 }
 

@@ -1853,8 +1853,87 @@ fn precise_wheels_accumulate_separately_for_tabs_and_zoom() {
 }
 
 #[test]
+fn linked_replacements_follow_their_own_lines_but_share_one_decision() {
+    let original = "雨\n山\n雪\n海";
+    for action in ["accept", "decline"] {
+        let mut rt = editor(original);
+        rt.update(|s, tx| {
+            let ed = s.session.get_mut().active();
+            ed.set_mode(Mode::Normal);
+            let change = ChangeSet {
+                reason: "予報を更新".into(),
+                edits: vec![(0..3, "晴れ".into()), (8..11, "曇り".into())],
+            };
+            let review = Review::proposal(&mut ed.buffer, vec![change], (1, 0));
+            s.reviews.get_mut().insert(ed.buffer.document_id().clone(), review);
+            s.changed(tx);
+        });
+        rt.frame(0.2);
+        for (row, after) in [(0, "晴れ"), (2, "曇り")] {
+            let [_, y, _, line] = rt.presented(&format!("text-0-{row}")).unwrap().0;
+            let next = rt.presented(&format!("text-0-{}", row + 1)).unwrap().0[1];
+            let elements = rt.elements();
+            let diff = elements.iter().find(|e| e.text.as_deref() == Some(after)).unwrap();
+            assert!(y + line <= diff.rect[1] && diff.rect[1] + diff.rect[3] <= next);
+        }
+        let (x, y) = rt.find(action).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.2);
+        let expected = if action == "accept" { "晴れ\n山\n曇り\n海" } else { original };
+        assert_eq!(rt.state.session.get_mut().active().buffer.text(), expected);
+        assert!(rt.find("floating-review").is_none());
+    }
+}
+
+#[test]
+fn linked_diffs_stay_with_their_paragraphs_across_viewports() {
+    let middle = "会場は市立図書館です。\n\n".repeat(20);
+    let original = format!("雨\n\n{middle}雪\n\n以上");
+    let last = original.find('雪').unwrap();
+    let mut rt = editor(&original);
+    rt.update(|s, tx| {
+        let ed = s.session.get_mut().active();
+        ed.set_mode(Mode::Normal);
+        let change = ChangeSet {
+            reason: "予報を更新".into(),
+            edits: vec![(0..3, "晴れ".into()), (last..last + 3, "曇り".into())],
+        };
+        let review = Review::proposal(&mut ed.buffer, vec![change], (1, 0));
+        s.reviews.get_mut().insert(ed.buffer.document_id().clone(), review);
+        s.changed(tx);
+    });
+    for (row, expected) in [(0, Some("晴れ")), (22, None), (42, Some("曇り")), (0, Some("晴れ"))] {
+        let at = original.split_inclusive('\n').take(row).map(str::len).sum::<usize>();
+        rt.update(|s, tx| {
+            s.session.get_mut().active().set_external_selection(at..at);
+            s.changed(tx);
+        });
+        rt.frame(0.3);
+        let [_, y, _, line] = rt.presented(&format!("text-0-{row}")).unwrap().0;
+        let elements = rt.elements();
+        for after in ["晴れ", "曇り"] {
+            let diff = elements.iter().find(|e| e.text.as_deref() == Some(after));
+            assert_eq!(diff.is_some(), expected == Some(after), "row {row}");
+            if let Some(diff) = diff {
+                assert!((y + line..y + 2. * line).contains(&diff.rect[1]));
+            }
+        }
+        assert_eq!(rt.find("floating-review").is_some(), row == 0);
+    }
+    let (x, y) = rt.find("accept").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.2);
+    assert_eq!(
+        rt.state.session.get_mut().active().buffer.text(),
+        format!("晴れ\n\n{middle}曇り\n\n以上")
+    );
+}
+
+#[test]
 fn editor_expands_wrapped_diffs_and_scrolls_overflow_without_moving_the_draft() {
-    let diff = "ed-diff-Some(0)";
+    let diff = "ed-diff-Some(0)-0";
     for repeats in [1, 8] {
         let mut rt = editor("メールが届きます。\n次の行\n");
         rt.update(|s, tx| {
