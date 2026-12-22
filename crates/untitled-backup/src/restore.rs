@@ -303,7 +303,7 @@ fn rename(from: &Path, to: &Path) -> Result<()> {
     if metadata(to)?.is_some() {
         return Err(Error::new(ErrorKind::AlreadyExists, to.display().to_string()));
     }
-    fs::rename(from, to)
+    std::fs::rename(from, to)
 }
 
 #[cfg(test)]
