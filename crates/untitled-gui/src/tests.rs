@@ -632,6 +632,38 @@ fn mixed_text_stays_on_the_click_grid_after_zoom() {
 }
 
 #[test]
+fn ui_and_editor_prefer_bundled_faces() {
+    let mut rt = editor("");
+    let ui = rune::TextStyle::new(16., 400.);
+    let preview = markdown::MarkdownView::body_font(16.);
+    let sans: &[u8] = include_bytes!("../../../assets/fonts/WarpnineSans-VF.ttf");
+    let mono: &[u8] = include_bytes!("../../../assets/fonts/WarpnineMono-Regular.ttf");
+    let jetbrains: &[u8] = include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
+    let emoji: &[u8] = include_bytes!("../../../assets/fonts/NotoColorEmoji.ttf");
+    for (style, sample, expected) in [
+        (ui, "Files", sans),
+        (ui, "日本語", mono),
+        (ui, "👻", emoji),
+        (preview, "Preview", sans),
+        (preview, "日本語", mono),
+        (preview, "⌘", mono),
+        (preview, "⊕", mono),
+        (preview, "❤", emoji),
+        (preview, "👩‍💻", emoji),
+        (ui.mono(), "¶", mono),
+        (ui.mono(), "Ω", jetbrains),
+    ] {
+        let layout = rt.core_mut().text.layout_rich(sample, &[], style, 1., None);
+        let mut runs = layout.lines().flat_map(|line| line.glyph_runs()).peekable();
+        assert!(runs.peek().is_some(), "missing glyph run for {sample}");
+        for run in runs {
+            assert!(run.font().blob.data() == expected, "unexpected face for {sample}");
+            assert!(run.glyphs().all(|g| g.id != 0), "missing glyph for {sample}");
+        }
+    }
+}
+
+#[test]
 fn isolated_kanji_use_japanese_glyphs_with_either_font() {
     use rune::text::{PositionedItem, RichLayoutOptions};
 

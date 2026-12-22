@@ -38,4 +38,4 @@ To install from the workspace, use `cargo install --locked --path crates/untitle
 
 See [runtime logs](../../README.md#runtime-logs) for log locations, retention, and `untitled --log-level`.
 
-The GUI embeds [Warpnine Mono Regular and Bold](https://github.com/0x6b/warpnine-fonts/releases/tag/v2026-07-31.1). Emoji use the system's Apple Color Emoji on macOS and the bundled Noto Color Emoji elsewhere. See the [font licenses](../../assets/fonts) and the [Japanese input notices](../untitled-ime/assets/NOTICE). The Windows ZIP includes these notices and a `SOURCE.txt` pointing to the exact build source.
+The GUI embeds [Warpnine Sans VF and Warpnine Mono Regular and Bold](https://github.com/0x6b/warpnine-fonts/releases/tag/v2026-07-31.1), JetBrains Mono Regular and Bold, and Noto Color Emoji. The UI uses Warpnine Sans for Latin text and Warpnine Mono for Japanese. Rune can use system fonts for missing glyphs. See the [font licenses](../../assets/fonts) and the [Japanese input notices](../untitled-ime/assets/NOTICE). The Windows ZIP includes these notices and a `SOURCE.txt` pointing to the exact build source.

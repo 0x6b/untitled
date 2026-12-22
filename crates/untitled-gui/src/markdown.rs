@@ -6,7 +6,7 @@ use rune_kit::{Kit, Markdown, MarkdownStyle, mermaid::drawing};
 use unicode_width::UnicodeWidthStr;
 use untitled_markdown::{Alert, Section, alert_title};
 
-use crate::Workspace;
+use crate::{Workspace, font::Font};
 
 #[derive(Clone)]
 pub enum Lightbox {
@@ -87,7 +87,8 @@ pub struct MarkdownView {
 
 impl MarkdownView {
     pub(super) fn body_font(size: f32) -> TextStyle {
-        TextStyle::new(size, 400.)
+        // Rune routes key symbols like ⌘ to OS fonts ahead of the generic Sans slot.
+        TextStyle::new(size, 400.).family(rune::Family::Named(Font::UI))
     }
 
     pub fn preview(kit: &Kit, width: f32, size: f32) -> Self {

@@ -17,11 +17,14 @@ impl Default for Font {
 }
 
 impl Font {
-    pub const UI: &'static str =
-        "-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, Noto Sans, DejaVu Sans";
+    pub const UI: &'static str = "Warpnine Sans, Warpnine Mono, JetBrains Mono, Noto Color Emoji";
 
     pub fn families(self) -> &'static str {
-        if self.jetbrains { "JetBrains Mono, Warpnine Mono" } else { "Warpnine Mono" }
+        if self.jetbrains {
+            "JetBrains Mono, Warpnine Mono, Noto Color Emoji"
+        } else {
+            "Warpnine Mono, JetBrains Mono, Noto Color Emoji"
+        }
     }
 
     pub fn load(session: &Path) -> Self {

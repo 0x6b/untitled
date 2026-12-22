@@ -548,16 +548,19 @@ fn app(mut session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<W
         include_bytes!("../../../assets/fonts/JetBrainsMono-Bold.ttf"),
         include_bytes!("../../../assets/fonts/WarpnineMono-Regular.ttf"),
         include_bytes!("../../../assets/fonts/WarpnineMono-Bold.ttf"),
-        #[cfg(not(target_os = "macos"))]
+        include_bytes!("../../../assets/fonts/WarpnineSans-VF.ttf"),
         include_bytes!("../../../assets/fonts/NotoColorEmoji.ttf"),
     ];
     let font = Font::load(&file);
     spec.families = (Font::UI, font.families());
-    let app = App::new(spec).titlebar(
-        Titlebar::new(TITLE_HEIGHT)
-            .own_frame(true)
-            .controls(!cfg!(target_os = "linux")),
-    );
+    let app = App::new(spec)
+        .emoji_family("Noto Color Emoji")
+        .script_fallback(*b"Zmth", "Warpnine Mono, JetBrains Mono")
+        .titlebar(
+            Titlebar::new(TITLE_HEIGHT)
+                .own_frame(true)
+                .controls(!cfg!(target_os = "linux")),
+        );
     let app = if OS_IME { app.on_ime(Workspace::ime) } else { app };
     let handle = app.handle();
     let ready = handle.clone();
