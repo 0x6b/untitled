@@ -12,7 +12,7 @@ use async_channel::{Receiver, bounded};
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use rio_vt::{
     ansi::CursorShape,
-    config::colors::{AnsiColor, ColorRgb, Colors, NamedColor, term::List},
+    config::colors::{AnsiColor, ColorRgb, Colors, NamedColor, hex_to_color_arr, term::List},
     crosswords::{
         Crosswords, CrosswordsSize,
         pos::Column,
@@ -37,6 +37,37 @@ use super::tests::editor;
 #[cfg(test)]
 use crate::tests::panel_key;
 use crate::{K, Mods, Workspace, WorkspaceId, ipc::Endpoint};
+
+fn dark_palette() -> List {
+    let mut colors = Colors::default();
+    colors.background.0 = hex_to_color_arr("#1c2127");
+    colors.foreground = hex_to_color_arr("#d4dde6");
+    let mut palette = List::from(&colors);
+    // Keep the xterm cube and grayscale ramp for indices 16–255.
+    for (i, hex) in [
+        "#818e9c", "#ff899c", "#80d8a6", "#d8c685", "#8db3ff", "#ea96d3", "#83bed7", "#d4dde6",
+        "#a2b1c3", "#ffc7d3", "#a5efbf", "#ffe6a3", "#b5ceff", "#ffbbee", "#9be6ee", "#ffffff",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        palette[i] = hex_to_color_arr(hex);
+    }
+    palette
+}
+
+#[test]
+fn normal_and_ansi_text_contrast_with_the_dark_terminal() {
+    let palette = dark_palette();
+    let luminance = |index: usize| {
+        let ColorRgb { r, g, b } = ColorRgb::from_color_arr(palette[index]);
+        Color::srgb_u8(r, g, b).luminance()
+    };
+    let bg = luminance(NamedColor::Background as usize);
+    for index in (0..16).chain([NamedColor::Foreground as usize]) {
+        assert!((luminance(index) + 0.05) / (bg + 0.05) >= 4.5, "color {index}");
+    }
+}
 
 #[derive(Clone)]
 struct Input(Sender<Vec<u8>>);
@@ -360,7 +391,7 @@ impl Shell {
             master: pair.master,
             child,
             grid,
-            palette: List::from(&Colors::default()),
+            palette: dark_palette(),
             input,
             parser: Processor::default(),
             output: rx,
@@ -433,6 +464,8 @@ impl Shell {
                 .color(Color::srgb(0xa2b1c3))
                 .absolute(8., (lh - font) / 2.),
             );
+        let cursor_pos = self.cursor();
+        let mut cursor_color = Color::srgb(0xffffff);
         for (r, row) in self.grid.visible_rows().iter().enumerate() {
             for c in 0..self.grid.columns() {
                 let cell = row[Column(c)];
@@ -443,6 +476,10 @@ impl Shell {
                 let (mut fg, mut bg) = (self.color(style.fg), self.color(style.bg));
                 if style.flags.contains(StyleFlags::INVERSE) {
                     swap(&mut fg, &mut bg);
+                }
+                // Choose the higher-contrast caret even on reverse-video selections.
+                if (c, r) == cursor_pos && Color::srgb(bg).luminance() > 0.18 {
+                    cursor_color = Color::srgb(0);
                 }
                 let blank = cell.content_tag() != ContentTag::Codepoint
                     || matches!(cell.c(), ' ' | '\0')
@@ -471,10 +508,9 @@ impl Shell {
         if let Some(preedit) = preedit
             && self.grid.cursor().content != CursorShape::Hidden
         {
-            let (x, y) = self.cursor();
+            let (x, y) = cursor_pos;
             let (x, y) = (8. + x as f32 * cw, (y + 1) as f32 * lh);
-            let white = Color::srgb(0xffffff);
-            let mut cursor = el().size(2., lh).fill(white).absolute(x, y);
+            let mut cursor = el().size(2., lh).fill(cursor_color).absolute(x, y);
             if crate::OS_IME {
                 cursor = cursor.ime_cursor().ime_purpose(ImePurpose::Terminal);
             }
@@ -483,7 +519,7 @@ impl Shell {
                 body = body.child(
                     text(preedit.clone())
                         .font(mono)
-                        .color(white)
+                        .color(Color::srgb(0xffffff))
                         .fill(Color::srgb(background))
                         .absolute(x + 2., y),
                 );
