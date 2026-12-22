@@ -54,10 +54,59 @@ pub enum Error {
     IndexFailed(ObjectId),
     #[error("recorded {0}, but HEAD reflog update failed")]
     ReflogFailed(ObjectId),
-    #[error(transparent)]
+    #[error("{}", git_notice(.0))]
     Git(#[from] gix::Error),
     #[error(transparent)]
     Io(#[from] io::Error),
+}
+
+fn git_notice(error: &gix::Error) -> String {
+    let message = error.to_string();
+    if cfg!(windows) && error.is_permission_denied() {
+        return wsl_notice(&message).unwrap_or(message);
+    }
+    message
+}
+
+// gix reports the canonical checkout (not necessarily the file's parent) only in
+// the diagnostic. Use it for display only, never to authorize or run a command.
+fn wsl_notice(message: &str) -> Option<String> {
+    let path = message
+        .strip_prefix("The git directory at \"")?
+        .strip_suffix("\" is considered unsafe as it's not owned by the current user.")?;
+    let unc = path
+        .strip_prefix(r"\\?\UNC\")
+        .or_else(|| path.strip_prefix(r"\\"))?;
+    let (host, _) = unc.split_once('\\')?;
+    if !host.eq_ignore_ascii_case("wsl.localhost") && !host.eq_ignore_ascii_case("wsl$") {
+        return None;
+    }
+    Some(format!(
+        "Windows cannot verify WSL ownership. Only if you trust this repository, add this path to Windows Git’s global safe.directory: //{}",
+        unc.replace('\\', "/")
+    ))
+}
+
+#[test]
+fn wsl_ownership_notice_shows_only_the_reported_checkout() {
+    let notice = |path: &str| {
+        wsl_notice(&format!(
+            "The git directory at \"{path}\" is considered unsafe as it's not owned by the current user."
+        ))
+    };
+    assert!(
+        notice(r"\\?\UNC\wsl.localhost\Ubuntu\home\原稿 A")
+            .unwrap()
+            .ends_with("//wsl.localhost/Ubuntu/home/原稿 A")
+    );
+    assert!(
+        notice(r"\\wsl$\Debian\book")
+            .unwrap()
+            .ends_with("//wsl$/Debian/book")
+    );
+    assert!(notice(r"\\wsl.localhost.example\Ubuntu\book").is_none());
+    assert!(notice(r"C:\book").is_none());
+    assert!(wsl_notice("Permission denied").is_none());
 }
 
 #[derive(Debug, PartialEq, Eq)]
