@@ -334,7 +334,7 @@ fn receive(
                     Err(error) => {
                         chat.notice = error.to_string();
                         let _ = request.confirm.send(Err(
-                            if matches!(error, untitled_git::Error::Unchanged) {
+                            if matches!(error, untitled_vcs::Error::Unchanged) {
                                 "Unchanged since HEAD"
                             } else {
                                 "Git unavailable; see local notice"

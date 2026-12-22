@@ -43,12 +43,12 @@ untitled-assistant.workspace = true
 untitled-backup.workspace = true
 untitled-core.workspace = true
 untitled-ghosttext.workspace = true
-untitled-git.workspace = true
 untitled-host.workspace = true
 untitled-layout.workspace = true
 untitled-markdown.workspace = true
 untitled-presentation.workspace = true
 untitled-store.workspace = true
+untitled-vcs.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]

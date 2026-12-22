@@ -16,7 +16,7 @@ members = [
     "crates/untitled-markdown",
     "crates/untitled-search",
     "crates/untitled-format",
-    "crates/untitled-git",
+    "crates/untitled-vcs",
     "crates/untitled-syntax",
     "crates/untitled-history",
     "crates/untitled-store",
@@ -38,7 +38,6 @@ untitled-backup = { path = "crates/untitled-backup" }
 untitled-core = { path = "crates/untitled-core", default-features = false }
 untitled-format = { path = "crates/untitled-format" }
 untitled-ghosttext = { path = "crates/untitled-ghosttext" }
-untitled-git = { path = "crates/untitled-git" }
 untitled-history = { path = "crates/untitled-history" }
 untitled-host = { path = "crates/untitled-host" }
 untitled-ime = { path = "crates/untitled-ime" }
@@ -51,6 +50,7 @@ untitled-store = { path = "crates/untitled-store" }
 untitled-syntax = { path = "crates/untitled-syntax" }
 untitled-text = { path = "crates/untitled-text" }
 untitled-tools = { path = "crates/untitled-tools" }
+untitled-vcs = { path = "crates/untitled-vcs" }
 
 ammonia = "4.2.6"
 arboard = { version = "3.7", default-features = false }

@@ -3,7 +3,7 @@ use std::{path::PathBuf, sync::mpsc::Sender};
 use ed::{Receipt, ToolResult};
 use rune_kit::{Button, ControlSize};
 use untitled_core::editor::DocumentId;
-use untitled_git::{Error, Identity, Proposal, Requirement, inspect};
+use untitled_vcs::{Error, Identity, Proposal, Requirement, inspect};
 
 use super::*;
 use crate::{ed::stop, review::change_colors};

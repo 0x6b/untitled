@@ -8098,17 +8098,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "untitled-git"
-version = "0.13.0"
-dependencies = [
- "dunce",
- "gix",
- "imara-diff",
- "tempfile",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "untitled-gui"
 version = "0.13.0"
 dependencies = [
@@ -8144,12 +8133,12 @@ dependencies = [
  "untitled-backup",
  "untitled-core",
  "untitled-ghosttext",
- "untitled-git",
  "untitled-host",
  "untitled-layout",
  "untitled-markdown",
  "untitled-presentation",
  "untitled-store",
+ "untitled-vcs",
  "uuid",
  "widestring",
  "zed-reqwest",
@@ -8309,6 +8298,17 @@ dependencies = [
  "untitled-host",
  "untitled-layout",
  "untitled-presentation",
+]
+
+[[package]]
+name = "untitled-vcs"
+version = "0.13.0"
+dependencies = [
+ "dunce",
+ "gix",
+ "imara-diff",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

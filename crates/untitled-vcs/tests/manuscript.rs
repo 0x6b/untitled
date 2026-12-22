@@ -1,7 +1,7 @@
 use std::{env, fs, path::Path, process::Command};
 
 use tempfile::{TempDir, tempdir};
-use untitled_git::{Error, Requirement, history, inspect, markers};
+use untitled_vcs::{Error, Requirement, history, inspect, markers};
 
 const FILE: &str = "原稿/第三章.md";
 

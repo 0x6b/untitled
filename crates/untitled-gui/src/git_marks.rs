@@ -12,7 +12,7 @@ use imara_diff::{Algorithm, Diff, InternedInput};
 use rune::{Color, El, el};
 use rune_kit::Kit;
 use untitled_core::editor::{Editor, TextVersion};
-use untitled_git::{Baseline, Status, markers};
+use untitled_vcs::{Baseline, Status, markers};
 
 use crate::{Workspace, review::change_colors};
 
