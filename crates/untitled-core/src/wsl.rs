@@ -1,10 +1,14 @@
 use std::process::Command;
 
+pub(crate) fn is_host(host: &str) -> bool {
+    host.eq_ignore_ascii_case("wsl.localhost") || host.eq_ignore_ascii_case("wsl$")
+}
+
 pub fn directory_args(dir: &str) -> Vec<String> {
     let dir = dir.strip_prefix(r"\\?\").unwrap_or(dir);
     if let Some(unc) = dir.strip_prefix(r"UNC\").or_else(|| dir.strip_prefix(r"\\"))
         && let Some((host, share)) = unc.split_once('\\')
-        && (host.eq_ignore_ascii_case("wsl.localhost") || host.eq_ignore_ascii_case("wsl$"))
+        && is_host(host)
     {
         let (distro, tail) = share.split_once('\\').unwrap_or((share, ""));
         return vec![

@@ -134,6 +134,21 @@ fn persist_document(path: &Path, text: &str, existed: bool) -> Result<()> {
     Ok(())
 }
 #[cfg(windows)]
+fn is_wsl_share(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return false;
+    };
+    match prefix.kind() {
+        Prefix::UNC(host, _) | Prefix::VerbatimUNC(host, _) => {
+            host.to_str().is_some_and(crate::wsl::is_host)
+        }
+        _ => false,
+    }
+}
+
+#[cfg(windows)]
 fn replace_document(temp: NamedTempFile, path: &Path) -> Result<()> {
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
@@ -146,6 +161,12 @@ fn replace_document(temp: NamedTempFile, path: &Path) -> Result<()> {
             exclude: *mut c_void,
             reserved: *mut c_void,
         ) -> i32;
+    }
+    // WSL's 9P shares reject ReplaceFileW (ERROR_NOT_SUPPORTED). Close the
+    // staged file and use a same-directory MoveFileExW without deleting the target.
+    if is_wsl_share(path) {
+        temp.into_temp_path().persist(path)?;
+        return Ok(());
     }
     // Unlike MoveFileEx, ReplaceFile keeps the existing document's ACL.
     let temp = temp.into_temp_path().keep()?; // clear FILE_ATTRIBUTE_TEMPORARY
@@ -1793,6 +1814,16 @@ fn failed_save_as_keeps_the_unformatted_draft_and_original_path() -> Result<()> 
     e.save_file("")?;
     assert_eq!(fs::read_to_string(source)?, "日本語 Rust\n");
     Ok(())
+}
+
+#[test]
+#[cfg(windows)]
+fn only_wsl_shares_bypass_replace_file() {
+    assert!(is_wsl_share(Path::new(r"\\wsl$\Ubuntu\note.md")));
+    assert!(is_wsl_share(Path::new(r"\\?\UNC\WSL.localhost\Debian\下書き.md")));
+    assert!(!is_wsl_share(Path::new(r"\\?\C:\wsl.localhost\note.md")));
+    assert!(!is_wsl_share(Path::new(r"\\server\wsl$\note.md")));
+    assert!(!is_wsl_share(Path::new(r"\\wsl.localhost.example\share\note.md")));
 }
 
 #[test]
