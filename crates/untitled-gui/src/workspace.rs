@@ -1,3 +1,4 @@
+mod checkpoint;
 mod close;
 use std::{
     cell::RefCell, collections::{HashMap, HashSet}, io::Error, mem::replace, ops::Range, path::PathBuf,
@@ -44,8 +45,6 @@ use crate::{
     terminal::Terminal,
     view::{self, TITLE_HEIGHT},
 };
-use std::{thread::sleep, time::Instant};
-use untitled_core::editor::session::CheckpointSchedule;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Panel {
@@ -118,8 +117,7 @@ pub(super) struct Workspace {
     pub(super) endpoint: Option<Endpoint>,
     watch: Option<DiskWatch>,
     pub(super) deferred_disk: Option<DeferredSync>,
-    schedule: CheckpointSchedule,
-    saving: bool,
+    checkpoint: checkpoint::Checkpoint,
     pub(super) searching: bool,
     pub(super) search_wheel: f32,
     pub(super) preedit: String,
@@ -229,10 +227,7 @@ impl Workspace {
         self.chat_follow();
         self.sync_ghosttext();
         self.update_suggestions();
-        if !self.file.as_os_str().is_empty() {
-            self.schedule.schedule(Instant::now());
-            self.save_later();
-        }
+        self.schedule_checkpoint();
     }
 
     pub(super) fn terminal_for(&mut self, id: &WorkspaceId) -> Option<(&mut Terminal, bool)> {
@@ -327,38 +322,6 @@ impl Workspace {
             watch.track(session.tabs.iter().filter_map(|e| e.path.parent()).chain(folders));
         }
     }
-
-    fn save_later(&mut self) {
-        if self.saving || !self.schedule.is_pending() {
-            return;
-        }
-        self.saving = true;
-        let handle = self.handle.clone();
-        spawn(move || {
-            sleep(CheckpointSchedule::INTERVAL);
-            handle.update_if(|s, _| {
-                let Some(save) = s.schedule.prepare_due(s.session.get_mut(), &s.file) else {
-                    s.saving = false;
-                    s.save_later();
-                    return false;
-                };
-                let handle = s.handle.clone();
-                spawn(move || {
-                    let result = save.and_then(|write| write());
-                    handle.update_if(move |s, _| {
-                        s.saving = false;
-                        s.save_later();
-                        if let Err(e) = result {
-                            s.session.get_mut().checkpoint_failed(&e, failure);
-                            return true;
-                        }
-                        false
-                    });
-                });
-                false
-            });
-        });
-    }
 }
 
 // Switching to direct input must not hand composition back to the system IME.
@@ -441,8 +404,7 @@ pub(super) fn app(
             tab_drag: Default::default(),
             watch: None,
             deferred_disk: None,
-            schedule: Default::default(),
-            saving: false,
+            checkpoint: Default::default(),
             searching: false,
             search_wheel: 0.,
             preedit: String::new(),

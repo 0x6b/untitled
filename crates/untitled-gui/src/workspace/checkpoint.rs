@@ -1,0 +1,60 @@
+use std::{
+    thread::{sleep, spawn},
+    time::Instant,
+};
+
+use untitled_core::editor::session::CheckpointSchedule;
+use untitled_host::runtime_log::failure;
+
+use super::Workspace;
+
+#[derive(Default)]
+pub(super) struct Checkpoint {
+    schedule: CheckpointSchedule,
+    saving: bool,
+}
+
+impl Workspace {
+    pub(super) fn schedule_checkpoint(&mut self) {
+        if !self.file.as_os_str().is_empty() {
+            self.checkpoint.schedule.schedule(Instant::now());
+            self.save_later();
+        }
+    }
+
+    fn finish_checkpoint(&mut self) {
+        self.checkpoint.saving = false;
+        self.save_later();
+    }
+
+    fn save_later(&mut self) {
+        if self.checkpoint.saving || !self.checkpoint.schedule.is_pending() {
+            return;
+        }
+        self.checkpoint.saving = true;
+        let handle = self.handle.clone();
+        spawn(move || {
+            sleep(CheckpointSchedule::INTERVAL);
+            handle.update_if(|s, _| {
+                let Some(save) = s.checkpoint.schedule.prepare_due(s.session.get_mut(), &s.file)
+                else {
+                    s.finish_checkpoint();
+                    return false;
+                };
+                let handle = s.handle.clone();
+                spawn(move || {
+                    let result = save.and_then(|write| write());
+                    handle.update_if(move |s, _| {
+                        s.finish_checkpoint();
+                        if let Err(e) = result {
+                            s.session.get_mut().checkpoint_failed(&e, failure);
+                            return true;
+                        }
+                        false
+                    });
+                });
+                false
+            });
+        });
+    }
+}
