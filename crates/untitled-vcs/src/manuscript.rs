@@ -20,8 +20,12 @@ use gix::{
 };
 use imara_diff::{Algorithm, Diff, InternedInput, Interner, Token, UnifiedDiffPrinter};
 
+use crate::provider::{Provider, checkout};
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("Ed cannot commit in a jj workspace yet. Use Terminal (F12) to review and commit with jj.")]
+    JjWorkspace,
     #[error("save the manuscript first")]
     Unsaved,
     #[error("expected a regular file in a worktree")]
@@ -153,7 +157,11 @@ impl Manuscript {
             return Err(Error::NotFile);
         }
         let file = file.canonicalize()?;
-        let repo = discover(file.parent().ok_or(Error::NotFile)?)?;
+        let dir = file.parent().ok_or(Error::NotFile)?;
+        if let Some((Provider::Jj, _)) = checkout(dir)? {
+            return Err(Error::JjWorkspace);
+        }
+        let repo = discover(dir)?;
         let root = repo.workdir().ok_or(Error::NotFile)?.canonicalize()?;
         let path = file.strip_prefix(&root).map_err(|_| Error::NotFile)?.to_owned();
         Ok(Self { repo, root, path })

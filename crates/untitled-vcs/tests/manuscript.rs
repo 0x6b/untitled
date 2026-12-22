@@ -34,6 +34,18 @@ fn book() -> TempDir {
 }
 
 #[test]
+fn jj_takes_precedence_even_when_unreadable_or_added_after_preview() {
+    let dir = book();
+    let file = dir.path().join(FILE);
+    let proposal = inspect(&file, false).unwrap();
+    fs::create_dir(dir.path().join(".jj")).unwrap();
+    assert!(markers(&[], std::slice::from_ref(&file)).is_empty());
+    assert!(matches!(inspect(&file, false), Err(Error::JjWorkspace)));
+    assert!(matches!(proposal.record(&file, false, "test"), Err(Error::JjWorkspace)));
+    assert_eq!(output(dir.path(), &["log", "-1", "--format=%s"]), "初稿\n");
+}
+
+#[test]
 fn markers_keep_both_sides_of_partial_staging_without_writing_the_index() {
     let dir = book();
     let root = dir.path();
