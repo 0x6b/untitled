@@ -1073,6 +1073,30 @@ fn window_blur_keeps_unconfirmed_japanese_when_disk_changes() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "external");
 }
 
+#[cfg(not(feature = "ime"))]
+#[test]
+fn window_blur_waits_for_ime_commit_before_saving() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("note.md");
+    write(&path, "").unwrap();
+    let db = dir.path().join("session.sqlite");
+    let mut session = Session::open_locked(&db, vec![path.clone()], |_| {}).unwrap();
+    session.active().set_mode(Mode::Insert);
+    let mut rt = app(session, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
+    rt.frame(0.);
+    rt.window_focus(true);
+    rt.key(KeyEvent { key: Key::Text("先に".into()), mods: rune::Mods::NONE });
+    rt.frame(0.1);
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), "先に");
+    rt.ime(Ime::Preedit("入力".into(), None, Default::default()));
+    rt.frame(0.1);
+    assert_eq!(rt.state.preedit, "入力");
+    rt.window_focus(false);
+    rt.frame(0.1);
+    assert_eq!(rt.state.session.get_mut().active().buffer.text().trim(), "先に入力");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "先に入力\n");
+}
+
 #[test]
 fn leaving_a_document_saves_only_that_file_and_respects_external_edits() {
     use std::fs::read_to_string;

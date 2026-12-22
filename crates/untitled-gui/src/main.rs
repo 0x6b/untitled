@@ -125,6 +125,11 @@ struct InactiveView {
     tabs: TabOrder,
 }
 
+struct DeferredSync {
+    document: DocumentId,
+    save: bool,
+}
+
 struct Workspace {
     current: WorkspaceId,
     inactive: HashMap<WorkspaceId, InactiveView>,
@@ -162,7 +167,7 @@ struct Workspace {
     tab_drag: TabDragState,
     endpoint: Option<Endpoint>,
     watch: Option<DiskWatch>,
-    deferred_disk: Option<PathBuf>,
+    deferred_disk: Option<DeferredSync>,
     schedule: CheckpointSchedule,
     saving: bool,
     searching: bool,
@@ -205,9 +210,12 @@ impl Workspace {
                 if !s.preedit.is_empty()
                     && !s.chat_focused
                     && !session.tabs.is_empty()
-                    && let Some(path) = paths.take(&session.active().path)
+                    && paths.remove(&session.active().path)
                 {
-                    s.deferred_disk = Some(path);
+                    s.deferred_disk.get_or_insert_with(|| DeferredSync {
+                        document: session.active().buffer.document_id().clone(),
+                        save: false,
+                    });
                 }
                 let files = s.panels.files && s.browser.refresh(&paths);
                 let changed = refresh(&mut session.tabs, &paths, failure) || files;
@@ -283,9 +291,10 @@ impl Workspace {
     fn sync_editor(&mut self, tx: &mut Tx) {
         let session = self.session.get_mut();
         if self.preedit.is_empty()
-            && let Some(path) = self.deferred_disk.take()
+            && let Some(pending) = self.deferred_disk.take()
         {
-            refresh(&mut session.tabs, &[path].into(), failure);
+            let tab = session.all_tabs_mut().find(|ed| ed.buffer.document_id() == &pending.document);
+            sync(tab, pending.save, failure);
         }
         session.active().check_image_label();
         let ed = session.active();
@@ -606,14 +615,20 @@ fn app(mut session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<W
             let composing = (!s.preedit.is_empty() && !s.chat_focused && !session.tabs.is_empty())
                 .then(|| session.panes.active());
             if let Some(i) = composing {
-                s.deferred_disk = Some(session.tabs[i].path.clone());
+                // Rune finishes composition after the blur callback. Keep the save
+                // request even if a watcher or focus gain also requests a refresh.
+                let pending = s.deferred_disk.get_or_insert_with(|| DeferredSync {
+                    document: session.tabs[i].buffer.document_id().clone(),
+                    save: false,
+                });
+                pending.save |= !active;
             }
             let tabs = session
                 .tabs
                 .iter_mut()
                 .enumerate()
                 .filter_map(|(i, ed)| (Some(i) != composing).then_some(ed));
-            let result = sync(tabs, !active && s.preedit.is_empty(), failure);
+            let result = sync(tabs, !active, failure);
             if result.changed || result.failed {
                 s.changed(tx);
             }
