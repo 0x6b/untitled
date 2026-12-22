@@ -257,15 +257,14 @@ impl Metrics {
         kit
     }
 
+    pub fn flat_header(self, kit: &Kit, header: SidebarHeader, background: Color) -> El {
+        solid_background(header.build(kit).h(self.line).pt(0.).radius(0.), background)
+    }
+
     pub fn panel_header(self, kit: &Kit, panel: Panel, header: SidebarHeader) -> El {
         let size = kit.text_size(12.);
-        header
-            .build(kit)
-            .h(self.line)
-            .pt(0.)
+        self.flat_header(kit, header, kit.c.layer_02)
             .pl(8. + size + 4.)
-            .radius(0.)
-            .fill(kit.c.layer_02)
             .child(
                 icon(panel.icon(), size)
                     .color(kit.c.text_muted)

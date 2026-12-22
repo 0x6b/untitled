@@ -153,7 +153,8 @@ fn editor_paints_theme_background_across_panel_toggles() {
         add_file(&mut session, dir.path());
         let theme = session.appearance.theme(dark);
         let paper = Color::srgb(theme["ui.background"].bg.unwrap()).premul_srgb(1.);
-        let surface = rune_kit::Kit::neutral(dark).c.layer_01.premul_srgb(1.);
+        let kit = rune_kit::Kit::neutral(dark);
+        let surface = kit.c.layer_01.premul_srgb(1.);
         assert_ne!(surface, paper);
         let mut rt = app(session, file, None).headless_runtime((1440., 900.), Env::new(dark, 1.));
         rt.frame(0.);
@@ -182,6 +183,7 @@ fn editor_paints_theme_background_across_panel_toggles() {
                 check("editor", paper);
                 if open {
                     check(side, surface);
+                    check("section-header", kit.c.layer_02.premul_srgb(1.));
                 }
             }
         }

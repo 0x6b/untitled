@@ -66,22 +66,10 @@ pub(super) fn panel(
             .build(kit)
     };
     let ctrl = Mods { ctrl: true, ..Mods::NONE };
-    let header = SidebarHeader::new("Search")
-        .action(
-            row()
-                .child(action(
-                    &EYE,
-                    "Toggle preview (p in results, Ctrl+T)",
-                    Key::Command('t'),
-                    ctrl,
-                ))
-                .child(action(&CLOSE, "Close search (Esc)", Key::Escape, Mods::NONE)),
-        )
-        .build(kit)
-        .h(m.line)
-        .pt(0.)
-        .radius(0.)
-        .fill(kit.c.layer_02);
+    let actions = row()
+        .child(action(&EYE, "Toggle preview (p in results, Ctrl+T)", Key::Command('t'), ctrl))
+        .child(action(&CLOSE, "Close search (Esc)", Key::Escape, Mods::NONE));
+    let header = m.flat_header(kit, SidebarHeader::new("Search").action(actions), kit.c.layer_02);
     let field = prompt_field(ed, preedit, width, kit, m, !ed.search_results_focused())
         .w(width)
         .key("search-input")

@@ -414,13 +414,8 @@ impl ReviewCard for Review {
                 actions = actions.child(decide(true));
             }
         }
-        let header = SidebarHeader::new(title)
-            .action(actions)
-            .build(kit)
-            .h(line)
-            .pt(0.)
-            .radius(0.)
-            .fill(kit.c.layer_01);
+        let header =
+            metrics.flat_header(kit, SidebarHeader::new(title).action(actions), kit.c.layer_01);
         let width = width.min(460.);
         let padding = (10., 6.);
         let inner = (width - 2. * (padding.0 + 1.)).max(1.);

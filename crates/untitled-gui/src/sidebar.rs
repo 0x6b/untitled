@@ -1418,7 +1418,6 @@ impl FilePreview {
         kit: &Kit,
         close: fn(&mut Workspace),
     ) -> El {
-        let line = metrics.line;
         let mut preview_kit = metrics.panel_kit(kit);
         preview_kit.ty.text_xsmall_medium = preview_kit.ty.text_xsmall.mono();
         let kit = &preview_kit;
@@ -1429,20 +1428,11 @@ impl FilePreview {
             .on_press(close)
             .build(kit)
             .key("close-preview");
-        col()
+        solid_background(col(), kit.c.layer_01)
             .key("file-overlay")
             .size(width, height)
-            .fill(kit.c.layer_01)
             .clip_soft(0.)
-            .child(
-                SidebarHeader::new(title)
-                    .action(close)
-                    .build(kit)
-                    .h(line)
-                    .pt(0.)
-                    .radius(0.)
-                    .fill(kit.c.layer_02),
-            )
+            .child(metrics.flat_header(kit, SidebarHeader::new(title).action(close), kit.c.layer_02))
             .child(
                 col()
                     .key(key)
