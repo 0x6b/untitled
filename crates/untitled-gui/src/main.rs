@@ -55,6 +55,9 @@ use untitled_host::runtime_log::{debug, failure};
 use workspace::{OS_IME, Panel, SidebarFocus, Workspace, app};
 
 fn main() -> Result<()> {
+    if untitled_assistant::ed::worker()? {
+        return Ok(());
+    }
     let Some((log, paths)) = startup()? else {
         return Ok(());
     };

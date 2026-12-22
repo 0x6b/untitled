@@ -1,3 +1,5 @@
+pub mod javascript;
+
 use std::{
     collections::BTreeMap,
     iter::once,
@@ -74,6 +76,7 @@ pub(super) struct Tab {
 #[derive(Clone)]
 pub struct Document {
     active: Tab,
+    path: PathBuf,
     pub(super) tabs: BTreeMap<String, Tab>,
     pub(super) project: Option<Project>,
     pub(super) chat_scope: Option<String>,
@@ -187,6 +190,7 @@ impl Document {
             target,
             Self {
                 active: Tab { kind, title, text },
+                path: editor.path.clone(),
                 tabs: Default::default(),
                 project: None,
                 chat_scope: editor.persistent_document_id().map(str::to_owned),

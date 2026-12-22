@@ -69,6 +69,7 @@ embed-resource = "3"
 flate2 = "1"
 futures = "0.3"
 gix = { version = "0.90", default-features = false, features = ["sha1", "index", "attributes"] }
+globset = "0.4"
 grep-matcher = "0.1"
 grep-regex = "0.1"
 grep-searcher = "0.1"
@@ -91,6 +92,7 @@ regex = "1"
 regex-cursor = "0.1.5"
 reqwest = { package = "zed-reqwest", version = "=0.12.15-zed", default-features = false, features = ["rustls-tls-native-roots"] }
 rio-vt = { version = "0.5.32", default-features = false }
+rquickjs = { version = "0.15", default-features = false, features = ["std"] }
 rusqlite = { version = "0.43", features = ["backup", "serialize", "bundled"] }
 rustix = { version = "1", features = ["fs"] }
 rune = { git = "https://github.com/anomalyco/rune", rev = "d72137dd89095dedbe59e677477ad34992bc52a0" }

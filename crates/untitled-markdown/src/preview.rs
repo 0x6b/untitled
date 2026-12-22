@@ -30,13 +30,14 @@ pub fn alert_title(kind: Alert) -> &'static str {
 }
 
 pub(crate) fn parser(markdown: &str) -> Parser<'_> {
-    Parser::new_ext(
-        markdown,
-        Options::ENABLE_TABLES
-            | Options::ENABLE_TASKLISTS
-            | Options::ENABLE_STRIKETHROUGH
-            | Options::ENABLE_GFM,
-    )
+    Parser::new_ext(markdown, markdown_options())
+}
+
+pub fn markdown_options() -> Options {
+    Options::ENABLE_TABLES
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_GFM
 }
 
 /// Byte offset after the closing line (including its newline) of a leading YAML mapping.
