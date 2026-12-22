@@ -1389,7 +1389,11 @@ impl Sidebar {
             } else {
                 format!("Review in: {target}")
             };
-            let name = text(label).font(detail).color(kit.c.text_muted).wrap_anywhere().key("target");
+            let name = text(label)
+                .font(detail.mono())
+                .color(kit.c.text_muted)
+                .wrap_anywhere()
+                .key("target");
             item = item.child(if m.role == Role::User { name.self_end() } else { name });
         }
         if m.role == Role::User {
@@ -1550,24 +1554,16 @@ impl Workspace {
         metrics: Metrics,
         marked: &str,
     ) -> El {
-        let header_kit = &metrics.panel_kit(kit);
-        let header = |header| metrics.panel_header(header_kit, crate::Panel::Ed, header);
+        let kit = &metrics.panel_kit(kit);
+        let header = |header| metrics.panel_header(kit, crate::Panel::Ed, header);
         let metrics = metrics.compact();
         let Metrics { theme, font, line, .. } = metrics;
-        // Ed uses compact editor metrics, independent of the surrounding UI scale.
-        let mut chat_kit = kit.clone();
-        let body_font = MarkdownView::body_font(font);
-        chat_kit.ty.ui = body_font;
-        chat_kit.ty.ui_compact = MarkdownView::body_font(font * (11. / 14.)).lh(font * (16. / 14.));
-        chat_kit.ty.text_small_medium = body_font;
-        chat_kit.ty.text_xsmall_medium = body_font;
-        let kit = &chat_kit;
-        let chrome = theme["ui.statusline.inactive"];
-        let ink = Color::srgb(chrome.fg.unwrap());
+        let body_font = kit.ty.ui;
+        let ink = kit.c.text_base;
         let selected = theme["ui.menu.selected"];
         let label = |s: String| text(s).font(body_font).color(ink);
         let title = |s: String| {
-            label(s).font(TextStyle { weight: 700., ..body_font }).w_full().h(line)
+            label(s).font(TextStyle { weight: 600., ..body_font }).w_full().h(line)
         };
         let choice = |s, active| {
             let item = label(s).w_full().h(line);
@@ -1586,14 +1582,15 @@ impl Workspace {
         let btw = chat.thread.btw.is_some();
         let paused = chat.view.file.is_some();
         let messages = &chat.thread.messages;
-        let cell = font * (9. / 16.);
+        let cell = metrics.cell;
         let usage = Meter { fraction: side.chats.usage(), btw };
         let indicators = if matches!(side.screen, Screen::Compose) && !chat.view.confirming() {
             usage.width(kit) + 4. + if chat.running() { kit.text_size(16.) + 4. } else { 0. }
         } else {
             0.
         };
-        let cols = ((width - 30. - indicators) / cell).max(4.) as usize;
+        let inset = 8.;
+        let cols = ((width - 4. * inset - 2. - indicators) / cell).max(4.) as usize;
         side.cols.set(cols);
         let finding = !paused && self.chat.searching();
         let rows = ((height / line) as usize)
@@ -1636,7 +1633,7 @@ impl Workspace {
         };
         let action = |icon, label: &'static str, key, mods| {
             metrics
-                .panel_button(header_kit, icon)
+                .panel_button(kit, icon)
                 .label(label)
                 .on_press(move |s: &mut Workspace, tx: &mut Tx| {
                     if s.composing() || s.chat.prompt().is_some_and(Editor::has_japanese_preedit) {
@@ -1647,7 +1644,7 @@ impl Workspace {
                     s.chat_key(key, mods, tx);
                     s.changed(tx);
                 })
-                .build(header_kit)
+                .build(kit)
                 .key(label)
         };
         let screen = if paused { &Screen::Compose } else { &side.screen };
@@ -1767,7 +1764,7 @@ impl Workspace {
                 let mut actions = row().items_center();
                 if !paused {
                     if !side.chats.detached() && side.handoff.is_none() {
-                        actions = actions.child(button(header_kit, metrics, btw));
+                        actions = actions.child(button(kit, metrics, btw));
                     }
                     actions = actions
                         .child(action(&CLOCK, "History (Ctrl+L)", K::Char('l'), Mods::CONTROL))
@@ -1779,8 +1776,8 @@ impl Workspace {
                         ));
                 }
                 if !messages.is_empty() {
-                    let copy = metrics.panel_button(header_kit, &COPY);
-                    actions = actions.child(copy_button(header_kit, copy, chat.thread.id, None));
+                    let copy = metrics.panel_button(kit, &COPY);
+                    actions = actions.child(copy_button(kit, copy, chat.thread.id, None));
                 }
                 let title = if !btw && selection && !side.chats.detached() {
                     "Ed · Selection"
@@ -1788,8 +1785,17 @@ impl Workspace {
                     "Ed"
                 };
                 let header = if let Some(target) = side.header_target() {
-                    header(SidebarHeader::new(format!("{title} · {target}")).action(actions))
-                        .help(target.to_owned())
+                    let label = format!("{title} · {target}");
+                    let file = Span::new(label.len() - target.len(), label.len()).mono();
+                    let mut bar = header(SidebarHeader::new(label).action(actions));
+                    // SidebarHeader accepts only plain text. Keep its single truncating label.
+                    if let Some(title) =
+                        bar.children.iter_mut().find(|e| e.key_ref() == Some("section-title"))
+                        && let Some(label) = title.children.first_mut()
+                    {
+                        *label = std::mem::replace(label, el()).spans([file]);
+                    }
+                    bar.help(target.to_owned())
                 } else {
                     header(SidebarHeader::new(title).action(actions))
                 };
@@ -1800,7 +1806,7 @@ impl Workspace {
                     .key(format!("history-{}", main.thread.id))
                     .pt(line)
                     // The last message already reserves its hover footer.
-                    .pb(6.)
+                    .pb(8.)
                     .scroll(ScrollSpec { stick_bottom: true });
                 if count > 0 {
                     let ticking =
@@ -1903,10 +1909,10 @@ impl Workspace {
                     "Message Ed"
                 })
                 .w_full()
-                .px(8.)
-                .py(5.)
-                .radius(8.)
-                .fill(if btw && !finding { side_background(kit) } else { kit.c.layer_01 })
+                .px(inset)
+                .py(4.)
+                .radius(kit.radius.md)
+                .fill(if btw && !finding { side_background(kit) } else { kit.c.surface_raised })
                 .border(1., if focused { kit.c.border_focus } else { kit.c.border_muted });
             if !paused {
                 prompt = prompt.on_press(|s: &mut Workspace, tx: &mut Tx| {
@@ -1939,7 +1945,7 @@ impl Workspace {
                     } else {
                         "Streaming…  Ctrl+C to stop"
                     };
-                    text(hint).font(style).color(kit.c.text_muted).pl(3.).truncate()
+                    text(hint).font(kit.ty.ui).color(kit.c.text_muted).pl(4.).truncate()
                 } else if paused {
                     text(value[range.clone()].to_owned()).font(style).color(kit.c.text_muted)
                 } else {
@@ -1969,15 +1975,17 @@ impl Workspace {
                 }
                 prompt = prompt.child(line_view);
             }
-            let field = col().w_full().px(6.);
+            let field = col().w_full().px(inset);
             if let Some(file) = &chat.view.file {
-                bottom = Some(field.pb(4.).gap(6.).child(file.card(kit, font, height)).child(prompt));
+                bottom = Some(
+                    field.pb(inset).gap(8.).child(file.card(kit, font, height)).child(prompt),
+                );
             } else if chat.view.commit.is_some() {
                 bottom = Some(prompt);
             } else if finding {
-                content = content.child(field.pt(6.).child(prompt));
+                content = content.child(field.pt(inset).child(prompt));
             } else {
-                let mut field = field.pb(4.).gap(4.);
+                let mut field = field.pb(inset).gap(4.);
                 if side.focused
                     && marked.is_empty()
                     && !input.has_japanese_preedit()

@@ -64,19 +64,19 @@ impl FileProposal {
             .w_full()
             .max_h((height * 0.35).min(190.))
             .gap(4.)
-            .px(9.)
-            .py(6.)
+            .px(8.)
+            .py(4.)
             .scroll(ScrollSpec { stick_bottom: false })
-            .child(label(self.action().into()).font(TextStyle::new(font, 700.)));
+            .child(label(self.action().into()).font(TextStyle { weight: 600., ..kit.ty.ui }));
         if let WorkspaceId::Project(root) = &self.workspace {
             body = body.child(
-                label(root.display().to_string()).font(kit.ty.ui_compact).color(kit.c.text_muted),
+                label(root.display().to_string()).font(kit.ty.ui_compact.mono()).color(kit.c.text_muted),
             );
         }
         if let FileOperation::Move { from, .. } = self.pending.operation() {
-            body = body.child(label(format!("From: {from}")));
+            body = body.child(label(format!("From: {from}")).font(kit.ty.ui.mono()));
         }
-        body = body.child(label(format!("To: {path}")));
+        body = body.child(label(format!("To: {path}")).font(kit.ty.ui.mono()));
         if let Some(contents) = contents {
             let preview = if contents.is_empty() {
                 label("Empty file".into()).color(kit.c.text_muted)

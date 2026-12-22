@@ -72,7 +72,7 @@ impl Workspace {
                 .gap(6.)
                 .w_full()
                 .py(2.)
-                .child(name.font(kit.ty.ui).min_w(0.).shrink().truncate())
+                .child(name.font(kit.ty.ui.mono()).min_w(0.).shrink().truncate())
                 .child(el().grow(1.))
                 .child(text(status).font(kit.ty.ui_compact).color(kit.c.text_muted))
                 .help(path);

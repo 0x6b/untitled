@@ -124,7 +124,7 @@ impl Commit {
             .scroll(ScrollSpec { stick_bottom: false });
         let Some(p) = &self.proposal else {
             return body
-                .child(label(self.path.display().to_string()))
+                .child(label(self.path.display().to_string()).font(kit.ty.ui.mono()))
                 .child(label("Save the entire file first, including Markdown formatting.".into()));
         };
         body = body
@@ -134,9 +134,12 @@ impl Commit {
                     p.worktree.file_name().unwrap_or_default().to_string_lossy(),
                     p.branch
                 ))
-                .font(TextStyle::new(font, 700.)),
+                .font(TextStyle::new(font, 700.).mono()),
             )
-            .child(label(format!("{} · since {}", p.path.display(), &p.head.to_string()[..7])));
+            .child(
+                label(format!("{} · since {}", p.path.display(), &p.head.to_string()[..7]))
+                    .font(kit.ty.ui.mono()),
+            );
         let identity = |id: &Identity| {
             format!(
                 "{} <{}>",
