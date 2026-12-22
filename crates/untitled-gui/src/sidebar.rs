@@ -57,8 +57,10 @@ use crate::tests::panel_key;
 #[cfg(test)]
 use crate::tests::repeat_key;
 use crate::{
-    GuiCommand, K, Menu, Mods, Session, SidebarFocus, Workspace, markdown::MarkdownView,
-    palette::prompt_field, view::Metrics,
+    GuiCommand, K, Menu, Mods, Session, SidebarFocus, Workspace,
+    markdown::MarkdownView,
+    palette::prompt_field,
+    view::{Metrics, solid_background},
 };
 
 fn file_path(editor: &Editor) -> Option<&Path> {
@@ -1086,9 +1088,8 @@ impl Browser {
                     s.changed(tx);
                 });
             if i + 1 == current {
-                // Keep borderless rows off Rune's large opaque rectangle path.
                 let bg = Color::srgb(metrics.theme["ui.cursorline"].bg.unwrap());
-                row = row.gradient(bg, bg);
+                row = solid_background(row, bg);
             }
             if focused && i + 1 == selected {
                 row = row.border(1., kit.c.border_focus);
@@ -1264,7 +1265,7 @@ impl Browser {
                     }
                 }
                 if active.as_deref() == Some(info.id) {
-                    row = row.gradient(highlight, highlight).hover(highlight);
+                    row = solid_background(row, highlight).hover(highlight);
                 }
                 if info.selected && s.browser.focused && s.browser.editing_filter.is_none() {
                     row = row.border(1., border);

@@ -37,7 +37,11 @@ use untitled_core::wsl::directory_args;
 use super::tests::editor;
 #[cfg(test)]
 use crate::tests::panel_key;
-use crate::{K, Mods, Panel, Workspace, WorkspaceId, ipc::Endpoint, view::Metrics};
+use crate::{
+    K, Mods, Panel, Workspace, WorkspaceId,
+    ipc::Endpoint,
+    view::{Metrics, solid_background},
+};
 
 fn dark_palette() -> List {
     let mut colors = Colors::default();
@@ -445,10 +449,9 @@ impl Shell {
             Panel::Terminal,
             SidebarHeader::new(title),
         );
-        let mut body = el()
+        let mut body = solid_background(el(), kit.c.layer_01)
             .key("terminal")
             .size(width, height)
-            .gradient(kit.c.layer_01, kit.c.layer_01)
             .clip_soft(0.)
             .on_press(|s: &mut Workspace, tx: &mut Tx| {
                 if s.composing() {

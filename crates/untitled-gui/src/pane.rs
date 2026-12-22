@@ -25,7 +25,7 @@ use untitled_core::editor::{Editor, InputOrigin, MenuRow, TextVersion};
 use untitled_host::startup;
 use untitled_layout::{candidate_panel, whitespace_mark};
 use untitled_presentation::{cursor_details, menu_label, mode_badge, startup_clock_row};
-use view::{Metrics, caret_color, wheel_steps};
+use view::{Metrics, caret_color, solid_background, wheel_steps};
 
 use super::*;
 
@@ -107,9 +107,7 @@ fn render_row(cells: &[PaintedCell<'_>], m: Metrics, ligatures: bool) -> El {
             .center()
             .absolute(first.col as f32 * m.cell, 0.);
         if let Some(bg) = first.background {
-            // Keep long selections on the same paint path as short runs and newlines.
-            // Rune can promote opaque fills from 4096 device pixels to a separate pipeline.
-            glyph = glyph.gradient(bg, bg);
+            glyph = solid_background(glyph, bg);
         }
         if let Some((bg, insert)) = first.bar {
             let (w, h) = if insert { (2., m.line) } else { (width, 3.) };

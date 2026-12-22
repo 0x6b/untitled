@@ -37,6 +37,12 @@ pub const TITLE_HEIGHT: f32 = if cfg!(target_os = "macos") { 34. } else { 28. };
 const MIN_ZOOM: i8 = -5;
 const MAX_ZOOM: i8 = 14;
 
+// Keep panels and highlights on the same paint path at every size. Rune can
+// promote plain fills to its opaque rectangle pipeline as their bounds change.
+pub(super) fn solid_background(element: El, color: Color) -> El {
+    element.gradient(color, color)
+}
+
 impl Workspace {
     pub(super) fn zoom(&mut self, steps: isize) {
         let zoom = &mut self.session.get_mut().zoom_steps;
@@ -577,11 +583,9 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     } else {
         None
     };
-    let mut editor = row()
+    let mut editor = solid_background(row(), paper)
         .key(if preview { "reading" } else { "editor" })
-        .size(main, pane_h)
-        // Repaint over the old panel area without Rune's large opaque-rect fast path.
-        .gradient(paper, paper);
+        .size(main, pane_h);
     if let Some(overlay) = overlay {
         // Clip the covered side without moving the document or changing its wrap width.
         let from_left = search || s.chat.reference().is_none();
@@ -636,7 +640,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 .sidebar(
                     &s.panels.left.borrow(),
                     |s: &mut Workspace| s.panels.left.get_mut(),
-                    files.gradient(surface, surface),
+                    solid_background(files, surface),
                 )
                 .on_sidebar_width_change_tx(move |s: &mut Workspace, size, tx| {
                     if search {
@@ -654,7 +658,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 .inspector(
                     &s.panels.right.borrow(),
                     |s: &mut Workspace| s.panels.right.get_mut(),
-                    chat.gradient(surface, surface),
+                    solid_background(chat, surface),
                 )
                 .on_inspector_width_change_tx(|s: &mut Workspace, size, tx| {
                     s.session.get_mut().display.sidebar_width = Some(size);

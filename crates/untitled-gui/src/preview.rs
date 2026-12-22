@@ -61,7 +61,7 @@ use crate::{
     inline_images::read_local,
     markdown::MarkdownView,
     review::{ReviewCard, source_changes},
-    view::Metrics,
+    view::{Metrics, solid_background},
 };
 
 struct Page {
@@ -351,12 +351,10 @@ impl Workspace {
         let (_, blocks) = previews.embedded.as_ref().unwrap();
         let index = blocks.partition_point(|block| block.start <= byte).saturating_sub(1);
         let view = MarkdownView::preview(kit, width, m.font);
-        let panel = col()
+        let panel = solid_background(col(), view.paper)
             .key("preview")
             .w_full()
             .h_full()
-            // Avoid Rune's large opaque-rect fast path, as in the editor.
-            .gradient(view.paper, view.paper)
             .px(8.)
             .py(8.)
             .on_layout_tx(|s: &mut Workspace, rect, tx| {
