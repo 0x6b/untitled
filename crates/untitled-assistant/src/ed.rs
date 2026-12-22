@@ -16,7 +16,7 @@ use untitled_openai::{Role, chat as stream, chat_instructions, function};
 use untitled_store::{chat, chat::Thread};
 use untitled_tools::Tool;
 pub use untitled_tools::{
-    Action, Document, ProjectEdits, Receipt, Target, ToolResult, valid_project_file,
+    Action, Document, ProjectEdits, Receipt, Target, ToolResult, project_markdown, valid_project_file,
 };
 
 use crate::{definitions::Turn, review::Review};

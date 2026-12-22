@@ -13,7 +13,7 @@ use std::{
 use ignore::{DirEntry, WalkBuilder};
 use schemars::JsonSchema;
 use serde::Serialize;
-use untitled_core::uri::Uri;
+use untitled_core::{editor::is_markdown, uri::Uri};
 
 use super::{
     Action, ChangeSet, Document, Receipt, ToolResult,
@@ -65,6 +65,18 @@ pub fn valid_project_file(root: &Path, path: &Path) -> bool {
         && project.text(path).is_some()
 }
 
+/// Use the same file eligibility and live snapshots as project review.
+pub fn project_markdown(
+    root: PathBuf,
+    open: HashMap<PathBuf, Arc<String>>,
+) -> impl Iterator<Item = (PathBuf, Option<Arc<String>>)> {
+    let project = Project { root, open, review: Review::default() };
+    project.walk(None).filter(|p| is_markdown(p)).map(move |path| {
+        let text = project.text(&path);
+        (path, text)
+    })
+}
+
 #[derive(Serialize, JsonSchema)]
 pub(super) struct ProjectFile {
     uri: String,
@@ -80,7 +92,7 @@ impl Project {
         self.walk(None)
     }
 
-    fn walk(&self, target: Option<PathBuf>) -> impl Iterator<Item = PathBuf> + '_ {
+    fn walk(&self, target: Option<PathBuf>) -> impl Iterator<Item = PathBuf> + use<> {
         WalkBuilder::new(&self.root)
             .require_git(false)
             .sort_by_file_path(Path::cmp)

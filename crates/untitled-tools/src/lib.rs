@@ -7,6 +7,6 @@ mod project;
 mod tools;
 mod turn;
 
-pub use project::{ProjectEdits, valid_project_file};
+pub use project::{ProjectEdits, project_markdown, valid_project_file};
 pub use tools::{AgentItem, CloseAgent, SpawnAgent, Tool, WaitAgent, agent_tools, tools};
 pub use turn::{Action, ChangeSet, Document, ProposedEdit, Receipt, Target, ToolResult};
