@@ -6,6 +6,7 @@ mod context;
 mod ed;
 mod font;
 mod ghosttext;
+mod git_marks;
 mod inline_images;
 mod input;
 mod ipc;
@@ -151,6 +152,7 @@ struct Workspace {
     project_reviews: HashMap<(i64, usize), review::ProjectReview>,
     terminal: RefCell<Terminal>,
     browser: Browser,
+    git: git_marks::Git,
     ghosttext: GhostText,
     nes: Nes,
     prediction: Prediction,
@@ -227,6 +229,7 @@ impl Workspace {
         }));
         self.start_ghosttext();
         self.changed(tx);
+        self.poll_git();
     }
 
     fn save_on_focus_change(&mut self) {
@@ -575,6 +578,7 @@ fn app(mut session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<W
             project_reviews: Default::default(),
             terminal: Default::default(),
             browser: Default::default(),
+            git: Default::default(),
             ghosttext: Default::default(),
             nes: Default::default(),
             prediction: Default::default(),

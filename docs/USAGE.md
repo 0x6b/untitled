@@ -429,7 +429,9 @@ Use `:cycle-file-sort`, `:toggle-file-preview`, `:filter-files` or `:open-files-
 
 Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> or run `:toggle-file-browser` to toggle Explorer or prompt for a folder outside a project. The tree stays rooted at the project folder, even for scratch tabs. Expanded folders update when files appear, disappear or change names. Explorer hides names starting with `.` and lists files that look like UTF-8 text in the first 512 bytes.
 
-An amber dot at the top right of a file icon means a lint finding or review proposal awaits a decision.
+An amber dot at the top right of a file icon means a lint finding or review proposal awaits a decision. File names are blue if any changes on disk are unstaged and green if all changes are staged.
+
+Git markers refresh in the background and cover regular UTF-8 files in the index up to 2 MiB. They skip conflicts and untracked files. They compare text without running Git filters, so conversions and file permissions can give different results in `git status`.
 
 Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> or run `:toggle-outline` to toggle Outline. It includes unsaved headings and follows the cursor, or the top of the page when scrolling or reading. It keeps two headings on either side of the current section when space permits. Click a heading to jump there without leaving the editor or preview.
 

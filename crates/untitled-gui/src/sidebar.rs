@@ -11,7 +11,7 @@ use std::fs::write;
 use std::{
     cell::{Cell, OnceCell, Ref, RefCell},
     cmp::Reverse,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs::{File, metadata, read_dir},
     io::{Read, Result},
     iter::once,
@@ -117,6 +117,7 @@ pub struct Browser {
     dir: PathBuf,
     active: Option<PathBuf>,
     entries: Vec<BrowserEntry>,
+    rendered_files: RefCell<HashSet<usize>>,
     tree: TreeModel<FileNode<usize>>,
     error: Option<String>,
     order: FileOrder,
@@ -228,6 +229,16 @@ fn files_preview_renders_only_markdown() {
 }
 
 impl Browser {
+    pub fn git_paths(&self) -> Vec<PathBuf> {
+        self.rendered_files
+            .borrow()
+            .iter()
+            .filter_map(|&i| self.entries.get(i))
+            .filter(|e| !e.directory)
+            .map(|e| e.path.clone())
+            .collect()
+    }
+
     pub fn composing(&self) -> bool {
         self.marked.is_some()
     }
@@ -1108,6 +1119,7 @@ impl Browser {
         metrics: Metrics,
         kit: &Kit,
     ) -> El {
+        self.rendered_files.borrow_mut().clear();
         let reviews = state.reviews.borrow();
         let pending: HashSet<_> = session
             .tabs
@@ -1203,6 +1215,17 @@ impl Browser {
         let indent = style.indent;
         let icon = kit.text_size(16.);
         let icon_left = style.padding + icon + 4.;
+        let git_colors: HashMap<_, _> = state.git.files.iter()
+            .filter(|(path, _)| path.starts_with(&self.dir))
+            .filter_map(|(path, status)| {
+                let color = match (status.changed, status.staged) {
+                    (true, _) => crate::git_marks::blue(kit),
+                    (false, true) => crate::review::change_colors(kit).1,
+                    (false, false) => return None,
+                };
+                Some((self.id(path), color))
+            })
+            .collect();
         let amber = Color::srgb(if kit.dark { 0xffbd45 } else { 0xb45a00 });
         let active = self.active.as_deref().map(|path| self.id(path));
         let highlight = Color::srgb(theme["ui.cursorline"].bg.unwrap());
@@ -1215,11 +1238,18 @@ impl Browser {
         .name("Explorer")
         .style(style)
         .scroll_bar(true)
-        .row(TreeItem::file)
+        .row(move |node, info| {
+            let item = TreeItem::file(node, info);
+            match git_colors.get(info.id) {
+                Some(&color) => item.label_color(color),
+                None => item,
+            }
+        })
         .row_el(move |s, node, info, mut row| {
             if s.browser.readable(node) {
                 row = row.radius(0.);
                 if let Some(i) = node.data && !s.browser.entries[i].directory {
+                    s.browser.rendered_files.borrow_mut().insert(i);
                     let path = &s.browser.entries[i].path;
                     let x = icon_left + info.depth as f32 * indent;
                     let y = (line - icon) / 2.;
