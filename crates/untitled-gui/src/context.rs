@@ -11,7 +11,7 @@ use untitled_assistant::definitions::Restore;
 use untitled_core::editor::{
     action::Action,
     context::EditContext,
-    named::{Builtin, CopyCommand, TabCommand, WorkspaceCommand},
+    named::{Builtin, TabCommand, WorkspaceCommand},
     session::{LastTab, absolute},
 };
 #[cfg(not(any(target_os = "macos", windows)))]
@@ -200,6 +200,39 @@ impl Menu {
             .build_overlay(&kit, layer);
     }
 
+    fn move_items(mut menu: rune_kit::Menu, path: &Path, explorer: bool) -> rune_kit::Menu {
+        for (label, key, command) in [
+            ("Rename…", "r", Builtin::RenameFile),
+            ("Move…", "m", Builtin::MoveFile),
+        ] {
+            let path = path.to_owned();
+            menu = menu.item(item(label, if explorer { key } else { "" }, move |s, _| {
+                s.prompt_project_file(command, &path, false);
+            }));
+        }
+        menu
+    }
+
+    fn path_items(
+        mut menu: rune_kit::Menu,
+        path: &Path,
+        relative: Option<&Path>,
+        shortcut: &str,
+    ) -> rune_kit::Menu {
+        let path = path.to_owned();
+        menu = menu.item(item("Copy Absolute Path", "", {
+            let path = path.clone();
+            move |_, tx| tx.copy(path.display().to_string())
+        }));
+        if let Some(relative) = relative.filter(|p| !p.as_os_str().is_empty()) {
+            let relative = relative.display().to_string();
+            menu = menu.item(item("Copy Relative Path", "", move |_, tx| tx.copy(relative.clone())));
+        }
+        menu.separator().item(item("Reveal in File Manager", shortcut, move |s, _| {
+            s.reveal_path(&path);
+        }))
+    }
+
     fn explorer_menu(
         session: &Session,
         point: PointerPress,
@@ -217,10 +250,7 @@ impl Menu {
             menu = menu.item(prompt("Save Scratch As…", Builtin::Write));
         }
         if !dir {
-            menu = menu
-                .item(prompt("Rename File…", Builtin::RenameFile))
-                .item(prompt("Move File…", Builtin::MoveFile))
-                .separator();
+            menu = Self::move_items(menu.separator(), path, true).separator();
             let can_permalink = absolute(path).is_ok_and(|path| {
                 session.all_tabs().any(|ed| ed.path == path && ed.can_permalink())
             });
@@ -238,8 +268,8 @@ impl Menu {
                 ));
             }
         }
-        let path = path.to_owned();
-        menu.separator().item(item("Reveal in File Manager", "", move |s, _| s.reveal_path(&path)))
+        let relative = session.project_root().and_then(|root| path.strip_prefix(root).ok());
+        Self::path_items(menu.separator(), path, relative, "x")
     }
 
     fn link_items(
@@ -264,28 +294,23 @@ impl Menu {
     fn tab_menu(session: &Session, point: PointerPress, i: usize) -> rune_kit::Menu {
         let mut menu = context_menu("tab-context", el(), Some(point)).label("Tab");
         let ed = &session.tabs[i];
+        let project_file = session.project_root().is_some_and(|root| ed.path.starts_with(root));
+        if project_file {
+            menu = Self::move_items(menu, &ed.path, false).separator();
+        } else if ed.path.as_os_str().is_empty() {
+            menu = menu
+                .item(item("Save Scratch As…", "", move |s, _| {
+                    let session = s.session.get_mut();
+                    session.panes.select(i);
+                    session.prompt_file_command(Builtin::Write, "");
+                }))
+                .separator();
+        }
         if ed.document_uri().is_some() {
-            menu = Self::link_items(menu, session, i, false);
-            if ed.path.parent().is_none() {
-                menu = menu.separator();
-            }
+            menu = Self::link_items(menu, session, i, false).separator();
         }
         if ed.path.parent().is_some() {
-            for (label, cmd) in [
-                ("Copy File Path", CopyCommand::CopyPath),
-                ("Copy Relative Path", CopyCommand::CopyRelative),
-            ] {
-                menu = menu.item(item(label, "", move |s, tx| {
-                    let session = s.session.get_mut();
-                    match cmd.text(&session.tabs[i]) {
-                        Ok(text) => tx.copy(text),
-                        Err(msg) => session.active().msg = msg.into(),
-                    }
-                }));
-            }
-            menu = menu
-                .item(item("Reveal in File Manager", "", move |s, _| s.reveal_file(i)))
-                .separator();
+            menu = Self::path_items(menu, &ed.path, ed.project_relative_path(), "").separator();
         }
         for (label, cmd) in
             [("Split Right", WorkspaceCommand::Vsplit), ("Split Down", WorkspaceCommand::Hsplit)]

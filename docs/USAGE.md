@@ -476,7 +476,8 @@ Outline hides when there are no headings. If both panels are visible, drag the d
 | <kbd>l</kbd>, → or <kbd>Enter</kbd> | Expand or collapse the folder, or open the file in an editor tab. |
 | Click an entry | Toggle a folder or open a file. While preview is on, clicking a file only selects it for preview. Press <kbd>Enter</kbd> or <kbd>l</kbd> to open it. |
 | <kbd>r</kbd> / <kbd>m</kbd> | Rename / move the selected file. Edit the path in the command palette, then press <kbd>Enter</kbd> to confirm or <kbd>Esc</kbd> to cancel. |
-| Right-click a file | Choose **Rename File…** or **Move File…** to open the clicked file and edit its destination in the command palette. **Reveal in File Manager** acts on the clicked file without opening it in a tab. |
+| Right-click a project file or its tab | Choose **Rename…** or **Move…** to edit its destination in the command palette. **Reveal in File Manager** works without opening a new tab. |
+| Right-click a file, folder or file tab | **Copy Absolute Path** copies the full path. **Copy Relative Path** starts at the project root, for example `chapters/draft.md`. |
 | Right-click a folder, file or empty space | Choose **New File…** or, with a scratch tab active, **Save Scratch As…**. The palette starts in the folder, the file’s parent or the project root, respectively. |
 | <kbd>h</kbd> or ← | Collapse the selected folder if expanded, otherwise collapse its parent up to the project root. |
 | <kbd>x</kbd> | Reveal the selected file or folder in the system file manager. On Linux, open its parent folder. |

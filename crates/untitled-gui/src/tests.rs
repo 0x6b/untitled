@@ -1526,7 +1526,8 @@ fn explorer_file_menu_targets_clicked_entry_and_waits_for_enter() {
     };
     let (_, y) = rt.find("\"chapters\"").unwrap();
     right_click(&mut rt, 88., y);
-    assert!(rt.find("Rename File…").is_none());
+    assert!(rt.find("Rename…").is_none());
+    assert!(rt.find("Copy Relative Path").is_some());
     assert!(rt.find("Reveal in File Manager").is_some());
     choose(&mut rt, "Save Scratch As…");
     assert_eq!(rt.state.session.get_mut().active().cmd, "w chapters/");
@@ -1536,11 +1537,14 @@ fn explorer_file_menu_targets_clicked_entry_and_waits_for_enter() {
 
     let (_, y) = rt.find("\"draft.md\"").unwrap();
     right_click(&mut rt, 88., y);
-    for label in ["New File…", "Rename File…", "Copy Link", "Reveal in File Manager"] {
+    for label in ["New File…", "Rename…", "Copy Link", "Copy Absolute Path", "Reveal in File Manager"] {
         assert!(rt.find(label).is_some(), "{label}");
     }
     assert!(rt.find("Save Scratch As…").is_none());
-    choose(&mut rt, "Move File…");
+    choose(&mut rt, "Copy Relative Path");
+    assert_eq!(rt.state.session.get_mut().active().path, folder.join("notes.md"));
+    right_click(&mut rt, 88., y);
+    choose(&mut rt, "Move…");
     assert_eq!(rt.state.session.get_mut().active().cmd, "move-file draft.md");
     press(&mut rt, Key::Text("chapters/".into()));
     assert!(draft.exists());
@@ -1550,12 +1554,13 @@ fn explorer_file_menu_targets_clicked_entry_and_waits_for_enter() {
     assert!(rt.find("\"draft.md\"").is_none());
     let (_, y) = rt.find("\"chapters\"/\"draft.md\"").unwrap();
     right_click(&mut rt, 88., y);
-    choose(&mut rt, "Rename File…");
+    choose(&mut rt, "Rename…");
     press(&mut rt, Key::Text("-2".into()));
     assert_eq!(rt.state.session.get_mut().active().cmd, "rename-file chapters/draft-2.md");
     press(&mut rt, Key::Escape);
     assert!(folder.join("draft.md").exists());
     right_click(&mut rt, 90., 260.);
+    assert!(rt.find("Copy Relative Path").is_none());
     choose(&mut rt, "New File…");
     assert_eq!(rt.state.session.get_mut().active().cmd, "new-file ");
     press(&mut rt, Key::Text("intro.md".into()));
@@ -1966,6 +1971,39 @@ fn context_menu_quotes_the_selection_and_targets_the_clicked_task() {
 }
 
 #[test]
+fn tab_context_menu_targets_the_clicked_project_file_or_scratch() {
+    let dir = temp_project().unwrap();
+    let draft = dir.path().join("draft.md");
+    write(&draft, "Draft").unwrap();
+    let mut rt = editor("");
+    rt.update(|s, tx| {
+        let session = s.session.get_mut();
+        session.open_folder(dir.path()).unwrap();
+        session.add(Some(draft.clone())).unwrap();
+        session.new_scratch();
+        s.changed(tx);
+    });
+    rt.frame(0.2);
+    let (x, y) = rt.find("t-0").unwrap();
+    right_click(&mut rt, x, y);
+    assert!(rt.find("New File…").is_none());
+    assert!(rt.find("Copy Absolute Path").is_some());
+    assert!(rt.find("Copy Relative Path").is_some());
+    assert!(rt.find("Move…").is_some());
+    choose(&mut rt, "Rename…");
+    assert_eq!(rt.state.session.get_mut().active().path, draft);
+    assert_eq!(rt.state.session.get_mut().active().cmd, "rename-file draft.md");
+    rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
+    rt.frame(0.2);
+    let (x, y) = rt.find("t-1").unwrap();
+    right_click(&mut rt, x, y);
+    assert!(rt.find("Rename…").is_none());
+    choose(&mut rt, "Save Scratch As…");
+    assert_eq!(rt.state.session.get_mut().active().cmd, "w ");
+    assert!(rt.state.session.get_mut().active().path.as_os_str().is_empty());
+}
+
+#[test]
 fn tab_context_menu_splits_a_background_tab_and_confirms_dirty_closes() {
     let dir = tempdir().unwrap();
     let file = dir.path().join("session.sqlite");
@@ -1978,7 +2016,7 @@ fn tab_context_menu_splits_a_background_tab_and_confirms_dirty_closes() {
     rt.frame(0.02);
     let (x, y) = rt.find("t-0").unwrap();
     right_click(&mut rt, x, y);
-    assert!(rt.find("Copy File Path").is_none());
+    assert!(rt.find("Copy Absolute Path").is_none());
     choose(&mut rt, "Split Right");
     assert_eq!(rt.state.session.get_mut().panes.tabs(), &[1, 0]);
     right_click(&mut rt, x, y);
