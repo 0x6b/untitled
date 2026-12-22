@@ -1,7 +1,8 @@
 use std::{
     cell::RefCell,
     collections::HashMap,
-    io,
+    io::Result,
+    ops::Range,
     path::PathBuf,
     rc::Rc,
     sync::{
@@ -14,7 +15,7 @@ use std::{
 use imara_diff::{Algorithm, Diff, InternedInput, Token};
 use rune::AppHandle;
 use unicode_segmentation::UnicodeSegmentation;
-use untitled_core::editor::archive;
+use untitled_core::editor::archive::read;
 use untitled_vcs::{read_parent, read_version};
 
 use super::{HistoryFile, Version, Workspace, line_diff};
@@ -26,9 +27,11 @@ pub(super) enum Counts {
     Unavailable,
 }
 
+type StatsRequest = (String, Arc<HistoryFile>, Version, i64);
+
 #[derive(Default)]
 pub(super) struct Stats {
-    queue: Option<Sender<(String, Arc<HistoryFile>, Version, i64)>>,
+    queue: Option<Sender<StatsRequest>>,
     cache: RefCell<HashMap<String, Counts>>,
     pub(super) excerpts: Rc<RefCell<HashMap<String, String>>>,
 }
@@ -42,8 +45,10 @@ fn excerpt(lines: &InternedInput<&str>, diff: &Diff) -> String {
         let graphemes = |token: &Token| lines.interner[*token].graphemes(true);
         if before.is_empty() || after.is_empty() {
             let (sign, tokens) = if before.is_empty() { ("+", after) } else { ("−", before) };
-            if let Some(line) =
-                tokens.iter().map(|&t| lines.interner[t].trim()).find(|s| !s.is_empty())
+            if let Some(line) = tokens
+                .iter()
+                .map(|&t| lines.interner[t].trim())
+                .find(|s| !s.is_empty())
             {
                 return format!("{sign} {}", shorten(line.graphemes(true)));
             }
@@ -53,7 +58,7 @@ fn excerpt(lines: &InternedInput<&str>, diff: &Diff) -> String {
         chars.update_after(after.iter().flat_map(graphemes));
         let changes = Diff::compute(Algorithm::Myers, &chars);
         for change in changes.hunks() {
-            let part = |tokens: &[Token], range: std::ops::Range<u32>| {
+            let part = |tokens: &[Token], range: Range<u32>| {
                 let tokens = &tokens[range.start as usize..range.end as usize];
                 shorten(tokens.iter().map(|&t| chars.interner[t]))
             };
@@ -100,18 +105,18 @@ impl Stats {
     // Only virtual rows requested by the tree enqueue work. One reader per panel
     // keeps rapid scrolling from starting a thread for every revision.
     pub(super) fn start(db: PathBuf, scan: &Arc<()>, handle: AppHandle<Workspace>) -> Self {
-        let (queue, requests) = channel::<(String, Arc<HistoryFile>, Version, i64)>();
+        let (queue, requests) = channel::<StatsRequest>();
         let ticket = Arc::downgrade(scan);
         spawn(move || {
             for (key, file, version, parent) in requests {
                 let path = &file.path;
                 let local = |id| {
-                    if id == 0 { Ok(String::new()) } else { archive::read(&db, &file.document, id) }
+                    if id == 0 { Ok(String::new()) } else { read(&db, &file.document, id) }
                 };
                 if ticket.upgrade().is_none() {
                     break;
                 }
-                let result = (|| -> io::Result<_> {
+                let result = (|| -> Result<_> {
                     let local_only = matches!(version, Version::Local(_));
                     let (before, after) = match version {
                         Version::Local(id) => (local(parent)?, local(id)?),
@@ -153,7 +158,10 @@ impl Stats {
             return counts;
         }
         let Some(queue) = &self.queue else { return Counts::Unavailable };
-        if queue.send((key.to_owned(), file.clone(), version.clone(), parent)).is_err() {
+        if queue
+            .send((key.to_owned(), file.clone(), version.clone(), parent))
+            .is_err()
+        {
             return Counts::Unavailable;
         }
         cache.insert(key.to_owned(), Counts::Pending);

@@ -5,7 +5,13 @@ mod timeline;
 mod view;
 
 use std::{
+    cell::Cell,
+    cmp::Reverse,
+    collections::HashMap,
+    fs::read_to_string,
     io,
+    io::Error,
+    mem::take,
     path::PathBuf,
     sync::{
         Arc,
@@ -18,14 +24,15 @@ use std::{
 use imara_diff::{Algorithm, BasicLineDiffPrinter, Diff, InternedInput};
 use rune::Tx;
 use rune_kit::TreeModel;
+use stats::Stats;
 use untitled_core::editor::{
-    TextVersion,
-    archive::{self, HistoryFile},
+    Editor, TextVersion,
+    archive::{self, HistoryFile, history_files, project_files},
 };
-use untitled_store::HistoryRow;
-use untitled_vcs::{FileVersion, project_history, read_version};
+use untitled_store::{HistoryRow, checkpoint, history_rows};
+use untitled_vcs::{FileVersion, project_history, read_parent, read_version};
 
-use crate::{K, Menu, Mods, Panel, SidebarFocus, Workspace};
+use crate::{K, Menu, Mods, Panel, SidebarFocus, Workspace, input::copy};
 
 #[derive(Clone)]
 enum Version {
@@ -38,7 +45,7 @@ struct Entry {
     file: Arc<HistoryFile>,
     label: String,
     stamp: String,
-    compact: std::cell::Cell<usize>,
+    compact: Cell<usize>,
     version: Option<Version>,
     commit: Option<usize>,
     parent: i64,
@@ -60,8 +67,8 @@ pub(super) struct History {
     local: Vec<(Arc<HistoryFile>, HistoryRow)>,
     commits: Vec<(PathBuf, FileVersion)>,
     tree: TreeModel<Entry>,
-    groups: std::collections::HashMap<String, Vec<usize>>,
-    stats: stats::Stats,
+    groups: HashMap<String, Vec<usize>>,
+    stats: Stats,
     split: Option<f32>,
     pinned: Option<String>,
     preview: Option<Preview>,
@@ -83,7 +90,10 @@ impl History {
     }
 
     fn commit_hash(&self, id: &str) -> Option<&str> {
-        self.commit(self.tree.get(id)?)?.id.split_once(':').map(|(_, hash)| hash)
+        self.commit(self.tree.get(id)?)?
+            .id
+            .split_once(':')
+            .map(|(_, hash)| hash)
     }
 
     fn version(&self, id: &str) -> Option<Version> {
@@ -116,11 +126,14 @@ impl Workspace {
         if self.sidebar_focus != Some(SidebarFocus::History) && h.preview.is_some() {
             h.close_preview();
         }
-        let root = session.project_root().filter(|_| self.panels.history).map(PathBuf::from);
+        let root = session
+            .project_root()
+            .filter(|_| self.panels.history)
+            .map(PathBuf::from);
         let target = (root.is_some() && !session.tabs.is_empty())
             .then(|| session.active())
             .and_then(|ed| ed.persistent_document_id().map(|id| (id.to_owned(), ed.path.clone())));
-        let (document, path) = target.map(|(id, p)| (Some(id), p)).unwrap_or_default();
+        let (document, path) = target.map_or_default(|(id, p)| (Some(id), p));
         if h.root == root && h.document == document && h.path == path {
             return;
         }
@@ -136,7 +149,7 @@ impl Workspace {
             self.editor_menu = None;
         }
         let Some(root) = root else { return };
-        h.stats = stats::Stats::start(self.file.clone(), &h.scan, self.handle.clone());
+        h.stats = Stats::start(self.file.clone(), &h.scan, self.handle.clone());
         h.rebuild();
         {
             h.scanning = true;
@@ -144,13 +157,13 @@ impl Workspace {
             let handle = self.handle.clone();
             spawn(move || {
                 let mut batch = Vec::new();
-                let result = project_history(archive::project_files(&root), |versions| {
+                let result = project_history(project_files(&root), |versions| {
                     if ticket.upgrade().is_none() {
                         return false;
                     }
                     if batch.len() >= 64 {
                         let (send, recv) = channel();
-                        let page = std::mem::take(&mut batch);
+                        let page = take(&mut batch);
                         let pending = ticket.clone();
                         handle.update_if(move |s, _| {
                             if pending.upgrade().is_none() {
@@ -211,18 +224,18 @@ impl Workspace {
         spawn(move || {
             let result = (|| -> io::Result<_> {
                 let mut rows = Vec::new();
-                for file in archive::history_files(&db, &root, &drafts)? {
+                for file in history_files(&db, &root, &drafts)? {
                     if ticket.upgrade().is_none() {
                         break;
                     }
                     let file = Arc::new(file);
                     rows.extend(
-                        untitled_store::history_rows(&db, &file.document, &file.path)?
+                        history_rows(&db, &file.document, &file.path)?
                             .into_iter()
                             .map(|v| (file.clone(), v)),
                     );
                 }
-                rows.sort_by_key(|(_, v)| std::cmp::Reverse((v.time, v.revision)));
+                rows.sort_by_key(|(_, v)| Reverse((v.time, v.revision)));
                 Ok(rows)
             })();
             handle.update_if(move |s, _| {
@@ -303,7 +316,7 @@ impl Workspace {
             K::Char('m') if !tx.key_repeat() => return self.pin_history(),
             K::Char('y') if !tx.key_repeat() => {
                 if let Some(hash) = h.commit_hash(&id) {
-                    crate::input::copy(&mut self.clipboard, hash.to_owned(), tx);
+                    copy(&mut self.clipboard, hash.to_owned(), tx);
                 }
                 return;
             }
@@ -368,13 +381,13 @@ impl Workspace {
         let mode = if open { None } else { h.preview };
         let base = h.base(entry).and_then(|e| Some((e.file.clone(), e.version.clone()?)));
         let selected = if mode == Some(Preview::Parent) && base.is_none() {
-            h.commit(entry).cloned().map(Version::Commit).unwrap_or(selected)
+            h.commit(entry).cloned().map_or(selected, Version::Commit)
         } else {
             selected
         };
         let revision = match &selected {
             Version::Local(id) => Some(*id),
-            Version::Current => editor.and_then(|ed| ed.current_revision()),
+            Version::Current => editor.and_then(Editor::current_revision),
             Version::Commit(_) => None,
         };
         let parent = if matches!(selected, Version::Current) {
@@ -399,12 +412,10 @@ impl Workspace {
             let read = |v| match v {
                 Version::Current => match &current {
                     Some(text) => Ok(text.as_ref().clone()),
-                    None if path.as_os_str().is_empty() => archive::read(
-                        &db,
-                        &document,
-                        untitled_store::checkpoint(&db, &document)?.current,
-                    ),
-                    None => std::fs::read_to_string(&path),
+                    None if path.as_os_str().is_empty() => {
+                        archive::read(&db, &document, checkpoint(&db, &document)?.current)
+                    }
+                    None => read_to_string(&path),
                 },
                 Version::Local(0) => Ok(String::new()),
                 Version::Local(id) => archive::read(&db, &document, id),
@@ -418,9 +429,9 @@ impl Workspace {
                                 archive::read(&db, &source.document, id)?
                             }
                             (Some((_, v)), _) => read(v)?,
-                            (_, Version::Commit(v)) => untitled_vcs::read_parent(&path, v)?,
+                            (_, Version::Commit(v)) => read_parent(&path, v)?,
                             _ if parent.is_none() && revision.is_some_and(|id| id != 0) => {
-                                return Err(io::Error::other("Parent not yet available"));
+                                return Err(Error::other("Parent not yet available"));
                             }
                             _ => read(Version::Local(parent.unwrap_or(0)))?,
                         };

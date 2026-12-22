@@ -1,4 +1,6 @@
-use rune::{Color, El, Tx, col, icon, text};
+use std::fmt::Write as _;
+
+use rune::{Color, El, Icon, Tx, col, icon, text};
 use rune_kit::{
     Kit, SidebarHeader, Tree, TreeItem, TreeStyle,
     glyphs::{EYE, STAR_FILLED},
@@ -13,13 +15,13 @@ use crate::{
     view::{Metrics, solid_background},
 };
 
-static FILTER: rune::Icon = rune::Icon {
+static FILTER: Icon = Icon {
     name: "filter-history",
     view: 16.,
     body: r#"<path d="M1 3H15M3.5 8H12.5M6 13H10" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"/>"#,
 };
 
-static COMMIT: rune::Icon = rune::Icon {
+static COMMIT: Icon = Icon {
     name: "commit",
     view: 16.,
     body: r#"<path d="M1 8h3.5M11.5 8H15" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="8" r="3.5" stroke="currentColor" stroke-width="1.5" fill="none"/>"#,
@@ -42,8 +44,7 @@ impl History {
                 s.changed(tx);
             })
             .build(kit);
-        let header =
-            SidebarHeader::new(if self.filtered { "History · File" } else { "History" });
+        let header = SidebarHeader::new(if self.filtered { "History · File" } else { "History" });
         let mut actions = rune::row().items_center();
         if self.document.is_some() {
             let filter = m
@@ -126,10 +127,10 @@ impl History {
                     help.push(' ');
                     help.push_str(text);
                 }
-                help.push_str(&format!("\nr{revision} · Parent r{}", entry.parent));
+                let _ = write!(help, "\nr{revision} · Parent r{}", entry.parent);
             }
             if let Some(v) = commit {
-                help.push_str(&format!("\n{} · Copy commit hash (y)", v.label));
+                let _ = write!(help, "\n{} · Copy commit hash (y)", v.label);
             }
             if !matches!(version, Version::Current) {
                 let source = commit.map(|v| Version::Commit(v.clone()));
@@ -148,20 +149,21 @@ impl History {
                     Counts::Unavailable => row.child(stat("—".into(), ink)),
                 };
             }
-            row.help(help).on_secondary_press(move |s: &mut Workspace, point, tx| {
-                if s.composing() {
-                    return;
-                }
-                s.focus_history(tx);
-                s.history.tree.select(&id);
-                s.history_content(false);
-                s.editor_menu = Some(Menu::History(
-                    point,
-                    s.history.pinned.as_ref() == Some(&id),
-                    s.history.commit_hash(&id).map(str::to_owned),
-                ));
-                s.changed(tx);
-            })
+            row.help(help)
+                .on_secondary_press(move |s: &mut Workspace, point, tx| {
+                    if s.composing() {
+                        return;
+                    }
+                    s.focus_history(tx);
+                    s.history.tree.select(&id);
+                    s.history_content(false);
+                    s.editor_menu = Some(Menu::History(
+                        point,
+                        s.history.pinned.as_ref() == Some(&id),
+                        s.history.commit_hash(&id).map(str::to_owned),
+                    ));
+                    s.changed(tx);
+                })
         })
         .on_select(|s, id, tx| {
             if s.composing() {
@@ -185,7 +187,12 @@ impl History {
         .min_h(0.);
         let mut panel = col().key("history-panel").clip_soft(0.).child(tree);
         let note = |msg: String| {
-            text(msg.clone()).font(kit.ty.ui).color(kit.c.text_muted).pl(8.).truncate().help(msg)
+            text(msg.clone())
+                .font(kit.ty.ui)
+                .color(kit.c.text_muted)
+                .pl(8.)
+                .truncate()
+                .help(msg)
         };
         if self.tree.visible_len() == 0 && !self.scanning {
             panel = panel.child(note("No history".into()));
@@ -196,8 +203,12 @@ impl History {
         for err in [&self.local_error, &self.vcs_error].into_iter().flatten() {
             panel = panel.child(note(err.clone()));
         }
-        let panel =
-            Sidebar::new().inset(0.).header_padding(0., 0.).header(header).body(panel).build(kit);
+        let panel = Sidebar::new()
+            .inset(0.)
+            .header_padding(0., 0.)
+            .header(header)
+            .body(panel)
+            .build(kit);
         let Some(upper) = upper else { return panel };
         SplitPane::vertical(self.split.unwrap_or(0.55), upper, panel)
             .key("history-split")
@@ -233,7 +244,7 @@ impl History {
         match &self.content {
             None => body = body.child(text("Loading…").font(kit.ty.ui).color(kit.c.text_muted)),
             Some(Err(e)) => {
-                body = body.child(text(e.clone()).font(kit.ty.ui).color(kit.c.text_base).wrap())
+                body = body.child(text(e.clone()).font(kit.ty.ui).color(kit.c.text_base).wrap());
             }
             Some(Ok(value)) if mode == Preview::Text => {
                 let mut preview = FilePreview::new(selected.file.path.clone(), value);

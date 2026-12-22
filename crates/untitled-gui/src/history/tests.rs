@@ -1,12 +1,19 @@
 use std::{
     fs,
+    sync::Arc,
     thread::sleep,
     time::{Duration, Instant},
 };
 
+#[cfg(test)]
+use jiff::Timestamp;
+#[cfg(test)]
+use jiff::ZonedDateTime;
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use untitled_core::test_support::tempdir;
 
+#[cfg(test)]
+use super::stats::Counts;
 use super::{FileVersion, History, HistoryFile, HistoryRow, Version, timeline::day_label};
 use crate::{Session, Workspace, app, tests::panel_key};
 
@@ -40,7 +47,7 @@ fn repeated_minutes_keep_the_title_and_restart_on_a_new_day() {
                 id: format!("git:{i}"),
                 label: i.to_string(),
                 summary: "title".into(),
-                time: time.parse::<jiff::Timestamp>().unwrap().as_millisecond(),
+                time: time.parse::<Timestamp>().unwrap().as_millisecond(),
                 blob: None,
             },
         ));
@@ -54,14 +61,19 @@ fn repeated_minutes_keep_the_title_and_restart_on_a_new_day() {
     assert_eq!(row(5).len(), row(3).len());
 }
 
-fn file(name: &str) -> std::sync::Arc<HistoryFile> {
-    HistoryFile { document: name.into(), path: name.into(), title: name.into() }.into()
+fn file(name: &str) -> Arc<HistoryFile> {
+    HistoryFile {
+        document: name.into(),
+        path: name.into(),
+        title: name.into(),
+    }
+    .into()
 }
 
 #[test]
 fn interleaved_edits_use_each_files_own_endpoints_and_split_at_ten_minutes() {
     let mut h = History::default();
-    let start = jiff::ZonedDateTime::now()
+    let start = ZonedDateTime::now()
         .with()
         .hour(12)
         .minute(0)
@@ -74,7 +86,12 @@ fn interleaved_edits_use_each_files_own_endpoints_and_split_at_ten_minutes() {
     {
         h.local.push((
             file(name),
-            HistoryRow { revision, parent: revision - 1, time: start + offset, blob: None },
+            HistoryRow {
+                revision,
+                parent: revision - 1,
+                time: start + offset,
+                blob: None,
+            },
         ));
     }
     h.rebuild();
@@ -150,7 +167,12 @@ fn late_local_match_keeps_the_selected_and_pinned_content() {
     h.pinned = Some(id.clone());
     h.local.push((
         file("a"),
-        HistoryRow { revision: 105, parent: 104, time: 100, blob: Some(vec![1; 20]) },
+        HistoryRow {
+            revision: 105,
+            parent: 104,
+            time: 100,
+            blob: Some(vec![1; 20]),
+        },
     ));
     h.rebuild();
     assert_eq!(h.tree.cursor(), Some(id.as_str()));
@@ -226,11 +248,8 @@ fn project_history_compares_both_directions_and_opens_a_copy() {
     let mut session = Session::open_locked(&db, vec![root.clone(), path.clone()], |_| {}).unwrap();
     for value in ["second\n", "third\n"] {
         let ed = session.active();
-        assert!(ed.apply_review_edits(&[(
-            0..ed.buffer.text().len(),
-            &ed.buffer.text().to_owned(),
-            value
-        )]));
+        let original = ed.buffer.text().to_owned();
+        assert!(ed.apply_review_edits(&[(0..original.len(), &original, value)]));
         ed.sync_with_disk(true).unwrap();
     }
     session.persist(&db).unwrap();
@@ -250,17 +269,27 @@ fn project_history_compares_both_directions_and_opens_a_copy() {
         press(&mut rt, Key::Text(key.into()));
     }
     wait(&mut rt, |s| s.history.content.is_some());
-    assert!(rt.state.history.content.as_ref().unwrap().as_ref().unwrap().contains("+third"));
+    assert!(
+        rt.state
+            .history
+            .content
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .contains("+third")
+    );
     for key in ["l", "j", "j", "p"] {
         press(&mut rt, Key::Text(key.into()));
     }
     assert_eq!(rt.state.history.tree.cursor().unwrap(), format!("{doc}:r2"));
     wait(&mut rt, |s| {
         let h = &s.history;
-        let counts =
-            |r| h.stats.get(&format!("{doc}:r{r}"), &h.local[0].0, &Version::Local(r), r - 1);
-        counts(2) == super::stats::Counts::Ready(1, 1)
-            && counts(1) == super::stats::Counts::Ready(1, 0)
+        let counts = |r| {
+            h.stats
+                .get(&format!("{doc}:r{r}"), &h.local[0].0, &Version::Local(r), r - 1)
+        };
+        counts(2) == Counts::Ready(1, 1) && counts(1) == Counts::Ready(1, 0)
     });
     wait(&mut rt, |s| s.history.content.is_some());
     let content = |rt: &Runtime<Workspace>| rt.state.history.content.clone().unwrap().unwrap();

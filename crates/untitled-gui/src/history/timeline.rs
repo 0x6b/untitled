@@ -1,12 +1,15 @@
 use std::{
     cmp::Reverse,
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, hash_map},
+    fmt::Write as _,
+    path::Path,
     sync::Arc,
 };
 
-use super::{Entry, History, HistoryFile, Version};
 use jiff::{Timestamp, ZonedDateTime, civil::Date};
 use rune_kit::TreeModel;
+
+use super::{Entry, History, HistoryFile, Version};
 
 const IDLE_MS: i64 = 10 * 60 * 1000;
 
@@ -103,9 +106,8 @@ impl History {
     pub(super) fn rebuild(&mut self) {
         let now = ZonedDateTime::now();
         let mut tree = TreeModel::new().key("history-tree");
-        let root = self.root.as_deref().unwrap_or(std::path::Path::new(""));
-        let title =
-            |path: &std::path::Path| path.strip_prefix(root).unwrap_or(path).display().to_string();
+        let root = self.root.as_deref().unwrap_or(Path::new(""));
+        let title = |path: &Path| path.strip_prefix(root).unwrap_or(path).display().to_string();
         if let Some(document) = &self.document {
             let name = title(&self.path);
             let mut current = Entry::new(
@@ -154,7 +156,7 @@ impl History {
             // saves remain accessible even if one already shares the commit row.
             if let Some(&index) = v.blob.as_ref().and_then(|blob| matches.get(&(&file.path, blob)))
             {
-                if let std::collections::hash_map::Entry::Vacant(slot) = paired.entry(index) {
+                if let hash_map::Entry::Vacant(slot) = paired.entry(index) {
                     slot.insert(i);
                     continue;
                 }
@@ -277,7 +279,7 @@ impl History {
                 let mut e = self.revision(i, if multi { "" } else { &stamp }, &label);
                 if let Some(&index) = aliases.get(&i) {
                     e.commit = Some(index);
-                    e.label.push_str(&format!(" · {}", self.commits[index].1.summary));
+                    let _ = write!(e.label, " · {}", self.commits[index].1.summary);
                 }
                 let id = self.revision_id(i);
                 if rows.len() == 1 {
