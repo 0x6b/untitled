@@ -22,6 +22,31 @@ use untitled_core::test_support::{temp_project, tempdir};
 
 use super::*;
 
+#[cfg(windows)]
+#[test]
+fn caption_symbols_follow_the_app_theme() {
+    use untitled_core::theme::Appearance::{Dark, Light, System};
+
+    for system_dark in [false, true] {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("session.sqlite");
+        let mut session = Session::restore(&file).unwrap();
+        add_file(&mut session, dir.path());
+        let env = Env::new(system_dark, 1.);
+        let mut rt = app(session, file, None).headless_runtime((900., 520.), env);
+        for (theme, dark) in [(Dark, true), (Light, false), (System, system_dark)] {
+            rt.update(|s, _| s.session.get_mut().appearance = theme);
+            rt.frame(0.);
+            let pixels = rt.capture_subtree_pixels("rune-caption-minimize").unwrap().rgba();
+            let ink = if dark { 255 } else { 0 };
+            assert!(
+                pixels.chunks_exact(4).any(|p| p == [ink, ink, ink, 255]),
+                "{theme:?}, system_dark={system_dark}"
+            );
+        }
+    }
+}
+
 pub(super) fn panel_key(rt: &mut Runtime<Workspace>, key: char) {
     rt.key(KeyEvent {
         key: Key::Command(key),

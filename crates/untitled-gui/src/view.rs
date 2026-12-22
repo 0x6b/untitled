@@ -422,6 +422,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let scale = cx.env().scale;
     let dark = session.appearance == Appearance::Dark
         || session.appearance == Appearance::System && cx.env().system_dark;
+    cx.caption_color(if dark { Color::WHITE } else { Color::BLACK });
     let theme = session.appearance.theme(dark);
     let font = 16. + 2. * f32::from(session.zoom_steps.clamp(MIN_ZOOM, MAX_ZOOM));
     let line = (font * (26. / 19.) * scale).round() / scale;
