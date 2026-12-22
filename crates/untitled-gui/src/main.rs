@@ -518,7 +518,7 @@ fn app(mut session: Session, file: PathBuf, endpoint: Option<Endpoint>) -> App<W
         include_bytes!("../../../assets/fonts/NotoColorEmoji.ttf"),
     ];
     let font = Font::load(&file);
-    spec.families = (font.families(), font.families());
+    spec.families = (Font::UI, font.families());
     let app = App::new(spec).titlebar(
         Titlebar::new(TITLE_HEIGHT)
             .own_frame(true)

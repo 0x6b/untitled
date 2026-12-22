@@ -1005,9 +1005,7 @@ impl Browser {
         metrics: Metrics,
         kit: &Kit,
     ) -> El {
-        let mut panel_kit = metrics.panel_kit(kit);
-        panel_kit.ty.small = panel_kit.ty.text_xsmall_medium;
-        let kit = &panel_kit;
+        let kit = &metrics.panel_kit(kit);
         let files = files.then(|| self.files(state, width, metrics, kit));
         let focused = matches!(state.sidebar_focus, Some(SidebarFocus::Outline(_)));
         let cache = self.outline.borrow();
@@ -1048,10 +1046,10 @@ impl Browser {
             });
         if headings.is_empty() {
             list = list.child(
-                text("No headings").font(metrics.compact().mono()).color(kit.c.text_base),
+                text("No headings").font(kit.ty.ui).color(kit.c.text_muted).pl(8.),
             );
         }
-        let font = MarkdownView::body_font(metrics.compact().font);
+        let font = kit.ty.ui;
         for (i, heading) in headings.iter().enumerate() {
             let at = heading.offset;
             let version = version.clone();
@@ -1063,7 +1061,7 @@ impl Browser {
                 .key(format!("heading-{at}"))
                 .h(metrics.line)
                 .items_center()
-                .pl(12. + heading.depth as f32 * 12.)
+                .pl(8. + heading.depth as f32 * 12.)
                 .pr(8.)
                 .child(label)
                 .on_press(move |s: &mut Workspace, tx: &mut Tx| {
@@ -1358,7 +1356,9 @@ impl FilePreview {
         close: fn(&mut Workspace),
     ) -> El {
         let line = metrics.line;
-        let inactive = metrics.theme["ui.statusline.inactive"];
+        let mut preview_kit = metrics.panel_kit(kit);
+        preview_kit.ty.text_xsmall_medium = preview_kit.ty.text_xsmall.mono();
+        let kit = &preview_kit;
         let close = IconButton::new(&CLOSE)
             .label("Close preview")
             .control_size(ControlSize::Small)
@@ -1369,7 +1369,7 @@ impl FilePreview {
         col()
             .key("file-overlay")
             .size(width, height)
-            .fill(Color::srgb(inactive.bg.unwrap()))
+            .fill(kit.c.layer_01)
             .clip_soft(0.)
             .child(
                 SidebarHeader::new(title)

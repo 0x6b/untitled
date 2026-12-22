@@ -1,5 +1,5 @@
 use rune::{
-    Cursor, El, Family, GrowthSpec, Icon, Image, SurfaceFit, TextStyle, Tx, col, color::Color, el,
+    Cursor, El, GrowthSpec, Icon, Image, SurfaceFit, TextStyle, Tx, col, color::Color, el,
     icon, row, text,
 };
 use rune_kit::{Kit, Markdown, MarkdownStyle, mermaid::drawing};
@@ -87,9 +87,7 @@ pub struct MarkdownView {
 
 impl MarkdownView {
     pub(super) fn body_font(size: f32) -> TextStyle {
-        TextStyle::new(size, 400.).family(Family::Named(
-            "-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, Noto Sans, DejaVu Sans",
-        ))
+        TextStyle::new(size, 400.)
     }
 
     pub fn preview(kit: &Kit, width: f32, size: f32) -> Self {

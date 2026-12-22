@@ -61,7 +61,7 @@ impl Menu {
                             )
                             .child(
                                 text(file.relative)
-                                    .font(kit.ty.ui)
+                                    .font(kit.ty.ui.mono())
                                     .color(kit.c.text_base)
                                     .wrap_anywhere(),
                             ),

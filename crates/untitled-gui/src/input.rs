@@ -248,7 +248,7 @@ impl Workspace {
             ToggleFont | ToggleLigatures => {
                 if command == ToggleFont {
                     self.font.jetbrains = !self.font.jetbrains;
-                    tx.set_font_families(self.font.families(), self.font.families());
+                    tx.set_font_families(Font::UI, self.font.families());
                 } else {
                     self.font.ligatures = !self.font.ligatures;
                 }

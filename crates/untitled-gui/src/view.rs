@@ -99,6 +99,9 @@ impl Metrics {
     pub fn mono(self) -> TextStyle {
         TextStyle::new(self.font, 400.).mono()
     }
+    pub fn ui(self) -> TextStyle {
+        TextStyle::new(self.compact().font, 400.).lh(self.font * 1.25)
+    }
     pub fn grid_font(self, face: TextStyle) -> TextStyle {
         // Rune doubles the tracked monospace advance for wide glyphs.
         // Warpnine Mono's natural advance is 0.6 em, our grid uses 9/16 em.
@@ -174,6 +177,8 @@ impl Metrics {
                 })
         });
         let active = session.panes.active().to_string();
+        let mut tab_kit = kit.clone();
+        tab_kit.ty.ui_compact = kit.ty.ui_compact.mono();
         let tabs = TabStrip::new("tabs", TabOrientation::Horizontal)
             .tabs(items)
             .active(Some(&active))
@@ -205,7 +210,7 @@ impl Metrics {
                 s.tab_order.reorder(s.session.get_mut(), r.from, r.to);
                 s.changed(tx);
             })
-            .build(kit)
+            .build(&tab_kit)
             .on_wheel(move |s: &mut Workspace, w, tx| {
                 let n = s.session.get_mut().tabs.len();
                 if n < 2 || w.mods.ctrl || w.dy == 0. || s.composing() {
@@ -234,8 +239,9 @@ impl Metrics {
 
     pub fn panel_kit(self, kit: &Kit) -> Kit {
         let mut kit = kit.with_text_scale(self.font / 16.);
-        let size = self.font * (12. / 16.);
-        kit.ty.text_xsmall_medium = TextStyle::new(size, 500.).mono().lh(size * 1.5);
+        kit.ty.ui = self.ui();
+        kit.ty.ui_compact = kit.ty.text_xsmall;
+        kit.ty.small = kit.ty.text_xsmall_medium;
         kit
     }
 
