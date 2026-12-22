@@ -70,11 +70,12 @@ pub fn front_matter_table(markdown: &str) -> Option<(String, usize)> {
     // cells and parsing inline markup, so even pipes and links stay literal.
     let mut header = String::from("|");
     let mut row = String::from("|");
-    for (key, value) in &fields {
+    let separator = "---|".repeat(fields.len());
+    for (key, value) in fields {
         for (line, field) in [(&mut header, key), (&mut row, value)] {
             let text = match field {
-                Value::String(s) => s.clone(),
-                _ => serde_json::to_string(field).ok()?,
+                Value::String(s) => s,
+                _ => serde_json::to_string(&field).ok()?,
             };
             for c in text.chars() {
                 match c {
@@ -86,7 +87,6 @@ pub fn front_matter_table(markdown: &str) -> Option<(String, usize)> {
             line.push('|');
         }
     }
-    let separator = "---|".repeat(fields.len());
     Some((format!("{header}\n|{separator}\n{row}\n"), end))
 }
 
