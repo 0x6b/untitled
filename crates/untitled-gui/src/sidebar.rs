@@ -999,14 +999,15 @@ impl Browser {
     pub fn panel(
         &self,
         state: &Workspace,
-        editor: &mut Editor,
+        session: &mut Session,
         files: bool,
         width: f32,
         metrics: Metrics,
         kit: &Kit,
     ) -> El {
         let kit = &metrics.panel_kit(kit);
-        let files = files.then(|| self.files(state, width, metrics, kit));
+        let files = files.then(|| self.files(state, session, width, metrics, kit));
+        let editor = session.active();
         let focused = matches!(state.sidebar_focus, Some(SidebarFocus::Outline(_)));
         let cache = self.outline.borrow();
         let Some((version, headings)) = cache
@@ -1099,7 +1100,29 @@ impl Browser {
             .build(kit)
     }
 
-    fn files(&self, state: &Workspace, width: f32, metrics: Metrics, kit: &Kit) -> El {
+    fn files(
+        &self,
+        state: &Workspace,
+        session: &Session,
+        width: f32,
+        metrics: Metrics,
+        kit: &Kit,
+    ) -> El {
+        let reviews = state.reviews.borrow();
+        let pending: HashSet<_> = session
+            .tabs
+            .iter()
+            .filter(|ed| {
+                reviews.get(ed.buffer.document_id()).is_some_and(|r| r.pending_count() > 0)
+            })
+            .map(|ed| ed.path.clone())
+            .chain(
+                state
+                    .project_reviews
+                    .values()
+                    .flat_map(|project| project.queued_paths().map(Path::to_owned)),
+            )
+            .collect();
         let Metrics { line, theme, .. } = metrics;
         let inactive = theme["ui.statusline.inactive"];
         let ink = Color::srgb(inactive.fg.unwrap());
@@ -1177,6 +1200,10 @@ impl Browser {
         let mut style = TreeStyle::from_kit(kit).label(mono, kit.c.text_base, kit.c.text_base);
         style.row_height = line;
         style.selected = Color::TRANSPARENT;
+        let indent = style.indent;
+        let icon = kit.text_size(16.);
+        let icon_left = style.padding + icon + 4.;
+        let amber = Color::srgb(if kit.dark { 0xffbd45 } else { 0xb45a00 });
         let active = self.active.as_deref().map(|path| self.id(path));
         let highlight = Color::srgb(theme["ui.cursorline"].bg.unwrap());
         let border = kit.c.border_focus;
@@ -1192,6 +1219,19 @@ impl Browser {
         .row_el(move |s, node, info, mut row| {
             if s.browser.readable(node) {
                 row = row.radius(0.);
+                if let Some(i) = node.data && !s.browser.entries[i].directory {
+                    let path = &s.browser.entries[i].path;
+                    let x = icon_left + info.depth as f32 * indent;
+                    let y = (line - icon) / 2.;
+                    if pending.contains(path) {
+                        row = row.child(
+                            el().size(7., 7.)
+                                .radius(4.)
+                                .fill(amber)
+                                .absolute(x + icon - 5., y - 1.),
+                        );
+                    }
+                }
                 if active.as_deref() == Some(info.id) {
                     row = row.gradient(highlight, highlight).hover(highlight);
                 }

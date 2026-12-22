@@ -632,7 +632,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         if left > 0. {
             let files = match search_panel {
                 Some(results) => results.panel,
-                None => s.browser.panel(s, session.active(), files, left, m, &kit),
+                None => s.browser.panel(s, &mut session, files, left, m, &kit),
             };
             split = split
                 .sidebar(

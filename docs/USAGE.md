@@ -429,6 +429,8 @@ Use `:cycle-file-sort`, `:toggle-file-preview`, `:filter-files` or `:open-files-
 
 Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> or run `:toggle-file-browser` to toggle Explorer or prompt for a folder outside a project. The tree stays rooted at the project folder, even for scratch tabs. Expanded folders update when files appear, disappear or change names. Explorer hides names starting with `.` and lists files that look like UTF-8 text in the first 512 bytes.
 
+An amber dot at the top right of a file icon means a lint finding or review proposal awaits a decision.
+
 Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> or run `:toggle-outline` to toggle Outline. It includes unsaved headings and follows the cursor, or the top of the page when scrolling or reading. It keeps two headings on either side of the current section when space permits. Click a heading to jump there without leaving the editor or preview.
 
 Outline hides when there are no headings. If both panels are visible, drag the divider between them to adjust their heights. A single panel uses the full height. If neither is visible, the manuscript gets the space back. Narrowing the window collapses the left column first, then Ed. When you enlarge the window, the manuscript gets all the extra space. Sidebars keep their current widths, collapsed panels stay hidden, and the terminal keeps its current height.

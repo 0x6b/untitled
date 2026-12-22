@@ -128,6 +128,13 @@ fn save_before_leaving(ed: &mut Editor, root: &Path) -> bool {
 }
 
 impl ProjectReview {
+    pub fn queued_paths(&self) -> impl Iterator<Item = &Path> {
+        self.files.iter().filter_map(|file| match &file.state {
+            State::Queued(_, changes) if !changes.is_empty() => Some(file.path.as_path()),
+            _ => None,
+        })
+    }
+
     pub fn origin(&self, session: &Session) -> Option<String> {
         let (id, _) = self.origin.as_ref()?;
         let ed = session.tabs.iter().find(|ed| ed.buffer.document_id() == id)?;
