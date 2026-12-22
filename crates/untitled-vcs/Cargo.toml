@@ -6,8 +6,10 @@ license.workspace = true
 
 [dependencies]
 dunce.workspace = true
+futures.workspace = true
 gix.workspace = true
 imara-diff.workspace = true
+jj-lib.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

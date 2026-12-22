@@ -67,7 +67,8 @@ dprint-plugin-markdown-ja = { git = "https://github.com/0x6b/dprint-plugin-markd
 dunce = "1"
 embed-resource = "3"
 flate2 = "1"
-gix = { version = "0.91", default-features = false, features = ["sha1", "index", "attributes"] }
+futures = "0.3"
+gix = { version = "0.90", default-features = false, features = ["sha1", "index", "attributes"] }
 grep-matcher = "0.1"
 grep-regex = "0.1"
 grep-searcher = "0.1"
@@ -78,6 +79,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 imara-diff = "0.2"
 interprocess = "2.4.11"
 jiff = "1.1"
+jj-lib = "0.48"
 notify = "9"
 nucleo-matcher = "0.3"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSEvent", "block2"] }

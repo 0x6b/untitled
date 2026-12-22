@@ -2,6 +2,7 @@
 //! The editor supplies paths, never the model.
 
 mod git;
+mod jj;
 mod manuscript;
 mod markers;
 mod provider;

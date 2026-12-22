@@ -7,6 +7,7 @@ use std::{
 
 use crate::{
     git::Git,
+    jj::Jj,
     manuscript::{discover, text},
     provider::{Provider, checkout},
 };
@@ -71,7 +72,11 @@ pub fn markers(files: &[PathBuf], panes: &[PathBuf]) -> HashMap<PathBuf, Status>
                     collect(&source);
                 }
             }
-            Provider::Jj => (),
+            Provider::Jj => {
+                if let Some(source) = Jj::open(&root) {
+                    collect(&source);
+                }
+            }
         }
     }
     result

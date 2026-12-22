@@ -269,6 +269,8 @@ Press <kbd>Enter</kbd> with just `/`, `/ed` or `$` in the draft to list commands
 
 ### Git diffs and commits
 
+In a Jujutsu (jj) workspace, use the gutter for diffs and Terminal (F12) for `jj commit`. Ed's diff and commit tools currently support Git only. They never fall back to Git when `.jj` and `.git` share a folder.
+
 To review a tracked manuscript and write your own commit message **without sending the diff to OpenAI**, run `/commit` in Ed.
 
 Ask in your own words. For example, `Git の差分を見せて` or `Show the Git diff` asks for a summary. `今日はこのへんで。コミットしておいて。` or `Commit this file` asks for a commit proposal.
@@ -448,13 +450,15 @@ Use `:cycle-file-sort`, `:toggle-file-preview`, `:filter-files` or `:open-files-
 
 Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> or run `:toggle-file-browser` to toggle Explorer or prompt for a folder outside a project. The tree stays rooted at the project folder, even for scratch tabs. Expanded folders update when files appear, disappear or change names. Explorer hides names starting with `.` and lists files that look like UTF-8 text in the first 512 bytes.
 
-An amber dot at the top right of a file icon means a lint finding or review proposal awaits a decision. File names are blue if any changes on disk are unstaged and green if all changes are staged.
+An amber dot at the top right of a file icon means a lint finding or review proposal awaits a decision. In Git, file names are blue if any changes on disk are unstaged and green if all changes are staged. In jj, blue means the saved file differs from the parent of the working-copy commit. There is no staging color.
 
-The gutter to the left of the line numbers compares HEAD with the current text, including unsaved edits. Staging alone does not change these marks. Green bars mark additions, blue bars mark replacements and red ticks mark where lines disappeared. A wrapped line gets one marker. Review highlights stay next to the text.
+The gutter compares the current text, including unsaved edits, with Git HEAD or the parent of jj's `@`. For a merge, jj combines the parent trees first. The nearest checkout wins, with jj taking precedence when `.jj` and `.git` share a folder. Staging alone does not change the marks. Green bars mark additions, blue bars mark replacements and red ticks mark where lines disappeared. A wrapped line gets one marker. Review highlights stay next to the text.
 
-Hover over a marker to preview the change. Red `-` lines show text from HEAD and green `+` lines show the current text. For large changes, the preview shows an excerpt starting at the hovered line. Move the pointer away to dismiss it.
+Hover over a marker to preview the change. Red `-` lines show the original text and green `+` lines show the current text. For large changes, the preview shows an excerpt starting at the hovered line. Move the pointer away to dismiss it.
 
-Git markers refresh in the background and cover regular UTF-8 files in the index up to 2 MiB. They skip conflicts and untracked files. They compare text without running Git filters, so conversions and file permissions can give different results in `git status`.
+Markers refresh in the background for tracked UTF-8 files up to 2 MiB. They skip conflicts and untracked files. They compare text without running Git filters, so conversions and file permissions can give different results in `git status`.
+
+The editor reads jj directly without running the CLI or snapshotting the working copy. New files get markers after jj tracks them. If the working-copy tree is stale or multiple operations need reconciliation, markers wait for you to resolve that in jj.
 
 Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> or run `:toggle-outline` to toggle Outline. It includes unsaved headings and follows the cursor, or the top of the page when scrolling or reading. It keeps two headings on either side of the current section when space permits. Click a heading to jump there without leaving the editor or preview.
 
