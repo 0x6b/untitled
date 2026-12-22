@@ -1,6 +1,5 @@
 use std::path::MAIN_SEPARATOR;
 
-use pane::candidates;
 use rune::{Color, El, Key, KeyEvent, Mods, TextEdit, col, el, row, text};
 use rune_kit::{
     ControlSize, FindBar, Keybind, Kit, Placement, Popover, PopupItem, PopupList, TextInput,
@@ -8,13 +7,19 @@ use rune_kit::{
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 use untitled_core::{
-    editor::{Editor, PickerRow, named::command_bindings},
+    editor::{
+        Editor, PickerRow,
+        named::{Builtin, command_bindings},
+    },
     theme::Theme,
 };
 use untitled_presentation::picker_message;
-use view::{Metrics, TITLE_HEIGHT, caret_color};
 
-use super::*;
+use crate::{
+    GuiCommand, K, Mode, OS_IME, Workspace,
+    pane::candidates,
+    view::{Metrics, TITLE_HEIGHT, caret_color},
+};
 
 // The editor owns input, including Japanese conversion. Rune only renders the snapshot.
 fn prompt_edit(

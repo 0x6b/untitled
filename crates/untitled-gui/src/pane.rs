@@ -1,15 +1,13 @@
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fmt::Write,
     iter::once,
     ops::Range,
     rc::Rc,
-    time::{Duration, SystemTime},
+    thread::spawn,
+    time::{Duration, Instant, SystemTime},
 };
 
-use context::Menu;
-use inline_images::{HEIGHT, ImageRows, InlineImage};
-use review::{DIFF_BORDER, DIFF_PADDING, SourceDiff};
 use rune::{
     Cursor, Cx, El, KeyEvent, Mods, Phase, ScrollSpec, Span, TextStyle, col, color::Color, el,
     memo, row, text,
@@ -17,17 +15,25 @@ use rune::{
 use rune_kit::{
     Badge, Keybind, Kit, PopupItem, PopupList, PopupRowMetrics, ScrollBar, popover::raised,
 };
-use thread::spawn;
 use timing::{caret_remaining, scroll_remaining};
 use unicode_width::UnicodeWidthStr;
-use untitled_assistant::prediction::Suggestion;
-use untitled_core::editor::{Editor, InputOrigin, MenuRow, TextVersion};
-use untitled_host::startup;
+use untitled_assistant::{prediction::Suggestion, review::Review};
+use untitled_core::editor::{Editor, InputOrigin, MenuRow, Pending, TextVersion};
+use untitled_host::{
+    open_external,
+    startup::{self, Weather, fetch_weather},
+};
 use untitled_layout::{candidate_panel, whitespace_mark};
 use untitled_presentation::{cursor_details, menu_label, mode_badge, startup_clock_row};
-use view::{Metrics, caret_color, solid_background, wheel_steps};
 
-use super::*;
+use crate::{
+    Mode, Session, Workspace,
+    context::Menu,
+    inline_images::{HEIGHT, ImageRows, InlineImage},
+    key_help,
+    review::{self, DIFF_BORDER, DIFF_PADDING, ReviewCard, SourceDiff},
+    view::{self, Metrics, TITLE_HEIGHT, caret_color, solid_background, wheel_steps},
+};
 
 mod timing;
 

@@ -1,18 +1,23 @@
-use std::path::Path;
 #[cfg(any(target_os = "macos", windows))]
 use std::process::Command;
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 
-use rune::{El, col, el, row, text};
+use rune::{El, PointerPress, Tx, col, el, row, text};
 use rune_kit::{Button, ControlSize, Dialog, Kit, MenuItem, PopupRowMetrics, context_menu};
 use untitled_assistant::definitions::Restore;
 use untitled_core::editor::{
     action::Action,
     context::EditContext,
-    named::{CopyCommand, WorkspaceCommand},
-    session::absolute,
+    named::{Builtin, CopyCommand, TabCommand, WorkspaceCommand},
+    session::{LastTab, absolute},
 };
+#[cfg(not(any(target_os = "macos", windows)))]
+use untitled_host::open_external;
 
-use super::*;
+use crate::{DocumentId, GuiCommand, K, Mode, Panel, Session, Workspace, WorkspaceId, input};
 
 const LINKS: [(&str, &str, bool); 2] = [("Copy Link", "y", false), ("Copy Permalink", "Y", true)];
 

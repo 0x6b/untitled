@@ -35,13 +35,11 @@ mod view;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
-    io,
     io::{Error, ErrorKind, Result},
     mem::replace,
     ops::Range,
     path::PathBuf,
     rc::Rc,
-    thread,
     thread::{sleep, spawn},
     time::{Instant, SystemTime},
 };
@@ -64,8 +62,7 @@ use panels::Panels;
 use prediction::Prediction;
 use presentation::MarkdownPresentation;
 use preview::Previews;
-use review::ReviewCard;
-use rune::{App, AppHandle, AppSpec, PointerPress, QuitResponse, Titlebar, Tx};
+use rune::{App, AppHandle, AppSpec, QuitResponse, Titlebar, Tx};
 use rune_kit::shell::TabDragState;
 use sidebar::Browser;
 use terminal::Terminal;
@@ -73,16 +70,15 @@ use untitled_assistant::{definitions::Definitions, review::Review};
 use untitled_core::{
     editor::{
         DocumentId, Mode, Pending,
-        named::{Builtin, ClipboardRequest, GuiCommand, Outcome, PrefixCommand, TabCommand},
-        session::{CheckpointSchedule, LastTab, Session, WorkspaceId, session_path},
+        named::GuiCommand,
+        session::{CheckpointSchedule, Session, WorkspaceId, session_path},
     },
     watch::{refresh, save_on_leave, sync},
 };
 use untitled_host::{
     clipboard::RichClipboard,
-    open_external,
     runtime_log::{debug, failure},
-    startup::{Weather, fetch_weather},
+    startup::Weather,
     watch::DiskWatch,
 };
 use untitled_presentation::TabOrder;

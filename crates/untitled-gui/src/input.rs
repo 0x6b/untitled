@@ -1,13 +1,24 @@
-use std::{env::var, mem::take};
+use std::{
+    env::var,
+    io::{Error, Result},
+    mem::take,
+};
 
 use arboard::Clipboard;
 use crossterm::event::ModifierKeyCode;
-use inline_images::paste;
-use io::{Error, Result};
-use rune::{Clause, Ime, Key, KeyEvent, PhysicalKeyCode};
-use untitled_core::editor::{Editor, InputOrigin};
+use rune::{Clause, Ime, Key, KeyEvent, PhysicalKeyCode, Tx};
+use untitled_assistant::review::Review;
+use untitled_core::editor::{
+    Editor, InputOrigin, Pending,
+    named::{Builtin, ClipboardRequest, Outcome, PrefixCommand},
+    session::LastTab,
+};
+use untitled_host::{clipboard::RichClipboard, open_external};
 
-use super::*;
+use crate::{
+    GuiCommand, K, Menu, Mode, Mods, Panel, SidebarFocus, Workspace, font::Font,
+    inline_images::paste,
+};
 
 #[derive(Default, PartialEq)]
 pub(super) enum ShiftTap {

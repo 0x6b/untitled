@@ -1,10 +1,8 @@
-use std::f32::consts::FRAC_PI_4;
+use std::{f32::consts::FRAC_PI_4, ops::Range};
 
-use context::Menu;
-use inline_images::paste_png;
-use palette::build;
-use pane::candidates;
-use rune::{Cx, El, Icon, SurfaceFit, TextStyle, WheelEvent, col, color::Color, el, icon, row, text};
+use rune::{
+    Cx, El, Icon, SurfaceFit, TextStyle, Tx, WheelEvent, col, color::Color, el, icon, row, text,
+};
 use rune_kit::{
     Button, ControlSize, Dialog, IconButton, IconButtonVariant, KeybindMetrics, Kit, MenuItem,
     Placement, SidebarHeader, Toast, ToastRegion,
@@ -16,13 +14,15 @@ use rune_kit::{
 };
 use unicode_width::UnicodeWidthStr;
 use untitled_core::{
-    editor::Editor,
+    editor::{Editor, Pending, session::LastTab},
     theme::{Appearance, Theme},
 };
 use untitled_presentation::tab_title;
 
-use super::*;
-use crate::{chat::search_preview, sidebar::FilePreview};
+use crate::{
+    Mode, Panel, Session, SidebarFocus, Workspace, chat::search_preview, context::Menu,
+    inline_images::paste_png, palette::build, pane::candidates, search, sidebar::FilePreview,
+};
 
 const DIVIDER: f32 = 1.;
 static APP_ICON: Icon = Icon::svg("untitled", include_str!("../../../assets/icon/untitled.svg"));
