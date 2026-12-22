@@ -13,7 +13,7 @@ use std::{
 };
 
 use super::{
-    dict::{CC_MISSING, DictError, Dictionary},
+    dict::{CC_MISSING, DictError, Dictionary, Entry},
     elem::{Elem, MID_BOS_EOS, include_mm_value_calculation, is_clause},
     user_dictionary::Entries,
     wise::wise_dicdata,
@@ -27,6 +27,15 @@ pub const MAX_LENGTH: usize = 20;
 pub struct Found {
     pub elem: Rc<Elem>,
     pub ruby_chars: usize,
+}
+
+impl From<Entry> for Found {
+    fn from(entry: Entry) -> Self {
+        let Entry { word, ruby, lcid, rcid, mid, value } = entry;
+        let ruby_chars = ruby.chars().count();
+        let elem = Elem::new(word, ruby, lcid.into(), rcid.into(), mid.into(), value);
+        Self { elem: Rc::new(elem), ruby_chars }
+    }
 }
 
 /// トライのノードごとの辞書引きのメモ。変換のたびに全再計算するが、辞書引きは使い回す。
@@ -67,23 +76,7 @@ impl LookupCache {
                     Vec::new()
                 }
             };
-            let found: Rc<[Found]> = entries
-                .into_iter()
-                .map(|e| {
-                    let ruby_chars = e.ruby.chars().count();
-                    Found {
-                        elem: Rc::new(Elem::new(
-                            e.word,
-                            e.ruby,
-                            e.lcid as usize,
-                            e.rcid as usize,
-                            e.mid as usize,
-                            e.value,
-                        )),
-                        ruby_chars,
-                    }
-                })
-                .collect();
+            let found: Rc<[Found]> = entries.into_iter().map(Found::from).collect();
             if self.map.len() >= self.limit {
                 self.map.clear();
             }
