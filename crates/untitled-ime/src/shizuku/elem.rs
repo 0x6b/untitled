@@ -2,10 +2,10 @@
 //! `DicdataStore.isClause`)。
 #![forbid(unsafe_code)]
 
-use std::{ops::Range, sync::OnceLock};
-
 use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
+
+use super::dict::CID_COUNT;
 
 pub const CID_BOS: usize = 0;
 pub const CID_SYMBOL: usize = 5;
@@ -121,62 +121,48 @@ impl Elem {
     }
 }
 
-/// 単語の種類 (`DicdataStore.wordTypes`): 3 = BOS/EOS, 0 = 前置, 1 = 内容, 2 = 後置
-fn word_types() -> &'static [u8; 1320] {
-    static TYPES: OnceLock<[u8; 1320]> = OnceLock::new();
-    TYPES.get_or_init(|| {
-        let mut t = [2u8; 1320];
-        let in_range = |cid: usize, r: &[Range<usize>]| r.iter().any(|x| x.contains(&cid));
-        let inposition: [Range<usize>; 6] =
-            [561..868, 1283..1297, 1306..1310, 11..53, 555..557, 1281..1283];
-        for (cid, slot) in t.iter_mut().enumerate() {
-            *slot = if cid == CID_BOS || cid == CID_EOS {
-                3
-            } else if matches!(cid, 1315 | 6 | 557..=560) {
-                0
-            } else if in_range(cid, &inposition) || matches!(cid, 1314 | 3 | 2 | 4 | 5 | 1 | 9) {
-                1
-            } else {
-                2
-            };
-        }
-        t
-    })
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WordType {
+    Boundary,
+    Prefix,
+    Content,
+    Suffix,
 }
 
-fn word_type(cid: usize) -> u8 {
-    // 範囲外の ID は存在しないはずだが、パニックを避けて後置扱いにする
-    word_types().get(cid).copied().unwrap_or(2)
+/// `DicdataStore.wordTypes`。範囲外の ID も後置扱いにする。
+fn word_type(cid: usize) -> WordType {
+    use WordType::*;
+    static TYPES: [WordType; CID_COUNT] = {
+        let mut types = [Suffix; CID_COUNT];
+        let mut i = 0;
+        while i < CID_COUNT {
+            types[i] = match i {
+                CID_BOS | CID_EOS => Boundary,
+                6 | 557..=560 | 1315 => Prefix,
+                1..=5 | 9 | 11..=52 | 555..=556 | 561..=867 | 1281..=1296 | 1306..=1309 | 1314 => {
+                    Content
+                }
+                _ => Suffix,
+            };
+            i += 1;
+        }
+        types
+    };
+    TYPES.get(cid).copied().unwrap_or(Suffix)
 }
 
 /// `DicdataStore.isClause`: 文節の境界か
 pub fn is_clause(former: usize, latter: usize) -> bool {
-    let latter_type = word_type(latter);
-    if latter_type == 3 {
-        return false;
-    }
-    let former_type = word_type(former);
-    if former_type == 3 {
-        return false;
-    }
-    if latter_type == 0 || latter_type == 1 {
-        return former_type != 0;
-    }
-    false
+    use WordType::*;
+    matches!((word_type(former), word_type(latter)), (Content | Suffix, Prefix | Content))
 }
 
 /// `DicdataStore.includeMMValueCalculation`
 pub fn include_mm_value_calculation(e: &Elem) -> bool {
-    // 非自立動詞
-    if (895..=1280).contains(&e.lcid) || (895..=1280).contains(&e.rcid) {
-        return true;
-    }
-    // 非自立名詞
-    if (1297..=1305).contains(&e.lcid) || (1297..=1305).contains(&e.rcid) {
-        return true;
-    }
-    // 内容語かどうか
-    word_type(e.lcid) == 1 || word_type(e.rcid) == 1
+    // 非自立動詞・非自立名詞・内容語
+    [e.lcid, e.rcid]
+        .into_iter()
+        .any(|cid| matches!(cid, 895..=1280 | 1297..=1305) || word_type(cid) == WordType::Content)
 }
 
 #[cfg(test)]
@@ -185,18 +171,20 @@ mod tests {
 
     #[test]
     fn word_types_follow_cid_tables() {
-        assert_eq!(word_type(0), 3);
-        assert_eq!(word_type(1316), 3);
-        assert_eq!(word_type(6), 0);
-        assert_eq!(word_type(558), 0);
-        assert_eq!(word_type(1315), 0);
-        assert_eq!(word_type(11), 1);
-        assert_eq!(word_type(52), 1);
-        assert_eq!(word_type(53), 2);
-        assert_eq!(word_type(1288), 1);
-        assert_eq!(word_type(1297), 2);
-        assert_eq!(word_type(1314), 1);
-        assert_eq!(word_type(7), 2);
+        use WordType::*;
+        assert_eq!(word_type(0), Boundary);
+        assert_eq!(word_type(1316), Boundary);
+        assert_eq!(word_type(6), Prefix);
+        assert_eq!(word_type(558), Prefix);
+        assert_eq!(word_type(1315), Prefix);
+        assert_eq!(word_type(11), Content);
+        assert_eq!(word_type(52), Content);
+        assert_eq!(word_type(53), Suffix);
+        assert_eq!(word_type(1288), Content);
+        assert_eq!(word_type(1297), Suffix);
+        assert_eq!(word_type(1314), Content);
+        assert_eq!(word_type(7), Suffix);
+        assert_eq!(word_type(usize::MAX), Suffix);
     }
 
     #[test]
