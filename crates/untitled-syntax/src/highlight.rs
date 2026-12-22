@@ -10,6 +10,10 @@ use toml::Table;
 use tree_sitter::{InputEdit, Node, Parser, Tree};
 use tree_sitter_highlight::{HighlightConfiguration, HighlightEvent, Highlighter};
 use tree_sitter_md::INLINE_LANGUAGE;
+use untitled_markdown::front_matter_end;
+
+#[cfg(test)]
+use crate::HighlightCache;
 
 pub(super) fn parse_markdown(text: &str, previous: Option<&Tree>) -> Tree {
     thread_local! {
@@ -289,7 +293,7 @@ pub(super) fn with_front_matter(
     visible: Range<usize>,
     markdown: impl FnOnce(&str, Range<usize>) -> Vec<(Range<usize>, usize)>,
 ) -> Vec<(Range<usize>, usize)> {
-    let Some(end) = untitled_markdown::front_matter_end(text) else {
+    let Some(end) = front_matter_end(text) else {
         return markdown(text, visible);
     };
     let mut out = if visible.start < end {
@@ -299,9 +303,11 @@ pub(super) fn with_front_matter(
     };
     if visible.end > end {
         let local = visible.start.saturating_sub(end)..visible.end - end;
-        out.extend(markdown(&text[end..], local).into_iter().map(|(range, style)| {
-            (end + range.start..end + range.end, style)
-        }));
+        out.extend(
+            markdown(&text[end..], local)
+                .into_iter()
+                .map(|(range, style)| (end + range.start..end + range.end, style)),
+        );
     }
     out
 }
@@ -324,9 +330,7 @@ pub(super) fn scopes(
     };
     let mut highlighter = Highlighter::new();
     let events = highlighter
-        .highlight(&GRAMMARS[grammar], source.as_bytes(), None, None, |name| {
-            GRAMMARS.get(name)
-        })
+        .highlight(&GRAMMARS[grammar], source.as_bytes(), None, None, |name| GRAMMARS.get(name))
         .unwrap();
     let mut out = vec![];
     let mut stack = vec![LIGHT.scopes.len()];
@@ -364,7 +368,7 @@ fn highlights(text: &str, visible: Range<usize>) -> Vec<(Range<usize>, Style)> {
 
 #[test]
 fn front_matter_tracks_edits_without_swallowing_markdown() {
-    let mut cache = crate::HighlightCache::default();
+    let mut cache = HighlightCache::default();
     let body = "---\n\n# 本文\n\n---\n\n小見出し\n---\n";
     for (header, yaml) in [
         ("", false),

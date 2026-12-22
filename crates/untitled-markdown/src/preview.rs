@@ -1,7 +1,8 @@
 use std::{collections::HashSet, fmt::Write};
 
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag};
-use serde_yaml_ng::{Mapping, Value};
+use serde_json::to_string;
+use serde_yaml_ng::{Mapping, Value, from_str};
 
 use crate::Alert;
 
@@ -55,7 +56,7 @@ fn front_matter(markdown: &str) -> Option<(Mapping, usize)> {
     let mut end = opening.len();
     for line in lines {
         if matches!(line.trim_end(), "---" | "...") {
-            let fields: Mapping = serde_yaml_ng::from_str(&markdown[opening.len()..end]).ok()?;
+            let fields: Mapping = from_str(&markdown[opening.len()..end]).ok()?;
             return (!fields.is_empty()).then_some((fields, end + line.len()));
         }
         end += line.len();
@@ -75,7 +76,7 @@ pub fn front_matter_table(markdown: &str) -> Option<(String, usize)> {
         for (line, field) in [(&mut header, key), (&mut row, value)] {
             let text = match field {
                 Value::String(s) => s,
-                _ => serde_json::to_string(&field).ok()?,
+                _ => to_string(&field).ok()?,
             };
             for c in text.chars() {
                 match c {

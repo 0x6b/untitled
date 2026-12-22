@@ -316,7 +316,8 @@ impl JapaneseInput {
                         {
                             return Ignored;
                         }
-                        // Explicit conversion can respell a live preview (e.g. an unfinished syllable).
+                        // Explicit conversion can respell a live preview (e.g. an unfinished
+                        // syllable).
                         let conversion = self.build_conversion();
                         if conversion.readings().nth(1).is_none()
                             || conversion.text() != self.preview()
@@ -586,7 +587,12 @@ impl JapaneseInput {
                 }
             }
             if let Some(active) = clauses.iter().position(Clause::is_convertible) {
-                Conversion { clauses, active, suffix, initial_boundaries: Vec::new() }
+                Conversion {
+                    clauses,
+                    active,
+                    suffix,
+                    initial_boundaries: Vec::new(),
+                }
             } else {
                 // Shift-Space explicitly requests conversion of an English-only reading.
                 let mut run = Self { literal: true, ..Self::default() };
@@ -834,7 +840,11 @@ fn promote_learned_candidate(reading: &str, candidates: &mut [String]) -> bool {
 
 impl Conversion {
     fn text(&self) -> String {
-        self.clauses.iter().map(Clause::text).chain([self.suffix.as_str()]).collect()
+        self.clauses
+            .iter()
+            .map(Clause::text)
+            .chain([self.suffix.as_str()])
+            .collect()
     }
 
     fn active(&self) -> &Candidates {

@@ -182,7 +182,11 @@ impl ScoredLattice {
     /// EOS に繋がる全経路の `CandidateData` (`LatticeNode.getCandidateData`)。
     pub fn candidate_data(&self) -> Vec<CandidateData> {
         let mut chain = Vec::new();
-        self.0.eos.iter().map(|&r| self.0.reg_candidate_data(r, &mut chain)).collect()
+        self.0
+            .eos
+            .iter()
+            .map(|&r| self.0.reg_candidate_data(r, &mut chain))
+            .collect()
     }
 }
 

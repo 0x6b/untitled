@@ -356,7 +356,9 @@ mod tests {
         ];
         let u = get_unique(list, &HashSet::new());
         assert_eq!(
-            u.iter().map(|c| (c.text.as_str(), c.value, c.ruby_count)).collect::<Vec<_>>(),
+            u.iter()
+                .map(|c| (c.text.as_str(), c.value, c.ruby_count))
+                .collect::<Vec<_>>(),
             [("a", -3.0, 1), ("b", -4.0, 1), ("c", -8.0, 2)]
         );
     }

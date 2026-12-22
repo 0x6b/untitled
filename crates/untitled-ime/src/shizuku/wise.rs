@@ -457,7 +457,12 @@ fn japanese_number_dicdata(head: &str, out: &mut Vec<Elem>) {
             return;
         }
         let Some(first) = result[0].iter().position(|&d| d != 0) else { return };
-        result.into_iter().flatten().skip(first).map(|d| char::from(b'0' + d)).collect()
+        result
+            .into_iter()
+            .flatten()
+            .skip(first)
+            .map(|d| char::from(b'0' + d))
+            .collect()
     };
     let kanji: String = tokens.iter().map(|t| t.to_kanji()).collect();
     let head_count = count_graphemes(head) as f32;

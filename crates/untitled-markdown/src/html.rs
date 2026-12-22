@@ -5,6 +5,8 @@ use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd, html::push_html};
 use regex::{Captures, Regex};
 
 #[cfg(test)]
+use crate::located_sections;
+#[cfg(test)]
 use crate::{Section, sections};
 use crate::{alert_title, preview};
 
@@ -160,7 +162,7 @@ impl HtmlTarget {
 fn previews_render_only_leading_yaml_mappings_as_literal_cells() {
     let prefix = "---\r\n'z|<>': '<img src=x> | [a](https://x)'\r\na: [猫, 2]\r\n---\r\n";
     let md = format!("{prefix}# Body\n\n---\n\nkeep: me\n\n---\n\n- [x] task");
-    let blocks = crate::located_sections(&md);
+    let blocks = located_sections(&md);
     assert_eq!(crate::front_matter_end(&md), Some(prefix.len()));
     assert_eq!(blocks[0].end, prefix.len());
     assert_eq!(blocks[1].start, prefix.len());
@@ -171,7 +173,13 @@ fn previews_render_only_leading_yaml_mappings_as_literal_cells() {
     assert!(html.contains("<td>&lt;img src=x&gt; | [a](https://x)</td><td>[\"猫\",2]</td>"));
     assert_eq!(html.matches("<hr>").count(), 2);
     assert!(html.contains("keep: me"));
-    assert_eq!(blocks.iter().filter(|b| matches!(b.section, Section::Table(_))).count(), 1);
+    assert_eq!(
+        blocks
+            .iter()
+            .filter(|b| matches!(b.section, Section::Table(_)))
+            .count(),
+        1
+    );
     let task = blocks.last().unwrap();
     assert_eq!(task.source_byte(2), md.find("[x]"));
     assert!(!HtmlTarget::Clipboard.render(&md).contains("<table>"));
