@@ -52,6 +52,8 @@ untitled-vcs.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+futures.workspace = true
+jj-lib.workspace = true
 untitled-core = { workspace = true, features = ["test-support"] }
 
 [build-dependencies]

@@ -792,12 +792,34 @@ fn file_proposals_require_local_approval_on_the_original_tab() {
 
 #[test]
 fn git_shares_saved_diff_but_waits_for_commit_approval() {
-    check_git_approval(false);
-    check_git_approval(true);
+    check_commit_approval(false, false);
+    check_commit_approval(true, false);
+}
+
+#[test]
+fn jj_shares_one_diff_but_confirms_the_entire_change() {
+    use std::{env, process::Command};
+
+    if env::var_os("UNTITLED_ED_JJ_TEST").is_none() {
+        assert!(
+            Command::new(env::current_exe().unwrap())
+                .args(["jj_shares_one_diff_but_confirms_the_entire_change", "--nocapture"])
+                .env("UNTITLED_ED_JJ_TEST", "1")
+                .env("JJ_CONFIG", "")
+                .env("JJ_USER", "Private Writer")
+                .env("JJ_EMAIL", "local@example.org")
+                .status()
+                .unwrap()
+                .success()
+        );
+        return;
+    }
+    check_commit_approval(false, true);
+    check_commit_approval(true, true);
 }
 
 #[cfg(test)]
-fn check_git_approval(dirty: bool) {
+fn check_commit_approval(dirty: bool, jj: bool) {
     use std::{fs, process::Command};
 
     use serde_json::json;
@@ -823,12 +845,34 @@ fn check_git_approval(dirty: bool) {
     git(&["config", "user.email", "local@example.org"]);
     git(&["config", "commit.gpgSign", "false"]);
     fs::write(&path, "old\n").unwrap();
-    git(&["add", "chapter.md"]);
-    git(&["commit", "-m", "first"]);
+    if jj {
+        use jj_lib::{
+            config::StackedConfig, ref_name::WorkspaceName, settings::UserSettings,
+            workspace::Workspace,
+        };
+        let settings =
+            UserSettings::from_config_and_home_dir(StackedConfig::with_defaults(), None).unwrap();
+        futures::executor::block_on(Workspace::init_external_git(
+            &settings,
+            root,
+            WorkspaceName::DEFAULT,
+            &root.join(".git"),
+        ))
+        .unwrap();
+        let untitled_vcs::Review::Jj(p) = untitled_vcs::review(&path, false).unwrap() else {
+            panic!()
+        };
+        p.record(&path, "first").unwrap();
+        fs::write(root.join("private.md"), "not sent\n").unwrap();
+    } else {
+        git(&["add", "chapter.md"]);
+        git(&["commit", "-m", "first"]);
+    }
     if !dirty {
         fs::write(&path, "new\n").unwrap();
     }
-    let file = root.join("session.sqlite");
+    let state = tempdir().unwrap();
+    let file = state.path().join("session.sqlite");
     let mut session = Session::restore(&file).unwrap();
     session.add(Some(path.clone())).unwrap();
     let mut rt = app(session, file, None).headless_runtime((1280., 820.), Env::new(false, 1.));
@@ -897,8 +941,13 @@ fn check_git_approval(dirty: bool) {
         assert_eq!(chat.thread.messages.len(), 1);
     });
     assert_eq!(git(&["log", "-1", "--format=%s"]), "first\n");
-    click(&mut rt, "Commit this file");
+    click(&mut rt, "Commit");
+    let (chat, _) = rt.state.chat.conversation(id).unwrap();
+    assert_eq!(chat.notice, if jj { "Committed 2 files." } else { "Committed 1 file." });
     assert_eq!(git(&["log", "-1", "--format=%s"]), "Subject edited\n");
+    if jj {
+        assert_eq!(git(&["show", "HEAD:private.md"]), "not sent\n");
+    }
 }
 
 #[test]

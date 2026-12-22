@@ -1650,7 +1650,7 @@ impl Workspace {
         let screen = if paused { &Screen::Compose } else { &side.screen };
         match screen {
             _ if let Some(commit) = &chat.view.commit => {
-                panel = panel.header(header(SidebarHeader::new("Ed · Git")));
+                panel = panel.header(header(SidebarHeader::new(commit.title())));
                 body = commit.body(kit, body, font);
             }
             Screen::Skills { entries, selected } => {
