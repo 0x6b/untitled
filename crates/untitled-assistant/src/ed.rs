@@ -129,7 +129,17 @@ pub fn run(
                 }
                 return result;
             }
-            let result = document.invoke(name, args, &mut apply);
+            let result = if name == "run_javascript" {
+                let output = document.javascript(args, &running, &mut apply);
+                for path in
+                    output["read"].as_array().into_iter().flatten().filter_map(Value::as_str)
+                {
+                    read(Source::Document(path.to_owned()));
+                }
+                output
+            } else {
+                document.invoke(name, args, &mut apply)
+            };
             if let Some(source) = read_source(&document, name, args, &result) {
                 read(Source::Document(source.to_owned()));
             }

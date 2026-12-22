@@ -1,5 +1,9 @@
 # Ed tools
 
+## run_javascript
+
+Compute exact counts, check patterns or transform repeated passages locally across Markdown elements or files. Supply a synchronous JavaScript function body using `current`, `project` and `return`. Return compact findings, not entire drafts. Only propose changes the writer requested. Returns result, read sources and pending Review counts; never writes files. An error discards this call's proposals.
+
 ## read_vcs_diff
 
 Only on an explicit version control diff or commit request, read the whole current file's changes against its version control baseline, including deleted text. Returns `{diff}` without a separate sharing prompt. The editor asks the writer to save unsaved changes first. Use `diff_revisions` for editor history.

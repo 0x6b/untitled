@@ -3,7 +3,10 @@
   delete globalThis.exchange;
   delete globalThis.markdown;
   const {code, path, selections, types, project: inProject} = JSON.parse(input);
+  const edits = [];
   const request = args => JSON.parse(exchange(JSON.stringify(args)));
+  let groupId = 0;
+  const review = {group: reason => Object.freeze({reason, id: ++groupId})};
   const documents = new Map();
 
   function document(key, name, selected = []) {
@@ -42,6 +45,11 @@
           if (typeof pattern === 'string') pattern = new RegExp(RegExp.escape(pattern), 'gu');
           else pattern = new RegExp(pattern.source, pattern.global ? pattern.flags : pattern.flags + 'g');
           return Array.from(this.text.matchAll(pattern), m => this.slice(m.index, m.index + m[0].length));
+        },
+        propose(text, {reason, group} = {}) {
+          if (typeof text !== 'string') throw TypeError('Expected replacement text');
+          if (text === this.text) return;
+          edits.push({key, start, end: this.end, text, reason: group?.reason ?? reason, group: group?.id});
         }
       };
     }
@@ -88,10 +96,10 @@
       return doc;
     }
   } : null;
-  const globals = {current, project};
+  const globals = {current, project, review};
   for (const [name, keys] of Object.entries(types))
     globals[name] = Object.freeze(Object.fromEntries(keys.map(k => [k,k])));
   const result = Function(...Object.keys(globals), '"use strict";\n' + code)(...Object.values(globals));
   if (result instanceof Promise) throw TypeError('Use synchronous code');
-  return JSON.stringify({result: result ?? null});
+  return JSON.stringify({result: result ?? null, edits});
 })(input, exchange, markdown)
