@@ -14,7 +14,8 @@ type Spans = Vec<(Range<usize>, usize)>;
 pub struct HighlightCache {
     source: String,
     markdown: MarkdownTree,
-    blocks: HashMap<String, Spans>,
+    cuts: Vec<usize>,
+    blocks: HashMap<String, (Spans, bool)>,
 }
 
 impl HighlightCache {
@@ -47,16 +48,17 @@ impl HighlightCache {
             return scopes(text, visible, "markdown", window);
         }
         let tree = tree.unwrap_or_else(|| self.parse(slice));
-        let mut cuts = vec![0];
+        let cuts = &mut self.cuts;
+        cuts.clear();
+        cuts.push(0);
         let local = visible.start - window.start..visible.end - window.start;
-        boundaries(tree.root_node(), slice, &local, &mut cuts);
+        boundaries(tree.root_node(), slice, &local, cuts);
         if *cuts.last().unwrap() < local.end {
             cuts.push(slice.len());
         }
 
         // Tree-sitter's highlight API parses its own input, including injected
         // languages. Reuse only complete, independently parseable source blocks.
-        let mut previous = take(&mut self.blocks);
         let mut out = Vec::new();
         for pair in cuts.windows(2) {
             let block = &slice[pair[0]..pair[1]];
@@ -65,13 +67,14 @@ impl HighlightCache {
                 out.extend(scopes(text, visible.clone(), "markdown", base..base + block.len()));
                 continue;
             }
-            if !self.blocks.contains_key(block) {
-                let (key, spans) = previous.remove_entry(block).unwrap_or_else(|| {
-                    (block.to_owned(), scopes(block, 0..block.len(), "markdown", 0..block.len()))
-                });
-                self.blocks.insert(key, spans);
-            }
-            for (range, style) in &self.blocks[block] {
+            let (spans, used) = match self.blocks.get_mut(block) {
+                Some(cached) => cached,
+                None => self.blocks.entry(block.to_owned()).or_insert_with(|| {
+                    (scopes(block, 0..block.len(), "markdown", 0..block.len()), false)
+                }),
+            };
+            *used = true;
+            for (range, style) in spans.iter() {
                 let start = (base + range.start).max(visible.start);
                 let end = (base + range.end).min(visible.end);
                 if start < end {
@@ -79,6 +82,8 @@ impl HighlightCache {
                 }
             }
         }
+        // Evict off-screen blocks without rebuilding the table on every scroll.
+        self.blocks.retain(|_, (_, used)| take(used));
         out
     }
 }
