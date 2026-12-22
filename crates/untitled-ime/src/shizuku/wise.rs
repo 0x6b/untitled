@@ -296,26 +296,9 @@ enum Tok {
     Oku,
     Chou,
     End,
-    Err,
 }
 
 impl Tok {
-    fn is_number(self) -> bool {
-        self == Tok::End || self.digit().is_some()
-    }
-    fn is_not_number(self) -> bool {
-        matches!(
-            self,
-            Tok::Juu
-                | Tok::Hyaku
-                | Tok::Sen
-                | Tok::Man
-                | Tok::Oku
-                | Tok::Chou
-                | Tok::Err
-                | Tok::End
-        )
-    }
     fn to_kanji(self) -> &'static str {
         match self {
             Tok::Juu => "十",
@@ -354,140 +337,54 @@ impl Tok {
     }
 }
 
-/// Swift の `parseLiteral` の先読みイテレータ。`next()` は先読み値を返してから 1 つ進める。
-struct Scalars {
-    chars: Vec<char>,
-    idx: usize,
-    lookahead: Option<char>,
-}
-
-impl Scalars {
-    fn new(input: &str) -> Self {
-        let chars: Vec<char> = input.chars().collect();
-        let lookahead = chars.first().copied();
-        Self {
-            idx: usize::from(lookahead.is_some()),
-            chars,
-            lookahead,
-        }
-    }
-
-    fn next(&mut self) -> Option<char> {
-        let current = self.lookahead;
-        self.lookahead = self.chars.get(self.idx).copied();
-        if self.lookahead.is_some() {
-            self.idx += 1;
-        }
-        current
-    }
-}
-
-/// `parseLiteral`: カタカナの読みを数トークンにする。解釈できなければ末尾が `Err`。
-///
-/// Swift 版は「シ」の次が「チ」でないとき、読み進めた 1 文字を先読みに戻す際にその次の 1 文字を失う
-/// (例: シゴト -> よん, ご で「ト」が消えて
-/// 45)。同じ結果にするため、イテレータの動きごと写している。
-fn parse_literal(input: &str) -> Vec<Tok> {
-    let mut it = Scalars::new(input);
+/// `parseLiteral`: カタカナの読みを数トークンにする。
+fn parse_literal(input: &str) -> Option<Vec<Tok>> {
+    let mut it = input.chars();
+    let mut pending = None;
     let mut tokens = Vec::new();
-    while let Some(u0) = it.next() {
-        let tok = match u0 {
-            'イ' => match it.next() {
-                Some('チ' | 'ッ') => Tok::Ichi,
-                _ => return err(tokens),
-            },
-            'オ' => match it.next() {
-                Some('ク') => Tok::Oku,
-                _ => return err(tokens),
-            },
-            'キ' => match it.next() {
-                Some('ュ') => match it.next() {
-                    Some('ウ') => Tok::Kyuu,
-                    _ => return err(tokens),
-                },
-                _ => return err(tokens),
-            },
+    while let Some(c) = pending.take().or_else(|| it.next()) {
+        let tok = match c {
+            'イ' if matches!(it.next()?, 'チ' | 'ッ') => Tok::Ichi,
+            'オ' if it.next()? == 'ク' => Tok::Oku,
+            'キ' if it.next()? == 'ュ' && it.next()? == 'ウ' => Tok::Kyuu,
             'ク' => Tok::Kyuu,
             'ゴ' => Tok::Go,
-            'サ' => match it.next() {
-                Some('ン') => Tok::San,
-                _ => return err(tokens),
-            },
+            'サ' if it.next()? == 'ン' => Tok::San,
             'シ' => match it.next() {
                 Some('チ') => Tok::Nana,
-                Some(u1) => {
-                    it.lookahead = Some(u1);
+                next => {
+                    // Swift 版では先読みを戻すときに次の 1 文字を失う (シゴト → 45)。
+                    pending = next;
+                    it.next();
                     Tok::Yon
                 }
-                None => Tok::Yon,
             },
-            'ジ' => match it.next() {
-                Some('ュ') => match it.next() {
-                    Some('ウ' | 'ッ') => Tok::Juu,
-                    _ => return err(tokens),
-                },
-                _ => return err(tokens),
+            'ジ' if it.next()? == 'ュ' && matches!(it.next()?, 'ウ' | 'ッ') => Tok::Juu,
+            'セ' if it.next()? == 'ン' => Tok::Sen,
+            'ゼ' => match it.next()? {
+                'ロ' => Tok::Rei,
+                'ン' => Tok::Sen,
+                _ => return None,
             },
-            'セ' => match it.next() {
-                Some('ン') => Tok::Sen,
-                _ => return err(tokens),
-            },
-            'ゼ' => match it.next() {
-                Some('ロ') => Tok::Rei,
-                Some('ン') => Tok::Sen,
-                _ => return err(tokens),
-            },
-            'チ' => match it.next() {
-                Some('ョ') => match it.next() {
-                    Some('ウ') => Tok::Chou,
-                    _ => return err(tokens),
-                },
-                _ => return err(tokens),
-            },
-            'ナ' => match it.next() {
-                Some('ナ') => Tok::Nana,
-                _ => return err(tokens),
-            },
+            'チ' if it.next()? == 'ョ' && it.next()? == 'ウ' => Tok::Chou,
+            'ナ' if it.next()? == 'ナ' => Tok::Nana,
             'ニ' => Tok::Ni,
-            'ハ' => match it.next() {
-                Some('チ' | 'ッ') => Tok::Hachi,
-                _ => return err(tokens),
+            'ハ' if matches!(it.next()?, 'チ' | 'ッ') => Tok::Hachi,
+            'ヒ' | 'ビ' | 'ピ' if it.next()? == 'ャ' && it.next()? == 'ク' => Tok::Hyaku,
+            'マ' => match it.next()? {
+                'ン' => Tok::Man,
+                'ル' => Tok::Rei,
+                _ => return None,
             },
-            'ヒ' | 'ビ' | 'ピ' => match it.next() {
-                Some('ャ') => match it.next() {
-                    Some('ク') => Tok::Hyaku,
-                    _ => return err(tokens),
-                },
-                _ => return err(tokens),
-            },
-            'マ' => match it.next() {
-                Some('ン') => Tok::Man,
-                Some('ル') => Tok::Rei,
-                _ => return err(tokens),
-            },
-            'ヨ' => match it.next() {
-                Some('ン') => Tok::Yon,
-                _ => return err(tokens),
-            },
-            'レ' => match it.next() {
-                Some('イ') => Tok::Rei,
-                _ => return err(tokens),
-            },
-            'ロ' => match it.next() {
-                Some('ク' | 'ッ') => Tok::Roku,
-                _ => return err(tokens),
-            },
-            _ => return err(tokens),
+            'ヨ' if it.next()? == 'ン' => Tok::Yon,
+            'レ' if it.next()? == 'イ' => Tok::Rei,
+            'ロ' if matches!(it.next()?, 'ク' | 'ッ') => Tok::Roku,
+            _ => return None,
         };
         tokens.push(tok);
     }
     tokens.push(Tok::End);
-    tokens
-}
-
-fn err(mut tokens: Vec<Tok>) -> Vec<Tok> {
-    tokens.push(Tok::Err);
-    tokens
+    Some(tokens)
 }
 
 /// 4 桁ぶんの (千, 百, 十, 一) の数字 (0..=9)
@@ -545,47 +442,24 @@ fn parse_tokens(tokens: &[Tok]) -> Vec<Stack> {
 /// `getJapaneseNumberDicdata`: カタカナの読みが日本語の数なら 漢数字 と アラビア数字 の 2
 /// エントリ。
 fn japanese_number_dicdata(head: &str, out: &mut Vec<Elem>) {
-    let tokens = parse_literal(head);
-    if tokens.contains(&Tok::Err) {
-        return;
-    }
-    let kanji: String = tokens.iter().map(|t| t.to_kanji()).collect();
-    let roman: String = if tokens.iter().all(|t| t.is_number()) {
+    let Some(tokens) = parse_literal(head) else { return };
+    let roman: String = if tokens.iter().all(|t| *t == Tok::End || t.digit().is_some()) {
         tokens
             .iter()
             .filter_map(|t| t.digit())
             .map(|d| char::from(b'0' + d))
             .collect()
-    } else if tokens.iter().all(|t| t.is_not_number()) {
+    } else if tokens.iter().all(|t| t.digit().is_none()) {
         return;
     } else {
         let result = parse_tokens(&tokens);
         if result.is_empty() {
             return;
         }
-        let mut chars = String::new();
-        for stack in &result {
-            let digits = |from: usize| -> String {
-                stack[from..].iter().map(|d| char::from(b'0' + d)).collect()
-            };
-            if chars.is_empty() {
-                if stack[0] != 0 {
-                    chars.push_str(&digits(0));
-                } else if stack[1] != 0 {
-                    chars.push_str(&digits(1));
-                } else if stack[2] != 0 {
-                    chars.push_str(&digits(2));
-                } else if stack[3] != 0 {
-                    chars.push_str(&digits(3));
-                } else {
-                    return;
-                }
-            } else {
-                chars.push_str(&digits(0));
-            }
-        }
-        chars
+        let Some(first) = result[0].iter().position(|&d| d != 0) else { return };
+        result.into_iter().flatten().skip(first).map(|d| char::from(b'0' + d)).collect()
     };
+    let kanji: String = tokens.iter().map(|t| t.to_kanji()).collect();
     let head_count = count_graphemes(head) as f32;
     let roman_count = count_graphemes(&roman) as f32;
     out.push(Elem::new(
