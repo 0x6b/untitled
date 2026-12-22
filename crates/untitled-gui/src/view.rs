@@ -20,7 +20,7 @@ use untitled_core::{
 use untitled_presentation::tab_title;
 
 use crate::{
-    Mode, Panel, Session, SidebarFocus, Workspace, chat::search_preview, context::Menu,
+    Panel, Session, SidebarFocus, Workspace, chat::search_preview, context::Menu,
     inline_images::paste_png, palette::build, pane::candidates, search, sidebar::FilePreview,
 };
 
@@ -488,12 +488,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             };
             (s.embedded_preview(ed, &kit, main, m), label.to_owned())
         } else {
-            let label = if ed.mode().is_editing() {
-                ed.msg.clone()
-            } else {
-                ed.prompt_display(&s.preedit).0
-            };
-            (el().size(main, pane_h), label)
+            (el().size(main, pane_h), ed.msg.clone())
         };
         let bar = row()
             .key("status-bar")
@@ -716,8 +711,6 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .map(|ed| (ed, "file-filter", Placement::BottomStart))
     } else if search {
         Some((&*session.active(), "search-input", Placement::BottomStart))
-    } else if matches!(session.active().mode(), Mode::Pattern | Mode::Keep | Mode::Remove) {
-        Some((&*session.active(), "status-bar", Placement::TopStart))
     } else {
         None
     };
@@ -733,7 +726,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .build(&kit, &mut layer);
     }
     if !search
-        && matches!(session.active().mode(), Mode::Command | Mode::Files | Mode::Search)
+        && !session.active().mode().is_editing()
         && !s.chat_focused
         && s.sidebar_focus.is_none()
         && !s.terminal.borrow().focused()

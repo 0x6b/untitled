@@ -646,6 +646,82 @@ fn mixed_text_stays_on_the_click_grid_after_zoom() {
 }
 
 #[test]
+fn select_caret_follows_the_rendered_prompt() {
+    let mut rt = editor("");
+    for key in [Key::Escape, Key::Text("s".into())] {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.02);
+    }
+    for (key, prefix) in [
+        (Key::Text("^#".into()), "select: ^#"),
+        (Key::Text("日本語".into()), "select: ^#日本語"),
+        (Key::Left, "select: ^#日本"),
+    ] {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.02);
+        let [x, y, _, h] = rt.presented("field-caret").unwrap().0;
+        let hit = rt.text_at_in("input-palette", x, y + h / 2., false).unwrap();
+        assert_eq!(hit.offset(), prefix.len(), "{prefix}");
+    }
+}
+
+#[test]
+fn single_line_palettes_follow_long_input_and_close_on_escape() {
+    for (mode, label) in [
+        (Mode::Pattern, "select: "),
+        (Mode::Keep, "keep: "),
+        (Mode::Remove, "remove: "),
+        (Mode::Shell(false), "pipe: "),
+        (Mode::Shell(true), "insert output: "),
+    ] {
+        let mut rt = editor("notes");
+        let pane = rt.presented("pane-0").unwrap().0;
+        rt.update(|s, tx| {
+            s.session.get_mut().active().set_mode(mode);
+            s.changed(tx);
+        });
+        rt.frame(0.2);
+        let [x, y, w, h] = rt.presented("input-palette").unwrap().0;
+        assert!((x + w / 2. - 380.).abs() < 1. && y < 60. && h < 50.);
+        assert!(rt.elements().iter().any(|e| {
+            e.text.as_deref() == Some(label) && (y..y + h).contains(&e.rect[1])
+        }));
+        assert_eq!(rt.presented("pane-0").unwrap().0, pane);
+        let value = format!("{}END", "東京abc".repeat(20));
+        rt.key(KeyEvent { key: Key::Text(value.clone()), mods: rune::Mods::NONE });
+        rt.frame(0.2);
+        assert_eq!(rt.state.session.get_mut().active().cmd, value);
+        let caret = rt.presented("field-caret").unwrap().0[0];
+        assert!(caret > x + w / 2. && caret < x + w);
+        assert!(rt.elements().iter().any(|e| {
+            e.text.as_deref().is_some_and(|s| s.ends_with("END") && s.len() < value.len())
+        }));
+        rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
+        rt.frame(0.2);
+        assert!(rt.find("input-palette").is_none());
+        assert!(rt.state.session.get_mut().active().mode().is_editing());
+    }
+}
+
+#[test]
+fn empty_select_palette_shows_and_reuses_the_last_search() {
+    let mut rt = editor("Tokyo and Kyoto");
+    for key in [Key::Escape, Key::Text("/Kyoto".into()), Key::Enter, Key::Text("%s".into())] {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.2);
+    }
+    let [x, y, _, h] = rt.presented("field-caret").unwrap().0;
+    assert!(rt.elements().iter().any(|e| {
+        e.text.as_deref() == Some("Kyoto") && e.rect[0] > x && (y..y + h).contains(&e.rect[1])
+    }));
+    assert!(rt.state.session.get_mut().active().cmd.is_empty());
+    rt.key(KeyEvent { key: Key::Enter, mods: rune::Mods::NONE });
+    rt.frame(0.2);
+    assert!(rt.find("input-palette").is_none());
+    assert_eq!(rt.state.session.get_mut().active().external_selection(), 10..15);
+}
+
+#[test]
 fn ui_and_editor_prefer_bundled_faces() {
     let mut rt = editor("");
     let ui = rune::TextStyle::new(16., 400.);

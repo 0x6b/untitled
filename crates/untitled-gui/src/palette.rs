@@ -42,6 +42,7 @@ fn prompt_edit(
     let mut edit = TextEdit::new(&prompt[start..]);
     edit.set_caret(end - start);
     let mut cursor = el()
+        .key("field-caret")
         .size(2., style.line_px())
         .fill(caret_color(theme, ed.japanese_enabled()));
     if OS_IME {
@@ -68,7 +69,18 @@ pub fn prompt_field(
 ) -> El {
     let height = m.line + 8.;
     let style = kit.ty.ui.mono();
-    let (edit, caret) = prompt_edit(ed, preedit, width, style, m.theme);
+    let (edit, mut caret) = prompt_edit(ed, preedit, width, style, m.theme);
+    if preedit.is_empty()
+        && let Some(pattern) = ed.regex_placeholder()
+    {
+        caret = caret.max_w((width - 16.).max(0.)).child(
+            text(pattern.replace(char::is_control, "◆"))
+                .font(style)
+                .color(kit.c.text_muted)
+                .shrink()
+                .truncate(),
+        );
+    }
     let field = TextInput::new(&edit)
         .plain()
         .text_style(style)
@@ -115,7 +127,7 @@ pub fn build(
             None if ed.cmd.is_empty() => "Find".into(),
             None => "Invalid regex".into(),
         };
-        let header = FindBar::new(&edit)
+        FindBar::new(&edit)
             .width(None)
             .control_size(ControlSize::Small)
             .show_search_icon(false)
@@ -133,42 +145,42 @@ pub fn build(
                 s.changed(tx);
             })
             .build(&find_kit)
-            .child(caret.absolute(12., 8.));
-        if ed.japanese_active_clause().is_none() {
-            Popover::new("find")
-                .open(true)
-                .content_key("find-bar")
-                .label("Find")
-                .at(window - 8., TITLE_HEIGHT + 8.)
-                .placement(Placement::BottomEnd)
-                .gutter(0.)
-                .padding(0.)
-                .width(width)
-                .focus_return(false)
-                .close_on_escape(false)
-                .on_close(close)
-                .child(header)
-                .build_overlay(kit, layer);
-            return;
-        }
-        header
+            .child(caret.absolute(12., 8.))
     } else {
         prompt_field(ed, preedit, width, kit, m, true)
     };
-    let (key, label) = if ed.mode() == Mode::Files {
-        ("picker", "Picker")
-    } else {
-        ("command-palette", "Command palette")
-    };
+    let x = if search { window - 8. } else { window / 2. };
+    let placement = if search { Placement::BottomEnd } else { Placement::Bottom };
     let converting = ed.japanese_active_clause().is_some();
     let mut list = if converting {
         candidates(ed.conversion_rows(ed.rows), kit, m).0
+    } else if ed.mode() == Mode::Files {
+        PopupList::<Workspace>::new("picker", "").label("Picker")
+    } else if ed.mode() == Mode::Command {
+        PopupList::<Workspace>::new("command-palette", "").label("Command palette")
     } else {
-        PopupList::<Workspace>::new(key, "").label(label)
+        let popup = if search {
+            Popover::new("find").content_key("find-bar").label("Find")
+        } else {
+            Popover::new("prompt").content_key("input-palette").label("Editor input")
+        };
+        popup
+            .open(true)
+            .at(x, TITLE_HEIGHT + 8.)
+            .placement(placement)
+            .gutter(0.)
+            .padding(0.)
+            .width(width)
+            .focus_return(false)
+            .close_on_escape(false)
+            .on_close(close)
+            .child(header)
+            .build_overlay(kit, layer);
+        return;
     }
     .open(true)
-    .anchor_rect([if search { window - 8. } else { window / 2. }, TITLE_HEIGHT, 0., 0.])
-    .placement(if search { Placement::BottomEnd } else { Placement::Bottom })
+    .anchor_rect([x, TITLE_HEIGHT, 0., 0.])
+    .placement(placement)
     .gutter(8.)
     .width(width)
     .header(header)

@@ -9,7 +9,7 @@ use std::{
 };
 
 use rune::{
-    Cursor, Cx, El, KeyEvent, Mods, Phase, ScrollSpec, Span, TextStyle, col, color::Color, el,
+    Cursor, Cx, El, KeyEvent, Mods, Phase, ScrollSpec, TextStyle, col, color::Color, el,
     memo, row, text,
 };
 use rune_kit::{
@@ -254,7 +254,7 @@ impl Workspace {
         } else if focused {
             self.help_due.set(None);
         }
-        let palette = matches!(ed.mode(), Mode::Command | Mode::Files | Mode::Search);
+        let palette = !ed.mode().is_editing();
         let menu = if editing
             && prefix.is_none()
             && !palette
@@ -1078,15 +1078,12 @@ impl Workspace {
             .items_center()
             .clip_soft(0.);
         let overflow = m.overflow_message(ed);
-        let mut caret = None;
         let chat_input = self.chat.prompt().filter(|_| self.chat_focused);
         let mode = chat_input
             .map(Editor::mode)
             .filter(|m| m.is_editing())
             .unwrap_or(ed.mode());
-        let mut status = if palette {
-            String::new()
-        } else if let Some((label, scope)) = mode_badge(mode) {
+        let mut status = if let Some((label, scope)) = mode_badge(mode) {
             bar = bar.pl(8.).child(
                 Badge::new(label)
                     .colors(
@@ -1100,45 +1097,21 @@ impl Workspace {
             );
             if overflow { String::new() } else { ed.msg.clone() }
         } else {
-            let (line, at) = ed.prompt_display(&self.preedit);
-            caret = editing.then_some(at);
-            line
+            String::new()
         };
         if ed.disk_conflict {
-            let warning = "Disk changed · draft kept | ";
-            status.insert_str(0, warning);
-            caret = caret.map(|at| at + warning.len());
-        }
-        let prompt = !palette && !ed.mode().is_editing();
-        if let Some(at) = caret {
-            let x = status[..at].width() as f32 * m.cell;
-            let mut cursor = el().size(2., line).fill(caret_color(theme, ed.japanese_enabled()));
-            if crate::OS_IME {
-                cursor = cursor.ime_cursor();
-            }
-            bar = bar.child(cursor.absolute(x.min((status_width - 2.).max(0.)), 0.));
-        }
-        let mut spans = Vec::new();
-        if editing
-            && self.preedit.is_empty()
-            && let Some(placeholder) = ed.regex_placeholder()
-        {
-            let start = status.len();
-            status.push_str(&placeholder.replace(char::is_control, "◆"));
-            spans.push(Span::new(start, status.len()).color(status_color));
+            status.insert_str(0, "Disk changed · draft kept | ");
         }
         let mut details = String::new();
         if session.nes_enabled {
             details.push_str("NES ");
         }
         if session.show_input_origins
-            && !prompt
             && let Some(n) = ed.buffer.typed_percent()
         {
             write!(details, "T{n}% ").unwrap();
         }
-        if !prompt
-            && (ed.msg.is_empty() || overflow)
+        if (ed.msg.is_empty() || overflow)
             && ed.pending() != Pending::Reload
             && !ed.disk_conflict
             && cols >= 30
@@ -1151,23 +1124,18 @@ impl Workspace {
         }
         bar = bar.child(
             text(status)
-                .spans(spans)
                 .grow(1.)
                 .shrink()
                 .clip_soft(0.)
-                .pl(if prompt { 0. } else { 8. })
-                .font(if prompt { m.mono() } else { m.ui() })
-                .color(if prompt {
-                    Color::srgb(theme["ui.statusline"].fg.unwrap())
-                } else {
-                    status_color
-                }),
+                .pl(8.)
+                .font(m.ui())
+                .color(status_color),
         );
         let ime = if self.chat_focused {
             chat_input.map(Editor::japanese_enabled)
         } else if self.sidebar_focus == Some(crate::SidebarFocus::Files) {
             self.browser.editing_filter.as_ref().map(|e| e.japanese_enabled())
-        } else if editing && (ed.mode() == Mode::Insert || palette || prompt) {
+        } else if editing && (ed.mode() == Mode::Insert || palette) {
             Some(ed.japanese_enabled())
         } else {
             None
