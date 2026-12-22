@@ -603,7 +603,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         editor = editor.child(content);
     }
     if terminal {
-        let bottom = s.terminal.borrow_mut().panel(main, panel_h, cell, line, font);
+        let bottom = s.terminal.borrow_mut().panel(main, panel_h, m, &kit);
         let resize = move |s: &mut Workspace, size, tx: &mut Tx| {
             s.session.get_mut().display.terminal_height = size;
             s.panels.terminal_height.set(size);

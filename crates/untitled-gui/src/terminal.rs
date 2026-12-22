@@ -28,7 +28,8 @@ use rune::Key;
 use rune::KeyEvent;
 #[cfg(test)]
 use rune::WheelEvent;
-use rune::{AppHandle, Color, El, Ime, ImePurpose, TextStyle, Tx, el, text};
+use rune::{AppHandle, Color, El, Ime, ImePurpose, Tx, el, text};
+use rune_kit::{Kit, SidebarHeader};
 #[cfg(windows)]
 use untitled_core::wsl::directory_args;
 
@@ -36,7 +37,7 @@ use untitled_core::wsl::directory_args;
 use super::tests::editor;
 #[cfg(test)]
 use crate::tests::panel_key;
-use crate::{K, Mods, Workspace, WorkspaceId, ipc::Endpoint};
+use crate::{K, Mods, Panel, Workspace, WorkspaceId, ipc::Endpoint, view::Metrics};
 
 fn dark_palette() -> List {
     let mut colors = Colors::default();
@@ -274,11 +275,11 @@ impl Terminal {
         }
         true
     }
-    pub fn panel(&mut self, width: f32, height: f32, cw: f32, line: f32, font: f32) -> El {
+    pub fn panel(&mut self, width: f32, height: f32, metrics: Metrics, kit: &Kit) -> El {
         let Some(shell) = self.shell.as_mut() else {
             return el();
         };
-        shell.panel(width, height, cw, line, font, self.focused.then_some(&self.preedit))
+        shell.panel(width, height, metrics, kit, self.focused.then_some(&self.preedit))
     }
 }
 
@@ -421,11 +422,11 @@ impl Shell {
         &mut self,
         width: f32,
         height: f32,
-        cw: f32,
-        lh: f32,
-        font: f32,
+        metrics: Metrics,
+        kit: &Kit,
         preedit: Option<&String>,
     ) -> El {
+        let Metrics { cell: cw, line: lh, .. } = metrics;
         let cols = ((width - 16.) / cw).max(2.) as u16;
         let rows = (height / lh - 1.).max(1.) as u16;
         if (cols as usize, rows as usize) != (self.grid.columns(), self.grid.screen_lines())
@@ -437,11 +438,17 @@ impl Shell {
             self.grid.resize(CrosswordsSize::new(cols.into(), rows.into()));
         }
         let background = self.color(AnsiColor::Named(NamedColor::Background));
-        let mono = TextStyle::new(font, 400.).mono();
+        let mono = metrics.mono();
+        let title = if self.ended { "Terminal exited · F12 to restart" } else { "Terminal" };
+        let header = metrics.panel_header(
+            &metrics.panel_kit(kit),
+            Panel::Terminal,
+            SidebarHeader::new(title),
+        );
         let mut body = el()
             .key("terminal")
             .size(width, height)
-            .fill(Color::srgb(background))
+            .gradient(kit.c.layer_01, kit.c.layer_01)
             .clip_soft(0.)
             .on_press(|s: &mut Workspace, tx: &mut Tx| {
                 if s.composing() {
@@ -454,15 +461,11 @@ impl Shell {
                 s.terminal.get_mut().focused = true;
                 s.session.get_mut().active().cancel_japanese();
             })
+            .child(header.w(width).absolute(0., 0.))
             .child(
-                text(if self.ended {
-                    "Terminal exited · F12 to restart"
-                } else {
-                    "Terminal · F12 to hide"
-                })
-                .font(mono)
-                .color(Color::srgb(0xa2b1c3))
-                .absolute(8., (lh - font) / 2.),
+                el().size(width, (height - lh).max(0.))
+                    .fill(Color::srgb(background))
+                    .absolute(0., lh),
             );
         let cursor_pos = self.cursor();
         let mut cursor_color = Color::srgb(0xffffff);
