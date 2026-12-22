@@ -1179,7 +1179,7 @@ dependencies = [
 [[package]]
 name = "dprint-plugin-markdown-ja"
 version = "0.6.1"
-source = "git+https://github.com/0x6b/dprint-plugin-markdown-ja?rev=0c6b68f944f46365b235ec3db7b3646a666863c2#0c6b68f944f46365b235ec3db7b3646a666863c2"
+source = "git+https://github.com/0x6b/dprint-plugin-markdown-ja?rev=f118851179a4e111d7a558e9ae879f181533bb48#f118851179a4e111d7a558e9ae879f181533bb48"
 dependencies = [
  "anyhow",
  "dprint-core 0.67.4",

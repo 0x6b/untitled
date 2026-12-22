@@ -63,7 +63,7 @@ clap = { version = "4.5", features = ["derive", "env"] }
 crossterm = { version = "0.29", default-features = false }
 dirs = "7"
 dprint-plugin-json = "=0.23.0"
-dprint-plugin-markdown-ja = { git = "https://github.com/0x6b/dprint-plugin-markdown-ja", rev = "0c6b68f944f46365b235ec3db7b3646a666863c2" }
+dprint-plugin-markdown-ja = { git = "https://github.com/0x6b/dprint-plugin-markdown-ja", rev = "f118851179a4e111d7a558e9ae879f181533bb48" }
 dunce = "1"
 embed-resource = "3"
 flate2 = "1"
