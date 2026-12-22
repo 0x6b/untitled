@@ -431,6 +431,8 @@ Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> or run `:toggle-file-browser
 
 An amber dot at the top right of a file icon means a lint finding or review proposal awaits a decision. File names are blue if any changes on disk are unstaged and green if all changes are staged.
 
+The gutter to the left of the line numbers compares HEAD with the current text, including unsaved edits. Staging alone does not change these marks. Green bars mark additions, blue bars mark replacements and red ticks mark where lines disappeared. A wrapped line gets one marker. Review highlights stay next to the text.
+
 Git markers refresh in the background and cover regular UTF-8 files in the index up to 2 MiB. They skip conflicts and untracked files. They compare text without running Git filters, so conversions and file permissions can give different results in `git status`.
 
 Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> or run `:toggle-outline` to toggle Outline. It includes unsaved headings and follows the cursor, or the top of the page when scrolling or reading. It keeps two headings on either side of the current section when space permits. Click a heading to jump there without leaving the editor or preview.

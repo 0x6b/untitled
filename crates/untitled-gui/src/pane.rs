@@ -222,6 +222,7 @@ impl Workspace {
         let rows = (height / line).max(1.) as usize;
         ed.buffer.configure_layout(WIDE, 2);
         let margin = ed.buffer.gutter(cols);
+        let git = self.git_rows(p, ed);
         let left = 13. + margin as f32 * cw;
         let rewrap = ed.wrap_cols != cols - margin;
         let resized = rewrap || rows > ed.rows;
@@ -561,6 +562,14 @@ impl Workspace {
                 );
             }
             if c.line_start && margin > 0 {
+                if let Some(rows) = &git {
+                    let source = original.at(byte);
+                    if source.line_start
+                        && let Some(row) = rows.get(source.line)
+                    {
+                        page = row.paint(page, kit, y, line);
+                    }
+                }
                 let number = c.number(caret.line).to_string();
                 let style =
                     theme[if c.line == caret.line { "ui.linenr.selected" } else { "ui.linenr" }];
