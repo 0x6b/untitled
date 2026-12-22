@@ -1,6 +1,7 @@
 use std::{
     cell::RefCell,
     collections::HashMap,
+    ops::Range,
     path::PathBuf,
     sync::Arc,
     thread::{sleep, spawn},
@@ -25,7 +26,7 @@ pub struct Git {
 struct Pane {
     request: Option<(TextVersion, Arc<Baseline>)>,
     running: bool,
-    rows: Arc<Vec<Row>>,
+    rows: Arc<Rows>,
 }
 
 impl Workspace {
@@ -64,7 +65,7 @@ impl Workspace {
         });
     }
 
-    pub fn git_rows(&self, p: usize, ed: &Editor) -> Option<Arc<Vec<Row>>> {
+    pub fn git_rows(&self, p: usize, ed: &Editor) -> Option<Arc<Rows>> {
         let base = self.git.files.get(&ed.path)?.baseline.as_ref()?;
         let mut pane = self.git.panes[p].borrow_mut();
         if pane.running || ed.buffer.text().len() > 2 * 1024 * 1024 {
@@ -92,51 +93,76 @@ impl Workspace {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Default)]
+pub struct Rows(Vec<Change>);
+
+pub struct Change {
+    pub lines: Range<usize>,
+    pub before: String,
+    pub after: String,
+    kind: Row,
+}
+
+impl Rows {
+    pub fn get(&self, line: usize) -> Option<&Change> {
+        let i = self.0.partition_point(|c| c.lines.end <= line);
+        self.0.get(i).filter(|c| c.lines.contains(&line))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Row {
-    #[default]
-    Unchanged,
     Added,
     Modified,
     Deleted,
     DeletedAtEnd,
 }
 
-fn rows(head: &str, buffer: &str) -> Vec<Row> {
+fn rows(head: &str, buffer: &str) -> Rows {
     let head = head.replace("\r\n", "\n");
     let buffer = buffer.replace("\r\n", "\n");
     let input = InternedInput::new(head.as_str(), buffer.as_str());
     let mut diff = Diff::compute(Algorithm::Histogram, &input);
     diff.postprocess_lines(&input);
     let last = buffer.bytes().filter(|&b| b == b'\n').count();
-    let mut rows = vec![Row::Unchanged; last + 1];
+    let mut rows = Vec::new();
     for h in diff.hunks() {
-        if h.after.is_empty() {
-            let at = h.after.start as usize;
-            rows[at.min(last)] = if at > last { Row::DeletedAtEnd } else { Row::Deleted };
+        let before = h.before.start as usize..h.before.end as usize;
+        let after = h.after.start as usize..h.after.end as usize;
+        let start = after.start.min(last);
+        let kind = if after.start > last {
+            Row::DeletedAtEnd
+        } else if after.is_empty() {
+            Row::Deleted
+        } else if before.is_empty() {
+            Row::Added
         } else {
-            let change = if h.before.is_empty() { Row::Added } else { Row::Modified };
-            rows[h.after.start as usize..h.after.end as usize].fill(change);
-        }
+            Row::Modified
+        };
+        rows.push(Change {
+            lines: start..start + after.len().max(1),
+            before: input.before[before].iter().map(|&t| input.interner[t]).collect(),
+            after: input.after[after].iter().map(|&t| input.interner[t]).collect(),
+            kind,
+        });
     }
-    rows
+    Rows(rows)
 }
 
 pub fn blue(kit: &Kit) -> Color {
     Color::srgb(if kit.dark { 0x70baff } else { 0x0969da })
 }
 
-impl Row {
+impl Change {
     pub fn paint(&self, page: El, kit: &Kit, y: f32, line: f32) -> El {
         let (red, green) = change_colors(kit);
-        match self {
-            Self::Unchanged => page,
-            Self::Added | Self::Modified => {
-                let color = if *self == Self::Added { green } else { blue(kit) };
+        match self.kind {
+            Row::Added | Row::Modified => {
+                let color = if self.kind == Row::Added { green } else { blue(kit) };
                 page.child(el().size(3., line - 2.).fill(color).absolute(5., y + 1.))
             }
-            Self::Deleted | Self::DeletedAtEnd => {
-                let top = if *self == Self::DeletedAtEnd { y + line - 3. } else { y };
+            Row::Deleted | Row::DeletedAtEnd => {
+                let top = if self.kind == Row::DeletedAtEnd { y + line - 3. } else { y };
                 page.child(el().size(7., 3.).fill(red).absolute(3., top))
             }
         }
@@ -146,15 +172,30 @@ impl Row {
 #[test]
 fn gutter_tracks_only_the_current_text_against_head() {
     let head = "a\nb\nc\nd\n";
+    let changes = rows(head, "new\r\na\r\nB\r\nC\r\nd\r\n");
+    let added = changes.get(0).unwrap();
     assert_eq!(
-        rows(head, "new\r\na\r\nB\r\nc\r\n"),
-        [Row::Added, Row::Unchanged, Row::Modified, Row::Unchanged, Row::Deleted,]
+        (added.kind, added.before.as_str(), added.after.as_str()),
+        (Row::Added, "", "new\n")
     );
-    assert_eq!(rows(head, head), [Row::Unchanged; 5]);
+    assert!(changes.get(1).is_none());
+    for line in 2..4 {
+        let change = changes.get(line).unwrap();
+        assert_eq!(change.kind, Row::Modified);
+        assert_eq!(change.before, "b\nc\n");
+        assert_eq!(change.after, "B\nC\n");
+    }
+    assert!(changes.get(4).is_none());
+    assert!(rows(head, head).0.is_empty());
 }
 
 #[test]
 fn deletion_at_the_start_or_in_an_empty_buffer_has_an_anchor() {
-    assert_eq!(rows("a\nb\n", "b\n")[0], Row::Deleted);
-    assert_eq!(rows("a\n", ""), [Row::Deleted]);
+    for (head, buffer, at) in [("a\nb\n", "b\n", 0), ("a\n", "", 0), ("b\na\n", "b\n", 1)] {
+        let changes = rows(head, buffer);
+        let change = changes.get(at).unwrap();
+        assert_eq!(change.kind, Row::Deleted);
+        assert_eq!(change.before, "a\n");
+        assert!(change.after.is_empty());
+    }
 }
