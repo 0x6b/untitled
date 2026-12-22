@@ -127,6 +127,13 @@ impl Workspace {
     #[cfg(feature = "textlint")]
     fn start_lint(&mut self) {
         let editor = self.session.get_mut().active();
+        if let Some(review) = self.reviews.get_mut().get(editor.buffer.document_id())
+            && review.message().is_some()
+            && review.busy()
+        {
+            editor.msg = "Finish reviewing Ed’s proposals before running :lint".into();
+            return;
+        }
         let text = editor.buffer.text().to_owned();
         let review = Review::start_lint(&mut editor.buffer);
         let selection = editor.external_selection();
