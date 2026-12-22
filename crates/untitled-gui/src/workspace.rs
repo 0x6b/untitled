@@ -319,6 +319,8 @@ pub(super) fn app(
         .emoji_family("Noto Color Emoji")
         .script_fallback(*b"Zmth", "Warpnine Mono, JetBrains Mono")
         .titlebar(Titlebar::new(TITLE_HEIGHT).own_frame(true).controls(!cfg!(target_os = "linux")));
+    let app =
+        if cfg!(windows) { app.keyboard_dispatch(rune::KeyboardDispatch::Immediate) } else { app };
     let app = if OS_IME { app.on_ime(Workspace::ime) } else { app };
     let handle = app.handle();
     let ready = handle.clone();
