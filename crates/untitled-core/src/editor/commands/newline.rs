@@ -94,7 +94,9 @@ pub(super) fn list_tab(
         } else {
             item.prev_named_sibling()?
         };
-        let other = other.named_child(0).filter(|n| n.kind().starts_with("list_marker_"))?;
+        let other = other
+            .named_child(0)
+            .filter(|n| n.kind().starts_with("list_marker_"))?;
         let other_line = other.start_position().row;
         let other_start = doc.line_to_byte(other_line);
         let other_end = doc.char_to_byte(line_end_char_index(&doc.slice(..), other_line));

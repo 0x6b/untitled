@@ -408,7 +408,10 @@ fn streamed_project_reviews_append_without_overwriting_decisions() -> Result<()>
     let mut store = Store::open(&db)?;
     let change = |path: &str, replacement: &str| ReviewItem {
         path: Some(path.into()),
-        edits: vec![Edit { original: "雨".into(), replacement: replacement.into() }],
+        edits: vec![Edit {
+            original: "雨".into(),
+            replacement: replacement.into(),
+        }],
         accepted: None,
     };
     let mut reply = Message::new(Role::Assistant, "Suggestions");
@@ -416,7 +419,12 @@ fn streamed_project_reviews_append_without_overwriting_decisions() -> Result<()>
     let mut thread = Thread { messages: vec![reply], ..Default::default() };
     store.save(&mut thread)?;
     assert_eq!(store.load(thread.id)?, thread);
-    store.decide(Decision { thread: thread.id, position: 0, item: 0, accepted: true })?;
+    store.decide(Decision {
+        thread: thread.id,
+        position: 0,
+        item: 0,
+        accepted: true,
+    })?;
     thread.messages[0].review.push(change("draft/two.md", "霧"));
     store.save(&mut thread)?;
     drop(store);

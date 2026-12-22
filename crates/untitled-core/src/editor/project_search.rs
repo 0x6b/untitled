@@ -185,7 +185,10 @@ impl Entry {
         content: &str,
         at: Range<usize>,
     ) -> Self {
-        Self { hit: Hit::matched(label.into(), line, content, at), target }
+        Self {
+            hit: Hit::matched(label.into(), line, content, at),
+            target,
+        }
     }
 
     fn preview(&self, db: &Path) -> Result<Preview> {

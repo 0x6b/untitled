@@ -12,6 +12,7 @@ use std::{
     },
 };
 
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::from_slice;
 use sha1::{Digest, Sha1};
@@ -82,7 +83,7 @@ impl Journal {
         self.pending_blobs.lock().unwrap().push(Arc::new(store::SavedBlob {
             revision: self.disk,
             path: path.to_owned(),
-            saved_at: jiff::Timestamp::now().as_millisecond(),
+            saved_at: Timestamp::now().as_millisecond(),
             blob_id,
         }));
     }

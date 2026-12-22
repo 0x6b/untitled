@@ -223,7 +223,8 @@ pub struct HistoryRow {
 }
 
 fn blob_path(path: &Path) -> Result<&str> {
-    path.to_str().ok_or_else(|| Error::other("Expected a UTF-8 file path"))
+    path.to_str()
+        .ok_or_else(|| Error::other("Expected a UTF-8 file path"))
 }
 
 /// List all branches without fetching document text or revision deltas.

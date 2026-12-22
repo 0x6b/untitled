@@ -1310,10 +1310,9 @@ fn japanese_tabs_cycle_over_literal_runs_in_both_directions() {
         let mods = if c.is_ascii_uppercase() { M::SHIFT } else { M::NONE };
         assert!(e.japanese_key(K::Char(c), mods));
     }
-    for (mods, clauses) in [
-        (M::NONE, ["変換", "学校", "日本語"]),
-        (M::SHIFT, ["学校", "変換", "日本語"]),
-    ] {
+    for (mods, clauses) in
+        [(M::NONE, ["変換", "学校", "日本語"]), (M::SHIFT, ["学校", "変換", "日本語"])]
+    {
         for clause in clauses {
             assert!(e.japanese_key(K::Tab, mods));
             let text = e.japanese_preedit().unwrap();

@@ -43,7 +43,10 @@ impl Editor {
         if !save || conflict {
             return Ok(changed);
         }
-        let project = self.workspace_root.as_ref().is_some_and(|root| self.path.starts_with(root));
+        let project = self
+            .workspace_root
+            .as_ref()
+            .is_some_and(|root| self.path.starts_with(root));
         CheckedSave {
             path: self.path.clone(),
             editor: self,

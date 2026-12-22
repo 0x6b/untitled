@@ -747,7 +747,11 @@ fn save_as_keeps_both_path_identities_and_copies_branch_history() -> Result<()> 
     assert_eq!(rows[0].revision, 3);
     assert!(rows[0].blob.is_some());
     assert!(rows[1..].iter().all(|row| row.blob.is_none()));
-    assert!(store::history_rows(&db, &original, &source)?.iter().all(|row| row.blob.is_none()));
+    assert!(
+        store::history_rows(&db, &original, &source)?
+            .iter()
+            .all(|row| row.blob.is_none())
+    );
     drop(s);
 
     let mut s = Session::restore(&db)?;

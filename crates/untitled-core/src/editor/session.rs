@@ -61,6 +61,8 @@ use super::{
         recover_document, reopen_file, save_session,
     },
 };
+#[cfg(windows)]
+use crate::wsl::is_host;
 
 fn disk(path: &Path) -> Result<Option<Arc<String>>> {
     match fs::read_to_string(path) {
@@ -141,9 +143,7 @@ fn is_wsl_share(path: &Path) -> bool {
         return false;
     };
     match prefix.kind() {
-        Prefix::UNC(host, _) | Prefix::VerbatimUNC(host, _) => {
-            host.to_str().is_some_and(crate::wsl::is_host)
-        }
+        Prefix::UNC(host, _) | Prefix::VerbatimUNC(host, _) => host.to_str().is_some_and(is_host),
         _ => false,
     }
 }
@@ -334,7 +334,10 @@ impl Editor {
         } else {
             self.path.clone()
         };
-        let project = self.workspace_root.as_ref().is_some_and(|root| path.starts_with(root));
+        let project = self
+            .workspace_root
+            .as_ref()
+            .is_some_and(|root| path.starts_with(root));
         self.save_to(path, project)
     }
 }
@@ -1612,9 +1615,10 @@ fn write_commands_complete_and_save_relative_to_the_open_project() -> Result<()>
         }
         e.key(K::Tab);
         assert_eq!(e.cmd, format!("{verb} 下書き{MAIN_SEPARATOR}"));
-        e.cmd.push_str(&format!("{verb}.md"));
+        let filename = format!("{verb}.md");
+        e.cmd.push_str(&filename);
         assert_eq!(s.submit_command(&mut Vec::new(), |_| unreachable!()), outcome);
-        let path = drafts.join(format!("{verb}.md"));
+        let path = drafts.join(filename);
         assert_eq!(fs::read_to_string(&path)?, "本文\n");
         assert_eq!(s.active().path, path.canonicalize()?);
     }

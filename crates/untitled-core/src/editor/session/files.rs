@@ -1,4 +1,18 @@
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
+#[cfg(all(all(test, unix), test))]
+use std::os::unix::fs::symlink;
+use std::path::MAIN_SEPARATOR;
+
+#[cfg(test)]
+use fs::create_dir;
+#[cfg(all(all(test, unix), test))]
+use fs::remove_dir;
+#[cfg(test)]
+use fs::write;
 use ignore::gitignore::GitignoreBuilder;
+use serde_json::to_vec;
+use untitled_store::{has_binding, move_binding};
 
 use super::*;
 
@@ -85,7 +99,7 @@ fn source_text(path: &Path) -> Result<Arc<String>> {
         return Err(Error::other("Expected a regular Project text file up to 2 MiB"));
     }
     #[cfg(unix)]
-    if std::os::unix::fs::MetadataExt::nlink(&meta) != 1 {
+    if MetadataExt::nlink(&meta) != 1 {
         return Err(Error::other("Cannot move a linked file"));
     }
     let text = fs::read_to_string(path)?;
@@ -113,8 +127,11 @@ impl Session {
     pub(in crate::editor) fn file_command(&mut self, command: Builtin, arg: &str) -> Result<()> {
         let root = self.project_root().ok_or_else(|| Error::other("No active Project"))?;
         let path = arg.to_owned();
-        let current =
-            || self.tabs.get(self.panes.active()).ok_or_else(|| Error::other("No document open"));
+        let current = || {
+            self.tabs
+                .get(self.panes.active())
+                .ok_or_else(|| Error::other("No document open"))
+        };
         let operation = match command {
             Builtin::NewFile => FileOperation::Create { path, text: String::new() },
             Builtin::RenameFile | Builtin::MoveFile => {
@@ -126,7 +143,7 @@ impl Session {
                     .and_then(Path::to_str)
                     .ok_or_else(|| Error::other("Expected an open Project file"))?;
                 FileOperation::Move {
-                    from: from.replace(std::path::MAIN_SEPARATOR, "/"),
+                    from: from.replace(MAIN_SEPARATOR, "/"),
                     path,
                     text: tab.buffer.text.clone(),
                 }
@@ -167,7 +184,7 @@ impl Session {
             return Err(Error::other("Destination already exists or is open"));
         }
         if let Some(db) = &self.sqlite_history
-            && untitled_store::has_binding(db, &to)?
+            && has_binding(db, &to)?
         {
             return Err(Error::other("Destination already has history"));
         }
@@ -233,13 +250,13 @@ impl Session {
     fn move_document(&mut self, from: &Path, to: &Path) -> Result<()> {
         rename_exclusive(from, to)?;
         if let Some(db) = &self.sqlite_history
-            && let Err(err) = untitled_store::move_binding(db, from, to, |state| {
+            && let Err(err) = move_binding(db, from, to, |state| {
                 let mut editor = decode_editor(state)?;
                 if editor.path != from {
                     return Err(Error::other("Document path changed"));
                 }
-                editor.path = to.to_owned();
-                Ok(serde_json::to_vec(&CheckpointKind::Sqlite.capture(&editor))?)
+                to.clone_into(&mut editor.path);
+                Ok(to_vec(&CheckpointKind::Sqlite.capture(&editor))?)
             })
         {
             rename_exclusive(to, from).map_err(|rollback| {
@@ -250,8 +267,13 @@ impl Session {
             })?;
             return Err(err);
         }
-        for tab in self.tabs.iter_mut().chain(&mut self.closed_tabs).filter(|e| e.path == from) {
-            tab.path = to.to_owned();
+        for tab in self
+            .tabs
+            .iter_mut()
+            .chain(&mut self.closed_tabs)
+            .filter(|e| e.path == from)
+        {
+            to.clone_into(&mut tab.path);
         }
         Ok(())
     }
@@ -302,7 +324,7 @@ fn rename_exclusive(_: &Path, _: &Path) -> Result<()> {
 #[test]
 fn project_file_commands_create_move_and_save_in_place() -> Result<()> {
     let root = temp_project()?;
-    fs::create_dir(root.path().join("notes"))?;
+    create_dir(root.path().join("notes"))?;
     let mut s = Session::default();
     s.open_folder(root.path())?;
     assert!(s.tabs.is_empty());
@@ -341,10 +363,10 @@ fn project_file_commands_create_move_and_save_in_place() -> Result<()> {
 #[test]
 fn project_file_prompts_complete_only_visible_project_paths() -> Result<()> {
     let root = temp_project()?;
-    fs::create_dir(root.path().join("notes"))?;
-    fs::write(root.path().join("notes/猫.md"), "")?;
-    fs::write(root.path().join("notes/猫.tmp"), "")?;
-    fs::write(root.path().join(".gitignore"), "*.tmp\n")?;
+    create_dir(root.path().join("notes"))?;
+    write(root.path().join("notes/猫.md"), "")?;
+    write(root.path().join("notes/猫.tmp"), "")?;
+    write(root.path().join(".gitignore"), "*.tmp\n")?;
     let mut s = Session::default();
     s.open_folder(root.path())?;
     for name in ["new-file", "rename-file", "move-file"] {
@@ -381,7 +403,7 @@ fn project_file_commands_reject_wrong_source_and_unsafe_paths() -> Result<()> {
     assert_eq!(s.active().msg, "Expected an open Project file");
     s.builtin(Builtin::NewFile, "../other.md");
     assert_eq!(s.active().msg, "Expected a visible Project-relative path");
-    fs::write(root.path().join("file.md"), "text")?;
+    write(root.path().join("file.md"), "text")?;
     s.builtin(Builtin::NewFile, "file.md");
     assert_eq!(s.active().msg, "Destination already exists or is open");
     assert!(!root.path().join("other.md").exists());
@@ -394,7 +416,7 @@ fn failed_history_update_restores_source_without_overwriting() -> Result<()> {
     let root = temp_project()?;
     let from = root.path().join("old.md");
     let to = root.path().join("new.md");
-    fs::write(&from, "original")?;
+    write(&from, "original")?;
     let mut s = Session::restore(&root.path().join("session.sqlite"))?;
     s.open_folder(root.path())?;
     s.add(Some(from.clone()))?;
@@ -403,7 +425,7 @@ fn failed_history_update_restores_source_without_overwriting() -> Result<()> {
     assert_eq!(s.active().path, from);
     assert_eq!(fs::read_to_string(&from)?, "original");
     assert!(!to.exists());
-    fs::write(&to, "occupied")?;
+    write(&to, "occupied")?;
     assert!(rename_exclusive(&from, &to).is_err());
     assert_eq!(fs::read_to_string(&to)?, "occupied");
     assert_eq!(fs::read_to_string(&from)?, "original");
@@ -417,8 +439,8 @@ fn file_operations_recheck_project_paths_and_contents() -> Result<()> {
     let create = |path: &str| FileOperation::Create { path: path.into(), text: "雨".into() };
     assert!(s.prepare_file_operation(create("new.md")).is_err());
     s.open_folder(root.path())?;
-    fs::create_dir(root.path().join("notes"))?;
-    fs::write(root.path().join(".gitignore"), "*.tmp\n")?;
+    create_dir(root.path().join("notes"))?;
+    write(root.path().join(".gitignore"), "*.tmp\n")?;
     for path in [
         "../out",
         "/out",
@@ -432,7 +454,7 @@ fn file_operations_recheck_project_paths_and_contents() -> Result<()> {
     }
     let file = root.path().join("notes/file.md");
     let pending = s.prepare_file_operation(create("notes/file.md"))?;
-    fs::write(&file, "other")?;
+    write(&file, "other")?;
     assert!(s.apply_file_operation(pending).is_err());
     assert_eq!(fs::read_to_string(&file)?, "other");
     let pending = s.prepare_file_operation(FileOperation::Move {
@@ -440,7 +462,7 @@ fn file_operations_recheck_project_paths_and_contents() -> Result<()> {
         path: "move.md".into(),
         text: Arc::new("other".into()),
     })?;
-    fs::write(&file, "external change")?;
+    write(&file, "external change")?;
     assert!(s.apply_file_operation(pending).is_err());
     assert!(!root.path().join("move.md").exists());
     let pending = s.prepare_file_operation(create("new.md"))?;
@@ -459,13 +481,13 @@ fn replaced_parent_cannot_redirect_an_approved_file() -> Result<()> {
     let mut s = Session::default();
     s.open_folder(root.path())?;
     let parent = root.path().join("notes");
-    fs::create_dir(&parent)?;
+    create_dir(&parent)?;
     let pending = s.prepare_file_operation(FileOperation::Create {
         path: "notes/file.md".into(),
         text: "text".into(),
     })?;
-    fs::remove_dir(&parent)?;
-    std::os::unix::fs::symlink(outside.path(), parent)?;
+    remove_dir(&parent)?;
+    symlink(outside.path(), parent)?;
     assert!(s.apply_file_operation(pending).is_err());
     assert!(!outside.path().join("file.md").exists());
     Ok(())

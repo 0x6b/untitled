@@ -312,9 +312,11 @@ impl Session {
                 return;
             }
             (index, self.panes.active() == index)
-        } else if let Some((id, index)) = self.parked.iter().find_map(|w| {
-            w.tabs.iter().position(matches).map(|index| (&w.id, index))
-        }) {
+        } else if let Some((id, index)) = self
+            .parked
+            .iter()
+            .find_map(|w| w.tabs.iter().position(matches).map(|index| (&w.id, index)))
+        {
             if id == &GhostText {
                 return;
             }

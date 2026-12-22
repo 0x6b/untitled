@@ -6,6 +6,7 @@ use std::{
     path::{MAIN_SEPARATOR, is_separator},
 };
 
+use ignore::WalkBuilder;
 use named::names;
 use nucleo_matcher::{
     Config, Matcher, Utf32Str,
@@ -117,7 +118,7 @@ impl Editor {
             let Some(path) = self.project_completion_dir(dir) else {
                 return;
             };
-            let walk = ignore::WalkBuilder::new(path).require_git(false).max_depth(Some(1)).build();
+            let walk = WalkBuilder::new(path).require_git(false).max_depth(Some(1)).build();
             Box::new(walk.flatten().filter_map(|entry| {
                 let kind = entry.file_type()?;
                 (entry.depth() == 1 && !kind.is_symlink())

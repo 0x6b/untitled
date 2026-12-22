@@ -8,10 +8,11 @@ use std::{
     slice::from_mut,
 };
 
+use ignore::{DirEntry, WalkBuilder};
 use untitled_store::{self as store, Document, invalid_graph};
 
 pub use super::revision_sqlite::read;
-use super::{Editor, HistoryDirection, Revision, revision_sqlite::decode_editor};
+use super::{Editor, HistoryDirection, Revision, revision_sqlite::decode_editor, session::Session};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -31,7 +32,7 @@ pub fn describe(editor: &Editor) -> (Kind, String) {
     }
 }
 
-impl super::session::Session {
+impl Session {
     pub fn project_drafts(&self) -> HashSet<String> {
         let Some(root) = self.project_root() else { return HashSet::new() };
         self.tabs
@@ -48,12 +49,12 @@ impl super::session::Session {
 }
 
 pub fn project_files(root: &Path) -> HashSet<PathBuf> {
-    ignore::WalkBuilder::new(root)
+    WalkBuilder::new(root)
         .require_git(false)
         .build()
         .flatten()
         .filter(|entry| entry.file_type().is_some_and(|ty| ty.is_file()))
-        .map(|entry| entry.into_path())
+        .map(DirEntry::into_path)
         .collect()
 }
 
@@ -74,7 +75,12 @@ pub fn history_files(db: &Path, root: &Path, drafts: &HashSet<String>) -> Result
                 if visible.contains(&editor.path)
                     || (drafts.contains(&doc.id) && editor.path.starts_with(root)) =>
             {
-                editor.path.strip_prefix(root).map_err(Error::other)?.display().to_string()
+                editor
+                    .path
+                    .strip_prefix(root)
+                    .map_err(Error::other)?
+                    .display()
+                    .to_string()
             }
             _ => return Ok(None),
         };

@@ -11,6 +11,8 @@ use toasty::sql::query;
 
 use super::scalar;
 #[cfg(test)]
+use crate::history_rows;
+#[cfg(test)]
 use crate::suggestions::record;
 use crate::{
     chat, ime, load,
@@ -145,14 +147,14 @@ fn saved_blob_migration_keeps_branches_without_inventing_saves() -> Result<()> {
     session(&path)?;
     assert_eq!(sql(&path, &["SELECT count(*) FROM saved_blobs"])?, 2);
     // The deliberately invalid deltas above must not be decoded for listing.
-    let rows = crate::history_rows(&path, "doc", Path::new("a.md"))?;
+    let rows = history_rows(&path, "doc", Path::new("a.md"))?;
     assert_eq!(rows.len(), 3);
     assert_eq!((rows[0].revision, rows[0].parent, rows[0].time), (3, 1, 3));
     assert_eq!(rows[0].blob, Some(vec![0; 20]));
     assert_eq!(rows[1].time, 2);
     assert_eq!(rows[2].time, 1);
     assert_eq!(rows[2].blob, None);
-    let other = crate::history_rows(&path, "doc", Path::new("b.md"))?;
+    let other = history_rows(&path, "doc", Path::new("b.md"))?;
     assert_eq!(other[0].time, 3);
     assert!(other.iter().all(|row| row.blob.is_none()));
     Ok(())
