@@ -92,6 +92,10 @@ impl Panel {
 }
 
 impl Metrics {
+    pub fn status_color(self) -> Color {
+        Color::srgb(self.theme["ui.statusline.details"].fg.unwrap())
+    }
+
     pub fn mono(self) -> TextStyle {
         TextStyle::new(self.font, 400.).mono()
     }
@@ -282,11 +286,11 @@ impl Metrics {
             .child(
                 text(name)
                     .font(self.mono())
-                    .color(kit.c.text_base)
+                    .color(self.status_color())
                     .shrink()
                     .truncate_fade(),
             )
-            .child(text("▴").font(self.mono()).color(kit.c.text_muted))
+            .child(text("▴").font(self.mono()).color(self.status_color()))
             .on_press(|s: &mut Workspace| {
                 if !s.composing() {
                     s.panels.workspace_menu = !s.panels.workspace_menu;
@@ -344,6 +348,8 @@ impl Metrics {
     }
 
     fn panel_buttons(self, state: &Workspace, kit: &Kit, preview: bool, files: bool) -> El {
+        let mut kit = kit.clone();
+        kit.c.text_base = self.status_color();
         let mut bar = row().key("panel-buttons").w(PANEL_BUTTONS).gap(2.).items_center();
         for (key, label, panel) in [
             ("files", "Explorer", Panel::Files),
@@ -352,7 +358,7 @@ impl Metrics {
             ("ed", "Ed", Panel::Ed),
         ] {
             bar = bar.child(
-                self.panel_button(kit, panel.icon())
+                self.panel_button(&kit, panel.icon())
                     .label(label)
                     .help(label)
                     .pressed(match panel {
@@ -368,7 +374,7 @@ impl Metrics {
                         s.toggle(panel, tx);
                         s.changed(tx);
                     })
-                    .build(kit)
+                    .build(&kit)
                     .key(key),
             );
         }
@@ -477,7 +483,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .items_center()
             .clip_soft(0.)
             .pl(5.)
-            .child(text(label).font(m.mono()).color(kit.c.text_muted).grow(1.));
+            .child(text(label).font(m.mono()).color(m.status_color()).grow(1.));
         (body, Some(bar))
     } else if panes.tabs().len() == 1 {
         s.pane(&mut session, cx, &kit, 0, m, (left, 0., main, pane_h))

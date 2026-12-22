@@ -1026,7 +1026,7 @@ impl Workspace {
         let page = col().size(width, height).child(page).children(proposal).children(help);
         let m = m.compact();
         let cols = (status_width / m.cell) as usize;
-        let style = theme["ui.statusline"];
+        let status_color = m.status_color();
         let mut bar = row()
             .key("status-bar")
             .size(status_width, line)
@@ -1080,10 +1080,7 @@ impl Workspace {
         {
             let start = status.len();
             status.push_str(&placeholder.replace(char::is_control, "�"));
-            spans.push(
-                Span::new(start, status.len())
-                    .color(Color::srgb(theme["ui.statusline.details"].fg.unwrap())),
-            );
+            spans.push(Span::new(start, status.len()).color(status_color));
         }
         let mut details = String::new();
         if session.nes_enabled {
@@ -1115,7 +1112,11 @@ impl Workspace {
                 .clip_soft(0.)
                 .pl(if prompt { 0. } else { 12. })
                 .font(m.mono())
-                .color(Color::srgb(style.fg.unwrap())),
+                .color(if prompt {
+                    Color::srgb(theme["ui.statusline"].fg.unwrap())
+                } else {
+                    status_color
+                }),
         );
         let ime = if self.chat_focused {
             chat_input.map(Editor::japanese_enabled)
@@ -1134,17 +1135,12 @@ impl Workspace {
                     .key("ime-mode")
                     .font(m.mono())
                     .pr(8.)
-                    .color(Color::srgb(style.fg.unwrap())),
+                    .color(status_color),
             );
         }
-        bar = bar.child(
-            text(details)
-                .pr(8.)
-                .font(m.mono())
-                .color(Color::srgb(theme["ui.statusline.details"].fg.unwrap())),
-        );
+        bar = bar.child(text(details).pr(8.).font(m.mono()).color(status_color));
         if let Some(url) = self.previews.borrow().url(ed) {
-            bar = bar.child(text("Preview ↗").font(m.mono()).color(ink).on_press(
+            bar = bar.child(text("Preview ↗").font(m.mono()).color(status_color).on_press(
                 move |_: &mut Workspace| {
                     let _ = open_external(&url);
                 },
@@ -1154,12 +1150,12 @@ impl Workspace {
             bar = bar.child(
                 text("Browser ↗")
                     .font(m.mono())
-                    .color(ink)
+                    .color(status_color)
                     .on_press(move |s: &mut Workspace| s.focus_browser_field(tab)),
             );
         }
         if self.ghosttext.reconnecting(ed) {
-            bar = bar.child(text("Reconnecting…").font(m.mono()).color(ink));
+            bar = bar.child(text("Reconnecting…").font(m.mono()).color(status_color));
         }
         (page, Some(bar))
     }
