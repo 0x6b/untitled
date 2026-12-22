@@ -114,7 +114,7 @@ impl Project {
             .filter(|path| path.to_str().is_some() && path.canonicalize().is_ok_and(|p| p == *path))
     }
 
-    fn text(&self, path: &Path) -> Option<Arc<String>> {
+    pub(super) fn text(&self, path: &Path) -> Option<Arc<String>> {
         let text = if let Some(snapshot) = self.open.get(path) {
             snapshot.clone()
         } else {
@@ -208,41 +208,44 @@ impl Document {
         args: ProposeMultiFileEdits,
         apply: impl FnOnce(Action) -> ToolResult<Receipt>,
     ) -> ToolResult<Receipt> {
-        let project = self.project.as_mut().ok_or("No active Project")?;
-        let review = &mut project.review;
-        if self.acted && review.proposed.is_empty() {
-            return Err("Another action already completed this turn");
-        }
+        let project = self.project.as_ref().ok_or("No active Project")?;
+        let review = &project.review;
         if args.files.is_empty()
-            || args
-                .files
-                .iter()
-                .flat_map(|f| &f.changes)
-                .map(|c| c.edits.len())
-                .sum::<usize>()
+            || args.files.iter().flat_map(|f| &f.changes).map(|c| c.edits.len()).sum::<usize>()
                 > 100
         {
             return Err("Expected 1 to 100 edits across all files");
         }
         let mut batch = Vec::new();
-        let mut pending = HashMap::new();
         for file in args.files {
             let path = review.path(&file.file_id)?;
             let text = project.open[path].clone();
             let changes = Self::project_changes(&text, ProposeEdits { changes: file.changes })?;
+            batch.push(ProjectEdits { path: path.clone(), text, changes });
+        }
+        self.submit_project(batch, apply)
+    }
+
+    pub(super) fn submit_project(
+        &mut self,
+        batch: Vec<ProjectEdits>,
+        apply: impl FnOnce(Action) -> ToolResult<Receipt>,
+    ) -> ToolResult<Receipt> {
+        let review = &mut self.project.as_mut().ok_or("No active Project")?.review;
+        if self.acted && review.proposed.is_empty() {
+            return Err("Another action already completed this turn");
+        }
+        let mut pending = HashMap::new();
+        for ProjectEdits { path, changes, .. } in &batch {
             let mut ranges = review.proposed.get(path).cloned().unwrap_or_default();
             ranges.extend(changes.iter().flat_map(|c| c.edits.iter().map(|(r, _)| r.clone())));
             ranges.sort_by_key(|r| r.start);
-            if ranges
-                .array_windows()
-                .any(|[a, b]| a.end > b.start || a.start == b.start)
-            {
+            if ranges.array_windows().any(|[a, b]| a.end > b.start || a.start == b.start) {
                 return Err("Overlapping changes across batches");
             }
             if pending.insert(path.clone(), ranges).is_some() {
                 return Err("List each file only once per batch");
             }
-            batch.push(ProjectEdits { path: path.clone(), text, changes });
         }
         let receipt = apply(Action::ProjectEdits(batch))?;
         review.proposed.extend(pending);
