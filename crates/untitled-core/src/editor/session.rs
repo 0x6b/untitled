@@ -115,6 +115,11 @@ fn persist_document(path: &Path, text: &str, existed: bool) -> Result<()> {
     if existed {
         // Replacing a directory entry must not bypass a read-only document.
         let target = fs::OpenOptions::new().write(true).open(path)?;
+        // Windows permissions replay file attributes, which some providers reject
+        // and TempPath::keep resets anyway. ReplaceFileW preserves the ACL.
+        #[cfg(windows)]
+        drop(target);
+        #[cfg(not(windows))]
         temp.as_file().set_permissions(target.metadata()?.permissions())?;
     }
     temp.as_file().sync_all()?;
