@@ -364,6 +364,8 @@ Each main chat request tells Ed which workspace and document were active when yo
 
 Try “List the headings and find every mention of ‘river’ in this draft.” Ed can read by line number or follow a match into the surrounding paragraphs. The sidebar shows what Ed read for the latest request.
 
+For counts and repeated edits, Ed can write and run short JavaScript programs locally. Try “Count ‘river’ by chapter, skipping quotations and code.” You don't need to select a mode. The program can inspect document snapshots and propose changes in Review. It has no direct file, shell or network API. Ed sends the result, which can include excerpts, to OpenAI. Stopping a run or reaching its 30-second limit discards that run's proposals. Earlier proposals stay in Review.
+
 In a project, try “Take the last sentence from the notes tab and insert it after the introduction here.” Ed sends the insertion to [Review](#review-decisions-and-storage) for you to accept or decline. By default only the tab active when you sent the request can receive proposals. **A selection limits edits, not reading.** Ed can read multiple selections in document order and check the text between them, but each edit must stay within one selection.
 
 ### Project Review
