@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 mod chat;
+mod cli;
 mod colors;
 mod context;
 mod ed;
@@ -36,10 +37,6 @@ mod terminal;
 mod textlint;
 mod view;
 
-#[cfg(all(windows, target_arch = "aarch64"))]
-use std::env::set_var;
-#[cfg(all(windows, target_arch = "aarch64"))]
-use std::env::var_os;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -55,7 +52,6 @@ use std::{
 };
 
 use chat::Chat;
-use clap::Parser;
 use colors::Colors;
 use context::Menu;
 use crossterm::event::{KeyCode as K, KeyModifiers as Mods};
@@ -65,7 +61,7 @@ use font::Font;
 use ghosttext::GhostText;
 use inline_images::Images;
 use input::ShiftTap;
-use ipc::{Endpoint, forward, open};
+use ipc::Endpoint;
 #[cfg(all(target_os = "macos", feature = "ime"))]
 use macos_ime::install;
 use markdown::Lightbox;
@@ -96,7 +92,7 @@ use untitled_core::{
 use untitled_host::{
     clipboard::RichClipboard,
     open_external,
-    runtime_log::{LogOptions, debug, failure},
+    runtime_log::{debug, failure},
     startup::{Weather, fetch_weather},
     watch::DiskWatch,
 };
@@ -401,90 +397,22 @@ impl Workspace {
     }
 }
 
-#[derive(Parser)]
-#[command(name = env!("CARGO_BIN_NAME"), version)]
-struct Args {
-    #[command(flatten)]
-    log: LogOptions,
-    #[command(flatten)]
-    backup: untitled_backup::Options,
-    #[cfg(untitled_pgo_train)]
-    #[arg(long, group = "utility", conflicts_with = "paths")]
-    pgo_train: bool,
-    #[cfg(windows)]
-    /// Write the Windows file association script to the current directory.
-    #[arg(long, group = "utility", conflicts_with = "paths")]
-    write_file_association_script: bool,
-    /// Open a tab from the integrated terminal.
-    #[arg(long, value_name = "PATH", group = "utility", conflicts_with = "paths")]
-    open_tab: Option<PathBuf>,
-    #[arg(value_name = "PATH")]
-    paths: Vec<PathBuf>,
-}
-
-#[cfg(windows)]
-fn attach_console() {
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn AttachConsole(pid: u32) -> i32;
-    }
-    // Best effort: redirected stdout also works without a parent console.
-    unsafe {
-        AttachConsole(u32::MAX);
-    }
-}
-
 fn main() -> Result<()> {
-    // Partial presents can leave stale panel fills and gaps behind live conversion text.
-    #[cfg(all(windows, target_arch = "aarch64"))]
-    if var_os("RUNE_WHOLE_FRAMES").is_none() {
-        // SAFETY: Windows supports process environment updates even with other threads.
-        unsafe { set_var("RUNE_WHOLE_FRAMES", "1") };
-    }
-    let args = Args::try_parse().unwrap_or_else(|err| {
-        #[cfg(windows)]
-        attach_console();
-        err.exit()
-    });
-    if args.backup.requested() {
-        #[cfg(windows)]
-        attach_console();
-        return args.backup.run();
-    }
-    #[cfg(untitled_pgo_train)]
-    if args.pgo_train {
-        #[cfg(windows)]
-        attach_console();
-        return pgo::train();
-    }
-    #[cfg(windows)]
-    if args.write_file_association_script {
-        use std::{env::current_dir, fs::File, io::Write};
-
-        attach_console();
-        let path = current_dir()?.join("register-file-association.cmd");
-        File::create_new(&path)?
-            .write_all(include_bytes!("../../../scripts/register-file-association.cmd"))?;
-        println!("Created {}", path.display());
+    let Some((log, paths)) = cli::startup()? else {
         return Ok(());
-    }
-    if let Some(path) = args.open_tab {
-        #[cfg(windows)]
-        attach_console();
-        return args.log.run("untitled.open_tab", || open(&path));
-    }
+    };
     let (_guard, file, _lock) = match untitled_backup::lock_editor()
         .and_then(|guard| Session::lock().map(|(file, lock)| (guard, file, lock)))
     {
-        Err(e) if e.kind() == ErrorKind::WouldBlock && !args.paths.is_empty() => {
-            return forward(&session_path()?.with_file_name("gui.endpoint"), &args.paths);
+        Err(e) if e.kind() == ErrorKind::WouldBlock && !paths.is_empty() => {
+            return ipc::forward(&session_path()?.with_file_name("gui.endpoint"), &paths);
         }
         result => result?,
     };
-    args.log.run("untitled.started", || {
+    log.run("untitled.started", || {
         let (endpoint, requests) = Endpoint::create()?;
         let _registration = endpoint.publish(&file.with_file_name("gui.endpoint"))?;
-        let session = Session::open_locked(&file, args.paths, debug)?;
+        let session = Session::open_locked(&file, paths, debug)?;
         let app = app(session, file, Some(endpoint));
         let handle = app.handle();
         spawn(move || {
