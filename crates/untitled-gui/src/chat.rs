@@ -504,7 +504,7 @@ impl Workspace {
         }
         let btw = chat.chats.active.thread.btw.is_some();
         chat.completion.update(&chat.prompt, self.definitions.as_ref(), btw);
-        // Ctrl+Enter submits even when the slash menu is still open. Esc must stop the worker.
+        // Enter submits even when the slash menu is still open. Esc must stop the worker.
         if chat.handoff.is_some() {
             chat.completion.dismiss();
         }
@@ -1123,7 +1123,7 @@ impl Workspace {
                     (K::Tab, _) => {
                         chat.read(chat.chats.active.thread.messages.len().saturating_sub(1));
                     }
-                    (K::Enter, Mods::CONTROL) => {
+                    (K::Enter, Mods::NONE | Mods::CONTROL) => {
                         if !tx.key_repeat() {
                             self.chat_command(GuiCommand::SendChat, tx);
                         }
@@ -1939,7 +1939,7 @@ impl Workspace {
                     } else if btw && !chat.running() {
                         "Reply to BTW… · Esc in Normal to return"
                     } else if !chat.running() {
-                        "Ctrl+Enter to send"
+                        "Enter to send · Shift+Enter for newline"
                     } else if chat.awaiting_reply() {
                         "Thinking…  Ctrl+C to stop"
                     } else {
@@ -2049,7 +2049,7 @@ mod tests {
     use crate::tests;
 
     #[test]
-    fn ctrl_enter_submits_the_whole_draft_in_each_mode() {
+    fn enter_submits_the_whole_draft_in_each_mode() {
         let dir = tempdir().unwrap();
         let mut rt = tests::editor("原稿");
         rt.update(|s, tx| {
@@ -2065,7 +2065,7 @@ mod tests {
                     s.chat_key(K::Char('h'), Mods::NONE, tx);
                 }
                 assert!(s.chat.prompt().unwrap().mode() == mode);
-                s.chat_key(K::Enter, Mods::CONTROL, tx);
+                s.chat_key(K::Enter, Mods::NONE, tx);
                 let Screen::Find(search) = &s.chat.0.as_ref().unwrap().screen else { panic!() };
                 assert_eq!(search.query, "第三章");
                 s.chat_key(K::Esc, Mods::NONE, tx);
@@ -2233,6 +2233,36 @@ mod tests {
         assert_eq!(rt.state.chat.prompt().unwrap().buffer.text(), "日本語でもできるEd42確認？");
     }
 
+    #[cfg(feature = "ime")]
+    #[test]
+    fn enter_confirms_japanese_before_submitting_the_draft() {
+        let dir = tempdir().unwrap();
+        let mut rt = tests::editor("abc");
+        rt.update(|s, tx| {
+            s.file = dir.path().join("session.sqlite");
+            s.toggle(Panel::Ed, tx);
+        });
+        for key in [Key::Text("/search ".into()), Key::Function(14), Key::Text("kakunin".into())] {
+            rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        }
+        rt.frame(0.02);
+        assert!(rt.state.chat.prompt().unwrap().has_japanese_preedit());
+        rt.key(KeyEvent { key: Key::Enter, mods: rune::Mods::NONE });
+        rt.frame(0.02);
+        assert_eq!(rt.state.chat.prompt().unwrap().buffer.text(), "/search 確認");
+        assert!(!rt.state.chat.searching());
+        rt.key(KeyEvent {
+            key: Key::Enter,
+            mods: rune::Mods { shift: true, ..rune::Mods::NONE },
+        });
+        rt.frame(0.02);
+        assert_eq!(rt.state.chat.prompt().unwrap().buffer.text(), "/search 確認\n");
+        rt.key(KeyEvent { key: Key::Enter, mods: rune::Mods::NONE });
+        rt.frame(0.02);
+        let Screen::Find(search) = &rt.state.chat.0.as_ref().unwrap().screen else { panic!() };
+        assert_eq!(search.query, "確認");
+    }
+
     #[test]
     fn send_chat_from_the_manuscript_saves_before_dispatch() {
         let dir = tempdir().unwrap();
@@ -2364,7 +2394,7 @@ mod tests {
             s.chat_key(K::Tab, Mods::NONE, tx);
             assert_eq!(s.chat.prompt().unwrap().buffer.text(), "$title ");
             s.chat_paste("第一章");
-            s.chat_key(K::Enter, Mods::NONE, tx);
+            s.chat_key(K::Enter, Mods::SHIFT, tx);
             assert_eq!(s.chat.prompt().unwrap().buffer.text(), "$title 第一章\n");
             assert_eq!(manual_skill(s.chat.prompt().unwrap().buffer.text()), Some("title"));
             assert_eq!(manual_skill("本文 $title"), None);
