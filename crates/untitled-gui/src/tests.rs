@@ -1049,6 +1049,30 @@ fn select_all_paints_long_runs_and_newlines_without_the_opaque_rect_fast_path() 
     }
 }
 
+#[cfg(feature = "ime")]
+#[test]
+fn window_blur_keeps_unconfirmed_japanese_when_disk_changes() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("note.md");
+    write(&path, "").unwrap();
+    let db = dir.path().join("session.sqlite");
+    let mut session = Session::open_locked(&db, vec![path.clone()], |_| {}).unwrap();
+    session.active().set_mode(Mode::Insert);
+    let mut rt = app(session, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
+    rt.frame(0.);
+    rt.window_focus(true);
+    let ed = rt.state.session.get_mut().active();
+    for key in [K::F(2), K::Char('t'), K::Char('o')] {
+        ed.japanese_key(key, Mods::NONE);
+    }
+    assert!(ed.has_japanese_preedit());
+    write(&path, "external").unwrap();
+    rt.window_focus(false);
+    rt.window_focus(true);
+    assert!(rt.state.session.get_mut().active().has_japanese_preedit());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "external");
+}
+
 #[test]
 fn leaving_a_document_saves_only_that_file_and_respects_external_edits() {
     use std::fs::read_to_string;

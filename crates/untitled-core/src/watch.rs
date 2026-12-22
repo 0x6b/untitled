@@ -15,6 +15,10 @@ pub fn sync<'a>(
 ) -> SyncResult {
     let mut result = SyncResult::default();
     for ed in tabs {
+        // Reloading would cancel unconfirmed input; formatting can move its insertion point.
+        if ed.has_japanese_preedit() {
+            continue;
+        }
         match ed.sync_with_disk(save_edits) {
             Ok(updated) => result.changed |= updated,
             Err(err) => {
@@ -34,7 +38,6 @@ pub fn save_on_leave<'a>(
 ) {
     if let Some(ed) = tabs.into_iter().find(|ed| ed.buffer.document_id() == id)
         && ed.buffer.is_dirty()
-        && !ed.has_japanese_preedit()
     {
         sync([ed], true, failure);
     }
