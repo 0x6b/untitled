@@ -281,6 +281,20 @@ Ed keeps other files staged and refuses a staged manuscript, detached HEAD, conf
 
 If Ed reports `recorded …, but index update failed` or `recorded …, but HEAD reflog update failed`, **the commit already exists. Do not retry it.** Compare the reported ID with `git log -1`. For an index failure, also check `git status` and `git diff --cached` before continuing.
 
+#### Windows cannot verify WSL ownership
+
+The Windows app checks repository ownership on Windows, even when you open a folder in WSL. Ed and Git markers use the same check. A repository that works in a Linux terminal can still fail this check. Neither the WSL user's `~/.gitconfig` nor the repository's own `.git/config` grants trust to the Windows app.
+
+In **Windows PowerShell**, outside the repository, check existing entries with `git.exe config --show-origin --get-all safe.directory`. An empty entry resets earlier approvals. If the exact path is already effective, check that the app and Git use the same Windows home and global configuration before adding anything.
+
+Only if you trust the checkout and everyone who can modify it, add its exact root to your Windows user configuration. Replace the example with the path in Ed's local notice. Keep the same share name (`wsl.localhost` or `wsl$`) and distribution. Do not use `*` or a parent wildcard.
+
+```powershell
+git.exe config --global --add safe.directory '//wsl.localhost/Ubuntu/home/me/project'
+```
+
+Retry `/commit` with a saved change to a tracked file. Check the diff and Git markers, then press Esc to cancel. To remove the exception, run `git.exe config --global --fixed-value --unset-all safe.directory '//wsl.localhost/Ubuntu/home/me/project'` with the same path. If you don't trust the checkout, leave the check in place.
+
 ### Conversation history and handoff
 
 Click the speech bubble in Ed’s header to keep your main draft in place, or send `/btw` to open a side chat inline. Send `/btw Could the two notebooks be a clue?` to ask immediately. Open a speech-bubble row to continue it in the shared message box. Only one row opens at a time. While it’s open, the shaded box sends to BTW and keeps its own draft. Ed sees the conversation and recorded Review decisions as they were at the fork, plus subsequent messages in the side chat. It has no tools in BTW. Quote manuscript text explicitly with Ctrl+Q. Ctrl+C stops only the current reply.
