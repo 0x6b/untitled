@@ -1070,7 +1070,7 @@ impl Browser {
             list = list.child(row);
         }
         let outline = col()
-            .child(metrics.panel_header(kit, SidebarHeader::new("Outline")))
+            .child(metrics.panel_header(kit, crate::Panel::Outline, SidebarHeader::new("Outline")))
             .child(list.scroll_bar(kit));
         let Some(files) = files else { return outline };
         SplitPane::vertical(self.split.unwrap_or(0.55), files, outline)
@@ -1149,7 +1149,11 @@ impl Browser {
             .key("file-sort")
             .help("Sort by (s)");
         let actions = rune::row().items_center().child(sort).child(eye);
-        let header = metrics.panel_header(kit, SidebarHeader::new("Explorer").action(actions));
+        let header = metrics.panel_header(
+            kit,
+            crate::Panel::Files,
+            SidebarHeader::new("Explorer").action(actions),
+        );
         if let Some(prompt) = self.editing_filter.as_ref().filter(|_| self.focused) {
             let (edit, caret) = prompt_edit(prompt, "", width, kit, theme);
             let field = TextInput::new(&edit)

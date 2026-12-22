@@ -80,6 +80,17 @@ pub struct Metrics {
     pub status_width: f32,
 }
 
+impl Panel {
+    fn icon(self) -> &'static Icon {
+        match self {
+            Self::Files => &FOLDER,
+            Self::Outline => &FILE_TEXT,
+            Self::Preview => &EYE,
+            Self::Ed => &SPARKLE,
+        }
+    }
+}
+
 impl Metrics {
     pub fn mono(self) -> TextStyle {
         TextStyle::new(self.font, 400.).mono()
@@ -224,8 +235,21 @@ impl Metrics {
         kit
     }
 
-    pub fn panel_header(self, kit: &Kit, header: SidebarHeader) -> El {
-        header.build(kit).h(self.line).pt(0.).radius(0.).fill(kit.c.layer_02)
+    pub fn panel_header(self, kit: &Kit, panel: Panel, header: SidebarHeader) -> El {
+        let size = kit.text_size(12.);
+        header
+            .build(kit)
+            .h(self.line)
+            .pt(0.)
+            .pl(8. + size + 4.)
+            .radius(0.)
+            .fill(kit.c.layer_02)
+            .child(
+                icon(panel.icon(), size)
+                    .color(kit.c.text_muted)
+                    .a11y_hidden()
+                    .absolute(8., (self.line - size) / 2.),
+            )
     }
 
     pub fn panel_button(self, kit: &Kit, icon: &'static Icon) -> IconButton {
@@ -321,14 +345,14 @@ impl Metrics {
 
     fn panel_buttons(self, state: &Workspace, kit: &Kit, preview: bool, files: bool) -> El {
         let mut bar = row().key("panel-buttons").w(PANEL_BUTTONS).gap(2.).items_center();
-        for (key, label, icon, panel) in [
-            ("files", "Explorer", &FOLDER, Panel::Files),
-            ("toggle-outline", "Outline", &FILE_TEXT, Panel::Outline),
-            ("native-preview", "Preview", &EYE, Panel::Preview),
-            ("ed", "Ed", &SPARKLE, Panel::Ed),
+        for (key, label, panel) in [
+            ("files", "Explorer", Panel::Files),
+            ("toggle-outline", "Outline", Panel::Outline),
+            ("native-preview", "Preview", Panel::Preview),
+            ("ed", "Ed", Panel::Ed),
         ] {
             bar = bar.child(
-                self.panel_button(kit, icon)
+                self.panel_button(kit, panel.icon())
                     .label(label)
                     .help(label)
                     .pressed(match panel {

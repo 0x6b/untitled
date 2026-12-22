@@ -1551,7 +1551,7 @@ impl Workspace {
         marked: &str,
     ) -> El {
         let header_kit = &metrics.panel_kit(kit);
-        let header = |header| metrics.panel_header(header_kit, header);
+        let header = |header| metrics.panel_header(header_kit, crate::Panel::Ed, header);
         let metrics = metrics.compact();
         let Metrics { theme, font, line, .. } = metrics;
         // Ed uses compact editor metrics, independent of the surrounding UI scale.
