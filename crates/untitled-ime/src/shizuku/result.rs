@@ -353,26 +353,20 @@ mod tests {
     }
 
     #[test]
-    fn unique_keeps_first_position_and_better_duplicate() {
+    fn unique_keeps_first_position_but_replaces_for_higher_score_or_longer_ruby() {
         let list = vec![
             cand("a", "ア", -5.0),
             cand("b", "イ", -4.0),
+            cand("c", "ウ", -3.0),
             cand("a", "ア", -3.0),
             cand("b", "イ", -9.0),
+            cand("c", "ウウ", -8.0),
         ];
         let u = get_unique(list, &HashSet::new());
         assert_eq!(
-            u.iter().map(|c| (c.text.as_str(), c.value)).collect::<Vec<_>>(),
-            vec![("a", -3.0), ("b", -4.0)]
+            u.iter().map(|c| (c.text.as_str(), c.value, c.ruby_count)).collect::<Vec<_>>(),
+            [("a", -3.0, 1), ("b", -4.0, 1), ("c", -8.0, 2)]
         );
-    }
-
-    #[test]
-    fn unique_prefers_longer_ruby_even_with_lower_value() {
-        let list = vec![cand("a", "ア", -3.0), cand("a", "アア", -8.0)];
-        let u = get_unique(list, &HashSet::new());
-        assert_eq!(u.len(), 1);
-        assert_eq!(u[0].ruby_count, 2);
     }
 
     #[test]
@@ -415,12 +409,10 @@ mod tests {
         assert_eq!(c[2].text, "キョウ");
         assert_eq!(c[2].value, -14.6);
         assert_eq!(c[2].data[0].value(), -15.0);
-        // 小さい score: ュ -> 0.6
         assert_eq!(c[0].ruby_count, 3);
-        let p = additional_candidates("プ");
-        assert_eq!(p[0].value, -14.0 * 0.5);
-        let m = additional_candidates("ピュ");
-        assert_eq!(m[0].value, -14.0 * (0.6f32 * 0.6f32));
+        for (reading, factor) in [("パ", 0.7), ("プ", 0.5), ("ピュ", 0.6 * 0.6)] {
+            assert_eq!(additional_candidates(reading)[0].value, -14.0 * factor, "{reading}");
+        }
         let u = additional_candidates("abc");
         assert_eq!(u[2].text, "ABC");
     }
@@ -496,13 +488,6 @@ mod tests {
         let pos = w.iter().position(|x| x.source == Source::Special).unwrap();
         assert!(pos <= 5);
         assert_eq!(w[pos].text, "あ");
-    }
-
-    #[test]
-    fn katakana_score_uses_each_character_once() {
-        assert_eq!(katakana_score("アイウ"), 1.0);
-        assert_eq!(katakana_score("パ"), 0.7);
-        assert_eq!(katakana_score("プ"), 0.5);
     }
 
     fn texts(v: &[Cand]) -> Vec<&str> {

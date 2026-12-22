@@ -465,7 +465,8 @@ mod tests {
         (e.word.clone(), e.ruby.clone(), e.lcid, e.rcid, e.mid, e.base.to_bits())
     }
 
-    fn check_against_uncached(limit: usize, rounds: usize) -> usize {
+    #[test]
+    fn node_cache_matches_direct_lookup_with_and_without_frequent_eviction() {
         let dict = Dictionary::open_default().unwrap();
         let corpus = include_str!("fixtures/kkc_corpus.txt");
         let readings: Vec<&str> = corpus
@@ -474,9 +475,9 @@ mod tests {
             .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("typed-seq"))
             .collect();
         assert!(readings.len() >= 100, "corpus too small");
-        let mut cache = LookupCache::with_limit(limit);
+        let mut caches = [CACHE_LIMIT, 7].map(|limit| (limit, LookupCache::with_limit(limit)));
         let mut checked = 0;
-        for _ in 0..rounds {
+        for _ in 0..2 {
             for r in readings.iter().step_by(readings.len() / 80 + 1) {
                 let chars: Vec<char> = to_katakana(r).chars().collect();
                 for start in 0..chars.len() {
@@ -496,29 +497,18 @@ mod tests {
                             )
                         })
                         .collect();
-                    let mut got = Vec::new();
-                    for group in cache.lookup(&dict, sub) {
-                        got.extend(group.iter().map(|f| key(&f.elem)));
+                    for (limit, cache) in &mut caches {
+                        let mut got = Vec::new();
+                        for group in cache.lookup(&dict, sub) {
+                            got.extend(group.iter().map(|f| key(&f.elem)));
+                        }
+                        assert_eq!(want, got, "{r:?} start={start} limit={limit}");
                     }
-                    assert_eq!(
-                        want, got,
-                        "窓 {start} の辞書引きが直接引いた結果と違う (limit {limit})"
-                    );
                     checked += 1;
                 }
             }
         }
-        checked
-    }
-
-    #[test]
-    fn node_cache_lookup_matches_uncached_lookup() {
-        assert!(check_against_uncached(CACHE_LIMIT, 2) > 500);
-    }
-
-    #[test]
-    fn node_cache_lookup_matches_uncached_lookup_when_cleared_often() {
-        assert!(check_against_uncached(7, 2) > 500);
+        assert!(checked > 500);
     }
 
     fn totals(l: &Lattice, idx: usize) -> Vec<f32> {

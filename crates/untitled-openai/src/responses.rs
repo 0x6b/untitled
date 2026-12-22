@@ -425,6 +425,8 @@ mod tests {
     fn chat_delivers_only_text_deltas_until_completed() {
         let stream = format!(
             ": heartbeat\n\ndata: {{\"type\":\"response.created\"}}\n\n{DELTA}\
+             data: {{\"type\":\"other\",\"delta\":{{}}}}\n\n\
+             data: {{\"delta\":\"猫\\n\\u2603\",\"type\":\"response.output_text.delta\"}}\n\n\
              event: response.output_text.delta\r\ndata: {{\"type\":\"response.output_text.delta\",\r\n\
              data: \"delta\":\"！\"}}\r\n\r\ndata: {{\"type\":\"response.completed\"}}\n\n{DELTA}"
         );
@@ -434,23 +436,7 @@ mod tests {
             true
         })
         .unwrap();
-        assert_eq!(parts, ["こんにちは", "！"]);
-    }
-
-    #[test]
-    fn chat_ignores_unrelated_deltas_and_decodes_escaped_text() {
-        let stream = concat!(
-            "data: {\"type\":\"other\",\"delta\":{}}\n\n",
-            "data: {\"delta\":\"猫\\n\\u2603\",\"type\":\"response.output_text.delta\"}\n\n",
-            "data: {\"type\":\"response.completed\"}\n\n",
-        );
-        let mut reply = String::new();
-        read_chat(stream.as_bytes(), |text| {
-            reply.push_str(text);
-            true
-        })
-        .unwrap();
-        assert_eq!(reply, "猫\n☃");
+        assert_eq!(parts, ["こんにちは", "猫\n☃", "！"]);
     }
 
     #[test]

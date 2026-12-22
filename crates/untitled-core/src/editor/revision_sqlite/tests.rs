@@ -145,7 +145,7 @@ fn undo_reload_restores_the_draft_after_restart() -> Result<()> {
 }
 
 #[test]
-fn gui_toggles_survive_session_restarts() -> Result<()> {
+fn gui_settings_survive_checkpoints_and_session_restarts() -> Result<()> {
     let dir = tempdir()?;
     let db = dir.path().join("session.sqlite");
     let mut session = Session::restore(&db)?;
@@ -157,37 +157,24 @@ fn gui_toggles_survive_session_restarts() -> Result<()> {
     session.show_input_origins = true;
     session.ime_decisions = true;
     session.nes_enabled = true;
-    session.prepare_sqlite_checkpoint(&db)?()?;
-    let mut restored = Session::restore(&db)?;
-    assert!(restored.show_input_origins);
-    assert!(restored.ime_decisions);
-    assert!(restored.nes_enabled);
-
-    restored.show_input_origins = false;
-    restored.ime_decisions = false;
-    restored.nes_enabled = false;
-    restored.persist(&db)?;
-    let restored = Session::restore(&db)?;
-    assert!(!restored.show_input_origins);
-    assert!(!restored.ime_decisions);
-    assert!(!restored.nes_enabled);
-    Ok(())
-}
-
-#[test]
-fn panel_sizes_survive_checkpoints_and_session_restarts() -> Result<()> {
-    let dir = tempdir()?;
-    let db = dir.path().join("session.sqlite");
-    let mut session = Session::restore(&db)?;
-    session.add(None)?;
     session.display.sidebar_width = Some(312.5);
     session.display.files_width = Some(218.);
     session.prepare_sqlite_checkpoint(&db)?()?;
     let mut session = Session::restore(&db)?;
+    assert!(session.show_input_origins);
+    assert!(session.ime_decisions);
+    assert!(session.nes_enabled);
     assert_eq!(session.display.terminal_height, None);
+
+    session.show_input_origins = false;
+    session.ime_decisions = false;
+    session.nes_enabled = false;
     session.display.terminal_height = Some(256.);
     session.persist(&db)?;
     let session = Session::restore(&db)?;
+    assert!(!session.show_input_origins);
+    assert!(!session.ime_decisions);
+    assert!(!session.nes_enabled);
     assert_eq!(session.display.sidebar_width, Some(312.5));
     assert_eq!(session.display.files_width, Some(218.));
     assert_eq!(session.display.terminal_height, Some(256.));

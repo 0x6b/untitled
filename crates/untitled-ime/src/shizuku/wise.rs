@@ -770,54 +770,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn kansuji_matches_spellout_examples() {
-        assert_eq!(kansuji(0), "〇");
-        assert_eq!(kansuji(10), "十");
-        assert_eq!(kansuji(100), "百");
-        assert_eq!(kansuji(1000), "千");
-        assert_eq!(kansuji(1100), "千百");
-        assert_eq!(kansuji(10000), "一万");
-        assert_eq!(kansuji(10001), "一万一");
-        assert_eq!(kansuji(1_000_000), "百万");
-        assert_eq!(kansuji(100_000_000), "一億");
-        assert_eq!(kansuji(1_000_000_000_000), "一兆");
-        assert_eq!(kansuji(-5), "マイナス五");
-        assert_eq!(kansuji(1998), "千九百九十八");
-    }
-
-    #[test]
-    fn kansuji_matches_golden_table() {
+    fn integer_candidates_match_golden_table() {
         let tsv = include_str!("fixtures/kansuji.tsv");
-        let mut checked = 0;
-        for line in tsv.lines().skip(1) {
-            let cols: Vec<&str> = line.split('\t').collect();
-            assert_eq!(cols.len(), 3, "{line}");
-            let (input, kan) = (cols[0], cols[2]);
-            let parsed = input.parse::<i64>().ok();
-            match (parsed, kan) {
-                (None, "-") => {}
-                (Some(n), "-") => {
-                    assert!(n.abs() > 1_000_000_000_000, "{input} は漢数字なしのはず");
-                }
-                (Some(n), k) => {
-                    assert_eq!(cols[1].parse::<i64>().unwrap(), n, "{input}");
-                    assert!(n.abs() <= 1_000_000_000_000);
-                    assert_eq!(kansuji(n), k, "{input}");
-                }
-                (None, k) => panic!("{input} は Int として読めないのに漢数字 {k} がある"),
-            }
-            checked += 1;
-        }
-        assert!(checked > 10000, "{checked}");
-    }
-
-    #[test]
-    fn int_parse_rules_match_swift() {
-        for ok in ["+5", "-0", "007", "5"] {
-            assert!(ok.parse::<i64>().is_ok(), "{ok}");
-        }
-        for ng in ["", "+", "-", " 5", "5 ", "1,000", "１２", "--5", "9223372036854775808"] {
-            assert!(ng.parse::<i64>().is_err(), "{ng}");
+        let rows = tsv.lines().skip(1);
+        assert!(rows.clone().count() > 10_000, "corpus too small");
+        for line in rows {
+            let (input, rest) = line.split_once('\t').unwrap();
+            let (parsed, kanji) = rest.split_once('\t').unwrap();
+            // 符号や先頭の 0 は、漢数字に変換しない候補では入力のまま残す。
+            let expected: &[&str] = match (parsed, kanji) {
+                ("-", "-") => &[],
+                (_, "-") => &[input],
+                _ => &[input, kanji],
+            };
+            let entries = wise(input);
+            let words: Vec<_> = entries
+                .iter()
+                .filter(|e| e.mid == MID_SMALL_NUMBER)
+                .map(|e| e.word.as_str())
+                .collect();
+            assert_eq!(words, expected, "{input:?}");
         }
     }
 
@@ -847,7 +819,6 @@ mod tests {
         assert!(numbers("コンニチハ").is_empty());
         let n = numbers("シ");
         assert_eq!(n[1].0, "4");
-        assert!(numbers("コンニチハ").is_empty());
         let n = numbers("シチ");
         assert_eq!(n[1].0, "7");
         // Swift 版の先読みの癖: 「シ」の次が「チ」でないと、その次の 1 文字を失う
@@ -862,8 +833,6 @@ mod tests {
     fn number_values_follow_swift_formula() {
         let n = numbers("イチ");
         assert_eq!(n[0].1, -17.0 + 2.0f32 / 3.0);
-        assert_eq!(n[1].1, -16.0 + 4.0f32 / 1.0);
-        // base value は min(0, v): +4 - 16 = -12
         assert_eq!(n[1].1, -12.0);
     }
 
@@ -898,12 +867,9 @@ mod tests {
     #[test]
     fn ascii_integer_is_suppressed_next_to_digits() {
         let chars: Vec<char> = "12".chars().collect();
-        let mid = wise_dicdata("1", 0..1, &chars);
-        assert!(
-            mid.is_empty() || mid.iter().all(|e| e.mid != MID_SMALL_NUMBER),
-            "隣が数字なら整数は作らない"
-        );
-        let alone = wise("12");
-        assert_eq!(alone.iter().filter(|e| e.mid == MID_SMALL_NUMBER).count(), 2);
+        for (digit, range) in [("1", 0..1), ("2", 1..2)] {
+            let entries = wise_dicdata(digit, range, &chars);
+            assert!(entries.iter().all(|e| e.mid != MID_SMALL_NUMBER), "{digit}");
+        }
     }
 }
