@@ -181,7 +181,8 @@ impl ScoredLattice {
 
     /// EOS に繋がる全経路の `CandidateData` (`LatticeNode.getCandidateData`)。
     pub fn candidate_data(&self) -> Vec<CandidateData> {
-        self.0.eos.iter().map(|&r| self.0.reg_candidate_data(r)).collect()
+        let mut chain = Vec::new();
+        self.0.eos.iter().map(|&r| self.0.reg_candidate_data(r, &mut chain)).collect()
     }
 }
 
@@ -200,6 +201,7 @@ impl Lattice {
         let n = chars.len();
         let mut nodes = vec![Node::new(Rc::new(Elem::bos()), 0, false)];
         let mut ranges = Vec::with_capacity(n);
+        let mut segment = String::new();
         for start in 0..n {
             let from = nodes.len();
             let upper = (start + MAX_LENGTH).min(n);
@@ -211,7 +213,7 @@ impl Lattice {
                 }
             }
             // 機械的に作るエントリ
-            let mut segment = String::new();
+            segment.clear();
             for i in start..upper {
                 segment.push(chars[i]);
                 if let Some(entries) = user.get(&segment) {
@@ -245,32 +247,27 @@ impl Lattice {
         n_best: usize,
         open_from: Option<usize>,
     ) -> ScoredLattice {
+        let mut values = Vec::new();
         for start in 0..self.surface_count {
             let is_head = start == 0;
             for idx in self.ranges[start].clone() {
-                if self.nodes[idx].prevs.is_empty() {
+                let node = &self.nodes[idx];
+                if node.prevs.is_empty() || node.removed {
                     continue;
                 }
-                if self.nodes[idx].removed {
-                    continue;
-                }
-                let elem = self.nodes[idx].elem.clone();
-                let w_value = elem.value();
+                let w_value = node.elem.value();
                 // 生起確率 (prevs の各要素に対応)
-                let values: Vec<f32> = self.nodes[idx]
-                    .prevs
-                    .iter()
-                    .map(|&r| {
-                        let prev = self.regs[r as usize];
-                        let total = prev.total + w_value;
-                        if is_head {
-                            total + dict.cc(self.nodes[prev.node as usize].elem.rcid, elem.lcid)
-                        } else {
-                            total
-                        }
-                    })
-                    .collect();
-                let end = self.nodes[idx].end;
+                values.clear();
+                values.extend(node.prevs.iter().map(|&r| {
+                    let prev = self.regs[r as usize];
+                    let total = prev.total + w_value;
+                    if is_head {
+                        total + dict.cc(self.nodes[prev.node as usize].elem.rcid, node.lcid)
+                    } else {
+                        total
+                    }
+                }));
+                let end = node.end;
                 if end == self.surface_count {
                     // updateResultNode
                     for (i, &v) in values.iter().enumerate() {
@@ -279,18 +276,12 @@ impl Lattice {
                         self.eos.push(id);
                     }
                 } else {
-                    self.update_next_nodes(
-                        dict,
-                        idx,
-                        &elem,
-                        &values,
-                        end,
-                        if open_from.is_some_and(|from| end >= from) {
-                            OPEN_N_BEST.max(n_best)
-                        } else {
-                            n_best
-                        },
-                    );
+                    let limit = if open_from.is_some_and(|from| end >= from) {
+                        OPEN_N_BEST.max(n_best)
+                    } else {
+                        n_best
+                    };
+                    self.update_next_nodes(dict, idx, &values, limit);
                 }
             }
         }
@@ -308,17 +299,10 @@ impl Lattice {
     /// `values` は降順 (prevs が降順で、同じ定数を足すだけなので)。ある値が入れられない (遷移先の N
     /// 個が すべてそれ以上) なら、それより小さい値も入れられないので、そこで打ち切る (結果は Swift
     /// と同じ)。
-    fn update_next_nodes(
-        &mut self,
-        dict: &Dictionary,
-        idx: usize,
-        elem: &Elem,
-        values: &[f32],
-        next_start: usize,
-        n_best: usize,
-    ) {
-        let cc_row = dict.cc_row(elem.rcid);
-        for next_idx in self.ranges[next_start].clone() {
+    fn update_next_nodes(&mut self, dict: &Dictionary, idx: usize, values: &[f32], n_best: usize) {
+        let node = &self.nodes[idx];
+        let cc_row = dict.cc_row(node.elem.rcid);
+        for next_idx in self.ranges[node.end].clone() {
             let next = &self.nodes[next_idx];
             if next.removed {
                 continue;
@@ -361,9 +345,9 @@ impl Lattice {
     }
 
     /// `RegisteredNode.getCandidateData`
-    fn reg_candidate_data(&self, reg: u32) -> CandidateData {
+    fn reg_candidate_data(&self, reg: u32, chain: &mut Vec<Reg>) -> CandidateData {
         // 始点までさかのぼってから前向きに処理する
-        let mut chain: Vec<Reg> = Vec::with_capacity(8);
+        chain.clear();
         let mut cursor = reg;
         while cursor != NONE {
             let r = self.regs[cursor as usize];
