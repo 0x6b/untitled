@@ -1,5 +1,7 @@
 #[cfg(test)]
 use std::mem::replace;
+#[cfg(test)]
+use std::process;
 use std::{
     collections::HashMap,
     path::Path,
@@ -13,9 +15,21 @@ use std::{
 
 use async_channel::{Receiver, unbounded};
 #[cfg(test)]
+use futures::executor::block_on;
+#[cfg(test)]
+use jj_lib::workspace;
+#[cfg(test)]
 use rune::Env;
 #[cfg(test)]
+use rune::Key;
+#[cfg(test)]
+use rune::KeyEvent;
+#[cfg(test)]
+use rune::Mods;
+#[cfg(test)]
 use rune::Runtime;
+#[cfg(test)]
+use rune::WheelEvent;
 use rune::{AppHandle, Tx};
 #[cfg(test)]
 use tempfile::tempdir;
@@ -30,6 +44,8 @@ use untitled_store::chat::{Edit, Message, ReviewItem, Role, SkillUse, Store};
 
 #[cfg(test)]
 use crate::GuiCommand;
+#[cfg(test)]
+use crate::Mode;
 #[cfg(test)]
 use crate::tests::editor;
 #[cfg(test)]
@@ -382,9 +398,7 @@ fn receive(
                 };
                 if session.tabs.iter().any(|e| {
                     files.iter().any(|f| f.path == e.path)
-                        && reviews
-                            .get(e.buffer.document_id())
-                            .is_some_and(Review::busy)
+                        && reviews.get(e.buffer.document_id()).is_some_and(Review::busy)
                 }) {
                     let _ = request
                         .confirm
@@ -420,9 +434,7 @@ fn receive(
                     .entry(key)
                     .or_insert_with(|| ProjectReview::new(root.to_owned()))
                     .append(Some(key), files, offset);
-                let _ = request
-                    .confirm
-                    .send(Ok(Receipt::Proposed(items.len() - offset)));
+                let _ = request.confirm.send(Ok(Receipt::Proposed(items.len() - offset)));
                 changed = true;
             }
             Update::Apply(action) => {
@@ -633,9 +645,9 @@ fn file_proposals_require_local_approval_on_the_original_tab() {
         }
         rt.frame(0.3);
     };
-    for case in [
-        "create", "decline", "other tab", "move", "save_scratch", "chat decline", "editor decline",
-    ] {
+    for case in
+        ["create", "decline", "other tab", "move", "save_scratch", "chat decline", "editor decline"]
+    {
         let dir = tempdir().unwrap();
         let db = dir.path().join("session.sqlite");
         let root = dir.path().join("Book");
@@ -644,8 +656,11 @@ fn file_proposals_require_local_approval_on_the_original_tab() {
         let source = root.join("draft.md");
         let target = root.join("chapter.md");
         let draft = "# A rainy morning\n";
-        let preview = "# Chapter one\n\nIt rained all morning.\n"
-            .repeat(if case == "decline" { 25 } else { 1 });
+        let preview = "# Chapter one\n\nIt rained all morning.\n".repeat(if case == "decline" {
+            25
+        } else {
+            1
+        });
         let mut session = Session::restore(&db).unwrap();
         session.open_folder(&root).unwrap();
         if case == "save_scratch" {
@@ -659,7 +674,9 @@ fn file_proposals_require_local_approval_on_the_original_tab() {
         let s = &mut rt.state;
         s.toggle(Panel::Ed, &mut Tx::default());
         let (chat, store) = s.chat.conversation(0).unwrap();
-        chat.thread.messages.push(Message::new(Role::User, "Prepare chapter.md"));
+        chat.thread
+            .messages
+            .push(Message::new(Role::User, "Prepare chapter.md"));
         chat.persist(store);
         let id = chat.thread.id;
         let session = s.session.get_mut();
@@ -682,9 +699,11 @@ fn file_proposals_require_local_approval_on_the_original_tab() {
         });
         let (button, expected) = match case {
             "move" => {
-                let read = doc.invoke("read_project_file", &json!({"path":"draft.md"}), |_| {
-                    unreachable!()
-                });
+                let read = doc.invoke(
+                    "read_project_file",
+                    &json!({"path":"draft.md"}),
+                    |_| unreachable!(),
+                );
                 args["operation"] = json!(case);
                 args["file_id"] = read["file_id"].clone();
                 ("Move file", "From: draft.md")
@@ -731,7 +750,7 @@ fn file_proposals_require_local_approval_on_the_original_tab() {
         assert!(rt.find("prompt-caret").is_none() && rt.state.chat.prompt().is_none());
         if case == "decline" {
             let (x, y) = rt.find("file-preview").unwrap();
-            rt.wheel_event(rune::WheelEvent::new(0., -140.).at(x, y));
+            rt.wheel_event(WheelEvent::new(0., -140.).at(x, y));
             rt.frame(0.3);
             assert!(rt.scroll_offset_f64("file-preview").unwrap().1 > 0.);
             assert_eq!(rt.presented("file-proposal").unwrap().0[1], card);
@@ -820,7 +839,7 @@ fn jj_shares_one_diff_but_confirms_the_entire_change() {
 
 #[cfg(test)]
 fn check_commit_approval(dirty: bool, jj: bool) {
-    use std::{fs, process::Command};
+    use std::fs;
 
     use serde_json::json;
 
@@ -829,7 +848,7 @@ fn check_commit_approval(dirty: bool, jj: bool) {
     let dir = tempdir().unwrap();
     let root = dir.path();
     let git = |args: &[&str]| {
-        let result = Command::new("git")
+        let result = process::Command::new("git")
             .current_dir(root)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", root.join("absent"))
@@ -846,13 +865,10 @@ fn check_commit_approval(dirty: bool, jj: bool) {
     git(&["config", "commit.gpgSign", "false"]);
     fs::write(&path, "old\n").unwrap();
     if jj {
-        use jj_lib::{
-            config::StackedConfig, ref_name::WorkspaceName, settings::UserSettings,
-            workspace::Workspace,
-        };
+        use jj_lib::{config::StackedConfig, ref_name::WorkspaceName, settings::UserSettings};
         let settings =
             UserSettings::from_config_and_home_dir(StackedConfig::with_defaults(), None).unwrap();
-        futures::executor::block_on(Workspace::init_external_git(
+        block_on(workspace::Workspace::init_external_git(
             &settings,
             root,
             WorkspaceName::DEFAULT,
@@ -1041,8 +1057,9 @@ fn automatic_skill_and_late_resource_link_to_the_original_request() {
 
 #[test]
 fn project_review_from_file_reads_to_inline_decisions() {
-    use serde_json::json;
     use std::fs;
+
+    use serde_json::json;
 
     let dir = tempdir().unwrap();
     let db = dir.path().join("session.sqlite");
@@ -1115,15 +1132,15 @@ fn project_review_from_file_reads_to_inline_decisions() {
     });
     assert!(!rt.state.session.get_mut().tabs.iter().any(|ed| ed.path == second));
     let alt = |rt: &mut Runtime<Workspace>, key| {
-        rt.key(rune::KeyEvent {
-            key: rune::Key::Command(key),
-            mods: rune::Mods { alt: true, ..rune::Mods::NONE },
+        rt.key(KeyEvent {
+            key: Key::Command(key),
+            mods: Mods { alt: true, ..Mods::NONE },
         });
         rt.frame(0.2);
     };
     rt.update(|s, tx| {
         s.focus_editor(tx);
-        s.session.get_mut().active().set_mode(crate::Mode::Normal);
+        s.session.get_mut().active().set_mode(Mode::Normal);
         s.changed(tx);
     });
     alt(&mut rt, 'n');

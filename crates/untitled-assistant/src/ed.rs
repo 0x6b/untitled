@@ -2,7 +2,7 @@ mod agents;
 
 use std::{
     borrow::Cow,
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     fmt::Write as _,
     sync::{Arc, atomic::AtomicUsize},
 };
@@ -16,7 +16,8 @@ use untitled_openai::{Role, chat as stream, chat_instructions, function};
 use untitled_store::{chat, chat::Thread};
 use untitled_tools::Tool;
 pub use untitled_tools::{
-    Action, Document, ProjectEdits, Receipt, Target, ToolResult, project_markdown, valid_project_file,
+    Action, Document, ProjectEdits, Receipt, Target, ToolResult, project_markdown,
+    valid_project_file,
 };
 
 use crate::{definitions::Turn, review::Review};
@@ -233,7 +234,10 @@ pub fn request_messages(thread: &Thread, session: &Session) -> Vec<Message> {
     write!(last.content, "\n\nWorkspace: {}", json!(workspace)).unwrap();
     // annotated() already includes the relative path or draft title for project requests.
     if thread.target(thread.messages.len() - 1).is_none() {
-        let title = session.tabs.get(session.panes.active()).map(|editor| describe(editor).1);
+        let title = session
+            .tabs
+            .get(session.panes.active())
+            .map(|editor| describe(editor).1);
         write!(last.content, "\nActive document when sent: {}", json!(title)).unwrap();
     }
     input
@@ -266,7 +270,7 @@ fn annotated(
         .enumerate()
         .map(|(position, source)| {
             let mut message = plain_message(source);
-            let paths: std::collections::BTreeSet<_> =
+            let paths: BTreeSet<_> =
                 source.review.iter().filter_map(|item| item.path.as_deref()).collect();
             if !paths.is_empty() {
                 write!(message.content, "\n\nProposed edits in: {}", json!(paths)).unwrap();
@@ -351,11 +355,17 @@ fn read_source<'a>(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(test)]
+    use std::fs;
+    #[cfg(test)]
+    use std::fs::create_dir;
     use std::path::PathBuf;
 
     use crossterm::event::KeyCode;
     use serde_json::{from_str, json};
     use tempfile::tempdir;
+    #[cfg(test)]
+    use untitled_core::editor::GhostTextSource;
     use untitled_core::editor::{Editor, Mode};
     #[cfg(test)]
     use untitled_store::chat::Store;
@@ -371,7 +381,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let db = dir.path().join("session.sqlite");
         let file = dir.path().join("private.md");
-        std::fs::write(&file, "secret text").unwrap();
+        fs::write(&file, "secret text").unwrap();
         let mut session = Session::open_locked(&db, vec![file], |_| {}).unwrap();
         let mut thread = Thread {
             messages: vec![chat::Message::new(chat::Role::User, "/web Rust")],
@@ -393,7 +403,7 @@ mod tests {
 
         session.switch_to_ghosttext();
         session.add(None).unwrap();
-        session.active().ghosttext_source = Some(untitled_core::editor::GhostTextSource {
+        session.active().ghosttext_source = Some(GhostTextSource {
             host: Some("private.example".into()),
             page_url: Some("https://private.example/page".into()),
             field_id: None,
@@ -405,7 +415,7 @@ mod tests {
         );
 
         let root = dir.path().join("Novel");
-        std::fs::create_dir(&root).unwrap();
+        create_dir(&root).unwrap();
         session.open_folder(&root).unwrap();
         let sent = request_messages(&thread, &session);
         assert_eq!(
@@ -804,7 +814,10 @@ mod tests {
         let mut later = chat::Message::new(chat::Role::Assistant, "次");
         later.review.push(ReviewItem {
             path: None,
-            edits: vec![Edit { original: "分岐後".into(), replacement: "追記".into() }],
+            edits: vec![Edit {
+                original: "分岐後".into(),
+                replacement: "追記".into(),
+            }],
             accepted: None,
         });
         root.messages.push(later);

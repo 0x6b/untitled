@@ -6,6 +6,7 @@ use rune_kit::{Tree, TreeItem, TreeModel, TreeStyle};
 use untitled_assistant::ed::suggest_title;
 
 use super::*;
+use crate::OS_IME;
 
 enum Row {
     Group(&'static str),
@@ -223,7 +224,7 @@ impl Chat {
     pub fn rename_direct(&mut self, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
         use rune::Key::{Backspace, Command, Delete, Text};
 
-        if crate::OS_IME || !matches!(ev.key, Text(_) | Command(_) | Backspace | Delete) {
+        if OS_IME || !matches!(ev.key, Text(_) | Command(_) | Backspace | Delete) {
             return false;
         }
         let history = &mut self.0.as_mut().unwrap().history;
@@ -426,7 +427,7 @@ pub(super) fn tree(state: &Workspace, kit: &Kit, metrics: Metrics) -> El {
         tx.instant();
     })
     .build(state, kit)
-    .read_only(!crate::OS_IME && state.chat.renaming())
+    .read_only(!OS_IME && state.chat.renaming())
     .grow(1.)
     .min_h(0.)
 }
@@ -437,6 +438,8 @@ mod tests {
     use tempfile::{TempDir, tempdir};
 
     use super::*;
+    #[cfg(test)]
+    use crate::OS_IME;
     use crate::{Panel, tests::editor};
 
     fn history() -> (TempDir, Runtime<Workspace>) {
@@ -523,7 +526,7 @@ mod tests {
         side.history.automatic.insert(1, old.clone());
         press(&mut rt, Key::Text("r".into()));
         assert!(rt.find("history-edit").is_some());
-        if crate::OS_IME {
+        if OS_IME {
             rt.ime(Ime::Preedit("あめ".into(), None, vec![]));
             press(&mut rt, Key::Enter);
             assert!(rt.state.chat.renaming());

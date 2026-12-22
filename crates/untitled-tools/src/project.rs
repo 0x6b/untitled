@@ -46,7 +46,9 @@ pub(super) struct Review {
 
 impl Review {
     pub(super) fn path(&self, file_id: &str) -> ToolResult<&PathBuf> {
-        self.ids.get(file_id).ok_or("Use a file_id from read_project_file this turn")
+        self.ids
+            .get(file_id)
+            .ok_or("Use a file_id from read_project_file this turn")
     }
 }
 
@@ -58,7 +60,11 @@ pub(super) struct ProjectPage {
 }
 
 pub fn valid_project_file(root: &Path, path: &Path) -> bool {
-    let project = Project { root: root.into(), open: HashMap::new(), review: Review::default() };
+    let project = Project {
+        root: root.into(),
+        open: HashMap::new(),
+        review: Review::default(),
+    };
     path.is_absolute()
         && path.starts_with(root)
         && project.walk(Some(path.to_owned())).any(|p| p == path)
@@ -99,9 +105,7 @@ impl Project {
             .filter_entry(move |e| {
                 e.depth() == 0
                     || (!e.file_name().as_encoded_bytes().starts_with(b".")
-                        && target
-                            .as_ref()
-                            .is_none_or(|path| path.starts_with(e.path())))
+                        && target.as_ref().is_none_or(|path| path.starts_with(e.path())))
             })
             .build()
             .flatten()
@@ -124,9 +128,7 @@ impl Project {
                 return None;
             }
             let mut text = String::new();
-            file.take(MAX_BYTES as u64 + 1)
-                .read_to_string(&mut text)
-                .ok()?;
+            file.take(MAX_BYTES as u64 + 1).read_to_string(&mut text).ok()?;
             Arc::new(text)
         };
         (text.len() <= MAX_BYTES && !text.contains('\0')).then_some(text)
@@ -229,11 +231,7 @@ impl Document {
             let text = project.open[path].clone();
             let changes = Self::project_changes(&text, ProposeEdits { changes: file.changes })?;
             let mut ranges = review.proposed.get(path).cloned().unwrap_or_default();
-            ranges.extend(
-                changes
-                    .iter()
-                    .flat_map(|c| c.edits.iter().map(|(r, _)| r.clone())),
-            );
+            ranges.extend(changes.iter().flat_map(|c| c.edits.iter().map(|(r, _)| r.clone())));
             ranges.sort_by_key(|r| r.start);
             if ranges
                 .array_windows()

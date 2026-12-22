@@ -73,14 +73,23 @@ impl From<ChangeSet> for Proposal {
 
 impl From<Finding> for Proposal {
     fn from(finding: Finding) -> Self {
-        let edits = finding.fix.into_iter().map(|(range, after)| (range.0, after)).collect();
-        Self { change: ChangeSet { reason: finding.reason, edits }, marker: Some(finding.range) }
+        let edits = finding
+            .fix
+            .into_iter()
+            .map(|(range, after)| (range.0, after))
+            .collect();
+        Self {
+            change: ChangeSet { reason: finding.reason, edits },
+            marker: Some(finding.range),
+        }
     }
 }
 
 impl Proposal {
     fn start(&self) -> usize {
-        self.marker.as_ref().map_or_else(|| self.change.edits[0].0.start, |r| r.0.start)
+        self.marker
+            .as_ref()
+            .map_or_else(|| self.change.edits[0].0.start, |r| r.0.start)
     }
 }
 
@@ -233,7 +242,11 @@ impl Review {
                             return None;
                         }
                         ranges.push(Some(range));
-                        Some(Fix { range: ranges.len() - 1, before: before.to_owned(), after })
+                        Some(Fix {
+                            range: ranges.len() - 1,
+                            before: before.to_owned(),
+                            after,
+                        })
                     })
                     .collect();
                 Item {
@@ -374,7 +387,12 @@ impl Review {
         }
         self.items[i].accepted = Some(accept);
         let (thread, position) = self.ed_message?;
-        Some(Decision { thread, position, item: self.items[i].history_index, accepted: accept })
+        Some(Decision {
+            thread,
+            position,
+            item: self.items[i].history_index,
+            accepted: accept,
+        })
     }
 
     pub fn marks(&self) -> Vec<(Range<usize>, bool)> {

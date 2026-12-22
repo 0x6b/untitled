@@ -140,7 +140,10 @@ impl Commit {
 
     pub(super) fn body(&self, kit: &Kit, body: El, font: f32) -> El {
         let label = |s: String| text(s).w_full().wrap().font(kit.ty.ui).color(kit.c.text_base);
-        let mut body = body.key("git-preview").gap(6.).scroll(ScrollSpec { stick_bottom: false });
+        let mut body = body
+            .key("git-preview")
+            .gap(6.)
+            .scroll(ScrollSpec { stick_bottom: false });
         let Some(proposal) = &self.proposal else {
             return body
                 .child(label(self.path.display().to_string()).font(kit.ty.ui.mono()))
@@ -152,7 +155,8 @@ impl Commit {
             Review::Jj(p) => {
                 if p.files.len() > 1 {
                     body = body.child(label(
-                        "Commit includes all listed files. The diff shows only the open file.".into(),
+                        "Commit includes all listed files. The diff shows only the open file."
+                            .into(),
                     ));
                     for path in &p.files {
                         body = body.child(label(path.clone()).font(kit.ty.ui.mono()));
@@ -323,8 +327,11 @@ impl Workspace {
             }
             (K::Char('v'), Mods::CONTROL | Mods::SUPER) => {
                 tx.read_clipboard(|s: &mut Workspace, value, _| {
-                    if let Some(commit) =
-                        s.chat.0.as_mut().and_then(|side| side.chats.active.view.commit.as_mut())
+                    if let Some(commit) = s
+                        .chat
+                        .0
+                        .as_mut()
+                        .and_then(|side| side.chats.active.view.commit.as_mut())
                     {
                         commit.paste(value.text());
                     }

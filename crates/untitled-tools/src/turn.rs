@@ -1,4 +1,12 @@
-use std::{collections::BTreeMap, iter::once, ops::Range, path::PathBuf, rc::Rc, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    iter::once,
+    ops::Range,
+    path::{Path, PathBuf},
+    rc::Rc,
+    slice::from_ref,
+    sync::Arc,
+};
 
 use dunce::simplified;
 use serde::Serialize;
@@ -47,7 +55,7 @@ pub struct Target {
 }
 
 impl Target {
-    pub fn project_root(&self) -> Option<&std::path::Path> {
+    pub fn project_root(&self) -> Option<&Path> {
         self.project.as_deref()
     }
 
@@ -254,7 +262,8 @@ impl Document {
                 }
                 .and_then(|p| p.to_str())
                 .ok_or("Project text unavailable; use a path from search_project")?;
-                self.project_page(&ReadProjectFile { path: path.into(), start_line, end_line })?.2
+                self.project_page(&ReadProjectFile { path: path.into(), start_line, end_line })?
+                    .2
             }
             Uri::Chat(conversation_id, position) => {
                 let page = self.read_conversation(&ReadConversation {
@@ -463,8 +472,7 @@ impl Document {
 
     pub(super) fn project_changes(text: &str, args: ProposeEdits) -> ToolResult<Vec<ChangeSet>> {
         let scope = 0..text.len();
-        let (edits, reasons) =
-            Self::prepare_edits(text, std::slice::from_ref(&scope), false, args)?;
+        let (edits, reasons) = Self::prepare_edits(text, from_ref(&scope), false, args)?;
         collect_changes(text, &[Some(scope)], edits, reasons)
     }
 }
@@ -536,11 +544,16 @@ fn collect_changes(
     reasons: Vec<String>,
 ) -> ToolResult<Vec<ChangeSet>> {
     let boundary = |at| GraphemeCursor::new(at, text.len(), true).is_boundary(text, 0) == Ok(true);
-    let mut proposal: Vec<_> =
-        reasons.into_iter().map(|reason| ChangeSet { reason, edits: Vec::new() }).collect();
+    let mut proposal: Vec<_> = reasons
+        .into_iter()
+        .map(|reason| ChangeSet { reason, edits: Vec::new() })
+        .collect();
     let mut last_start = None;
     for ProposedEdit { scope, range, replacement, set } in edits {
-        let scope = scopes.get(scope).and_then(Option::as_ref).ok_or("Outside selection")?;
+        let scope = scopes
+            .get(scope)
+            .and_then(Option::as_ref)
+            .ok_or("Outside selection")?;
         if text[scope.clone()].get(range.clone()).is_none() {
             return Err("Outside selection");
         }
@@ -569,6 +582,10 @@ mod tests {
     use std::fs::write;
     #[cfg(all(test, unix))]
     use std::os::unix::fs::symlink;
+    #[cfg(test)]
+    use std::path::MAIN_SEPARATOR_STR;
+    #[cfg(test)]
+    use std::path::Path;
 
     #[cfg(test)]
     use tempfile::tempdir;
@@ -1024,11 +1041,11 @@ mod tests {
             "notes/../unopened",
             root.join("unopened").to_str().unwrap(),
         ] {
-            if !std::path::Path::new(name).is_absolute() {
+            if !Path::new(name).is_absolute() {
                 // Joining onto a verbatim Windows root would resolve `..` before validation.
                 let mut candidate = root.clone();
                 for part in name.split('/') {
-                    candidate.as_mut_os_string().push(std::path::MAIN_SEPARATOR_STR);
+                    candidate.as_mut_os_string().push(MAIN_SEPARATOR_STR);
                     candidate.as_mut_os_string().push(part);
                 }
                 assert!(!crate::valid_project_file(&root, &candidate), "{name}");

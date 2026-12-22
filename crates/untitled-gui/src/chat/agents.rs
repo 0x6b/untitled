@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use jiff::{Timestamp, ZonedDateTime};
-use rune::{Beat, Easing, El, Icon, Link, Sequence, Tx, col, el, icon, row, text};
+use rune::{Beat, Easing, El, Icon, Label, Link, Sequence, Tx, col, el, icon, labels, row, text};
 use rune_kit::{
     Button, Collapsible, ControlSize, Kit, MissingImage,
     glyphs::{CHECK, CIRCLE_X, CLOSE},
@@ -58,7 +58,7 @@ pub(super) fn spinner(kit: &Kit) -> El {
     }
     let inset = (size - 16.) / 2.;
     el().role("progressbar")
-        .label(rune::labels::label(rune::Label::Loading))
+        .label(labels::label(Label::Loading))
         .size(size, size)
         .pixel_snap(false)
         .child(file.scale(size / 16.).absolute(inset, inset))

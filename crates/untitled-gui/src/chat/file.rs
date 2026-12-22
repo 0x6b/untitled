@@ -1,5 +1,6 @@
 use std::{path::PathBuf, rc::Rc};
 
+use io::Result;
 use rune_kit::{Button, ControlSize};
 use untitled_core::editor::{
     DocumentId,
@@ -17,7 +18,7 @@ pub(crate) struct FileProposal {
 }
 
 impl FileProposal {
-    pub fn prepare(session: &mut Session, operation: FileOperation) -> io::Result<Self> {
+    pub fn prepare(session: &mut Session, operation: FileOperation) -> Result<Self> {
         Ok(Self {
             pending: session.prepare_file_operation(operation)?,
             workspace: session.workspace_id().clone(),
@@ -27,7 +28,7 @@ impl FileProposal {
         })
     }
 
-    fn apply(self, session: &mut Session) -> io::Result<String> {
+    fn apply(self, session: &mut Session) -> Result<String> {
         if session.workspace_id() != &self.workspace
             || session.active().buffer.document_id() != &self.document
             || session.active().path != self.path
@@ -52,8 +53,13 @@ impl FileProposal {
     }
 
     pub(super) fn card(&self, kit: &Kit, font: f32, height: f32) -> El {
-        let label =
-            |s: String| text(s).w_full().wrap_anywhere().font(kit.ty.ui).color(kit.c.text_base);
+        let label = |s: String| {
+            text(s)
+                .w_full()
+                .wrap_anywhere()
+                .font(kit.ty.ui)
+                .color(kit.c.text_base)
+        };
         let (path, contents) = match self.pending.operation() {
             FileOperation::Create { path, text } => (path, Some(text.as_str())),
             FileOperation::SaveScratch { path, text } => (path, Some(text.as_str())),
@@ -70,7 +76,9 @@ impl FileProposal {
             .child(label(self.action().into()).font(TextStyle { weight: 600., ..kit.ty.ui }));
         if let WorkspaceId::Project(root) = &self.workspace {
             body = body.child(
-                label(root.display().to_string()).font(kit.ty.ui_compact.mono()).color(kit.c.text_muted),
+                label(root.display().to_string())
+                    .font(kit.ty.ui_compact.mono())
+                    .color(kit.c.text_muted),
             );
         }
         if let FileOperation::Move { from, .. } = self.pending.operation() {
@@ -83,8 +91,14 @@ impl FileProposal {
             } else {
                 label(contents.to_owned()).font(TextStyle::new(font, 400.).mono())
             };
-            body = body
-                .child(col().w_full().padding(6.).radius(5.).fill(kit.c.layer_01).child(preview));
+            body = body.child(
+                col()
+                    .w_full()
+                    .padding(6.)
+                    .radius(5.)
+                    .fill(kit.c.layer_01)
+                    .child(preview),
+            );
         }
         col()
             .key("file-proposal")
@@ -144,7 +158,9 @@ impl Workspace {
             return false;
         };
         chat.notice = if approve {
-            proposal.apply(self.session.get_mut()).unwrap_or_else(|e| e.to_string())
+            proposal
+                .apply(self.session.get_mut())
+                .unwrap_or_else(|e| e.to_string())
         } else {
             "File operation declined".into()
         };

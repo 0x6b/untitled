@@ -10,8 +10,8 @@ use std::{
 
 use jiff::{Timestamp, ZonedDateTime};
 use rune::{
-    Cx, El, GrowthSpec, ScrollSpec, Span, TextHighlight, TextStyle, Tx, col, color::Color, el, icon,
-    row, text,
+    Cx, El, GrowthSpec, ScrollSpec, Span, TextHighlight, TextStyle, Tx, col, color::Color, el,
+    icon, row, text,
 };
 use rune_kit::{
     IconButton, IconButtonVariant, Kit, MissingImage, ScrollBar, SidebarHeader,
@@ -48,7 +48,7 @@ mod history;
 mod project;
 mod skills;
 mod usage;
-use std::{io::Error, sync::Arc};
+use std::{io::Error, mem::replace, sync::Arc};
 
 use agents::{running, spinner};
 use btw::button;
@@ -62,6 +62,8 @@ use untitled_assistant::ed;
 use untitled_host::open_external;
 use untitled_store::chat::link_title;
 use usage::Meter;
+
+use crate::{OS_IME, Panel};
 
 #[derive(Default)]
 pub struct Chat(Option<Sidebar>);
@@ -484,14 +486,15 @@ impl Workspace {
                 return;
             }
         }
-        chat.target = session.project_root().zip(session.tabs.get(session.panes.active())).map(
-            |(root, editor)| {
+        chat.target = session
+            .project_root()
+            .zip(session.tabs.get(session.panes.active()))
+            .map(|(root, editor)| {
                 editor
                     .path
                     .strip_prefix(root)
                     .map_or_else(|_| editor.title(), |path| path.display().to_string())
-            },
-        );
+            });
         chat.has_selection = session.active().external_selections().next().is_some();
         if self.chat_focused && !chat.focused && chat.prompt.mode() != Mode::Insert {
             chat.prompt.set_mode(Mode::Normal);
@@ -537,10 +540,15 @@ impl Workspace {
     }
 
     pub(super) fn toggle_chat_prompt(&mut self, tx: &mut Tx) {
-        if self.chat_focused && tx.focused() != Some("chat-usage")
-            && self.chat.0.as_ref().is_some_and(|side| matches!(side.screen, Screen::Compose))
+        if self.chat_focused
+            && tx.focused() != Some("chat-usage")
+            && self
+                .chat
+                .0
+                .as_ref()
+                .is_some_and(|side| matches!(side.screen, Screen::Compose))
         {
-            self.toggle(crate::Panel::Ed, tx);
+            self.toggle(Panel::Ed, tx);
             return;
         }
         self.panels.reset();
@@ -635,8 +643,7 @@ impl Workspace {
             self.session.get_mut().active().msg = "Open an editable conversation first".into();
             return;
         }
-        if chat.chats.active.view.confirming()
-            || local_command(chat.prompt.buffer.text()).is_some()
+        if chat.chats.active.view.confirming() || local_command(chat.prompt.buffer.text()).is_some()
         {
             self.session.get_mut().active().msg = "Finish the Ed command first".into();
             return;
@@ -1519,13 +1526,8 @@ impl Sidebar {
         }
         if let Some(records) = chat.thread.research.get(&i) {
             let group = chat.view.research.get(&i).cloned().unwrap_or_default();
-            let research = group.view(
-                (id, i),
-                records,
-                kit,
-                markdown,
-                id == self.chats.active.thread.id,
-            );
+            let research =
+                group.view((id, i), records, kit, markdown, id == self.chats.active.thread.id);
             item = item.child(
                 research
                     .mt(6.)
@@ -1555,7 +1557,7 @@ impl Workspace {
         marked: &str,
     ) -> El {
         let kit = &metrics.panel_kit(kit);
-        let header = |header| metrics.panel_header(kit, crate::Panel::Ed, header);
+        let header = |header| metrics.panel_header(kit, Panel::Ed, header);
         let metrics = metrics.compact();
         let Metrics { theme, font, line, .. } = metrics;
         let body_font = kit.ty.ui;
@@ -1563,7 +1565,10 @@ impl Workspace {
         let selected = theme["ui.menu.selected"];
         let label = |s: String| text(s).font(body_font).color(ink);
         let title = |s: String| {
-            label(s).font(TextStyle { weight: 600., ..body_font }).w_full().h(line)
+            label(s)
+                .font(TextStyle { weight: 600., ..body_font })
+                .w_full()
+                .h(line)
         };
         let choice = |s, active| {
             let item = label(s).w_full().h(line);
@@ -1654,10 +1659,12 @@ impl Workspace {
                 body = commit.body(kit, body, font);
             }
             Screen::Skills { entries, selected } => {
-                panel = panel.header(header(
-                    SidebarHeader::new("Skills")
-                        .action(action(&CLOSE, "Close skills", K::Esc, Mods::NONE)),
-                ));
+                panel = panel.header(header(SidebarHeader::new("Skills").action(action(
+                    &CLOSE,
+                    "Close skills",
+                    K::Esc,
+                    Mods::NONE,
+                ))));
                 let first;
                 (body, first) = viewport(body, *selected, entries.len());
                 for (i, (name, label)) in entries.iter().enumerate().skip(first).take(rows) {
@@ -1676,11 +1683,13 @@ impl Workspace {
             Screen::Find(search) => {
                 let scope = if search.all { "All chats" } else { "This chat" };
                 let count = search.hits.len();
-                panel = panel.header(header(SidebarHeader::new(format!("{scope} · {count}")).action(
-                    row()
-                        .child(action(&CLOCK, "Switch scope (Tab)", K::Tab, Mods::NONE))
-                        .child(action(&CLOSE, "Close search", K::Esc, Mods::NONE)),
-                )));
+                panel = panel.header(header(
+                    SidebarHeader::new(format!("{scope} · {count}")).action(
+                        row()
+                            .child(action(&CLOCK, "Switch scope (Tab)", K::Tab, Mods::NONE))
+                            .child(action(&CLOSE, "Close search", K::Esc, Mods::NONE)),
+                    ),
+                ));
                 if count == 0 && !search.input.cmd.is_empty() {
                     body = body.child(title("No matches".into()));
                 }
@@ -1719,10 +1728,12 @@ impl Workspace {
                 }
             }
             Screen::History => {
-                panel = panel.header(header(
-                    SidebarHeader::new("History")
-                        .action(action(&SEARCH, "Search all chats (/)", K::Char('/'), Mods::NONE)),
-                ));
+                panel = panel.header(header(SidebarHeader::new("History").action(action(
+                    &SEARCH,
+                    "Search all chats (/)",
+                    K::Char('/'),
+                    Mods::NONE,
+                ))));
                 if side.history.empty() {
                     body = body.child(title("No conversations yet".into()));
                 } else {
@@ -1793,7 +1804,7 @@ impl Workspace {
                         bar.children.iter_mut().find(|e| e.key_ref() == Some("section-title"))
                         && let Some(label) = title.children.first_mut()
                     {
-                        *label = std::mem::replace(label, el()).spans([file]);
+                        *label = replace(label, el()).spans([file]);
                     }
                     bar.help(target.to_owned())
                 } else {
@@ -1947,7 +1958,9 @@ impl Workspace {
                     };
                     text(hint).font(kit.ty.ui).color(kit.c.text_muted).pl(4.).truncate()
                 } else if paused {
-                    text(value[range.clone()].to_owned()).font(style).color(kit.c.text_muted)
+                    text(value[range.clone()].to_owned())
+                        .font(style)
+                        .color(kit.c.text_muted)
                 } else {
                     styled(&value, range.clone(), highlight.as_ref(), theme, style)
                 };
@@ -1969,7 +1982,7 @@ impl Workspace {
                         Mode::Select => bar.size(width, 3.).fill(color).absolute(x, line - 3.),
                         _ => {
                             let bar = bar.size(2., line).fill(color).absolute(x, 0.);
-                            if crate::OS_IME { bar.ime_cursor() } else { bar }
+                            if OS_IME { bar.ime_cursor() } else { bar }
                         }
                     });
                 }
@@ -1978,7 +1991,11 @@ impl Workspace {
             let field = col().w_full().px(inset);
             if let Some(file) = &chat.view.file {
                 bottom = Some(
-                    field.pb(inset).gap(8.).child(file.card(kit, font, height)).child(prompt),
+                    field
+                        .pb(inset)
+                        .gap(8.)
+                        .child(file.card(kit, font, height))
+                        .child(prompt),
                 );
             } else if chat.view.commit.is_some() {
                 bottom = Some(prompt);
@@ -2007,7 +2024,12 @@ impl Workspace {
         content = content.child(body);
         if !notice.is_empty() {
             content = content.child(
-                label(notice).font(kit.ty.ui_compact).key("ed-notice").w_full().px(8.).wrap(),
+                label(notice)
+                    .font(kit.ty.ui_compact)
+                    .key("ed-notice")
+                    .w_full()
+                    .px(8.)
+                    .wrap(),
             );
         }
         panel.body(content.children(bottom)).build(kit)
@@ -2041,6 +2063,8 @@ mod tests {
     use untitled_presentation::mode_badge;
 
     use super::*;
+    #[cfg(test)]
+    use crate::OS_IME;
     #[cfg(test)]
     use crate::Panel;
     #[cfg(test)]
@@ -2162,12 +2186,13 @@ mod tests {
                     let [left, top, width, _] = i.rect;
                     let inside = (x..x + w).contains(&left) && (y..y + h).contains(&top);
                     // The two-pixel IME caret uses the selected background too.
-                    (inside && width > 2.
+                    (inside
+                        && width > 2.
                         && (i.fill == color.premul(1.) || i.fill == color.premul_srgb(1.)))
-                        .then(|| {
-                            assert_eq!(i.radii, [0.; 4]);
-                            i.rect
-                        })
+                    .then(|| {
+                        assert_eq!(i.radii, [0.; 4]);
+                        i.rect
+                    })
                 })
                 .collect::<Vec<_>>()
         };
@@ -2211,20 +2236,29 @@ mod tests {
             let hit = rt.text_at_in("prompt", x, y, false).unwrap();
             assert_eq!(hit.offset(), prefix.len());
         };
-        rt.key(KeyEvent { key: Key::Text("日本語でもできる？".into()), mods: rune::Mods::NONE });
+        rt.key(KeyEvent {
+            key: Key::Text("日本語でもできる？".into()),
+            mods: rune::Mods::NONE,
+        });
         rt.key(KeyEvent { key: Key::Left, mods: rune::Mods::NONE });
         check(&mut rt, "日本語でもできる");
-        rt.key(KeyEvent { key: Key::Text("Ed42".into()), mods: rune::Mods::NONE });
+        rt.key(KeyEvent {
+            key: Key::Text("Ed42".into()),
+            mods: rune::Mods::NONE,
+        });
         check(&mut rt, "日本語でもできるEd42");
-        if crate::OS_IME {
+        if OS_IME {
             rt.ime(Ime::Preedit("確認".into(), Some((0, 6)), Default::default()));
         } else {
             rt.ime(Ime::Commit("ignored".into()));
             rt.key(KeyEvent { key: Key::Function(14), mods: rune::Mods::NONE });
-            rt.key(KeyEvent { key: Key::Text("kakunin".into()), mods: rune::Mods::NONE });
+            rt.key(KeyEvent {
+                key: Key::Text("kakunin".into()),
+                mods: rune::Mods::NONE,
+            });
         }
         check(&mut rt, "日本語でもできるEd42確認");
-        if crate::OS_IME {
+        if OS_IME {
             rt.ime(Ime::Commit("確認".into()));
         } else {
             rt.key(KeyEvent { key: Key::Enter, mods: rune::Mods::NONE });
@@ -2824,7 +2858,9 @@ mod tests {
         assert_eq!(label("2026-12-31T15:00:00Z"), "Today 00:00");
         assert_eq!(label("2026-12-31T14:59:59Z"), "Yesterday 23:59");
         assert_eq!(label("2026-12-29T15:04:00Z"), "2026-12-30 00:04");
-        let later = "2027-02-01T01:00:00+09:00[Asia/Tokyo]".parse::<ZonedDateTime>().unwrap();
+        let later = "2027-02-01T01:00:00+09:00[Asia/Tokyo]"
+            .parse::<ZonedDateTime>()
+            .unwrap();
         assert_eq!(message_time(&now, &later), "01-01 01:00");
     }
 
