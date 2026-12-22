@@ -1,38 +1,83 @@
 name: Windows
-on: workflow_dispatch
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+    inputs:
+      pgo:
+        description: Train and apply profile-guided optimization
+        type: boolean
+        default: false
 jobs:
   native:
+    if: github.event_name != 'push' || !github.event.deleted
     runs-on: windows-11-arm
     env:
+      PGO: ${{ github.event_name == 'push' || inputs.pgo }}
       RUSTY_V8_ARCHIVE_SHA256: 638bf3e29e8d223cebb1cbb4825aa9538e627cb11bc375c5bfb551978ba4be08
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install stable-aarch64-pc-windows-msvc --profile minimal --component llvm-tools
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ env.PGO != 'true' }}
       - run: cargo +stable-aarch64-pc-windows-msvc test --locked --workspace --exclude untitled-tui
         env:
           # Match the isolated Git fixtures, regardless of Git for Windows defaults.
           GIT_CONFIG_NOSYSTEM: '1'
           GIT_ATTR_NOSYSTEM: '1'
           GIT_CONFIG_GLOBAL: ${{ runner.temp }}/empty-gitconfig
+      - name: Build instrumented executable
+        if: env.PGO == 'true'
+        shell: pwsh
+        run: |
+          $raw = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/pgo-raw"
+          # MSVC LINK pads the ARM64 profile names section, corrupting .profraw (llvm/llvm-project#243922).
+          $env:RUSTFLAGS = "-Clinker=rust-lld -Clinker-flavor=lld-link -Cprofile-generate=$($raw.FullName) -Cllvm-args=-vp-counters-per-site=16 --cfg=untitled_pgo_train"
+          cargo +stable-aarch64-pc-windows-msvc build --profile dist --locked -p untitled-gui --bin untitled --target aarch64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Train editor, IME and textlint and merge profiles
+        if: env.PGO == 'true'
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path 'target/aarch64-pc-windows-msvc/dist/untitled.exe').Path
+          $p = Start-Process $exe -ArgumentList '--pgo-train' -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "Training failed: $($p.ExitCode)" }
+          $sysroot = rustc +stable-aarch64-pc-windows-msvc --print sysroot
+          $profdata = Join-Path $sysroot 'lib/rustlib/aarch64-pc-windows-msvc/bin/llvm-profdata.exe'
+          $profile = "$env:RUNNER_TEMP/untitled.profdata"
+          & $profdata merge --failure-mode=any -o $profile "$env:RUNNER_TEMP/pgo-raw"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $profdata show $profile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build distribution executable
         shell: pwsh
         run: |
-          cargo +stable-aarch64-pc-windows-msvc build --profile dist --locked -p untitled-gui --bin untitled --message-format=json-render-diagnostics > cargo-build.jsonl
+          $target = @()
+          if ($env:PGO -eq 'true') {
+            $env:RUSTFLAGS = "-Cprofile-use=$env:RUNNER_TEMP/untitled.profdata"
+            $target = @('--target', 'aarch64-pc-windows-msvc')
+          }
+          cargo +stable-aarch64-pc-windows-msvc build --profile dist --locked -p untitled-gui --bin untitled @target --message-format=json-render-diagnostics > cargo-build.jsonl
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify ARM64 GUI executable
         shell: pwsh
+        env:
+          DIST_DIR: ${{ env.PGO == 'true' && 'target/aarch64-pc-windows-msvc/dist' || 'target/dist' }}
         run: |
-          $pe = [IO.File]::ReadAllBytes((Resolve-Path 'target/dist/untitled.exe').Path)
+          $exe = (Resolve-Path "$env:DIST_DIR/untitled.exe").Path
+          Write-Host "Executable size: $((Get-Item $exe).Length) bytes"
+          $pe = [IO.File]::ReadAllBytes($exe)
           $offset = [BitConverter]::ToInt32($pe, 0x3c)
           if ([BitConverter]::ToUInt16($pe, $offset + 4) -ne 0xaa64) { throw 'Expected ARM64' }
           if ([BitConverter]::ToUInt16($pe, $offset + 24 + 68) -ne 2) { throw 'Expected GUI subsystem' }
           $sysroot = rustc +stable-aarch64-pc-windows-msvc --print sysroot
           $readobj = Join-Path $sysroot 'lib/rustlib/aarch64-pc-windows-msvc/bin/llvm-readobj.exe'
-          & $readobj --coff-imports target/dist/untitled.exe
+          & $readobj --coff-imports $exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $p = Start-Process target/dist/untitled.exe -ArgumentList '--write-file-association-script' -WorkingDirectory target/dist -Wait -PassThru
-          if ($p.ExitCode -ne 0 -or (Get-FileHash target/dist/register-file-association.cmd).Hash -ne (Get-FileHash scripts/register-file-association.cmd).Hash) { throw 'Incorrect association script' }
+          $p = Start-Process $exe -ArgumentList '--write-file-association-script' -WorkingDirectory $env:DIST_DIR -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or (Get-FileHash "$env:DIST_DIR/register-file-association.cmd").Hash -ne (Get-FileHash scripts/register-file-association.cmd).Hash) { throw 'Incorrect association script' }
       - name: Package executable and notices
         shell: pwsh
         run: |

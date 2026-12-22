@@ -14,6 +14,7 @@ fn main() {
 
     use unicode_width::UnicodeWidthChar;
 
+    println!("cargo:rustc-check-cfg=cfg(untitled_pgo_train)");
     let path = "../../assets/fonts/WarpnineMono-Regular.ttf";
     println!("cargo:rerun-if-changed={path}");
     let bytes = read(path).unwrap();

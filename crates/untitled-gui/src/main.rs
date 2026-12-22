@@ -22,6 +22,8 @@ mod nes;
 mod palette;
 mod pane;
 mod panels;
+#[cfg(untitled_pgo_train)]
+mod pgo;
 mod prediction;
 mod presentation;
 mod preview;
@@ -383,6 +385,9 @@ struct Args {
     log: LogOptions,
     #[command(flatten)]
     backup: untitled_backup::Options,
+    #[cfg(untitled_pgo_train)]
+    #[arg(long, group = "utility", conflicts_with = "paths")]
+    pgo_train: bool,
     #[cfg(windows)]
     /// Write the Windows file association script to the current directory.
     #[arg(long, group = "utility", conflicts_with = "paths")]
@@ -422,6 +427,12 @@ fn main() -> Result<()> {
         #[cfg(windows)]
         attach_console();
         return args.backup.run();
+    }
+    #[cfg(untitled_pgo_train)]
+    if args.pgo_train {
+        #[cfg(windows)]
+        attach_console();
+        return pgo::train();
     }
     #[cfg(windows)]
     if args.write_file_association_script {
