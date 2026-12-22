@@ -46,6 +46,7 @@ use untitled_core::editor::{
 #[cfg(test)]
 use untitled_core::test_support::tempdir;
 use untitled_host::open_external;
+use untitled_markdown::front_matter_table;
 
 #[cfg(test)]
 use crate::tests::editor;
@@ -154,7 +155,14 @@ impl FilePreview {
             Some([]) => "Empty file".into(),
             Some(bytes) => String::from_utf8_lossy(bytes),
         };
-        Self::new(path, &text)
+        let mut file = Self::new(path, &text);
+        if is_markdown(&file.path)
+            && let Some((mut table, end)) = front_matter_table(&file.text)
+        {
+            table.push('\n');
+            file.text.replace_range(..end, &table);
+        }
+        file
     }
 
     fn new(path: PathBuf, source: &str) -> Self {
@@ -197,17 +205,25 @@ impl FilePreview {
 #[test]
 fn files_preview_renders_only_markdown() {
     let dir = tempdir().unwrap();
+    let source = "---\ntitle: '春 | 夏'\ndraft: false\n---\n# 日本語\n\n**太字**";
     for name in ["notes.md", "notes.MARKDOWN", "notes.txt"] {
         let path = dir.path().join(name);
-        write(&path, "# 日本語\r\n\r\n**太字**").unwrap();
+        write(&path, source.replace('\n', "\r\n")).unwrap();
         let mut rt = editor("");
         rt.state.session.get_mut().add(Some(path)).unwrap();
         focus_explorer(&mut rt, dir.path());
         rt.key(KeyEvent { key: Key::Text("p".into()), mods: rune::Mods::NONE });
         rt.frame(0.05);
         assert!(rt.find("file-overlay").unwrap().0 < rt.find("editor").unwrap().0);
-        let expected = if name == "notes.txt" { "# 日本語\n\n**太字**" } else { "太字" };
-        assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(expected)), "{name}");
+        let expected: &[&str] = if name == "notes.txt" {
+            &[source]
+        } else {
+            &["title", "draft", "春 | 夏", "false", "太字"]
+        };
+        let elements = rt.elements();
+        for &cell in expected {
+            assert!(elements.iter().any(|e| e.text.as_deref() == Some(cell)), "{name}: {cell}");
+        }
     }
 }
 

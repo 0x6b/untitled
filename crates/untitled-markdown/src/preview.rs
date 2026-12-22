@@ -63,7 +63,8 @@ fn front_matter(markdown: &str) -> Option<(Mapping, usize)> {
     None
 }
 
-pub(crate) fn front_matter_table(markdown: &str) -> Option<(String, usize)> {
+/// Markdown table and the byte offset where the original body begins.
+pub fn front_matter_table(markdown: &str) -> Option<(String, usize)> {
     let (fields, end) = front_matter(markdown)?;
     // Both Markdown renderers decode character references after splitting
     // cells and parsing inline markup, so even pipes and links stay literal.
