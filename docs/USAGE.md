@@ -468,7 +468,7 @@ The gutter reads jj directly without running the CLI or snapshotting the working
 
 Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> or run `:toggle-outline` to toggle Outline. It includes unsaved headings and follows the cursor, or the top of the page when scrolling or reading. It keeps two headings on either side of the current section when space permits. Click a heading to jump there without leaving the editor or preview.
 
-Outline hides when there are no headings. If both panels are visible, drag the divider between them to adjust their heights. A single panel uses the full height. If neither is visible, the manuscript gets the space back. Narrowing the window collapses the left column first, then Ed. When you enlarge the window, the manuscript gets all the extra space. Sidebars keep their current widths, collapsed panels stay hidden, and the terminal keeps its current height.
+Outline hides when there are no headings. Drag the dividers between Explorer, Outline and History to adjust their heights. A single panel uses the full height. If all are hidden, the manuscript gets the space back. Narrowing the window collapses the left column first, then Ed. When you enlarge the window, the manuscript gets all the extra space. Sidebars keep their current widths, collapsed panels stay hidden, and the terminal keeps its current height.
 
 | Key or gesture | Action |
 |---|---|
@@ -491,6 +491,29 @@ Outline hides when there are no headings. If both panels are visible, drag the d
 The preview follows the <kbd>j</kbd> / <kbd>k</kbd> selection and shows up to the first 8 KiB of the file. Like Ed’s reference preview, it renders `.md` and `.markdown` files as Markdown and shows other files as plain text. Folders have no preview.
 
 Scroll with the mouse wheel over the preview. It opens next to Explorer and covers the leftmost 70% of the editor without changing the document's wrapping or scroll position. The preview closes when focus leaves the sidebar.
+
+### Project history
+
+On desktop, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> or run `:toggle-history` in a project. History lists editing sessions and Git or jj commits across the project. Press `f` or click the filter beside the eye to show only the active document. Press `r` to refresh after an external commit or rebase. Project scratch drafts and untracked files have local history only.
+
+Days appear as **Today**, **Yesterday** and **2 days ago** through **6 days ago**, then `MM-DD` or `YYYY-MM-DD` outside the current year. A gap of 10 minutes or more, midnight, a commit or an Undo branch separates sessions. Saving or switching files does not. Expand a session or commit to choose a file. A single file appears directly on the timeline.
+
+Use `j` / `k` or the arrow keys to move. Expand a group with `l` or → and collapse it with `h` or ←. A preview follows the selection. Press Esc once to dismiss it and again to close History.
+
+| Key | What you see |
+|---|---|
+| `p` | The selected snapshot, rendered for Markdown files. |
+| `d` | The change counted in the row. A session compares the file before its first edit with its final version. An individual edit compares with its local parent. A commit compares with its Git first parent or jj merged parent tree. A new file starts from empty text. |
+| `y` | Copy the full commit hash for the displayed title. Also available as **Copy Commit Hash** in the context menu. |
+| `Shift+D` | What changed between the selection and your current draft, including unsaved edits. |
+| `m` | Pin the selected version as the starting point for `d` on the same file. Press `m` on the pinned version to unpin it. |
+| Enter | Open a past version or the file at the end of a session as a new project draft. On a day or a multi-file group, toggle expansion. |
+
+Git and jj share a commit icon. Hover over a committed file to see its commit ID and, when the content matches a local revision, the revision number. The counts on the right show lines added and removed in this file.
+
+Expand a file to see its individual revisions. A local-only row shows the first changed fragment (`old → new`, `+ insertion`, or `− deletion`). Press `d` to see the full diff. History reads the metadata first and computes excerpts and line counts in the background as rows come into view.
+
+Only new project saves record blob IDs. The session database upgrade preserves older revisions without inferring matches. Back up before upgrading if you plan to return to a version that only reads session schema 2.
 
 ## Links between documents
 
