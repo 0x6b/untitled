@@ -93,12 +93,7 @@ fn record(event: &'static str, level: Level, details: impl FnOnce(&mut String)) 
 fn panic_details(line: &mut String, info: &PanicHookInfo<'_>) {
     if let Some(location) = info.location() {
         let file = source_name(location.file());
-        let _ = write!(
-            line,
-            " location={file}:{}:{}",
-            location.line(),
-            location.column()
-        );
+        let _ = write!(line, " location={file}:{}:{}", location.line(), location.column());
     }
     if let Some(message) = info.payload_as_str() {
         // Leave room for the stack even if a panic formats a whole buffer.
@@ -166,7 +161,7 @@ impl LogOptions {
             let previous = take_hook();
             set_hook(Box::new(move |info| {
                 record("runtime.panic", Level::Error, |line| {
-                    panic_details(line, info)
+                    panic_details(line, info);
                 });
                 previous(info);
             }));
@@ -180,6 +175,14 @@ impl LogOptions {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(all(target_os = "linux", test))]
+    use std::env::current_exe;
+    #[cfg(all(target_os = "linux", test))]
+    use std::env::var;
+    #[cfg(all(target_os = "linux", test))]
+    use std::fs::read_to_string;
+    #[cfg(all(target_os = "linux", test))]
+    use std::process::Command;
     use std::sync::Mutex;
 
     use tempfile::tempdir;
@@ -193,11 +196,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn panic_log_includes_message_and_stack() -> io::Result<()> {
-        if let Ok(message) = std::env::var("UNTITLED_TEST_PANIC") {
-            return LogOptions {
-                log_level: Level::Error,
-            }
-            .run("test.started", || {
+        if let Ok(message) = var("UNTITLED_TEST_PANIC") {
+            return LogOptions { log_level: Level::Error }.run("test.started", || {
                 panic!("invalid cursor: {message}");
             });
         }
@@ -205,22 +205,16 @@ mod tests {
         let dir = tempdir()?;
         let path = dir.path().join("untitled/logs/runtime.log");
         append(&path, b"old\n")?;
-        OpenOptions::new()
-            .write(true)
-            .open(&path)?
-            .set_len(MAX_BYTES - 128)?;
-        let output = std::process::Command::new(std::env::current_exe()?)
-            .args([
-                "--exact",
-                "runtime_log::tests::panic_log_includes_message_and_stack",
-            ])
+        OpenOptions::new().write(true).open(&path)?.set_len(MAX_BYTES - 128)?;
+        let output = Command::new(current_exe()?)
+            .args(["--exact", "runtime_log::tests::panic_log_includes_message_and_stack"])
             .env("UNTITLED_TEST_PANIC", "42\n次の行")
             .env("XDG_STATE_HOME", dir.path())
             .env_remove("RUST_BACKTRACE")
             .env_remove("RUST_LIB_BACKTRACE")
             .output()?;
         assert!(!output.status.success());
-        let log = std::fs::read_to_string(path)?;
+        let log = read_to_string(path)?;
         assert!(log.len() as u64 <= MAX_BYTES);
         assert!(!log.starts_with("old"));
         assert!(log.contains("ERROR runtime.panic location=runtime_log.rs:"));

@@ -103,7 +103,10 @@ fn tab_bar(session: &Session, order: &TabOrder, width: usize, theme: &Theme) -> 
         ""
     };
     let tabs = order.displayed(session);
-    let active = tabs.iter().position(|&i| i == session.panes.active()).unwrap_or_default();
+    let active = tabs
+        .iter()
+        .position(|&i| i == session.panes.active())
+        .unwrap_or_default();
     let labels: Vec<_> = tabs
         .iter()
         .map(|&i| format!(" {} ", tab_title(&session.tabs[i])))

@@ -1,4 +1,6 @@
 #[cfg(test)]
+use std::env::current_dir;
+#[cfg(test)]
 use std::io::sink;
 use std::{
     collections::HashSet,
@@ -327,24 +329,28 @@ fn clipboard(
 
 #[test]
 fn empty_project_ignores_tab_shortcuts_and_accepts_manual_scratch() {
-    use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers as M};
+    use crossterm::event::{KeyCode::*, KeyEvent};
 
     let mut session = Session::default();
-    session.open_folder(&std::env::current_dir().unwrap()).unwrap();
+    session.open_folder(&current_dir().unwrap()).unwrap();
     let mut input = Input::default();
     let mut checkpoint = Checkpoint::new();
     for (key, mods) in [
-        (Char('i'), M::NONE),
-        (Tab, M::CONTROL),
-        (Char('1'), M::CONTROL),
-        (Char(' '), M::NONE),
-        (Char('N'), M::SHIFT),
+        (Char('i'), KeyModifiers::NONE),
+        (Tab, KeyModifiers::CONTROL),
+        (Char('1'), KeyModifiers::CONTROL),
+        (Char(' '), KeyModifiers::NONE),
+        (Char('N'), KeyModifiers::SHIFT),
     ] {
         assert!(session.tabs.is_empty());
         input.handle(
             Event::Key(KeyEvent::new(key, mods)),
             &mut session,
-            Frame { tab_hits: Vec::new(), text_rects: [None, None], clock_deadline: None },
+            Frame {
+                tab_hits: Vec::new(),
+                text_rects: [None, None],
+                clock_deadline: None,
+            },
             &mut sink(),
             &mut checkpoint,
         );
@@ -394,27 +400,31 @@ fn tab_wheel_cycles_in_display_order_even_past_clipped_tabs() {
 
 #[test]
 fn enter_outdents_only_blank_lines_unless_shift_is_held() {
-    use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers as M};
+    use crossterm::event::{KeyCode::*, KeyEvent};
 
     let mut input = Input::default();
     let mut session = Session::default();
     session.new_scratch();
     let mut checkpoint = Checkpoint::new();
     for (key, mods, expected) in [
-        (Tab, M::NONE, "\t"),
-        (Char(' '), M::NONE, "\t "),
-        (Char(' '), M::NONE, "\t  "),
-        (Char('a'), M::NONE, "\t  a"),
-        (Enter, M::NONE, "\t  a\n\t  "),
-        (Enter, M::SHIFT, "\t  a\n\t  \n\t  "),
-        (Enter, M::NONE, "\t  a\n\t  \n\t"),
-        (Enter, M::NONE, "\t  a\n\t  \n"),
-        (Enter, M::NONE, "\t  a\n\t  \n\n"),
+        (Tab, KeyModifiers::NONE, "\t"),
+        (Char(' '), KeyModifiers::NONE, "\t "),
+        (Char(' '), KeyModifiers::NONE, "\t  "),
+        (Char('a'), KeyModifiers::NONE, "\t  a"),
+        (Enter, KeyModifiers::NONE, "\t  a\n\t  "),
+        (Enter, KeyModifiers::SHIFT, "\t  a\n\t  \n\t  "),
+        (Enter, KeyModifiers::NONE, "\t  a\n\t  \n\t"),
+        (Enter, KeyModifiers::NONE, "\t  a\n\t  \n"),
+        (Enter, KeyModifiers::NONE, "\t  a\n\t  \n\n"),
     ] {
         input.handle(
             Event::Key(KeyEvent::new(key, mods)),
             &mut session,
-            Frame { tab_hits: Vec::new(), text_rects: [None, None], clock_deadline: None },
+            Frame {
+                tab_hits: Vec::new(),
+                text_rects: [None, None],
+                clock_deadline: None,
+            },
             &mut sink(),
             &mut checkpoint,
         );
@@ -524,10 +534,8 @@ fn tab_shortcuts_keep_candidates_and_live_input_separate() {
     session.panes.select(2);
     press(&mut session, KeyCode::F(2), KeyModifiers::NONE);
     press(&mut session, KeyCode::Char('a'), KeyModifiers::NONE);
-    for (key, mods) in [
-        (KeyCode::Tab, KeyModifiers::NONE),
-        (KeyCode::BackTab, KeyModifiers::SHIFT),
-    ] {
+    for (key, mods) in [(KeyCode::Tab, KeyModifiers::NONE), (KeyCode::BackTab, KeyModifiers::SHIFT)]
+    {
         press(&mut session, key, mods);
         assert_eq!(session.active().buffer.text(), "");
         assert_eq!(session.active().japanese_preedit().as_deref(), Some("あ"));

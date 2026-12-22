@@ -8,6 +8,7 @@ use std::{io::Result, path::PathBuf};
 
 use app::run;
 use clap::Parser;
+use untitled_backup::{Options, lock_editor};
 use untitled_host::runtime_log::LogOptions;
 
 #[derive(Parser)]
@@ -16,7 +17,7 @@ struct Args {
     #[command(flatten)]
     log: LogOptions,
     #[command(flatten)]
-    backup: untitled_backup::Options,
+    backup: Options,
     #[arg(value_name = "PATH")]
     paths: Vec<PathBuf>,
 }
@@ -26,6 +27,6 @@ fn main() -> Result<()> {
     if args.backup.requested() {
         return args.backup.run();
     }
-    let _guard = untitled_backup::lock_editor()?;
+    let _guard = lock_editor()?;
     args.log.run("ut.started", || run(args.paths))
 }
