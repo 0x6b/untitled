@@ -140,6 +140,7 @@ commands!(GuiCommand {
     ToggleTerminal: "toggle-terminal",
     Quote: "quote",
     Lint: "lint",
+    LintProject: "lint-project",
     ToggleReview: "toggle-review",
     ToggleSuggestions: "toggle-suggestions",
     ToggleInputOrigins: "toggle-input-origins",

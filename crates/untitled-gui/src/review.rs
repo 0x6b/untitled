@@ -65,8 +65,10 @@ impl Workspace {
         match cmd {
             #[cfg(feature = "textlint")]
             GuiCommand::Lint => self.start_lint(),
+            #[cfg(feature = "textlint")]
+            GuiCommand::LintProject => self.start_project_lint(),
             #[cfg(not(feature = "textlint"))]
-            GuiCommand::Lint => {
+            GuiCommand::Lint | GuiCommand::LintProject => {
                 self.session.get_mut().active().msg =
                     "Lint requires a build with the textlint feature".into();
             }

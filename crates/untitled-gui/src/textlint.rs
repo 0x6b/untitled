@@ -1,7 +1,9 @@
 use std::{
+    collections::HashMap,
+    path::PathBuf,
     result,
     sync::{
-        LazyLock, mpsc,
+        Arc, LazyLock, Weak, mpsc,
         mpsc::{RecvTimeoutError, SendError, channel},
     },
     thread::spawn,
@@ -10,7 +12,10 @@ use std::{
 
 use async_channel::{Sender, bounded};
 use textlint_v8::{LintMessage, Textlint};
-use untitled_assistant::review::{Finding, Graphemes};
+use untitled_assistant::{
+    ed::{ProjectEdits, project_markdown},
+    review::{Finding, Graphemes},
+};
 
 type Result = result::Result<Vec<Finding>, String>;
 type Request = (String, Sender<(String, Result)>);
@@ -61,6 +66,34 @@ pub async fn lint(text: String) -> (String, Result) {
         .recv()
         .await
         .unwrap_or_else(|_| (String::new(), Err("textlint worker stopped.".into())))
+}
+
+pub fn lint_project(
+    root: PathBuf,
+    open: HashMap<PathBuf, Arc<String>>,
+    run: &Weak<()>,
+) -> (Vec<ProjectEdits<Finding>>, usize) {
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let mut results = Vec::new();
+    let mut skipped = 0;
+    for (path, text) in project_markdown(root, open) {
+        if run.strong_count() == 0 {
+            break;
+        }
+        let Some(text) = text else {
+            skipped += 1;
+            continue;
+        };
+        let (text, result) = runtime.block_on(lint(Arc::unwrap_or_clone(text)));
+        match result {
+            Ok(changes) if !changes.is_empty() => {
+                results.push(ProjectEdits { path, text: Arc::new(text), changes });
+            }
+            Ok(_) => (),
+            Err(_) => skipped += 1,
+        }
+    }
+    (results, skipped)
 }
 
 fn resolve(text: &str, messages: Vec<LintMessage>) -> Vec<Finding> {

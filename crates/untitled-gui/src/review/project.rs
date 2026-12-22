@@ -322,6 +322,87 @@ impl ProjectReview {
 }
 
 impl Workspace {
+    #[cfg(feature = "textlint")]
+    pub(super) fn start_project_lint(&mut self) {
+        use untitled_core::editor::is_markdown;
+
+        let session = self.session.get_mut();
+        let Some(root) = session.project_root().map(Path::to_owned) else {
+            session.active().msg = "Open a project folder before running :lint-project".into();
+            return;
+        };
+        let open = session
+            .tabs
+            .iter()
+            .filter(|ed| is_markdown(&ed.path))
+            .map(|ed| (ed.path.clone(), ed.buffer.snapshot()))
+            .collect();
+        let origin = session.active().path.clone();
+        let selection = session.active().external_selection();
+        session.active().msg = "Checking project Markdown…".into();
+        let run = Arc::downgrade(self.lint_run.insert(Arc::new(())));
+        let handle = self.handle.clone();
+        std::thread::spawn(move || {
+            let (mut results, mut skipped) =
+                crate::textlint::lint_project(root.clone(), open, &run);
+            handle.update(move |s, tx| {
+                let session = s.session.get_mut();
+                if run.strong_count() == 0 || session.project_root() != Some(&root) {
+                    return;
+                }
+                s.lint_run = None;
+                let reviews = s.reviews.get_mut();
+                if let Some(previous) = s.project_lint.take() {
+                    for file in previous.files {
+                        if let State::Open(id, token) = file.state
+                            && reviews.get(&id).is_some_and(|r| token.ptr_eq(&r.token()))
+                        {
+                            reviews.remove(&id);
+                        }
+                    }
+                }
+                let mut project = ProjectReview::new(root);
+                let reserved: std::collections::HashSet<_> =
+                    s.project_reviews.values().flat_map(ProjectReview::queued_paths).collect();
+                let total = results.len();
+                results.retain(|file| !reserved.contains(file.path.as_path()));
+                skipped += total - results.len();
+                project.append(None, results, 0);
+                for ed in &mut session.tabs {
+                    project.attach_lint(ed, reviews);
+                }
+                let mut count = 0;
+                for file in &project.files {
+                    match file.pending(reviews) {
+                        Some(n) => count += n,
+                        None => skipped += 1,
+                    }
+                }
+                let ed = session.active();
+                if ed.path == origin
+                    && ed.external_selection() == selection
+                    && ed.mode() == Mode::Normal
+                    && s.preedit.is_empty()
+                    && !ed.has_japanese_preedit()
+                    && let Some(review) = reviews.get_mut(ed.buffer.document_id())
+                    && project.owns(review)
+                {
+                    review.step(ed, true);
+                }
+                ed.msg = if count == 0 {
+                    "No project lint findings".into()
+                } else {
+                    format!("Project lint: {count} · Alt+n/p to navigate")
+                };
+                if skipped > 0 {
+                    ed.msg.push_str(&format!(" · {skipped} skipped"));
+                }
+                s.project_lint = (count > 0).then_some(project);
+                s.changed(tx);
+            });
+        });
+    }
+
     pub fn visit_project_review(&mut self, message: Message, path: Option<&str>, forward: bool) {
         let Some(project) = self.project_reviews.get_mut(&message) else { return };
         project.visit(self.session.get_mut(), self.reviews.get_mut(), path, forward);
@@ -367,6 +448,61 @@ mod tests {
             text: Arc::new("abcdefgh\n".into()),
             changes: vec![ChangeSet { reason: name.into(), edits: vec![(at..at + 1, "X".into())] }],
         }
+    }
+
+    #[test]
+    #[cfg(feature = "textlint")]
+    fn project_lint_tracks_unsaved_text_and_visits_only_pending_files() {
+        use std::time::{Duration, Instant};
+
+        let dir = temp_project().unwrap();
+        let root = dir.path().join("Book");
+        fs::create_dir(&root).unwrap();
+        let db = dir.path().join("session.sqlite");
+        let draft = root.join("a.md");
+        let stale = root.join("b.md");
+        let chapter = root.join("notes/c.MARKDOWN");
+        fs::create_dir(root.join("notes")).unwrap();
+        fs::write(&draft, "# Draft\n").unwrap();
+        fs::write(root.join(".gitignore"), "ignored.md\n").unwrap();
+        for path in [&chapter, &stale, &root.join("ignored.md"), &root.join("other.txt")] {
+            fs::write(path, "次に四回試します。\n").unwrap();
+        }
+        let mut session = Session::open_locked(&db, vec![root], |_| {}).unwrap();
+        session.add(Some(draft.clone())).unwrap();
+        let mut rt =
+            crate::app(session, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
+        rt.frame(0.);
+        let ed = rt.state.session.get_mut().active();
+        let end = ed.buffer.text().len();
+        ed.replace(end, end, "\n三回試します。\n");
+        ed.set_mode(Mode::Normal);
+        rt.state.review_command(GuiCommand::LintProject);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while rt.state.lint_run.is_some() {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(10));
+            rt.drain_headless_handle_updates();
+            rt.frame(0.02);
+        }
+        let s = &mut rt.state;
+        let project = s.project_lint.as_ref().unwrap();
+        assert_eq!(project.queued_paths().collect::<Vec<_>>(), [&stale, &chapter]);
+        assert_eq!(s.session.get_mut().tabs.len(), 1);
+        assert_eq!(fs::read_to_string(&draft).unwrap(), "# Draft\n");
+        fs::write(&stale, "changed").unwrap();
+        s.review_command(GuiCommand::NextReview);
+        assert_eq!(s.session.get_mut().active().path, chapter);
+        assert_eq!(s.session.get_mut().tabs.len(), 2);
+        s.review_command(GuiCommand::PreviousReview);
+        assert_eq!(s.session.get_mut().active().path, draft);
+        s.decide_review(true);
+        assert_eq!(s.session.get_mut().active().path, chapter);
+        assert!(fs::read_to_string(&draft).unwrap().contains('3'));
+        s.decide_review(false);
+        assert!(!s.project_lint.as_ref().unwrap().pending(s.reviews.get_mut()));
+        assert_eq!(fs::read_to_string(&chapter).unwrap(), "次に四回試します。\n");
+        assert_eq!(fs::read_to_string(&stale).unwrap(), "changed");
     }
 
     #[test]

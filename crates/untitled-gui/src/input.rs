@@ -269,7 +269,7 @@ impl Workspace {
                 self.before_suggestion_input();
                 paste(self.session.get_mut().active());
             }
-            Lint | ToggleReview | NextReview | PreviousReview => {
+            Lint | LintProject | ToggleReview | NextReview | PreviousReview => {
                 self.review_command(command);
             }
         }
