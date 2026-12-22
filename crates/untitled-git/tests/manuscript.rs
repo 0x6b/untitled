@@ -1,7 +1,7 @@
 use std::{env, fs, path::Path, process::Command};
 
 use tempfile::{TempDir, tempdir};
-use untitled_git::{Error, Requirement, history, inspect};
+use untitled_git::{Error, Requirement, history, inspect, markers};
 
 const FILE: &str = "原稿/第三章.md";
 
@@ -31,6 +31,34 @@ fn book() -> TempDir {
     git(root, &["commit", "-m", "初稿"]);
     fs::write(root.join(FILE), "駅\n").unwrap();
     dir
+}
+
+#[test]
+fn markers_keep_both_sides_of_partial_staging_without_writing_the_index() {
+    let dir = book();
+    let root = dir.path();
+    let file = root.join(FILE);
+    let other = root.join("other");
+    let draft = root.join("原稿/新しい 章.md");
+    fs::write(&draft, "draft\n").unwrap();
+    let files = [file.clone(), other.clone(), draft.clone()];
+    let before = markers(&files, std::slice::from_ref(&file));
+    assert!(before[&file].changed && !before[&file].staged);
+    assert!(!before[&other].changed && !before[&other].staged);
+    assert!(!before.contains_key(&draft));
+    git(root, &["add", "."]);
+    fs::write(&file, "旅\n").unwrap();
+    let index = root.join(".git/index");
+    let original = fs::read(&index).unwrap();
+    let after = markers(&files, &[file.clone(), draft.clone()]);
+    assert!(after[&file].changed && after[&file].staged);
+    let base = after[&file].baseline.as_ref().unwrap();
+    assert_eq!(base.head, "旅\n");
+    assert_eq!(before[&file].baseline, after[&file].baseline);
+    assert!(!after[&draft].changed && after[&draft].staged);
+    assert!(after[&draft].baseline.as_ref().unwrap().head.is_empty());
+    assert!(after[&other].baseline.is_none());
+    assert_eq!(fs::read(index).unwrap(), original);
 }
 
 #[test]

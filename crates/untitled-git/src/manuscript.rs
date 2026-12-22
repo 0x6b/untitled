@@ -104,21 +104,25 @@ impl Manuscript {
             return Err(Error::NotFile);
         }
         let file = file.canonicalize()?;
-        let repo = discover_opts(
-            // Match gitdir includes against ordinary Windows paths, without the verbatim prefix.
-            simplified(file.parent().ok_or(Error::NotFile)?),
-            Default::default(),
-            Options::default()
-                .strict_config(true)
-                .bail_if_untrusted(true)
-                // Always build the new tree from the actual parent, even if a
-                // replacement changes only paths outside the preview.
-                .config_overrides(["core.useReplaceRefs=false"]),
-        )?;
+        let repo = discover(file.parent().ok_or(Error::NotFile)?)?;
         let root = repo.workdir().ok_or(Error::NotFile)?.canonicalize()?;
         let path = file.strip_prefix(&root).map_err(|_| Error::NotFile)?.to_owned();
         Ok(Self { repo, root, path })
     }
+}
+
+pub(super) fn discover(directory: &Path) -> Result<Repository, Error> {
+    Ok(discover_opts(
+        // Match gitdir includes against ordinary Windows paths, without the verbatim prefix.
+        simplified(directory),
+        Default::default(),
+        Options::default()
+            .strict_config(true)
+            .bail_if_untrusted(true)
+            // Always build the new tree from the actual parent, even if a
+            // replacement changes only paths outside the preview.
+            .config_overrides(["core.useReplaceRefs=false"]),
+    )?)
 }
 
 pub fn inspect(file: &Path, unsaved: bool) -> Result<Proposal, Error> {
@@ -425,11 +429,8 @@ fn requirements(
     Ok(preview_only)
 }
 
-fn text(bytes: &[u8]) -> Result<&str, Error> {
-    str::from_utf8(bytes)
-        .ok()
-        .filter(|s| !s.contains('\0'))
-        .ok_or(Error::NotText)
+pub(super) fn text(bytes: &[u8]) -> Result<&str, Error> {
+    str::from_utf8(bytes).ok().filter(|s| !s.contains('\0')).ok_or(Error::NotText)
 }
 
 fn identity(

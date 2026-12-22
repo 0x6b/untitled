@@ -1,6 +1,8 @@
-//! Git inspection and explicit confirmation for a single saved manuscript.
-//! The caller supplies the tab's path, never a path selected by the model.
+//! Read-only worktree markers and explicit confirmation for a single saved manuscript.
+//! The editor supplies paths, never the model.
 
 mod manuscript;
+mod markers;
 
 pub use manuscript::{Error, Identity, Proposal, Requirement, Revision, history, inspect};
+pub use markers::{Baseline, Status, markers};
