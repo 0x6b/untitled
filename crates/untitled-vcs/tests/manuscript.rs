@@ -67,7 +67,10 @@ fn project_history_keeps_changed_files_together_and_skips_unchanged_paths() {
 fn jj_takes_precedence_even_when_unreadable_or_added_after_preview() {
     let dir = book();
     let file = dir.path().join(FILE);
+    git(dir.path(), &["config", "user.name", "Writer"]);
+    git(dir.path(), &["config", "user.email", "writer@example.org"]);
     let proposal = inspect(&file, false).unwrap();
+    assert!(proposal.preview_only.is_empty(), "{:?}", proposal.preview_only);
     fs::create_dir(dir.path().join(".jj")).unwrap();
     assert!(file_history(&file, |_| panic!("fell back to Git")).is_err());
     assert!(markers(&[], std::slice::from_ref(&file)).is_empty());
