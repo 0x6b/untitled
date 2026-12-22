@@ -6,7 +6,9 @@ use std::{
 
 use arboard::Clipboard;
 use crossterm::event::ModifierKeyCode;
-use rune::{Clause, Ime, Key, KeyEvent, PhysicalKeyCode, Tx};
+#[cfg(all(target_os = "macos", feature = "ime"))]
+use rune::AppHandle;
+use rune::{Clause, Ime, Key, KeyEvent, PhysicalInput, PhysicalKeyCode, Tx};
 use untitled_core::editor::{
     Editor, InputOrigin, Pending,
     named::{Builtin, ClipboardRequest, Outcome, PrefixCommand},
@@ -14,9 +16,10 @@ use untitled_core::editor::{
 };
 use untitled_host::{clipboard::RichClipboard, open_external};
 
+#[cfg(all(target_os = "macos", feature = "ime"))]
+use crate::macos_ime::install;
 use crate::{
-    GuiCommand, K, Mode, Mods, Panel, SidebarFocus, Workspace, font::Font,
-    inline_images::paste,
+    GuiCommand, K, Mode, Mods, Panel, SidebarFocus, Workspace, font::Font, inline_images::paste,
 };
 
 #[derive(Default, PartialEq)]
@@ -35,8 +38,8 @@ pub(super) fn copy(clipboard: &mut RichClipboard, value: String, tx: &mut Tx) {
 
 impl Workspace {
     #[cfg(all(target_os = "macos", feature = "ime"))]
-    pub(super) fn install_jis(handle: rune::AppHandle<Self>) -> impl Fn() {
-        crate::macos_ime::install(move |key| {
+    pub(super) fn install_jis(handle: AppHandle<Self>) -> impl Fn() {
+        install(move |key| {
             handle.update(move |s, tx| {
                 if !s.terminal.get_mut().focused() && !s.session.get_mut().tabs.is_empty() {
                     s.key(&KeyEvent { key: Key::Function(key), mods: rune::Mods::NONE }, tx);
@@ -364,7 +367,7 @@ impl Workspace {
         }
     }
 
-    pub fn physical_input(&mut self, ev: &rune::PhysicalInput, tx: &mut Tx) -> bool {
+    pub fn physical_input(&mut self, ev: &PhysicalInput, tx: &mut Tx) -> bool {
         use rune::PhysicalInput;
         let PhysicalInput::Key { key, mods, pressed: true, repeat, .. } = ev else {
             return false;
@@ -509,7 +512,10 @@ impl Workspace {
         let mut binding = PrefixCommand::shortcut(shortcut, mods);
         let preview_prefix = take(&mut self.previews.get_mut().prefix);
         if let Some(Gui(
-            cmd @ (GuiCommand::Chat | GuiCommand::ToggleFiles | GuiCommand::ToggleOutline | GuiCommand::ToggleHistory),
+            cmd @ (GuiCommand::Chat
+            | GuiCommand::ToggleFiles
+            | GuiCommand::ToggleOutline
+            | GuiCommand::ToggleHistory),
         )) = binding
         {
             if self.terminal.get_mut().focused()
@@ -520,7 +526,9 @@ impl Workspace {
                 if !tx.key_repeat() {
                     match cmd {
                         GuiCommand::Chat => self.toggle_chat_prompt(tx),
-                        GuiCommand::ToggleHistory if self.sidebar_focus != Some(SidebarFocus::History) => {
+                        GuiCommand::ToggleHistory
+                            if self.sidebar_focus != Some(SidebarFocus::History) =>
+                        {
                             self.focus_history(tx);
                         }
                         GuiCommand::ToggleFiles
@@ -687,7 +695,8 @@ impl Workspace {
         }
         let session = self.session.get_mut();
         if session.japanese_key(key, mods) {
-            // An existing layout spring survives instant() when the next reading has the same width.
+            // An existing layout spring survives instant() when the next reading has the same
+            // width.
             if session.active().has_japanese_preedit() {
                 tx.settle();
             }

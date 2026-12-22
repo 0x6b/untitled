@@ -28,7 +28,8 @@ impl Font {
     }
 
     pub fn load(session: &Path) -> Self {
-        session.parent()
+        session
+            .parent()
             .and_then(|dir| File::open(dir.join("rune-font.json")).ok())
             .and_then(|file| from_reader(file).ok())
             .unwrap_or_default()

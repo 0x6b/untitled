@@ -19,9 +19,12 @@ use untitled_core::{
 };
 use untitled_presentation::tab_title;
 
+#[cfg(all(target_os = "macos", feature = "ime"))]
+use crate::macos_ime::CAPTURE_JIS;
 use crate::{
     Panel, Session, SidebarFocus, Workspace, chat::search_preview, context::Menu,
-    inline_images::paste_png, palette::build, pane::candidates, search, sidebar::FilePreview,
+    inline_images::paste_png, palette::build, pane::candidates, search::panel,
+    sidebar::FilePreview,
 };
 
 const DIVIDER: f32 = 1.;
@@ -363,7 +366,14 @@ impl Metrics {
         menu.build(kit, layer)
     }
 
-    fn panel_buttons(self, state: &Workspace, kit: &Kit, preview: bool, files: bool, project: bool) -> El {
+    fn panel_buttons(
+        self,
+        state: &Workspace,
+        kit: &Kit,
+        preview: bool,
+        files: bool,
+        project: bool,
+    ) -> El {
         let mut kit = kit.clone();
         kit.c.text_base = self.status_color();
         let mut bar = row().key("panel-buttons").gap(2.).items_center();
@@ -415,7 +425,7 @@ enum WorkspaceAction {
 pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let mut session = s.session.borrow_mut();
     #[cfg(all(target_os = "macos", feature = "ime"))]
-    crate::macos_ime::CAPTURE_JIS.set(
+    CAPTURE_JIS.set(
         !session.tabs.is_empty()
             && !s.terminal.borrow().focused()
             && s.preedit.is_empty()
@@ -451,14 +461,17 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let h = (height - TITLE_HEIGHT - line).max(0.);
     let paper = Color::srgb(theme["ui.background"].bg.unwrap());
     let files = s.panels.files && session.project_root().is_some();
-    let outline = s.panels.outline && (!s.browser.headings(session.active()).is_empty()
-        || matches!(s.sidebar_focus, Some(SidebarFocus::Outline(_))));
+    let outline = s.panels.outline
+        && (!s.browser.headings(session.active()).is_empty()
+            || matches!(s.sidebar_focus, Some(SidebarFocus::Outline(_))));
     let search = session.active().global_search()
         && !s.chat_focused
         && s.sidebar_focus.is_none()
         && !s.terminal.borrow().focused();
     let history = s.panels.history && project;
-    let widths = s.panels.layout(width, session.display, files || outline || history, search);
+    let widths = s
+        .panels
+        .layout(width, session.display, files || outline || history, search);
     let main = widths.editor;
     let left = widths.files;
     let terminal = s.terminal.borrow().visible();
@@ -547,8 +560,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .size(main, pane_h);
         (content, bar.or(other))
     };
-    let search_panel =
-        search.then(|| search::panel(session.active(), &s.preedit, left, h, m, &kit));
+    let search_panel = search.then(|| panel(session.active(), &s.preedit, left, h, m, &kit));
     let visible = (main * 0.3).round();
     let preview_width = main - visible;
     let overlay = if let Some(results) = &search_panel {
@@ -637,16 +649,12 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .sidebar_padding(0., 0.)
             .grip_keys("sidebar-resize", "ed-resize");
         if left > 0. {
-            let files = match search_panel {
-                Some(results) => results.panel,
-                None => {
-                    let upper = (files || outline).then(|| s.browser.panel(s, &mut session, files, left, m, &kit));
-                    if history {
-                        s.history.panel(s, upper, m, &kit)
-                    } else {
-                        upper.unwrap()
-                    }
-                }
+            let files = if let Some(results) = search_panel {
+                results.panel
+            } else {
+                let upper = (files || outline)
+                    .then(|| s.browser.panel(s, &mut session, files, left, m, &kit));
+                if history { s.history.panel(s, upper, m, &kit) } else { upper.unwrap() }
             };
             split = split
                 .sidebar(
@@ -827,8 +835,11 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         })
         .on_drop_files(Workspace::open_files)
         .on_paste_content(|s: &mut Workspace, content, tx| {
-            if s.lightbox.is_some() || s.composing() || s.reading()
-                || matches!(s.sidebar_focus, Some(SidebarFocus::Outline(_) | SidebarFocus::History)) {
+            if s.lightbox.is_some()
+                || s.composing()
+                || s.reading()
+                || matches!(s.sidebar_focus, Some(SidebarFocus::Outline(_) | SidebarFocus::History))
+            {
                 return;
             }
             let value = content.text();

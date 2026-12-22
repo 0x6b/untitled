@@ -13,8 +13,12 @@ use std::{
 #[cfg(test)]
 use rune::PointerButton;
 #[cfg(test)]
+use rune::TextStyle;
+#[cfg(test)]
 use rune::WheelEvent;
 use rune::{Env, Ime, Key, KeyEvent, PhysicalInput, PhysicalKeyCode, Runtime, Tx};
+#[cfg(test)]
+use rune_kit::Kit;
 #[cfg(test)]
 use untitled_assistant::review::ChangeSet;
 use untitled_assistant::review::Review;
@@ -26,9 +30,11 @@ use untitled_core::editor::panes::Panes::Split;
 #[cfg(test)]
 use untitled_core::test_support::{temp_project, tempdir};
 
+#[cfg(test)]
+use crate::markdown::MarkdownView;
 use crate::{
     GuiCommand, Mode, OS_IME, Panel, Session, SidebarFocus, Workspace, WorkspaceId, app, context,
-    markdown, review,
+    review,
     view::{self, TITLE_HEIGHT},
 };
 #[cfg(feature = "ime")]
@@ -176,7 +182,7 @@ fn editor_paints_theme_background_across_panel_toggles() {
         add_file(&mut session, dir.path());
         let theme = session.appearance.theme(dark);
         let paper = Color::srgb(theme["ui.background"].bg.unwrap()).premul_srgb(1.);
-        let kit = rune_kit::Kit::neutral(dark);
+        let kit = Kit::neutral(dark);
         let surface = kit.c.layer_01.premul_srgb(1.);
         assert_ne!(surface, paper);
         let mut rt = app(session, file, None).headless_runtime((1440., 900.), Env::new(dark, 1.));
@@ -191,18 +197,17 @@ fn editor_paints_theme_background_across_panel_toggles() {
                 assert_eq!(rt.find(panel).is_some(), open);
                 let side = if key == 'e' { "inspector-pane" } else { "sidebar-pane" };
                 assert_eq!(rt.find(side).is_some(), open);
-                let check = |name: &str, color: [f32; 4]| {
-                    let bounds = rt.presented(name).unwrap().0;
-                    let bg = rt
-                        .instances()
-                        .iter()
-                        .rev()
-                        .find(|i| i.rect == bounds)
-                        .unwrap_or_else(|| panic!("missing {name} background at {bounds:?}"));
-                    assert_eq!(bg.fill, color, "{name}");
-                    assert_eq!(bg.kind(), Some(Kind::Gradient), "{name}");
-                    assert_eq!(bg.uv, color, "{name}");
-                };
+                let check =
+                    |name: &str, color: [f32; 4]| {
+                        let bounds = rt.presented(name).unwrap().0;
+                        let bg =
+                            rt.instances().iter().rev().find(|i| i.rect == bounds).unwrap_or_else(
+                                || panic!("missing {name} background at {bounds:?}"),
+                            );
+                        assert_eq!(bg.fill, color, "{name}");
+                        assert_eq!(bg.kind(), Some(Kind::Gradient), "{name}");
+                        assert_eq!(bg.uv, color, "{name}");
+                    };
                 check("editor", paper);
                 if open {
                     check(side, surface);
@@ -292,7 +297,10 @@ fn panel_shortcuts_move_focus_before_hiding_the_target() {
             assert!(rt.find(id).is_some(), "{id} after {key}");
         }
     }
-    rt.key(KeyEvent { key: Key::Text("draft".into()), mods: rune::Mods::NONE });
+    rt.key(KeyEvent {
+        key: Key::Text("draft".into()),
+        mods: rune::Mods::NONE,
+    });
     rt.key(KeyEvent { key: Key::Command('l'), mods: rune::Mods::CTRL });
     rt.frame(0.2);
     assert!(rt.find("prompt").is_none());
@@ -542,7 +550,10 @@ fn only_y_confirms_reload_and_other_keys_are_consumed() {
 fn enter_backs_out_of_nested_lists_and_shift_enter_keeps_indent() {
     let mut rt = editor("");
     let mut press = |key, shift, expected: &str| {
-        rt.key(KeyEvent { key, mods: rune::Mods { shift, ..rune::Mods::NONE } });
+        rt.key(KeyEvent {
+            key,
+            mods: rune::Mods { shift, ..rune::Mods::NONE },
+        });
         rt.frame(0.02);
         let ed = rt.state.session.get_mut().active();
         assert_eq!(ed.buffer.text(), expected);
@@ -694,18 +705,25 @@ fn single_line_palettes_follow_long_input_and_close_on_escape() {
         rt.frame(0.2);
         let [x, y, w, h] = rt.presented("input-palette").unwrap().0;
         assert!((x + w / 2. - 380.).abs() < 1. && y < 60. && h < 50.);
-        assert!(rt.elements().iter().any(|e| {
-            e.text.as_deref() == Some(label) && (y..y + h).contains(&e.rect[1])
-        }));
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| { e.text.as_deref() == Some(label) && (y..y + h).contains(&e.rect[1]) })
+        );
         assert_eq!(rt.presented("pane-0").unwrap().0, pane);
         let value = format!("{}END", "東京abc".repeat(20));
-        rt.key(KeyEvent { key: Key::Text(value.clone()), mods: rune::Mods::NONE });
+        rt.key(KeyEvent {
+            key: Key::Text(value.clone()),
+            mods: rune::Mods::NONE,
+        });
         rt.frame(0.2);
         assert_eq!(rt.state.session.get_mut().active().cmd, value);
         let caret = rt.presented("field-caret").unwrap().0[0];
         assert!(caret > x + w / 2. && caret < x + w);
         assert!(rt.elements().iter().any(|e| {
-            e.text.as_deref().is_some_and(|s| s.ends_with("END") && s.len() < value.len())
+            e.text
+                .as_deref()
+                .is_some_and(|s| s.ends_with("END") && s.len() < value.len())
         }));
         rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
         rt.frame(0.2);
@@ -735,8 +753,8 @@ fn empty_select_palette_shows_and_reuses_the_last_search() {
 #[test]
 fn ui_and_editor_prefer_bundled_faces() {
     let mut rt = editor("");
-    let ui = rune::TextStyle::new(16., 400.);
-    let preview = markdown::MarkdownView::body_font(16.);
+    let ui = TextStyle::new(16., 400.);
+    let preview = MarkdownView::body_font(16.);
     let sans: &[u8] = include_bytes!("../../../assets/fonts/WarpnineSans-VF.ttf");
     let mono: &[u8] = include_bytes!("../../../assets/fonts/WarpnineMono-Regular.ttf");
     let jetbrains: &[u8] = include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
@@ -782,7 +800,7 @@ fn isolated_kanji_use_japanese_glyphs_with_either_font() {
                 let layout = rt.core_mut().text.layout_rich_with(
                     kanji,
                     &[],
-                    rune::TextStyle::new(16., 400.).mono(),
+                    TextStyle::new(16., 400.).mono(),
                     1.,
                     None,
                     options,
@@ -819,11 +837,9 @@ fn font_commands_restore_independent_choices_without_changing_the_document() {
     };
     let mut rt = open();
     assert!(!rt.state.font.jetbrains && rt.state.font.ligatures);
-    for (prefix, jetbrains, ligatures) in [
-        (":toggle-fo", true, true),
-        (":toggle-lig", true, false),
-        (":toggle-fo", false, false),
-    ] {
+    for (prefix, jetbrains, ligatures) in
+        [(":toggle-fo", true, true), (":toggle-lig", true, false), (":toggle-fo", false, false)]
+    {
         let head = rt.state.session.get_mut().active().buffer.head();
         for key in [Key::Text(prefix.into()), Key::Tab, Key::Enter] {
             rt.key(KeyEvent { key, mods: rune::Mods::NONE });
@@ -1118,7 +1134,10 @@ fn compact_editor_routes_input_to_the_focused_pane_and_panel() {
     assert!(status.0 < 380.);
     let rows = rt.state.session.get_mut().active().rows;
     assert_eq!(rows, 16);
-    rt.key(KeyEvent { key: Key::Text("本文".into()), mods: rune::Mods::NONE });
+    rt.key(KeyEvent {
+        key: Key::Text("本文".into()),
+        mods: rune::Mods::NONE,
+    });
     for key in [Key::Escape, Key::Text(":vsplit".into()), Key::Enter] {
         rt.key(KeyEvent { key, mods: rune::Mods::NONE });
         rt.frame(0.02);
@@ -1214,9 +1233,10 @@ fn select_all_paints_long_runs_and_newlines_without_the_opaque_rect_fast_path() 
     let session = rt.state.session.get_mut();
     assert_eq!(session.active().external_selection(), 0..text.len());
     let bg = rune::Color::srgb(session.appearance.theme(false)["ui.selection.primary"].bg.unwrap());
-    let mut backgrounds = rt.instances().iter().filter(|i| {
-        i.fill == bg.premul(1.) || i.fill == bg.premul_srgb(1.)
-    });
+    let mut backgrounds = rt
+        .instances()
+        .iter()
+        .filter(|i| i.fill == bg.premul(1.) || i.fill == bg.premul_srgb(1.));
     let heading = backgrounds.next().unwrap();
     let newline = backgrounds.next().unwrap();
     let blank = backgrounds.next().unwrap();
@@ -1265,7 +1285,10 @@ fn window_blur_waits_for_ime_commit_before_saving() {
     let mut rt = app(session, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
     rt.frame(0.);
     rt.window_focus(true);
-    rt.key(KeyEvent { key: Key::Text("先に".into()), mods: rune::Mods::NONE });
+    rt.key(KeyEvent {
+        key: Key::Text("先に".into()),
+        mods: rune::Mods::NONE,
+    });
     rt.frame(0.1);
     assert_eq!(rt.state.session.get_mut().active().buffer.text(), "先に");
     rt.ime(Ime::Preedit("入力".into(), None, Default::default()));
@@ -1537,7 +1560,9 @@ fn explorer_file_menu_targets_clicked_entry_and_waits_for_enter() {
 
     let (_, y) = rt.find("\"draft.md\"").unwrap();
     right_click(&mut rt, 88., y);
-    for label in ["New File…", "Rename…", "Copy Link", "Copy Absolute Path", "Reveal in File Manager"] {
+    for label in
+        ["New File…", "Rename…", "Copy Link", "Copy Absolute Path", "Reveal in File Manager"]
+    {
         assert!(rt.find(label).is_some(), "{label}");
     }
     assert!(rt.find("Save Scratch As…").is_none());
@@ -1734,7 +1759,10 @@ fn global_search_replaces_explorer_and_navigates_without_opening_on_single_click
     rt.pointer_up(x, y);
     rt.frame(0.1);
     assert_eq!(untitled_presentation::search_filter(rt.state.session.get_mut().active()), "Files");
-    rt.key(KeyEvent { key: Key::Text("猫".into()), mods: rune::Mods::NONE });
+    rt.key(KeyEvent {
+        key: Key::Text("猫".into()),
+        mods: rune::Mods::NONE,
+    });
     finish_search(&mut rt);
     assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("2 matches")));
     let (x, y) = rt.find("search-hit-1").unwrap();
@@ -2126,7 +2154,8 @@ fn linked_diffs_stay_with_their_paragraphs_across_viewports() {
         s.reviews.get_mut().insert(ed.buffer.document_id().clone(), review);
         s.changed(tx);
     });
-    for (row, expected) in [(0, Some("晴れ")), (22, None), (42, Some("曇り")), (0, Some("晴れ"))] {
+    for (row, expected) in [(0, Some("晴れ")), (22, None), (42, Some("曇り")), (0, Some("晴れ"))]
+    {
         let at = original.split_inclusive('\n').take(row).map(str::len).sum::<usize>();
         rt.update(|s, tx| {
             s.session.get_mut().active().set_external_selection(at..at);
@@ -2247,7 +2276,11 @@ fn proposal_text_matches_the_manuscript_across_zoom_changes() {
         rt.frame(0.2);
         let elements = rt.elements();
         let label = |value: &str| {
-            elements.iter().rev().find(|e| e.text.as_deref() == Some(value)).unwrap()
+            elements
+                .iter()
+                .rev()
+                .find(|e| e.text.as_deref() == Some(value))
+                .unwrap()
         };
         let body = label("回答の形式");
         assert_eq!(body.text_style.as_ref().unwrap().size, size);
@@ -2260,8 +2293,16 @@ fn proposal_text_matches_the_manuscript_across_zoom_changes() {
         assert_eq!(diff.rect[0], body.rect[0]);
         let [left, top, _, height] = rt.presented("source-changes").unwrap().0;
         assert_eq!((top, height), (y + line, line));
-        assert!(!elements.iter().any(|e| e.rect[1] >= top && e.text.as_deref() == Some(before)));
-        assert!(elements.iter().any(|e| e.rect == [left, y, review::DIFF_BORDER, line]));
+        assert!(
+            !elements
+                .iter()
+                .any(|e| e.rect[1] >= top && e.text.as_deref() == Some(before))
+        );
+        assert!(
+            elements
+                .iter()
+                .any(|e| e.rect == [left, y, review::DIFF_BORDER, line])
+        );
         let [card_left, card, _, height] = rt.presented("floating-review").unwrap().0;
         assert_eq!(card_left, left);
         assert!(body.rect[1] + body.rect[3] <= card);

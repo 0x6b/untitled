@@ -9,7 +9,7 @@ use std::{
 };
 
 use rune::{
-    Cursor, Cx, El, KeyEvent, Mods, Phase, ScrollSpec, TextStyle, col, color::Color, el,
+    Cursor, Cx, El, KeyEvent, Mods, Phase, ScrollSpec, SpanStyle, TextStyle, col, color::Color, el,
     memo, row, text,
 };
 use rune_kit::{
@@ -27,12 +27,12 @@ use untitled_layout::{candidate_panel, whitespace_mark};
 use untitled_presentation::{cursor_details, menu_label, mode_badge, startup_clock_row};
 
 use crate::{
-    Mode, Session, Workspace,
+    Mode, OS_IME, Session, SidebarFocus, Workspace,
     context::Menu,
     inline_images::{HEIGHT, ImageRows, InlineImage},
     key_help,
-    review::{self, DIFF_BORDER, DIFF_PADDING, ReviewCard, SourceDiff},
-    view::{self, Metrics, TITLE_HEIGHT, caret_color, solid_background, wheel_steps},
+    review::{DIFF_BORDER, DIFF_PADDING, ReviewCard, SourceDiff, change_colors},
+    view::{Metrics, TITLE_HEIGHT, caret_color, preedit_run, solid_background, wheel_steps},
 };
 
 mod git_preview;
@@ -128,7 +128,7 @@ fn render_row(cells: &[PaintedCell<'_>], m: Metrics, ligatures: bool) -> El {
             let mut label = text(value).nowrap().font(face).color(first.color);
             if ligatures {
                 // Rune disables calt on mono styles. Override it without losing the cell grid.
-                label = label.span_style(rune::SpanStyle::new(0, len).feature(*b"calt", 1));
+                label = label.span_style(SpanStyle::new(0, len).feature(*b"calt", 1));
             }
             glyph = glyph.child(label);
         } else if !first.value.trim().is_empty() {
@@ -383,7 +383,7 @@ impl Workspace {
         let mut originals = Vec::new();
         let mut original_rows = Vec::new();
         let mut removed_bytes = Vec::new();
-        let (red, _) = review::change_colors(kit);
+        let (red, _) = change_colors(kit);
         let mut card = None;
         if focused
             && display.is_none()
@@ -612,7 +612,12 @@ impl Workspace {
                             && (sticky.is_none() || y >= line)
                         {
                             git_preview = git_preview::card(
-                                row, source.line, kit, m, ligatures, (width - SCROLL_WIDTH, height, y),
+                                row,
+                                source.line,
+                                kit,
+                                m,
+                                ligatures,
+                                (width - SCROLL_WIDTH, height, y),
                             );
                         }
                     }
@@ -656,7 +661,7 @@ impl Workspace {
                 None
             } else if let Some(local) = local {
                 let clause = display.as_ref().and_then(|d| d.clause.as_ref());
-                Some(view::preedit_run(clause, local).0)
+                Some(preedit_run(clause, local).0)
             } else if focused
                 && !(moving_block && c.at == caret.at)
                 && let Some(primary) =
@@ -743,7 +748,8 @@ impl Workspace {
             if visible.peek().is_none_or(|next| next.row != c.row) {
                 // Keep viewport position, relative line numbers and hit testing outside the memo.
                 let key = format!("text-{p}-{}", c.row);
-                let version = (&painted_row, font.to_bits(), cw.to_bits(), line.to_bits(), ligatures);
+                let version =
+                    (&painted_row, font.to_bits(), cw.to_bits(), line.to_bits(), ligatures);
                 let content = memo(key, version, || render_row(&painted_row, m, ligatures));
                 page = page.child(content.absolute(left, y));
                 painted_row.clear();
@@ -828,7 +834,7 @@ impl Workspace {
                     ),
             );
         }
-        if crate::OS_IME && editing && ed.mode() == Mode::Insert {
+        if OS_IME && editing && ed.mode() == Mode::Insert {
             page = page.child(el().size(1., line).absolute(ime_pos.0, ime_pos.1).ime_cursor());
         }
         let top_byte = sticky.map(|(byte, ..)| byte);
@@ -1080,7 +1086,11 @@ impl Workspace {
                 .children(reason)
                 .children(proposals)
         });
-        let page = col().size(width, height).child(page).children(proposal).children(help);
+        let page = col()
+            .size(width, height)
+            .child(page)
+            .children(proposal)
+            .children(help);
         let m = m.compact();
         let cols = (status_width / m.cell) as usize;
         let status_color = m.status_color();
@@ -1145,7 +1155,7 @@ impl Workspace {
         );
         let ime = if self.chat_focused {
             chat_input.map(Editor::japanese_enabled)
-        } else if self.sidebar_focus == Some(crate::SidebarFocus::Files) {
+        } else if self.sidebar_focus == Some(SidebarFocus::Files) {
             self.browser.editing_filter.as_ref().map(|e| e.japanese_enabled())
         } else if editing && (ed.mode() == Mode::Insert || palette) {
             Some(ed.japanese_enabled())
@@ -1163,7 +1173,12 @@ impl Workspace {
                     .color(status_color),
             );
         }
-        bar = bar.child(text(details).pr(8.).font(m.ui().features("'tnum' 1")).color(status_color));
+        bar = bar.child(
+            text(details)
+                .pr(8.)
+                .font(m.ui().features("'tnum' 1"))
+                .color(status_color),
+        );
         if let Some(url) = self.previews.borrow().url(ed) {
             bar = bar.child(text("Preview ↗").font(m.ui()).color(status_color).on_press(
                 move |_: &mut Workspace| {

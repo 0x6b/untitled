@@ -21,7 +21,10 @@ impl Workspace {
         }
         if self.project_chat_busy()
             || self.session.get_mut().tabs.iter().any(|e| {
-                self.reviews.borrow().get(e.buffer.document_id()).is_some_and(Review::busy)
+                self.reviews
+                    .borrow()
+                    .get(e.buffer.document_id())
+                    .is_some_and(Review::busy)
             })
         {
             self.session.get_mut().active().msg =

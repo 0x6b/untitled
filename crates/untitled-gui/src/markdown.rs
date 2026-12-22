@@ -1,5 +1,5 @@
 use rune::{
-    Cursor, El, GrowthSpec, Icon, Image, SurfaceFit, TextStyle, Tx, col, color::Color, el,
+    Cursor, El, Family, GrowthSpec, Icon, Image, SurfaceFit, TextStyle, Tx, col, color::Color, el,
     icon, row, text,
 };
 use rune_kit::{Kit, Markdown, MarkdownStyle, mermaid::drawing};
@@ -88,7 +88,7 @@ pub struct MarkdownView {
 impl MarkdownView {
     pub(super) fn body_font(size: f32) -> TextStyle {
         // Rune routes key symbols like ⌘ to OS fonts ahead of the generic Sans slot.
-        TextStyle::new(size, 400.).family(rune::Family::Named(Font::UI))
+        TextStyle::new(size, 400.).family(Family::Named(Font::UI))
     }
 
     pub fn preview(kit: &Kit, width: f32, size: f32) -> Self {

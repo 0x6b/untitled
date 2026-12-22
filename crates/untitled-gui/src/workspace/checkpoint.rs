@@ -3,7 +3,7 @@ use std::{
     time::Instant,
 };
 
-use untitled_core::editor::session::CheckpointSchedule;
+use untitled_core::editor::{TextVersion, session::CheckpointSchedule};
 use untitled_host::runtime_log::failure;
 
 use super::Workspace;
@@ -12,7 +12,7 @@ use super::Workspace;
 pub(super) struct Checkpoint {
     schedule: CheckpointSchedule,
     saving: bool,
-    stamp: Option<(untitled_core::editor::TextVersion, bool)>,
+    stamp: Option<(TextVersion, bool)>,
 }
 
 impl Workspace {
@@ -44,8 +44,8 @@ impl Workspace {
                 };
                 let handle = s.handle.clone();
                 let session = s.session.get_mut();
-                s.checkpoint.stamp =
-                    (session.project_root().is_some() && !session.tabs.is_empty()).then(|| {
+                s.checkpoint.stamp = (session.project_root().is_some() && !session.tabs.is_empty())
+                    .then(|| {
                         let buffer = &session.active().buffer;
                         (buffer.text_version().clone(), buffer.is_dirty())
                     });

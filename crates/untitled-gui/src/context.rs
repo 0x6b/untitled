@@ -2,7 +2,7 @@
 use std::process::Command;
 use std::{
     collections::HashSet,
-    path::{Path, PathBuf},
+    path::{MAIN_SEPARATOR, Path, PathBuf},
 };
 
 use rune::{El, PointerPress, Tx, col, el, row, text};
@@ -17,7 +17,7 @@ use untitled_core::editor::{
 #[cfg(not(any(target_os = "macos", windows)))]
 use untitled_host::open_external;
 
-use crate::{DocumentId, GuiCommand, K, Mode, Panel, Session, Workspace, WorkspaceId, input};
+use crate::{DocumentId, GuiCommand, K, Mode, Mods, Panel, Session, Workspace, WorkspaceId, input};
 
 const LINKS: [(&str, &str, bool); 2] = [("Copy Link", "y", false), ("Copy Permalink", "Y", true)];
 
@@ -182,25 +182,31 @@ impl Menu {
             Self::Explorer(point, ref path, dir) => Self::explorer_menu(session, point, path, dir),
             Self::History(point, pinned, ref hash) => {
                 let menu = context_menu("history-menu", el(), Some(point))
-                .label("History")
-                .item(item(if pinned { "Clear Comparison" } else { "Select for Compare" }, "m", |s, tx| {
-                    s.focus_history(tx);
-                    s.pin_history();
-                }))
-                .item(item("Compare with Parent or Selection", "d", |s, tx| {
-                    s.focus_history(tx);
-                    s.history_key(K::Char('d'), crate::Mods::NONE, tx);
-                }))
-                .item(item("Compare with Current", "Shift+D", |s, tx| {
-                    s.focus_history(tx);
-                    s.history_key(K::Char('D'), crate::Mods::SHIFT, tx);
-                }));
+                    .label("History")
+                    .item(item(
+                        if pinned { "Clear Comparison" } else { "Select for Compare" },
+                        "m",
+                        |s, tx| {
+                            s.focus_history(tx);
+                            s.pin_history();
+                        },
+                    ))
+                    .item(item("Compare with Parent or Selection", "d", |s, tx| {
+                        s.focus_history(tx);
+                        s.history_key(K::Char('d'), Mods::NONE, tx);
+                    }))
+                    .item(item("Compare with Current", "Shift+D", |s, tx| {
+                        s.focus_history(tx);
+                        s.history_key(K::Char('D'), Mods::SHIFT, tx);
+                    }));
                 if let Some(hash) = hash.clone() {
                     menu.item(item("Copy Commit Hash", "y", move |s, tx| {
                         s.focus_history(tx);
                         input::copy(&mut s.clipboard, hash.clone(), tx);
                     }))
-                } else { menu }
+                } else {
+                    menu
+                }
             }
             Self::PreviewLink(point, ref address) => {
                 let url = address.clone();
@@ -224,10 +230,9 @@ impl Menu {
     }
 
     fn move_items(mut menu: rune_kit::Menu, path: &Path, explorer: bool) -> rune_kit::Menu {
-        for (label, key, command) in [
-            ("Rename…", "r", Builtin::RenameFile),
-            ("Move…", "m", Builtin::MoveFile),
-        ] {
+        for (label, key, command) in
+            [("Rename…", "r", Builtin::RenameFile), ("Move…", "m", Builtin::MoveFile)]
+        {
             let path = path.to_owned();
             menu = menu.item(item(label, if explorer { key } else { "" }, move |s, _| {
                 s.prompt_project_file(command, &path, false);
@@ -249,11 +254,13 @@ impl Menu {
         }));
         if let Some(relative) = relative.filter(|p| !p.as_os_str().is_empty()) {
             let relative = relative.display().to_string();
-            menu = menu.item(item("Copy Relative Path", "", move |_, tx| tx.copy(relative.clone())));
+            menu =
+                menu.item(item("Copy Relative Path", "", move |_, tx| tx.copy(relative.clone())));
         }
-        menu.separator().item(item("Reveal in File Manager", shortcut, move |s, _| {
-            s.reveal_path(&path);
-        }))
+        menu.separator()
+            .item(item("Reveal in File Manager", shortcut, move |s, _| {
+                s.reveal_path(&path);
+            }))
     }
 
     fn explorer_menu(
@@ -269,7 +276,11 @@ impl Menu {
         let mut menu = context_menu("explorer-file", el(), Some(point))
             .label(if dir { "Folder" } else { "File" })
             .item(prompt("New File…", Builtin::NewFile));
-        if session.tabs.get(session.panes.active()).is_some_and(|e| e.path.as_os_str().is_empty()) {
+        if session
+            .tabs
+            .get(session.panes.active())
+            .is_some_and(|e| e.path.as_os_str().is_empty())
+        {
             menu = menu.item(prompt("Save Scratch As…", Builtin::Write));
         }
         if !dir {
@@ -474,7 +485,7 @@ impl Workspace {
             session.active().msg = "Expected a UTF-8 Project path".into();
             return;
         };
-        let mut relative = relative.replace(std::path::MAIN_SEPARATOR, "/");
+        let mut relative = relative.replace(MAIN_SEPARATOR, "/");
         if moving {
             if !path.is_file() || !path.canonicalize().is_ok_and(|p| p == path) {
                 session.active().msg = "Project file unavailable".into();
@@ -491,11 +502,8 @@ impl Workspace {
         if moving {
             let ed = session.active();
             let name = path.file_name().unwrap().len();
-            let offset = if command == Builtin::RenameFile {
-                path.file_stem().unwrap().len()
-            } else {
-                0
-            };
+            let offset =
+                if command == Builtin::RenameFile { path.file_stem().unwrap().len() } else { 0 };
             ed.prompt_cursor = Some(ed.cmd.len() - name + offset);
         }
     }

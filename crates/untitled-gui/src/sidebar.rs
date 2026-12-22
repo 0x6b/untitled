@@ -32,8 +32,7 @@ use rune::Runtime;
 use rune::{Color, El, Ime, ScrollSpec, TextHighlight, TextStyle, Tx, col, el, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, FileNode, FileTree, IconButton, IconButtonVariant, Kit,
-    Markdown, MissingImage, ScrollBar, SidebarHeader, Tree, TreeItem, TreeModel,
-    TreeStyle,
+    Markdown, MissingImage, ScrollBar, SidebarHeader, Tree, TreeItem, TreeModel, TreeStyle,
     glyphs::{CLOSE, EYE},
     markdown::Highlight,
     shell::{Sidebar, SplitPane},
@@ -58,9 +57,11 @@ use crate::tests::panel_key;
 #[cfg(test)]
 use crate::tests::repeat_key;
 use crate::{
-    GuiCommand, K, Menu, Mods, Session, SidebarFocus, Workspace,
+    GuiCommand, K, Menu, Mods, Panel, Session, SidebarFocus, Workspace,
+    git_marks::blue,
     markdown::MarkdownView,
     palette::prompt_field,
+    review::change_colors,
     view::{Metrics, solid_background},
 };
 
@@ -880,7 +881,8 @@ impl Workspace {
                 K::Char(c @ ('r' | 'm')) if !repeat => {
                     if let Some((false, path)) = b.selected() {
                         let path = path.to_owned();
-                        let command = if c == 'r' { Builtin::RenameFile } else { Builtin::MoveFile };
+                        let command =
+                            if c == 'r' { Builtin::RenameFile } else { Builtin::MoveFile };
                         b.blur();
                         self.sidebar_focus = None;
                         self.prompt_project_file(command, &path, false);
@@ -1076,15 +1078,16 @@ impl Browser {
                 }
             });
         if headings.is_empty() {
-            list = list.child(
-                text("No headings").font(kit.ty.ui).color(kit.c.text_muted).pl(8.),
-            );
+            list = list.child(text("No headings").font(kit.ty.ui).color(kit.c.text_muted).pl(8.));
         }
         let font = kit.ty.ui;
         for (i, heading) in headings.iter().enumerate() {
             let at = heading.offset;
             let version = version.clone();
-            let mut label = text(heading.title.clone()).font(font).color(kit.c.text_base).truncate();
+            let mut label = text(heading.title.clone())
+                .font(font)
+                .color(kit.c.text_base)
+                .truncate();
             if i + 1 == current {
                 label = label.key("active-heading");
             }
@@ -1114,7 +1117,7 @@ impl Browser {
             list = list.child(row);
         }
         let outline = col()
-            .child(metrics.panel_header(kit, crate::Panel::Outline, SidebarHeader::new("Outline")))
+            .child(metrics.panel_header(kit, Panel::Outline, SidebarHeader::new("Outline")))
             .child(list.scroll_bar(kit));
         let Some(files) = files else { return outline };
         SplitPane::vertical(self.split.unwrap_or(0.55), files, outline)
@@ -1143,7 +1146,9 @@ impl Browser {
             .tabs
             .iter()
             .filter(|ed| {
-                reviews.get(ed.buffer.document_id()).is_some_and(|r| r.pending_count() > 0)
+                reviews
+                    .get(ed.buffer.document_id())
+                    .is_some_and(|r| r.pending_count() > 0)
             })
             .map(|ed| ed.path.clone())
             .chain(
@@ -1159,9 +1164,12 @@ impl Browser {
         let ink = Color::srgb(inactive.fg.unwrap());
         let mono = metrics.compact().mono();
         let label = |name: String, color: Color| {
-            el().size(width, line)
-                .clip_soft(0.)
-                .child(text(name).font(mono).color(color).absolute(12., (line - mono.size) / 2.))
+            el().size(width, line).clip_soft(0.).child(
+                text(name)
+                    .font(mono)
+                    .color(color)
+                    .absolute(12., (line - mono.size) / 2.),
+            )
         };
         let focus = |s: &mut Workspace, tx: &mut Tx| {
             if s.composing() {
@@ -1217,11 +1225,8 @@ impl Browser {
             .key("file-sort")
             .help("Sort by (s)");
         let actions = rune::row().items_center().child(sort).child(eye);
-        let header = metrics.panel_header(
-            kit,
-            crate::Panel::Files,
-            SidebarHeader::new("Explorer").action(actions),
-        );
+        let header =
+            metrics.panel_header(kit, Panel::Files, SidebarHeader::new("Explorer").action(actions));
         if let Some(prompt) = self.editing_filter.as_ref().filter(|_| self.focused) {
             let field = prompt_field(prompt, "", width, kit, metrics, true);
             panel = panel.child(field.w(width).key("file-filter"));
@@ -1234,12 +1239,15 @@ impl Browser {
         let indent = style.indent;
         let icon = kit.text_size(16.);
         let icon_left = style.padding + icon + 4.;
-        let git_colors: HashMap<_, _> = state.git.files.iter()
+        let git_colors: HashMap<_, _> = state
+            .git
+            .files
+            .iter()
             .filter(|(path, _)| path.starts_with(&self.dir))
             .filter_map(|(path, status)| {
                 let color = match (status.changed, status.staged) {
-                    (true, _) => crate::git_marks::blue(kit),
-                    (false, true) => crate::review::change_colors(kit).1,
+                    (true, _) => blue(kit),
+                    (false, true) => change_colors(kit).1,
                     (false, false) => return None,
                 };
                 Some((self.id(path), color))
@@ -1267,7 +1275,9 @@ impl Browser {
         .row_el(move |s, node, info, mut row| {
             if s.browser.readable(node) {
                 row = row.radius(0.);
-                if let Some(i) = node.data && !s.browser.entries[i].directory {
+                if let Some(i) = node.data
+                    && !s.browser.entries[i].directory
+                {
                     s.browser.rendered_files.borrow_mut().insert(i);
                     let path = &s.browser.entries[i].path;
                     let x = icon_left + info.depth as f32 * indent;
@@ -1451,7 +1461,11 @@ impl FilePreview {
             .key("file-overlay")
             .size(width, height)
             .clip_soft(0.)
-            .child(metrics.flat_header(kit, SidebarHeader::new(title).action(close), kit.c.layer_02))
+            .child(metrics.flat_header(
+                kit,
+                SidebarHeader::new(title).action(close),
+                kit.c.layer_02,
+            ))
             .child(
                 col()
                     .key(key)

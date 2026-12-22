@@ -38,7 +38,7 @@ use super::tests::editor;
 #[cfg(test)]
 use crate::tests::panel_key;
 use crate::{
-    K, Mods, Panel, Workspace, WorkspaceId,
+    K, Mods, OS_IME, Panel, Workspace, WorkspaceId,
     ipc::Endpoint,
     view::{Metrics, solid_background},
 };
@@ -214,7 +214,7 @@ fn terminal_focus_and_shortcuts_follow_the_build_ime_policy() {
     assert!(rt.state.terminal.get_mut().focused());
     rt.ime(Ime::Preedit("東京".into(), None, Default::default()));
     rt.frame(0.02);
-    if !crate::OS_IME {
+    if !OS_IME {
         assert!(!rt.state.composing());
         assert!(rt.state.terminal.get_mut().focused());
         return;
@@ -512,7 +512,7 @@ impl Shell {
             let (x, y) = cursor_pos;
             let (x, y) = (8. + x as f32 * cw, (y + 1) as f32 * lh);
             let mut cursor = el().size(2., lh).fill(cursor_color).absolute(x, y);
-            if crate::OS_IME {
+            if OS_IME {
                 cursor = cursor.ime_cursor().ime_purpose(ImePurpose::Terminal);
             }
             body = body.child(cursor);

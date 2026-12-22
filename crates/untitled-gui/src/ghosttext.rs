@@ -6,10 +6,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(test)]
+use async_channel::bounded;
 use async_channel::{Receiver, Sender, TryRecvError, TrySendError};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use image::{ImageFormat, ImageReader, Limits};
 use rune::{Image, ImageCache, Tx, task::spawn_after};
+#[cfg(test)]
+use serde_json::from_str;
 use tokio::{
     runtime::{Builder, Runtime},
     sync::oneshot::channel,
@@ -24,6 +28,8 @@ use untitled_host::runtime_log::failure;
 use uuid::Uuid;
 
 use super::Workspace;
+#[cfg(test)]
+use super::app;
 
 #[derive(Default)]
 pub(super) struct GhostText {
@@ -402,11 +408,11 @@ fn ghosttext_connect_and_resume_keep_scratch_drafts_separate() {
         } else if background {
             session.open_folder(dir.path()).unwrap();
         }
-        let mut rt = super::app(session, db.clone(), None)
-            .headless_runtime((900., 520.), Env::new(true, 1.));
+        let mut rt =
+            app(session, db.clone(), None).headless_runtime((900., 520.), Env::new(true, 1.));
         rt.frame(0.);
-        let (browser, incoming) = async_channel::bounded(1);
-        let (outgoing, replies) = async_channel::bounded(1);
+        let (browser, incoming) = bounded(1);
+        let (outgoing, replies) = bounded(1);
         let connection = Connection {
             text: "browser".into(),
             selection: None,
@@ -426,7 +432,7 @@ fn ghosttext_connect_and_resume_keep_scratch_drafts_separate() {
         assert!(matches!(replies.try_recv(), Ok(EditorUpdate::Accept)));
         if background {
             assert_eq!(rt.state.session.get_mut().project_root(), Some(dir.path()));
-            browser.try_send(serde_json::from_str(r#"{"activate":true}"#).unwrap()).unwrap();
+            browser.try_send(from_str(r#"{"activate":true}"#).unwrap()).unwrap();
             rt.update(|s, tx| assert!(s.poll_ghosttext(tx)));
         }
         let s = rt.state.session.get_mut();
@@ -454,8 +460,8 @@ fn activation_of_a_field_outside_ghosttext_keeps_the_current_tab() {
     let editor = session.active();
     editor.ghosttext_connected = true;
     let document = editor.buffer.document_id().clone();
-    let (browser, incoming) = async_channel::bounded(1);
-    let (outgoing, _replies) = async_channel::bounded(1);
+    let (browser, incoming) = bounded(1);
+    let (outgoing, _replies) = bounded(1);
     let field = GhostField {
         incoming,
         outgoing,
@@ -467,10 +473,10 @@ fn activation_of_a_field_outside_ghosttext_keeps_the_current_tab() {
     };
     session.new_scratch();
     let current = session.active().buffer.document_id().clone();
-    let mut rt = super::app(session, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
+    let mut rt = app(session, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
     rt.frame(0.);
     rt.state.ghosttext.fields.insert(document, field);
-    browser.try_send(serde_json::from_str(r#"{"activate":true}"#).unwrap()).unwrap();
+    browser.try_send(from_str(r#"{"activate":true}"#).unwrap()).unwrap();
     rt.update(|s, tx| assert!(s.poll_ghosttext(tx)));
     rt.frame(0.1);
     rt.key(KeyEvent { key: Key::Enter, mods: Mods::NONE });

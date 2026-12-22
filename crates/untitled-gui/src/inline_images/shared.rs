@@ -464,10 +464,7 @@ impl ImageRows {
 
 #[test]
 fn review_gaps_scroll_with_their_source_rows() {
-    let mut rows = ImageRows {
-        card: Some((1, 4)),
-        ..Default::default()
-    };
+    let mut rows = ImageRows { card: Some((1, 4)), ..Default::default() };
     rows.add_diff(3, 2);
     rows.add_diff(4, 3);
     assert_eq!([0, 1, 2, 3, 4].map(|r| rows.text_top(r)), [0, 5, 6, 7, 10]);

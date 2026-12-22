@@ -1,16 +1,18 @@
-use std::{fs, io, path::PathBuf};
+use std::{fs, fs::write, io, path::PathBuf};
 
 use rune::{Env, Key, KeyEvent, Mods};
+use tempfile::tempdir;
+use tokio::runtime::Builder;
 use untitled_core::editor::session::Session;
 
-use super::{app, textlint};
+use super::{app, textlint, textlint::lint};
 
 // Exercise the distribution binary's key and frame paths without starting desktop services.
 pub(super) fn train() -> io::Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = tempdir()?;
     let path = dir.path().join("draft.md");
     let paragraph = "## 編集の練習\n\n日本語と **Markdown** を混ぜて書きます。\n\n";
-    fs::write(&path, paragraph.repeat(120))?;
+    write(&path, paragraph.repeat(120))?;
     let mut session = Session::default();
     session.add(Some(path))?;
     let mut rt =
@@ -30,8 +32,10 @@ pub(super) fn train() -> io::Result<()> {
         }
     }
     press(Key::Function(2));
-    for reading in
-        ["toukyou", "nihongo", "kyouhaiitenkidesu", "kanjihenkan"].into_iter().cycle().take(24)
+    for reading in ["toukyou", "nihongo", "kyouhaiitenkidesu", "kanjihenkan"]
+        .into_iter()
+        .cycle()
+        .take(24)
     {
         for ch in reading.chars() {
             press(Key::Text(ch.to_string()));
@@ -44,9 +48,8 @@ pub(super) fn train() -> io::Result<()> {
     assert_eq!(text.matches("下書").count(), 12);
     assert_eq!(text.matches("東京").count(), 6);
 
-    let runtime = tokio::runtime::Builder::new_current_thread().build()?;
-    let (_, findings) =
-        runtime.block_on(textlint::lint("三回試します。\n\n次に四回試します。".repeat(8)));
+    let runtime = Builder::new_current_thread().build()?;
+    let (_, findings) = runtime.block_on(lint("三回試します。\n\n次に四回試します。".repeat(8)));
     assert!(!findings.map_err(io::Error::other)?.is_empty());
     Ok(())
 }

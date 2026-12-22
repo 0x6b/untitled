@@ -31,7 +31,10 @@ fn wrapped<'a>(
     let mut index = RowIndex::default();
     index.set_wide_glyphs(WIDE);
     index.set_wrap_indent(2);
-    let end = value.grapheme_indices(true).nth(cols * limit).map_or(value.len(), |(i, _)| i);
+    let end = value
+        .grapheme_indices(true)
+        .nth(cols * limit)
+        .map_or(value.len(), |(i, _)| i);
     let layout = index.layout(&value[..end], cols);
     let mut rows = Vec::new();
     for c in layout.cells_from_row(0).take_while(|c| c.at < end && c.row < limit) {

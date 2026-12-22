@@ -5,9 +5,12 @@ use std::env::var_os;
 use std::{io::Result, path::PathBuf};
 
 use clap::Parser;
+use untitled_backup::Options;
 use untitled_host::runtime_log::LogOptions;
 
-use crate::ipc;
+use crate::ipc::open;
+#[cfg(untitled_pgo_train)]
+use crate::pgo::train;
 
 #[derive(Parser)]
 #[command(name = env!("CARGO_BIN_NAME"), version)]
@@ -15,7 +18,7 @@ struct Args {
     #[command(flatten)]
     log: LogOptions,
     #[command(flatten)]
-    backup: untitled_backup::Options,
+    backup: Options,
     #[cfg(untitled_pgo_train)]
     #[arg(long, group = "utility", conflicts_with = "paths")]
     pgo_train: bool,
@@ -64,7 +67,7 @@ pub(super) fn startup() -> Result<Option<(LogOptions, Vec<PathBuf>)>> {
     if args.pgo_train {
         #[cfg(windows)]
         attach_console();
-        crate::pgo::train()?;
+        train()?;
         return Ok(None);
     }
     #[cfg(windows)]
@@ -81,7 +84,7 @@ pub(super) fn startup() -> Result<Option<(LogOptions, Vec<PathBuf>)>> {
     if let Some(path) = args.open_tab {
         #[cfg(windows)]
         attach_console();
-        args.log.run("untitled.open_tab", || ipc::open(&path))?;
+        args.log.run("untitled.open_tab", || open(&path))?;
         return Ok(None);
     }
     Ok(Some((args.log, args.paths)))

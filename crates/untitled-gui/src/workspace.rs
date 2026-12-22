@@ -2,15 +2,26 @@ mod checkpoint;
 mod close;
 mod disk;
 
+#[cfg(feature = "textlint")]
+use std::sync::Arc;
 use std::{
-    cell::RefCell, collections::HashMap, io::Error, mem::replace, ops::Range, path::PathBuf,
-    rc::Rc, thread::spawn, time::SystemTime,
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    io::Error,
+    mem::replace,
+    ops::Range,
+    path::PathBuf,
+    rc::Rc,
+    thread::spawn,
+    time::SystemTime,
 };
 
 use async_channel::Receiver;
+use checkpoint::Checkpoint;
 #[cfg(not(test))]
 use dirs::config_dir;
-use rune::{App, AppHandle, AppSpec, Titlebar, Tx};
+use disk::DeferredSync;
+use rune::{App, AppHandle, AppSpec, KeyboardDispatch, Titlebar, Tx, text::set_language};
 use rune_kit::shell::TabDragState;
 use untitled_assistant::{definitions::Definitions, review::Review};
 use untitled_core::{
@@ -31,7 +42,8 @@ use crate::{
     context::Menu,
     font::Font,
     ghosttext::GhostText,
-    git_marks,
+    git_marks::Git,
+    history::History,
     inline_images::Images,
     input::ShiftTap,
     ipc::{Endpoint, Request},
@@ -42,7 +54,7 @@ use crate::{
     prediction::Prediction,
     presentation::MarkdownPresentation,
     preview::Previews,
-    review,
+    review::ProjectReview,
     sidebar::Browser,
     terminal::Terminal,
     view::{self, TITLE_HEIGHT},
@@ -67,7 +79,7 @@ pub(super) enum SidebarFocus {
 
 #[derive(Default)]
 struct InactiveView {
-    project_lint: Option<review::ProjectReview>,
+    project_lint: Option<ProjectReview>,
     terminal: Terminal,
     browser: Browser,
     explorer: bool,
@@ -93,14 +105,14 @@ pub(super) struct Workspace {
     pub(super) chat_focused: bool,
     pub(super) sidebar_focus: Option<SidebarFocus>,
     pub(super) reviews: RefCell<HashMap<DocumentId, Review>>,
-    pub(super) project_reviews: HashMap<(i64, usize), review::ProjectReview>,
-    pub(super) project_lint: Option<review::ProjectReview>,
+    pub(super) project_reviews: HashMap<(i64, usize), ProjectReview>,
+    pub(super) project_lint: Option<ProjectReview>,
     #[cfg(feature = "textlint")]
-    pub(super) lint_run: Option<std::sync::Arc<()>>,
+    pub(super) lint_run: Option<Arc<()>>,
     pub(super) terminal: RefCell<Terminal>,
     pub(super) browser: Browser,
-    pub(super) history: crate::history::History,
-    pub(super) git: git_marks::Git,
+    pub(super) history: History,
+    pub(super) git: Git,
     pub(super) ghosttext: GhostText,
     pub(super) nes: Nes,
     pub(super) prediction: Prediction,
@@ -110,15 +122,15 @@ pub(super) struct Workspace {
     pub(super) colors: [RefCell<Colors>; 2],
     pub(super) wheel: [Wheel; 2],
     pub(super) caret: RefCell<Caret>,
-    pub(super) help_due: std::cell::Cell<Option<SystemTime>>,
+    pub(super) help_due: Cell<Option<SystemTime>>,
     pub(super) zoom_scroll: f32,
     pub(super) tab_scroll: f32,
     pub(super) tab_order: TabOrder,
     pub(super) tab_drag: TabDragState,
     pub(super) endpoint: Option<Endpoint>,
     watch: Option<DiskWatch>,
-    deferred_disk: Option<disk::DeferredSync>,
-    checkpoint: checkpoint::Checkpoint,
+    deferred_disk: Option<DeferredSync>,
+    checkpoint: Checkpoint,
     pub(super) searching: bool,
     pub(super) search_wheel: f32,
     pub(super) preedit: String,
@@ -304,7 +316,7 @@ pub(super) fn app(
     endpoint: Option<Endpoint>,
 ) -> App<Workspace> {
     // Color and cursor boundaries can isolate kanji from the kana Rune uses to infer Japanese.
-    rune::text::set_language(Some("ja"));
+    set_language(Some("ja"));
     #[cfg(not(test))]
     let ed_dir = config_dir().map(|dir| dir.join("untitled/ed"));
     #[cfg(test)]
@@ -324,9 +336,12 @@ pub(super) fn app(
     let app = App::new(spec)
         .emoji_family("Noto Color Emoji")
         .script_fallback(*b"Zmth", "Warpnine Mono, JetBrains Mono")
-        .titlebar(Titlebar::new(TITLE_HEIGHT).own_frame(true).controls(!cfg!(target_os = "linux")));
-    let app =
-        if cfg!(windows) { app.keyboard_dispatch(rune::KeyboardDispatch::Immediate) } else { app };
+        .titlebar(
+            Titlebar::new(TITLE_HEIGHT)
+                .own_frame(true)
+                .controls(!cfg!(target_os = "linux")),
+        );
+    let app = if cfg!(windows) { app.keyboard_dispatch(KeyboardDispatch::Immediate) } else { app };
     let app = if OS_IME { app.on_ime(Workspace::ime) } else { app };
     let handle = app.handle();
     let ready = handle.clone();

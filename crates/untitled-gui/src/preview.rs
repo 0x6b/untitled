@@ -50,7 +50,7 @@ use tokio::{
 };
 use tokio_stream::{StreamExt, wrappers::WatchStream};
 use untitled_core::editor::{DocumentId, Editor, Pending, TextVersion};
-use untitled_markdown::{HtmlTarget, LocatedSection, Section};
+use untitled_markdown::{HtmlTarget, LocatedSection, PREVIEW_CSS, Section};
 use uuid::Uuid;
 
 #[cfg(test)]
@@ -162,7 +162,7 @@ impl Server {
         let router = Router::new()
             .route(
                 "/assets/github-markdown.css",
-                get(async || ([("content-type", "text/css; charset=utf-8")], untitled_markdown::PREVIEW_CSS)),
+                get(async || ([("content-type", "text/css; charset=utf-8")], PREVIEW_CSS)),
             )
             .route("/{id}/", get(page))
             .route("/{id}/events", get(events))

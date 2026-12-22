@@ -38,9 +38,11 @@ mod workspace;
 
 use std::io::{ErrorKind, Result};
 
+use cli::startup;
 use context::Menu;
 use crossterm::event::{KeyCode as K, KeyModifiers as Mods};
-use ipc::Endpoint;
+use ipc::{Endpoint, forward};
+use untitled_backup::lock_editor;
 use untitled_core::{
     editor::{
         DocumentId, Mode,
@@ -53,14 +55,14 @@ use untitled_host::runtime_log::{debug, failure};
 use workspace::{OS_IME, Panel, SidebarFocus, Workspace, app};
 
 fn main() -> Result<()> {
-    let Some((log, paths)) = cli::startup()? else {
+    let Some((log, paths)) = startup()? else {
         return Ok(());
     };
-    let (_guard, file, _lock) = match untitled_backup::lock_editor()
+    let (_guard, file, _lock) = match lock_editor()
         .and_then(|guard| Session::lock().map(|(file, lock)| (guard, file, lock)))
     {
         Err(e) if e.kind() == ErrorKind::WouldBlock && !paths.is_empty() => {
-            return ipc::forward(&session_path()?.with_file_name("gui.endpoint"), &paths);
+            return forward(&session_path()?.with_file_name("gui.endpoint"), &paths);
         }
         result => result?,
     };

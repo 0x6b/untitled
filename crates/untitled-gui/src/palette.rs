@@ -1,6 +1,6 @@
 use std::path::MAIN_SEPARATOR;
 
-use rune::{Color, El, Key, KeyEvent, Mods, TextEdit, col, el, row, text};
+use rune::{Color, El, Key, KeyEvent, Mods, TextEdit, TextStyle, col, el, row, text};
 use rune_kit::{
     ControlSize, FindBar, Keybind, Kit, Placement, Popover, PopupItem, PopupList, TextInput,
 };
@@ -26,7 +26,7 @@ fn prompt_edit(
     ed: &Editor,
     preedit: &str,
     width: f32,
-    style: rune::TextStyle,
+    style: TextStyle,
     theme: &Theme,
 ) -> (TextEdit, El) {
     let (prompt, end) = ed.prompt_display(preedit);
@@ -87,11 +87,7 @@ pub fn prompt_field(
         .width(None)
         .height(height)
         .build(kit);
-    if focused {
-        field.child(caret.absolute(8., (height - style.line_px()) / 2.))
-    } else {
-        field
-    }
+    if focused { field.child(caret.absolute(8., (height - style.line_px()) / 2.)) } else { field }
 }
 
 pub fn build(
@@ -162,7 +158,9 @@ pub fn build(
         let popup = if search {
             Popover::new("find").content_key("find-bar").label("Find")
         } else {
-            Popover::new("prompt").content_key("input-palette").label("Editor input")
+            Popover::new("prompt")
+                .content_key("input-palette")
+                .label("Editor input")
         };
         popup
             .open(true)
@@ -211,7 +209,9 @@ pub fn build(
                 );
                 available -= preview_line;
             }
-            list = list.footer(footer).max_height((available - 12.).clamp(m.line, 8. * m.line));
+            list = list
+                .footer(footer)
+                .max_height((available - 12.).clamp(m.line, 8. * m.line));
         }
         list = list
             .empty_message(picker_message(page.status))
@@ -293,7 +293,9 @@ pub fn build(
             .items(names.into_iter().map(|name| {
                 let style = if args { kit.ty.ui.mono() } else { kit.ty.ui };
                 let mut item = PopupItem::new(name.to_string(), name.to_string())
-                    .label_with(text(name.to_string()).font(style).color(kit.c.text_base).truncate())
+                    .label_with(
+                        text(name.to_string()).font(style).color(kit.c.text_base).truncate(),
+                    )
                     .height(m.line);
                 if !args && width > 280. {
                     let mut caps = row().gap(4.).items_center();
