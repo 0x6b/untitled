@@ -50,11 +50,14 @@ fn stores_adopt_unversioned_data_and_refuse_newer_versions() -> Result<()> {
         };
         open()?;
         let version = match name {
-            "session" => 2,
+            "session" => 3,
             "chat" => 10,
             _ => 1,
         };
         assert_eq!(sql(&path, &["PRAGMA user_version"])?, version);
+        if name == "session" {
+            sql(&path, &["DROP TABLE saved_blobs", "PRAGMA user_version"])?;
+        }
         if name == "chat" {
             sql(
                 &path,
@@ -111,11 +114,56 @@ fn stores_adopt_unversioned_data_and_refuse_newer_versions() -> Result<()> {
 }
 
 #[test]
+fn saved_blob_migration_keeps_branches_without_inventing_saves() -> Result<()> {
+    let dir = tempdir()?;
+    let path = dir.path().join("session.sqlite");
+    session(&path)?;
+    sql(
+        &path,
+        &[
+            "DROP TABLE saved_blobs",
+            "INSERT INTO nodes VALUES ('doc',1,0,x'01',1,1),
+                ('doc',2,1,x'02',2,2), ('doc',3,1,x'03',3,3)",
+            "PRAGMA user_version=2",
+            "PRAGMA user_version",
+        ],
+    )?;
+    session(&path)?;
+    assert_eq!(sql(&path, &["PRAGMA user_version"])?, 3);
+    assert_eq!(sql(&path, &["SELECT count(*) FROM saved_blobs"])?, 0);
+    let branches = "SELECT count(*) FROM nodes WHERE document='doc' AND parent=1
+                    AND delta IN (x'02',x'03')";
+    assert_eq!(sql(&path, &[branches])?, 2);
+    sql(
+        &path,
+        &[
+            "INSERT INTO saved_blobs VALUES ('doc',2,'a.md',4,'sha1',zeroblob(20)),
+                ('doc',3,'a.md',5,'sha1',zeroblob(20))",
+            "PRAGMA user_version",
+        ],
+    )?;
+    session(&path)?;
+    assert_eq!(sql(&path, &["SELECT count(*) FROM saved_blobs"])?, 2);
+    // The deliberately invalid deltas above must not be decoded for listing.
+    let rows = crate::history_rows(&path, "doc", Path::new("a.md"))?;
+    assert_eq!(rows.len(), 3);
+    assert_eq!((rows[0].revision, rows[0].parent, rows[0].time), (3, 1, 3));
+    assert_eq!(rows[0].blob, Some(vec![0; 20]));
+    assert_eq!(rows[1].time, 2);
+    assert_eq!(rows[2].time, 1);
+    assert_eq!(rows[2].blob, None);
+    let other = crate::history_rows(&path, "doc", Path::new("b.md"))?;
+    assert_eq!(other[0].time, 3);
+    assert!(other.iter().all(|row| row.blob.is_none()));
+    Ok(())
+}
+
+#[test]
 fn workspace_backups_are_required_once_before_upgrading() -> Result<()> {
     let dir = tempdir()?;
     let parent = dir.path().join("user's data");
     fs::create_dir(&parent)?;
-    for (name, version, current) in [("session", 1, 2), ("chat", 6, 10)] {
+    for (name, version, current) in [("session", 1, 3), ("chat", 6, 10)] {
         let path = parent.join(format!("{name}.sqlite"));
         let backup = parent.join(format!("{name}.pre-workspace.sqlite"));
         let open = || match name {
@@ -132,6 +180,9 @@ fn workspace_backups_are_required_once_before_upgrading() -> Result<()> {
         let downgrade = |change: &str| {
             let stamp = format!("PRAGMA user_version={version}");
             let mut setup = vec![change];
+            if name == "session" {
+                setup.push("DROP TABLE saved_blobs");
+            }
             if name == "chat" {
                 setup.push("ALTER TABLE review_items DROP COLUMN path");
                 setup.push("DROP TABLE research");
@@ -212,6 +263,7 @@ fn legacy_move_recovers_committed_rows_from_wal() -> Result<()> {
     run(async {
         let mut conn = open_database(&source).await?;
         for sql in [
+            "DROP TABLE saved_blobs",
             "PRAGMA user_version=0",
             "PRAGMA journal_mode=WAL",
             "INSERT INTO workspaces VALUES (0, CAST('null' AS BLOB), 17, 18)",

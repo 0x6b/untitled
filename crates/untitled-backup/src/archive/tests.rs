@@ -142,6 +142,12 @@ fn legacy_session_is_only_a_fallback() -> Result<(), Box<dyn std::error::Error>>
     assert!(path.exists());
     db.execute_batch("PRAGMA user_version=3")?;
     assert!(create(&roots).is_err());
+    db.execute_batch(
+        "CREATE TABLE saved_blobs(document, revision, path, saved_at, hash_kind, blob_id)",
+    )?;
+    inspect(&create(&roots)?)?;
+    db.execute_batch("PRAGMA user_version=4")?;
+    assert!(create(&roots).is_err());
     db.execute_batch("PRAGMA user_version=0")?;
     Connection::open(roots.state.join("session.sqlite"))?
         .execute_batch("CREATE TABLE other(id)")?;

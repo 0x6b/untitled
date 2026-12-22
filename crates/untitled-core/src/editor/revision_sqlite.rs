@@ -276,6 +276,7 @@ pub(super) fn prepare_session(
                 path: e.path.clone(),
                 state,
                 revisions,
+                saved_blobs: Vec::new(),
             })
         })
         .collect::<Vec<_>>();

@@ -9,6 +9,6 @@ pub mod suggestions;
 #[cfg(feature = "inspection")]
 pub use session::inspection;
 pub use session::{
-    Checkpoint, Document, Graph, bound_document, checkpoint, document, documents, has_binding,
-    invalid_graph, load, move_binding, revisions, save,
+    Checkpoint, Document, Graph, HistoryRow, SavedBlob, bound_document, checkpoint, document,
+    documents, has_binding, history_rows, invalid_graph, load, move_binding, revisions, save,
 };

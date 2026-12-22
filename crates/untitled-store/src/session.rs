@@ -16,6 +16,7 @@ use serde_json::{from_slice, to_string, to_vec};
 use tempfile::{NamedTempFile, TempPath};
 use toasty::{
     Db, Executor, Model, models,
+    schema::Load,
     sql::{query, statement},
 };
 use toasty_driver_sqlite::Sqlite;
@@ -91,6 +92,12 @@ const SESSION_MIGRATIONS: &[&[&str]] = &[
     ],
     // Older writers would drop inactive tabs when reserializing the workspace JSON.
     &[],
+    // A checkpoint cannot tell us which bytes were written by earlier saves.
+    &["CREATE TABLE saved_blobs (
+        document TEXT NOT NULL, revision INTEGER NOT NULL, path TEXT NOT NULL,
+        saved_at INTEGER NOT NULL, hash_kind TEXT NOT NULL, blob_id BLOB NOT NULL,
+        PRIMARY KEY (document, path, hash_kind, blob_id, revision)
+    ) WITHOUT ROWID"],
 ];
 
 async fn connect(path: &Path) -> Result<Db> {
@@ -182,6 +189,13 @@ pub fn invalid_graph() -> Error {
     Error::other("Invalid SQLite revision path")
 }
 
+pub struct SavedBlob {
+    pub revision: i64,
+    pub path: PathBuf,
+    pub saved_at: i64,
+    pub blob_id: [u8; 20],
+}
+
 pub struct Checkpoint<T> {
     pub document: String,
     pub current: i64,
@@ -195,6 +209,50 @@ pub struct Checkpoint<T> {
     pub path: PathBuf,
     pub state: T,
     pub revisions: Vec<Revision>,
+    pub saved_blobs: Vec<Arc<SavedBlob>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryRow {
+    pub revision: i64,
+    pub parent: i64,
+    /// Last edit in Unix milliseconds. Saving again does not move an edit to a later session.
+    pub time: i64,
+    /// Raw Git SHA-1 only when this revision was written to the requested path.
+    pub blob: Option<Vec<u8>>,
+}
+
+fn blob_path(path: &Path) -> Result<&str> {
+    path.to_str().ok_or_else(|| Error::other("Expected a UTF-8 file path"))
+}
+
+/// List all branches without fetching document text or revision deltas.
+pub fn history_rows(database: &Path, document: &str, path: &Path) -> Result<Vec<HistoryRow>> {
+    run(async {
+        let mut db = connect(database).await?;
+        let rows = query(
+            "WITH saves AS (
+                SELECT revision, blob_id, max(saved_at) AS saved_at FROM saved_blobs
+                WHERE document = ?1 AND path = ?2 AND hash_kind = 'sha1' GROUP BY revision
+             )
+             SELECT n.id, n.parent, n.updated_at, s.blob_id FROM nodes n
+             LEFT JOIN saves s ON s.revision = n.id WHERE n.document = ?1
+             UNION ALL SELECT 0, 0, saved_at, blob_id FROM saves WHERE revision = 0
+             ORDER BY 3 DESC, 1 DESC",
+        )
+        .bind(document)
+        .bind(blob_path(path)?)
+        .exec(&mut db)
+        .await
+        .map_err(Error::other)?;
+        rows.into_iter()
+            .map(|row| {
+                let (revision, parent, time, blob) =
+                    <(i64, i64, i64, Option<Vec<u8>>)>::load(row).map_err(Error::other)?;
+                Ok(HistoryRow { revision, parent, time, blob })
+            })
+            .collect()
+    })
 }
 
 pub fn has_binding(database: &Path, path: &Path) -> Result<bool> {
@@ -334,6 +392,7 @@ pub fn save<T: Serialize>(
             path,
             state,
             revisions,
+            saved_blobs,
         } in &documents
         {
             let saved = watermark.load(Relaxed);
@@ -376,6 +435,21 @@ pub fn save<T: Serialize>(
                     );
                 }
                 batch.exec(&mut tx).await.map_err(Error::other)?;
+            }
+            for blob in saved_blobs {
+                statement(
+                    "INSERT INTO saved_blobs (document, revision, path, saved_at, hash_kind, blob_id)
+                     VALUES (?1, ?2, ?3, ?4, 'sha1', ?5)
+                     ON CONFLICT DO UPDATE SET saved_at = excluded.saved_at",
+                )
+                .bind(document)
+                .bind(blob.revision)
+                .bind(blob_path(&blob.path)?)
+                .bind(blob.saved_at)
+                .bind(blob.blob_id.to_vec())
+                .exec(&mut tx)
+                .await
+                .map_err(Error::other)?;
             }
             Document::upsert_by_id(document)
                 .current(*current)
@@ -476,8 +550,7 @@ pub fn load<W: DeserializeOwned, T>(
         run(async {
             let mut db = open_database(&temp).await?;
             db.push_schema().await.map_err(Error::other)?;
-            statement(format!("PRAGMA user_version = {}", SESSION_MIGRATIONS.len()))
-                .exec(&mut db)
+            migrate(&mut db, "session", &[], SESSION_MIGRATIONS)
                 .await
                 .map_err(Error::other)?;
             Ok(())
