@@ -795,13 +795,12 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .child(tabs)
         .child(body.size(width, h))
         .child(
-            row()
+            solid_background(row(), kit.c.bg_deep)
                 .size(width, line)
                 .items_center()
                 .child(status.expect("focused pane"))
                 .child(selector)
-                .child(m.panel_buttons(s, &kit, preview, files))
-                .fill(kit.c.bg_deep),
+                .child(m.panel_buttons(s, &kit, preview, files)),
         )
         .children(layer)
         .on_wheel(move |s: &mut Workspace, w, tx| {

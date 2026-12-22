@@ -16,7 +16,7 @@ use shared::{IMAGE_RUNTIME, decode_clipboard, image_source, paste_image};
 use tokio::sync::Semaphore;
 use untitled_core::{editor::Editor, theme::Theme};
 
-use crate::{DocumentId, Workspace};
+use crate::{DocumentId, Workspace, view::solid_background};
 
 impl Workspace {
     pub fn preview_images(&self, editor: &Editor) -> impl Fn(&str) -> Option<Image> + use<> {
@@ -241,10 +241,9 @@ impl ThumbnailState {
             Self::Failed(err) => err.to_string(),
             Self::Loading => "Loading image…".into(),
         };
-        frame
+        solid_background(frame, Color::srgb(theme["ui.menu"].bg.unwrap()))
             .center()
             .clip_soft(0.)
-            .fill(Color::srgb(theme["ui.menu"].bg.unwrap()))
             .child(text(label).color(Color::srgb(theme["ui.menu"].fg.unwrap())))
     }
 }

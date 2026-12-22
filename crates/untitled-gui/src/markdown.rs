@@ -6,7 +6,7 @@ use rune_kit::{Kit, Markdown, MarkdownStyle, mermaid::drawing};
 use unicode_width::UnicodeWidthStr;
 use untitled_markdown::{Alert, Section, alert_title};
 
-use crate::{Workspace, font::Font};
+use crate::{Workspace, font::Font, view::solid_background};
 
 #[derive(Clone)]
 pub enum Lightbox {
@@ -47,10 +47,10 @@ impl Lightbox {
                 )
             }
         };
-        el().key("lightbox")
+        solid_background(el(), kit.c.layer_01)
+            .key("lightbox")
             .absolute(0., 0.)
             .size(width, height)
-            .fill(kit.c.layer_01)
             .child(content)
             .child(
                 text("Esc · Close")

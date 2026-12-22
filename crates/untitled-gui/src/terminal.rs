@@ -466,8 +466,8 @@ impl Shell {
             })
             .child(header.w(width).absolute(0., 0.))
             .child(
-                el().size(width, (height - lh).max(0.))
-                    .fill(Color::srgb(background))
+                solid_background(el(), Color::srgb(background))
+                    .size(width, (height - lh).max(0.))
                     .absolute(0., lh),
             );
         let cursor_pos = self.cursor();

@@ -587,8 +587,8 @@ impl Workspace {
                 let style =
                     if c.line == caret.line { "ui.cursorline" } else { "ui.cursorline.secondary" };
                 page = page.child(
-                    el().size(width, line)
-                        .fill(Color::srgb(theme[style].bg.unwrap()))
+                    solid_background(el(), Color::srgb(theme[style].bg.unwrap()))
+                        .size(width, line)
                         .absolute(0., y),
                 );
             }
@@ -1033,11 +1033,10 @@ impl Workspace {
             for (i, item) in menu.into_iter().enumerate() {
                 let style = theme[if item.selected() { "ui.menu.selected" } else { "ui.menu" }];
                 page = page.child(
-                    text(menu_label(item))
+                    solid_background(text(menu_label(item)), Color::srgb(style.bg.unwrap()))
                         .key(format!("menu-{p}-{i}"))
                         .font(m.mono())
                         .color(Color::srgb(style.fg.unwrap()))
-                        .fill(Color::srgb(style.bg.unwrap()))
                         .size(width, line)
                         .clip_soft(0.)
                         .px(12.)
