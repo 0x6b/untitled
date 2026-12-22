@@ -251,17 +251,17 @@ GROUP BY model, outcome;
 
 ## Desktop chat
 
-From the manuscript, `:new-chat`, `:list-chats`, `:search-chat`, `:search-all-chats` and `:read-chat` open Ed at a new conversation, the conversation list, either search scope or the latest message. `:copy-chat` copies the conversation as Markdown. `:copy-chat-message` copies the message in the reader or the latest message. **`:send-chat` sends the current draft or retries a pending request** with the same access to open documents as Ctrl+Enter. `:stop-chat` stops the reply.
+From the manuscript, `:new-chat`, `:list-chats`, `:search-chat`, `:search-all-chats` and `:read-chat` open Ed at a new conversation, the conversation list, either search scope or the latest message. `:copy-chat` copies the conversation as Markdown. `:copy-chat-message` copies the message in the reader or the latest message. **`:send-chat` sends the current draft or retries a pending request** with the same access to open documents as pressing Enter in Ed. `:stop-chat` stops the reply.
 
 Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> or run `:ed` (also `:chat`) to show or hide Ed on the right. Set `OPENAI_API_KEY` before launching the GUI. Ed defaults to `gpt-6.1-terra` with `low` reasoning effort. Set `OPENAI_CHAT_MODEL` to choose another model that supports function calling. Other models use their own default reasoning effort.
 
 The ring beside the message box shows how much of the model’s context window the last reply used. Hover over it or press <kbd>Shift</kbd>+<kbd>Tab</kbd> in the draft to see the percentage. Ed uses the total tokens the API reports for the final request, including input and output. Typing a draft does not change the ring. It shows `?` until Ed receives usage for this conversation in the current session, or if the model limit is unknown.
 
-To ask about a passage, select it and press <kbd>Space</kbd> <kbd>r</kbd>, run `:quote`, or right-click and choose **Quote in Ed**. Ed inserts the primary selection into the draft without sending it. Add your question and press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> to send.
+To ask about a passage, select it and press <kbd>Space</kbd> <kbd>r</kbd>, run `:quote`, or right-click and choose **Quote in Ed**. Ed inserts the primary selection into the draft without sending it. Add your question and press <kbd>Enter</kbd> to send.
 
-Start the draft with `/` for commands, `/ed` for management commands, or `$` for loaded skills. Type any part of a name: `/sto` matches `/history` and `$ght` matches `$tighten`. Select with ↑ or ↓ and press <kbd>Tab</kbd>, or click a row, to complete without running it. With multiple matches and no selection, Tab extends a shared prefix but leaves a partial match intact. <kbd>Esc</kbd> closes the list without clearing the draft. <kbd>Enter</kbd> inserts a newline. <kbd>Ctrl</kbd>+<kbd>Enter</kbd> runs the command or skill as typed.
+Start the draft with `/` for commands, `/ed` for management commands, or `$` for loaded skills. Type any part of a name: `/sto` matches `/history` and `$ght` matches `$tighten`. Select with ↑ or ↓ and press <kbd>Tab</kbd>, or click a row, to complete without running it. With multiple matches and no selection, Tab extends a shared prefix but leaves a partial match intact. <kbd>Esc</kbd> closes the list without clearing the draft. <kbd>Shift</kbd>+<kbd>Enter</kbd> inserts a newline. <kbd>Enter</kbd> runs the command or skill as typed.
 
-Press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> with just `/`, `/ed` or `$` in the draft to list commands, management commands or loaded skills locally. `$` alone opens the same list as `/ed skills`.
+Press <kbd>Enter</kbd> with just `/`, `/ed` or `$` in the draft to list commands, management commands or loaded skills locally. `$` alone opens the same list as `/ed skills`.
 
 `/new`, `/history`, `/copy`, `/quote` and `/search` run locally. `/search 第三章 結び` opens an editable search across all conversations for the whole phrase, including the space. `/search` alone opens an empty search field.
 
@@ -424,8 +424,9 @@ The desktop message box starts in Insert mode (`INS`). Press `Esc` for Normal (`
 | <kbd>Ctrl</kbd>+<kbd>N</kbd> | Start a conversation associated with the active document, including scratch and GhostText drafts. |
 | <kbd>Ctrl</kbd>+<kbd>L</kbd> | List conversations, current document first. A dot marks an unsent draft. Use <kbd>j</kbd> / <kbd>k</kbd> and <kbd>Enter</kbd> to resume, or <kbd>Esc</kbd> to go back. |
 | <kbd>Ctrl</kbd>+<kbd>Q</kbd> | Quote the editor's primary selection in the draft without sending it. |
-| <kbd>Enter</kbd> / <kbd>Ctrl</kbd>+<kbd>V</kbd> | Insert a newline in Insert mode / paste text. The built-in Japanese input works here too. |
-| <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Send the whole draft from any mode. If no reply arrived, press again with an empty draft to retry. |
+| <kbd>Enter</kbd> | Confirm pending Japanese input without sending. Otherwise, send the whole draft from any mode. If no reply arrived, press again with an empty draft to retry. <kbd>Ctrl</kbd>+<kbd>Enter</kbd> still sends the draft. |
+| <kbd>Shift</kbd>+<kbd>Enter</kbd> | Insert a newline in Insert mode. |
+| <kbd>Ctrl</kbd>+<kbd>V</kbd> | Paste text. |
 | <kbd>Ctrl</kbd>+<kbd>C</kbd> | Stop receiving a reply and keep the text received so far. Proposals already in Review and tabs already opened stay in place. Wait for the reply to finish or stop it before using Ctrl+N or Ctrl+L. Switching manuscript tabs lets the reply continue. |
 | <kbd>Tab</kbd> | Read the latest message. <kbd>&#91;</kbd> / <kbd>&#93;</kbd> move between messages. Streaming continues without moving the selection. |
 | <kbd>h</kbd> / <kbd>j</kbd> / <kbd>k</kbd> / <kbd>l</kbd>, <kbd>w</kbd>, <kbd>b</kbd>, <kbd>e</kbd>, <kbd>v</kbd>, <kbd>x</kbd> | Move, select or extend by line in the read-only message. |
