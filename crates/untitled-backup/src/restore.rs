@@ -1,15 +1,18 @@
 //! The external editor lock covers planning, switching and recovery. A published
 //! journal means roll back; unlinking it commits all the directory switches.
+#[cfg(unix)]
+use std::fs::Permissions;
 use std::{
     collections::BTreeMap,
-    fs::{self, File},
+    fs::{File, Metadata, create_dir_all, remove_file, symlink_metadata},
     io::{Error, ErrorKind, Result, Write},
     path::{Component, Path, PathBuf},
 };
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use tempfile::{NamedTempFile, TempDir};
+use serde_json::{from_reader, to_writer};
+use tempfile::{Builder, NamedTempFile, TempDir};
 use uuid::Uuid;
 
 use super::{archive::Contents, command::Roots};
@@ -26,8 +29,8 @@ pub(crate) struct Plan {
     id: u128,
 }
 
-fn metadata(path: &Path) -> Result<Option<fs::Metadata>> {
-    match fs::symlink_metadata(path) {
+fn metadata(path: &Path) -> Result<Option<Metadata>> {
+    match symlink_metadata(path) {
         Ok(m) => Ok(Some(m)),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
@@ -46,30 +49,20 @@ fn directory(path: &Path) -> Result<bool> {
         }
     }
     if !m.is_dir() {
-        return Err(Error::other(format!(
-            "Not a real directory: {}",
-            path.display()
-        )));
+        return Err(Error::other(format!("Not a real directory: {}", path.display())));
     }
     Ok(true)
 }
 
 fn layout(roots: &Roots) -> Result<[PathBuf; 3]> {
-    let paths = [
-        roots.state.clone(),
-        roots.data.clone(),
-        roots.config.clone(),
-    ];
+    let paths = [roots.state.clone(), roots.data.clone(), roots.config.clone()];
     for path in &paths {
         if !path.is_absolute()
             || path.file_name().is_none_or(|n| n != "untitled")
             || path.components().any(|c| c == Component::ParentDir)
             || paths.iter().any(|p| p != path && path.starts_with(p))
         {
-            return Err(Error::other(format!(
-                "Unsafe restore root: {}",
-                path.display()
-            )));
+            return Err(Error::other(format!("Unsafe restore root: {}", path.display())));
         }
         for ancestor in path.ancestors() {
             directory(ancestor)?;
@@ -133,10 +126,7 @@ impl Plan {
             if let Some(old) = retired
                 && metadata(&old)?.is_some()
             {
-                return Err(Error::new(
-                    ErrorKind::AlreadyExists,
-                    old.display().to_string(),
-                ));
+                return Err(Error::new(ErrorKind::AlreadyExists, old.display().to_string()));
             }
         }
         Ok(())
@@ -160,17 +150,14 @@ impl Plan {
         let mut stages = Vec::new();
         for (root, _) in self.paths() {
             let parent = root.parent().unwrap();
-            fs::create_dir_all(parent)?;
-            let mut builder = tempfile::Builder::new();
+            create_dir_all(parent)?;
+            let mut builder = Builder::new();
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                builder.permissions(fs::Permissions::from_mode(0o700));
+                builder.permissions(Permissions::from_mode(0o700));
             }
-            let stage = builder
-                .prefix(&self.token())
-                .rand_bytes(0)
-                .tempdir_in(parent)?;
+            let stage = builder.prefix(&self.token()).rand_bytes(0).tempdir_in(parent)?;
             File::create_new(stage.path().join(self.token()))?.sync_all()?;
             stages.push(stage);
         }
@@ -187,9 +174,9 @@ impl Plan {
             }
             let target = stage.join(name);
             if key == "config/ed/" {
-                fs::create_dir_all(target)?;
+                create_dir_all(target)?;
             } else {
-                fs::create_dir_all(target.parent().unwrap())?;
+                create_dir_all(target.parent().unwrap())?;
                 let mut file = File::create_new(target)?;
                 file.write_all(bytes)?;
                 file.sync_all()?;
@@ -204,7 +191,7 @@ impl Plan {
     fn publish(&self) -> Result<()> {
         let path = self.journal();
         let mut file = NamedTempFile::new_in(path.parent().unwrap())?;
-        serde_json::to_writer(&mut file, self)?;
+        to_writer(&mut file, self)?;
         file.as_file().sync_all()?;
         file.persist_noclobber(path)?;
         Ok(())
@@ -219,7 +206,7 @@ impl Plan {
             rename(&root.with_file_name(self.token()), &root)?;
             sync_parent(&root)?;
         }
-        fs::remove_file(self.journal())
+        remove_file(self.journal())
     }
 
     fn commit(&self) -> Result<()> {
@@ -234,7 +221,7 @@ impl Plan {
         // until the journal unlink is durable in case it reappears after a crash.
         if sync_parent(&self.journal()).is_ok() {
             for (root, _) in self.paths() {
-                let _ = fs::remove_file(root.join(self.token()));
+                let _ = remove_file(root.join(self.token()));
             }
         }
         Ok(())
@@ -247,16 +234,9 @@ impl Plan {
             let present = directory(&root)?;
             let installed =
                 present && metadata(&root.join(self.token()))?.is_some_and(|m| m.is_file());
-            let moved = retired
-                .as_deref()
-                .map(directory)
-                .transpose()?
-                .unwrap_or(false);
+            let moved = retired.as_deref().map(directory).transpose()?.unwrap_or(false);
             if (retired.is_some() && !moved) != (present && !installed) {
-                return Err(Error::other(format!(
-                    "Ambiguous restore state: {}",
-                    root.display()
-                )));
+                return Err(Error::other(format!("Ambiguous restore state: {}", root.display())));
             }
             if installed {
                 rename(&root, &root.with_file_name(self.token()))?;
@@ -276,7 +256,7 @@ impl Plan {
         if let Some(e) = failure {
             return Err(e);
         }
-        fs::remove_file(self.journal())
+        remove_file(self.journal())
     }
 }
 
@@ -289,7 +269,7 @@ pub(crate) fn recover(roots: &Roots) -> Result<()> {
         return Err(Error::other("Invalid restore journal"));
     }
     let paths = layout(roots)?;
-    let plan: Plan = serde_json::from_reader(File::open(journal)?)?;
+    let plan: Plan = from_reader(File::open(journal)?)?;
     if plan.roots != paths
         || plan.existing.iter().any(|p| !paths.contains(p))
         || plan.stamp.len() != 25
@@ -298,15 +278,9 @@ pub(crate) fn recover(roots: &Roots) -> Result<()> {
             .bytes()
             .all(|c| c.is_ascii_digit() || matches!(c, b'T' | b'Z'))
     {
-        return Err(Error::other(
-            "Restore journal does not match editor directories",
-        ));
+        return Err(Error::other("Restore journal does not match editor directories"));
     }
-    Plan {
-        roots: paths,
-        ..plan
-    }
-    .rollback()
+    Plan { roots: paths, ..plan }.rollback()
 }
 
 fn sync_parent(path: &Path) -> Result<()> {
@@ -327,10 +301,7 @@ fn rename(from: &Path, to: &Path) -> Result<()> {
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn rename(from: &Path, to: &Path) -> Result<()> {
     if metadata(to)?.is_some() {
-        return Err(Error::new(
-            ErrorKind::AlreadyExists,
-            to.display().to_string(),
-        ));
+        return Err(Error::new(ErrorKind::AlreadyExists, to.display().to_string()));
     }
     fs::rename(from, to)
 }

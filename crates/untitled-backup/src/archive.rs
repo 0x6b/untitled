@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, File},
-    io::{self, Cursor, Error, ErrorKind, Read, Write},
+    fs::{File, read_dir},
+    io::{Cursor, Error, ErrorKind, Read, Result, Write},
     path::Path,
 };
 
@@ -11,6 +11,7 @@ use rusqlite::{
     backup::{Backup, StepResult},
 };
 use serde::{Deserialize, Serialize};
+use serde_json::{from_slice, to_vec_pretty};
 use sha2::{Digest, Sha256};
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
@@ -71,29 +72,26 @@ fn invalid(message: &str) -> Error {
     Error::new(ErrorKind::InvalidData, message.to_owned())
 }
 
-fn bounded(size: usize, limit: usize) -> io::Result<()> {
+fn bounded(size: usize, limit: usize) -> Result<()> {
     if size > limit {
         return Err(invalid("Backup limit exceeded"));
     }
     Ok(())
 }
 
-fn read(reader: impl Read, limit: usize) -> io::Result<Vec<u8>> {
+fn read(reader: impl Read, limit: usize) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     reader.take(limit as u64 + 1).read_to_end(&mut bytes)?;
     bounded(bytes.len(), limit)?;
     Ok(bytes)
 }
 
-fn exists(path: &Path, directory: bool) -> io::Result<bool> {
+fn exists(path: &Path, directory: bool) -> Result<bool> {
     match path.symlink_metadata() {
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e),
         Ok(m) if if directory { m.is_dir() } else { m.is_file() } => Ok(true),
-        Ok(_) => Err(invalid(&format!(
-            "Unexpected file type: {}",
-            path.display()
-        ))),
+        Ok(_) => Err(invalid(&format!("Unexpected file type: {}", path.display()))),
     }
 }
 
@@ -122,7 +120,7 @@ fn allowed(path: &str) -> bool {
 }
 
 // Only descend into the two resource trees of each skill. Never walk a symlink.
-fn config_paths(root: &Path) -> io::Result<BTreeSet<String>> {
+fn config_paths(root: &Path) -> Result<BTreeSet<String>> {
     let mut paths = BTreeSet::new();
     if !exists(root, true)? || !exists(&root.join("ed"), true)? {
         return Ok(paths);
@@ -131,7 +129,7 @@ fn config_paths(root: &Path) -> io::Result<BTreeSet<String>> {
     let mut pending = vec![String::from("ed")];
     let mut visited = 0;
     while let Some(dir) = pending.pop() {
-        for child in fs::read_dir(root.join(&dir))? {
+        for child in read_dir(root.join(&dir))? {
             visited += 1;
             bounded(visited, MAX_ENTRIES)?;
             let child = child?;
@@ -165,17 +163,13 @@ fn config_paths(root: &Path) -> io::Result<BTreeSet<String>> {
     Ok(paths)
 }
 
-fn snapshot(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
+fn snapshot(path: &Path, limit: usize) -> Result<Vec<u8>> {
     // READ_ONLY alone can still create sidecars. Under the editor lock, use
     // immutable only for a clean database: it would ignore a live WAL.
     let wal = exists(&path.with_extension("sqlite-wal"), false)?;
     exists(&path.with_extension("sqlite-shm"), false)?;
     let journal = exists(&path.with_extension("sqlite-journal"), false)?;
-    let mode = if wal || journal {
-        "readonly_shm=1"
-    } else {
-        "immutable=1"
-    };
+    let mode = if wal || journal { "readonly_shm=1" } else { "immutable=1" };
     let name = path
         .to_str()
         .ok_or_else(|| invalid("Non-UTF8 database path"))?
@@ -215,7 +209,7 @@ fn snapshot(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
 
 // Mirror the layouts accepted by untitled-store, including unversioned
 // predecessors. Never run the store's migrations while inspecting a backup.
-fn database(path: &str, bytes: &[u8]) -> io::Result<i64> {
+fn database(path: &str, bytes: &[u8]) -> Result<i64> {
     let (max, checks): (i64, &[(i64, &str)]) = match path {
         "state/session.sqlite" => (
             3,
@@ -225,18 +219,9 @@ fn database(path: &str, bytes: &[u8]) -> io::Result<i64> {
                     0,
                     "id, current, active_tip, undo_len, disk, disk_undo_len, last, closed, state, created_at, updated_at FROM documents",
                 ),
-                (
-                    0,
-                    "document, id, parent, delta, created_at, updated_at FROM nodes",
-                ),
-                (
-                    0,
-                    "path, document, created_at, updated_at FROM file_bindings",
-                ),
-                (
-                    3,
-                    "document, revision, path, saved_at, hash_kind, blob_id FROM saved_blobs",
-                ),
+                (0, "document, id, parent, delta, created_at, updated_at FROM nodes"),
+                (0, "path, document, created_at, updated_at FROM file_bindings"),
+                (3, "document, revision, path, saved_at, hash_kind, blob_id FROM saved_blobs"),
             ],
         ),
         "state/ime.sqlite" => (
@@ -244,10 +229,7 @@ fn database(path: &str, bytes: &[u8]) -> io::Result<i64> {
             &[
                 (0, "id, reading, spelling FROM candidates"),
                 (0, "id, prefix, suffix, split FROM boundaries"),
-                (
-                    0,
-                    "id, reading, spelling, confirmations, last_confirmed FROM phrases",
-                ),
+                (0, "id, reading, spelling, confirmations, last_confirmed FROM phrases"),
             ],
         ),
         "state/chat.sqlite" => (
@@ -258,18 +240,12 @@ fn database(path: &str, bytes: &[u8]) -> io::Result<i64> {
                 (2, "created_at FROM messages"),
                 (3, "title, title_source, replied FROM threads"),
                 (4, "parent_thread_id, parent_message_count FROM threads"),
-                (
-                    5,
-                    "thread_id, position, item, edits, accepted, sequence FROM review_items",
-                ),
+                (5, "thread_id, position, item, edits, accepted, sequence FROM review_items"),
                 (5, "parent_decisions FROM threads"),
                 (6, "thread_id, position, metadata FROM skill_uses"),
                 (7, "thread_id, position, name FROM message_targets"),
                 (8, "btw_parent, btw_snapshot FROM threads"),
-                (
-                    9,
-                    "sequence, thread_id, position, item, attempt, agent_id, record FROM research",
-                ),
+                (9, "sequence, thread_id, position, item, attempt, agent_id, record FROM research"),
                 (9, "parent_research FROM threads"),
                 (10, "path FROM review_items"),
             ],
@@ -317,16 +293,13 @@ fn database(path: &str, bytes: &[u8]) -> io::Result<i64> {
 }
 
 impl Entry {
-    fn new(path: &str, bytes: &[u8]) -> io::Result<Self> {
+    fn new(path: &str, bytes: &[u8]) -> Result<Self> {
         let user_version = if path.starts_with("state/") && path.ends_with(".sqlite") {
             Some(database(path, bytes)?)
         } else {
             None
         };
-        let sha256 = Sha256::digest(bytes)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
+        let sha256 = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
         Ok(Self {
             path: path.into(),
             size: bytes.len(),
@@ -344,7 +317,7 @@ fn absent(files: &[Entry]) -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn create(roots: &Roots) -> io::Result<Vec<u8>> {
+pub(crate) fn create(roots: &Roots) -> Result<Vec<u8>> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default();
     let mut files = Vec::new();
@@ -352,11 +325,7 @@ pub(crate) fn create(roots: &Roots) -> io::Result<Vec<u8>> {
     exists(&roots.state, true)?;
     exists(&roots.data, true)?;
     let config = config_paths(&roots.config)?;
-    for name in config
-        .iter()
-        .map(String::as_str)
-        .chain(TARGETS[..5].iter().copied())
-    {
+    for name in config.iter().map(String::as_str).chain(TARGETS[..5].iter().copied()) {
         let (prefix, rel) = name.split_once('/').unwrap();
         let root = match prefix {
             "state" => &roots.state,
@@ -426,7 +395,7 @@ pub(crate) fn create(roots: &Roots) -> io::Result<Vec<u8>> {
         files,
         exclusions: EXCLUSIONS.iter().map(|&s| s.into()).collect(),
     };
-    let bytes = serde_json::to_vec_pretty(&manifest)?;
+    let bytes = to_vec_pretty(&manifest)?;
     bounded(bytes.len(), remaining.min(MAX_MANIFEST))?;
     zip.start_file("manifest.json", options)?;
     zip.write_all(&bytes)?;
@@ -435,7 +404,7 @@ pub(crate) fn create(roots: &Roots) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub(crate) fn inspect(bytes: &[u8]) -> io::Result<Contents> {
+pub(crate) fn inspect(bytes: &[u8]) -> Result<Contents> {
     bounded(bytes.len(), LIMIT)?;
     // Version 1 emits a single-disk ZIP without comments or ZIP64. Compare
     // the on-disk count because ZipArchive indexes by name and folds duplicates.
@@ -467,9 +436,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> io::Result<Contents> {
             || entry.name_raw() != name.as_bytes()
             || bytes.get(header - 4..header - 2) != Some(&(name.len() as u16).to_le_bytes())
             || bytes.get(header..header + name.len()) != Some(name.as_bytes())
-            || entry
-                .unix_mode()
-                .is_some_and(|mode| mode & 0o170000 != kind)
+            || entry.unix_mode().is_some_and(|mode| mode & 0o170000 != kind)
             || entry.is_dir() != directory
             || entry.is_symlink()
             || (name != "manifest.json" && !allowed(&name))
@@ -495,7 +462,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> io::Result<Contents> {
         }
         remaining -= size;
         if name == "manifest.json" {
-            manifest = Some(serde_json::from_slice::<Manifest>(&data)?);
+            manifest = Some(from_slice::<Manifest>(&data)?);
         } else {
             files.insert(name, data);
         }
@@ -517,9 +484,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> io::Result<Contents> {
     }
     let mut seen = BTreeSet::new();
     for entry in &manifest.files {
-        let data = files
-            .get(&entry.path)
-            .ok_or_else(|| invalid("Missing backup file"))?;
+        let data = files.get(&entry.path).ok_or_else(|| invalid("Missing backup file"))?;
         if !seen.insert(&entry.path)
             || Entry::new(&entry.path, data)? != *entry
             || entry

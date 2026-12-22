@@ -1,17 +1,28 @@
-use super::*;
+#[cfg(test)]
+use std::error::Error;
+#[cfg(all(test, unix))]
+use std::os::unix::fs::symlink;
+use std::{fs, io, result::Result};
+
+#[cfg(test)]
+use serde_json::to_vec;
 use tempfile::tempdir;
+#[cfg(test)]
+use untitled_core::editor;
+
+use super::*;
 
 #[test]
 fn restored_scratch_keeps_its_ed_thread_and_ime_learning() -> io::Result<()> {
-    use crate::restore::Plan;
-    use untitled_core::editor::session::Session;
     use untitled_store::{chat, ime};
+
+    use crate::restore::Plan;
 
     let dir = tempdir()?;
     let roots = roots(&dir.path().canonicalize()?);
     fs::create_dir_all(&roots.state)?;
     let db = roots.state.join("session.sqlite");
-    let mut session = Session::restore(&db)?;
+    let mut session = editor::session::Session::restore(&db)?;
     session.add(None)?;
     session.active().paste_markdown(Ok("原稿".into()));
     session.persist(&db)?;
@@ -23,13 +34,11 @@ fn restored_scratch_keeps_its_ed_thread_and_ime_learning() -> io::Result<()> {
     drop(session);
     chat::Store::open(&chat::path(&db))?.save(&mut thread)?;
     let mut learning = ime::Rows::default();
-    learning
-        .candidates
-        .push_back(("げんこう".into(), "原稿".into()));
+    learning.candidates.push_back(("げんこう".into(), "原稿".into()));
     ime::Store::open(&db)?.0.save(&learning)?;
     let bytes = create(&roots)?;
     Plan::new(&roots)?.apply(&inspect(&bytes)?)?;
-    let mut session = Session::restore(&db)?;
+    let mut session = editor::session::Session::restore(&db)?;
     assert_eq!(session.active().buffer.text(), "原稿");
     let document = session.active().persistent_document_id().unwrap();
     assert_eq!(
@@ -72,22 +81,15 @@ fn round_trip_only_selected_files() -> io::Result<()> {
     let contents = inspect(&create(&roots)?)?;
     assert_eq!(contents.files.len(), 7);
     assert!(contents.files["config/ed/"].is_empty());
-    assert_eq!(
-        contents.files["config/ed/skills/日本語/assets/picture"],
-        [0, 255]
-    );
-    assert_eq!(
-        contents.files["config/ed/skills/日本語/references/deep/file"],
-        b"reference"
-    );
+    assert_eq!(contents.files["config/ed/skills/日本語/assets/picture"], [0, 255]);
+    assert_eq!(contents.files["config/ed/skills/日本語/references/deep/file"], b"reference");
     assert_eq!(contents.app, env!("CARGO_PKG_VERSION"));
     assert_eq!(contents.filekey, FILEKEY);
     Ok(())
 }
 
 #[test]
-fn committed_wal_survives_without_migration_or_sidecars() -> Result<(), Box<dyn std::error::Error>>
-{
+fn committed_wal_survives_without_migration_or_sidecars() -> Result<(), Box<dyn Error>> {
     let dir = tempdir()?;
     let roots = roots(dir.path());
     fs::create_dir_all(&roots.state)?;
@@ -112,10 +114,7 @@ fn committed_wal_survives_without_migration_or_sidecars() -> Result<(), Box<dyn 
         restored.query_row("SELECT draft FROM threads", [], |r| r.get::<_, String>(0))?,
         "draft"
     );
-    assert_eq!(
-        restored.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
-        0
-    );
+    assert_eq!(restored.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?, 0);
     drop(db);
     create(&roots)?;
     assert!(!path.with_extension("sqlite-wal").exists());
@@ -124,7 +123,7 @@ fn committed_wal_survives_without_migration_or_sidecars() -> Result<(), Box<dyn 
 }
 
 #[test]
-fn legacy_session_is_only_a_fallback() -> Result<(), Box<dyn std::error::Error>> {
+fn legacy_session_is_only_a_fallback() -> Result<(), Box<dyn Error>> {
     let dir = tempdir()?;
     let roots = roots(dir.path());
     fs::create_dir_all(&roots.state)?;
@@ -134,11 +133,7 @@ fn legacy_session_is_only_a_fallback() -> Result<(), Box<dyn std::error::Error>>
         CREATE TABLE documents(id, current, active_tip, undo_len, disk, disk_undo_len, last, closed, state, created_at, updated_at);
         CREATE TABLE nodes(document, id, parent, delta, created_at, updated_at);
         CREATE TABLE file_bindings(path, document, created_at, updated_at)")?;
-    assert!(
-        inspect(&create(&roots)?)?
-            .files
-            .contains_key("state/session.sqlite")
-    );
+    assert!(inspect(&create(&roots)?)?.files.contains_key("state/session.sqlite"));
     assert!(path.exists());
     db.execute_batch("PRAGMA user_version=3")?;
     assert!(create(&roots).is_err());
@@ -176,13 +171,9 @@ fn rejects_invalid_entries_even_with_valid_checksums() -> io::Result<()> {
         };
         let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
         zip.start_file(path, SimpleFileOptions::default())?;
-        zip.write_all(if path == "state/rune-font.json" {
-            b"two"
-        } else {
-            b"one"
-        })?;
+        zip.write_all(if path == "state/rune-font.json" { b"two" } else { b"one" })?;
         zip.start_file("manifest.json", SimpleFileOptions::default())?;
-        zip.write_all(&serde_json::to_vec(&manifest)?)?;
+        zip.write_all(&to_vec(&manifest)?)?;
         assert!(inspect(&zip.finish()?.into_inner()).is_err(), "{path}");
     }
     assert!(inspect(b"invalid").is_err());
@@ -219,7 +210,7 @@ fn refuses_linked_skills() -> io::Result<()> {
     let roots = roots(dir.path());
     let skills = roots.config.join("ed/skills");
     fs::create_dir_all(&skills)?;
-    std::os::unix::fs::symlink(dir.path(), skills.join("link"))?;
+    symlink(dir.path(), skills.join("link"))?;
     assert!(create(&roots).is_err());
     Ok(())
 }

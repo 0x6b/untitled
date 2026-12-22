@@ -1,7 +1,13 @@
+use std::fs;
+#[cfg(all(test, unix))]
+use std::os::unix::fs::symlink;
+
+use tempfile::tempdir;
+
 use super::*;
 
 fn setup() -> Result<(TempDir, Roots)> {
-    let temp = tempfile::tempdir()?;
+    let temp = tempdir()?;
     let base = temp.path().canonicalize()?;
     let roots = Roots {
         state: base.join("state/untitled"),
@@ -36,10 +42,7 @@ fn planning_is_read_only_and_commit_replaces_whole_directories() -> Result<()> {
     assert!(!plan.journal().exists());
     let paths = plan.paths();
     assert_eq!(paths.len(), 3);
-    assert_eq!(
-        paths[0].1.as_ref().unwrap().file_name(),
-        paths[2].1.as_ref().unwrap().file_name()
-    );
+    assert_eq!(paths[0].1.as_ref().unwrap().file_name(), paths[2].1.as_ref().unwrap().file_name());
     assert!(paths[1].1.is_none());
     plan.apply(&contents())?;
     recover(&roots)?;
@@ -153,7 +156,7 @@ fn refuses_nested_and_linked_roots() -> Result<()> {
     #[cfg(unix)]
     {
         roots.data = roots.state.with_file_name("alias/untitled");
-        std::os::unix::fs::symlink(&roots.config, roots.data.parent().unwrap())?;
+        symlink(&roots.config, roots.data.parent().unwrap())?;
         assert!(Plan::new(&roots).is_err());
     }
     Ok(())

@@ -4,7 +4,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{restore, server};
+use dirs::{config_dir, data_local_dir, state_dir};
+use tokio::runtime::Builder;
+
+use super::{restore::recover, server};
 
 pub(super) const LIMIT: usize = 512 * 1024 * 1024;
 pub(super) const FILEKEY: &str = "1.13.1";
@@ -15,12 +18,7 @@ pub struct Options {
     #[arg(long, group = "utility", conflicts_with = "paths")]
     backup: bool,
     /// Restore an encrypted backup after confirmation. Close both editors first.
-    #[arg(
-        long,
-        value_name = "FILE.zip.filekey",
-        group = "utility",
-        conflicts_with = "paths"
-    )]
+    #[arg(long, value_name = "FILE.zip.filekey", group = "utility", conflicts_with = "paths")]
     restore: Option<PathBuf>,
 }
 
@@ -37,9 +35,9 @@ impl Roots {
                 .ok_or_else(|| Error::other("Missing user directory"))
         };
         Ok(Self {
-            state: root(dirs::state_dir().or_else(dirs::data_local_dir))?,
-            data: root(dirs::data_local_dir())?,
-            config: root(dirs::config_dir())?,
+            state: root(state_dir().or_else(data_local_dir))?,
+            data: root(data_local_dir())?,
+            config: root(config_dir())?,
         })
     }
 
@@ -70,7 +68,7 @@ fn lock(path: &Path, create: bool) -> Result<File> {
 pub fn lock_editor() -> Result<File> {
     let roots = Roots::current()?;
     let guard = roots.lock()?;
-    restore::recover(&roots)?;
+    recover(&roots)?;
     Ok(guard)
 }
 
@@ -87,8 +85,8 @@ impl Options {
             Err(e) if e.kind() == ErrorKind::NotFound => None,
             result => Some(result?),
         };
-        restore::recover(&roots)?;
-        tokio::runtime::Builder::new_current_thread()
+        recover(&roots)?;
+        Builder::new_current_thread()
             .enable_all()
             .build()?
             .block_on(server::run(roots, legacy, self.restore))

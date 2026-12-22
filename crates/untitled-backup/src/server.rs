@@ -1,9 +1,12 @@
 use std::{
     env::current_dir,
+    fmt::Write as _,
     fs::File,
     io::{Error, ErrorKind, Read, Result, Seek, SeekFrom, Write},
+    mem::replace,
     net::Ipv4Addr,
     path::PathBuf,
+    pin::pin,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -13,21 +16,29 @@ use axum::{
     body::Bytes,
     extract::{DefaultBodyLimit, Query, Request, State},
     http::{Method, StatusCode, Uri},
-    middleware::{self, Next},
-    response::{IntoResponse, Response},
+    middleware::{Next, from_fn_with_state},
+    response::{Html, IntoResponse, Response},
     routing::{get, post},
+    serve,
 };
 use jiff::Timestamp;
+use open::that_detached_with_timeout;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tempfile::NamedTempFile;
-use tokio::{net::TcpListener, sync::oneshot, time::sleep};
+use tokio::{
+    net::TcpListener,
+    select,
+    sync::oneshot::{Sender, channel},
+    time::{sleep, timeout},
+};
+use untitled_markdown::PREVIEW_CSS;
 use uuid::Uuid;
 
 use super::{
-    archive,
+    archive::{Contents, create, inspect},
     command::{FILEKEY, LIMIT, Roots},
-    restore,
+    restore::Plan,
 };
 
 #[cfg(test)]
@@ -40,34 +51,20 @@ const SEALED_LIMIT: usize = LIMIT + 2 * 1024 * 1024;
 
 enum Operation {
     Closed,
-    Backup {
-        name: String,
-    },
-    Encrypt {
-        name: String,
-        zip: Vec<u8>,
-        output: NamedTempFile,
-    },
-    Decrypt {
-        path: PathBuf,
-        input: File,
-        size: usize,
-        zip: Vec<u8>,
-    },
-    Confirm {
-        plan: restore::Plan,
-        contents: archive::Contents,
-    },
+    Backup { name: String },
+    Encrypt { name: String, zip: Vec<u8>, output: NamedTempFile },
+    Decrypt { path: PathBuf, input: File, size: usize, zip: Vec<u8> },
+    Confirm { plan: Plan, contents: Contents },
 }
 
 struct Session {
     roots: Roots,
     legacy: Option<File>,
     operation: Operation,
-    done: Option<oneshot::Sender<Result<String>>>,
+    done: Option<Sender<Result<String>>>,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Clone, Copy, Deserialize, Default)]
 struct Range {
     #[serde(default)]
     start: usize,
@@ -122,10 +119,7 @@ fn save(mut output: NamedTempFile, name: &str, size: usize) -> Result<PathBuf> {
             Err(e) if e.error.kind() == ErrorKind::AlreadyExists => {
                 output = e.file;
                 n += 1;
-                path = dir.join(format!(
-                    "{}-{n:02}.zip.filekey",
-                    name.trim_end_matches(".zip")
-                ));
+                path = dir.join(format!("{}-{n:02}.zip.filekey", name.trim_end_matches(".zip")));
             }
             Err(e) => return Err(e.error),
             Ok(_) => return Ok(path),
@@ -140,7 +134,7 @@ impl Session {
         }
     }
 
-    fn request(&mut self, path: &str, range: Range, body: Bytes) -> Result<Response> {
+    fn request(&mut self, path: &str, range: Range, body: &[u8]) -> Result<Response> {
         use Operation::*;
         let result = match (path, &mut self.operation) {
             ("/cancel", _) => {
@@ -154,7 +148,7 @@ impl Session {
                 json!({"mode":"restore", "name":path.file_name().unwrap().to_string_lossy(), "size":size, "app":APP, "filekey":FILEKEY})
             }
             ("/prepare", Backup { name }) => {
-                let zip = archive::create(&self.roots)?;
+                let zip = create(&self.roots)?;
                 let size = zip.len();
                 self.operation = Encrypt {
                     name: name.clone(),
@@ -184,19 +178,18 @@ impl Session {
                 if output.stream_position()? + body.len() as u64 > SEALED_LIMIT as u64 {
                     return Err(Error::other("Encrypted output too large"));
                 }
-                output.write_all(&body)?;
+                output.write_all(body)?;
                 Value::Null
             }
             ("/chunk", Decrypt { zip, .. }) => {
                 if zip.len() + body.len() > LIMIT {
                     return Err(Error::other("Backup exceeds 512 MiB"));
                 }
-                zip.extend_from_slice(&body);
+                zip.extend_from_slice(body);
                 Value::Null
             }
             ("/finish", Encrypt { .. }) => {
-                let Encrypt { name, zip, output } = std::mem::replace(&mut self.operation, Closed)
-                else {
+                let Encrypt { name, zip, output } = replace(&mut self.operation, Closed) else {
                     unreachable!()
                 };
                 let file = save(output, &name, zip.len())?;
@@ -205,21 +198,20 @@ impl Session {
                 json!({"message":message})
             }
             ("/finish", Decrypt { zip, .. }) => {
-                let contents = archive::inspect(zip)?;
-                let plan = restore::Plan::new(&self.roots)?;
+                let contents = inspect(zip)?;
+                let plan = Plan::new(&self.roots)?;
                 let info = json!({"app":contents.app, "filekey":contents.filekey, "created":contents.created, "paths":plan.paths()});
                 self.operation = Confirm { plan, contents };
                 info
             }
             ("/apply", Confirm { .. }) => {
-                let Confirm { plan, contents } = std::mem::replace(&mut self.operation, Closed)
-                else {
+                let Confirm { plan, contents } = replace(&mut self.operation, Closed) else {
                     unreachable!()
                 };
                 let mut message = String::from("Restored backup.");
                 for (_, retired) in plan.paths() {
                     if let Some(path) = retired {
-                        message.push_str(&format!("\nPrevious data: {}", path.display()));
+                        let _ = write!(message, "\nPrevious data: {}", path.display());
                     }
                 }
                 drop(self.legacy.take());
@@ -301,7 +293,7 @@ async fn api(
     if session.done.is_none() {
         return StatusCode::GONE.into_response();
     }
-    match session.request(uri.path(), range, body) {
+    match session.request(uri.path(), range, &body) {
         Ok(response) => response,
         Err(e) => {
             let message = e.to_string();
@@ -313,35 +305,22 @@ async fn api(
 
 fn routes(local: Arc<Local>) -> Router {
     Router::new()
-        .route(
-            "/",
-            get(async || axum::response::Html(include_str!("../web/index.html"))),
-        )
+        .route("/", get(async || Html(include_str!("../web/index.html"))))
         .route(
             "/app.js",
-            get(async || {
-                (
-                    [("content-type", "text/javascript")],
-                    include_str!("../web/app.js"),
-                )
-            }),
+            get(async || ([("content-type", "text/javascript")], include_str!("../web/app.js"))),
         )
         .route(
             "/assets/github-markdown.css",
-            get(async || ([("content-type", "text/css; charset=utf-8")], untitled_markdown::PREVIEW_CSS)),
+            get(async || ([("content-type", "text/css; charset=utf-8")], PREVIEW_CSS)),
         )
         .route(
             "/style.css",
-            get(async || {
-                (
-                    [("content-type", "text/css")],
-                    include_str!("../web/style.css"),
-                )
-            }),
+            get(async || ([("content-type", "text/css")], include_str!("../web/style.css"))),
         )
         .route("/{command}", post(api))
         .layer(DefaultBodyLimit::max(CHUNK))
-        .layer(middleware::from_fn_with_state(local.clone(), protect))
+        .layer(from_fn_with_state(local.clone(), protect))
         .with_state(local)
 }
 
@@ -355,13 +334,8 @@ pub(super) async fn run(
     let host = format!("localhost:{}", socket.local_addr()?.port());
     let token = Uuid::new_v4().simple().to_string();
     let url = format!("http://{host}/#{token}");
-    let (done, result) = oneshot::channel();
-    let session = Mutex::new(Session {
-        roots,
-        legacy,
-        operation,
-        done: Some(done),
-    });
+    let (done, result) = channel();
+    let session = Mutex::new(Session { roots, legacy, operation, done: Some(done) });
     let local = Arc::new(Local {
         host,
         launch: Mutex::new(Some(token)),
@@ -369,24 +343,24 @@ pub(super) async fn run(
         session,
     });
     let router = routes(local.clone());
-    open::that_detached_with_timeout(url, Duration::from_millis(500))
+    that_detached_with_timeout(url, Duration::from_millis(500))
         .map_err(|_| Error::other("Could not open the browser"))?;
     println!("untitled {APP} · FileKey {FILEKEY}\nContinue in your browser.");
-    let (stop, stopped) = oneshot::channel();
-    let server = axum::serve(socket, router).with_graceful_shutdown(async {
+    let (stop, stopped) = channel();
+    let server = serve(socket, router).with_graceful_shutdown(async {
         let _ = stopped.await;
     });
-    let mut server = std::pin::pin!(std::future::IntoFuture::into_future(server));
-    let outcome = tokio::select! {
+    let mut server = pin!(std::future::IntoFuture::into_future(server));
+    let outcome = select! {
         biased;
         value = result => value.map_err(Error::other)?,
         result = &mut server => return result,
-        _ = sleep(Duration::from_secs(15 * 60)) => Err(Error::other("Browser session expired")),
+        () = sleep(Duration::from_secs(15 * 60)) => Err(Error::other("Browser session expired")),
         _ = tokio::signal::ctrl_c() => Err(Error::other("Cancelled")),
     };
     local.session.lock().unwrap().done.take();
     let _ = stop.send(());
-    let _ = tokio::time::timeout(Duration::from_secs(2), server).await;
+    let _ = timeout(Duration::from_secs(2), server).await;
     println!("{}", outcome?);
     Ok(())
 }
