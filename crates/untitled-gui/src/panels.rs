@@ -44,7 +44,7 @@ impl Panels {
                 w.editor += w.ed - size;
                 w.ed = size;
             }
-            Panel::Preview => unreachable!("preview uses the editor area"),
+            Panel::Preview | Panel::Terminal => unreachable!("only side panels resize horizontally"),
         }
         self.visible.set(Some(w));
     }

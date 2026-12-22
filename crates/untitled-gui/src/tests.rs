@@ -885,7 +885,7 @@ fn space_v_toggles_the_embedded_preview_from_the_editor() {
         assert_eq!(rt.find("preview").is_some(), open);
         rt.frame(0.3);
         let y = rt.find("status-bar").unwrap().1;
-        for key in ["files", "native-preview", "ed"] {
+        for key in ["files", "toggle-outline", "native-preview", "toggle-terminal", "ed"] {
             let (x, button_y) = rt.find(key).unwrap();
             assert!((760. - view::PANEL_BUTTONS..760.).contains(&x), "{key} x={x}, open={open}");
             assert!((button_y - y).abs() <= 1., "{key} y={button_y}");

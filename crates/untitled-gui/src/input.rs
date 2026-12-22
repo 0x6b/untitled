@@ -112,6 +112,9 @@ impl Workspace {
     }
 
     pub fn toggle(&mut self, panel: Panel, tx: &mut Tx) {
+        if panel == Panel::Terminal {
+            return self.gui(GuiCommand::ToggleTerminal, tx);
+        }
         if panel == Panel::Preview {
             if self.session.get_mut().tabs.is_empty() {
                 return;
@@ -141,7 +144,7 @@ impl Workspace {
                 }
             }
             Panel::Ed => self.show_ed(tx),
-            Panel::Preview => unreachable!(),
+            Panel::Preview | Panel::Terminal => unreachable!(),
         }
     }
 

@@ -105,6 +105,7 @@ use view::TITLE_HEIGHT;
 #[derive(Clone, Copy, PartialEq)]
 enum Panel {
     Preview,
+    Terminal,
     Ed,
     Files,
     Outline,

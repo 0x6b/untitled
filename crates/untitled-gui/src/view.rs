@@ -26,7 +26,12 @@ use crate::{chat::search_preview, sidebar::FilePreview};
 
 const DIVIDER: f32 = 1.;
 static APP_ICON: Icon = Icon::svg("untitled", include_str!("../../../assets/icon/untitled.svg"));
-pub const PANEL_BUTTONS: f32 = 90.;
+static TERMINAL: Icon = Icon {
+    name: "terminal",
+    view: 16.,
+    body: r#"<path d="M2 3.5L6.5 8 2 12.5M8 12.5H14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+pub const PANEL_BUTTONS: f32 = 112.;
 pub const TITLE_HEIGHT: f32 = if cfg!(target_os = "macos") { 34. } else { 28. };
 
 const MIN_ZOOM: i8 = -5;
@@ -86,6 +91,7 @@ impl Panel {
             Self::Files => &FOLDER,
             Self::Outline => &FILE_TEXT,
             Self::Preview => &EYE,
+            Self::Terminal => &TERMINAL,
             Self::Ed => &SPARKLE,
         }
     }
@@ -361,6 +367,7 @@ impl Metrics {
             ("files", "Explorer", Panel::Files),
             ("toggle-outline", "Outline", Panel::Outline),
             ("native-preview", "Preview", Panel::Preview),
+            ("toggle-terminal", "Terminal", Panel::Terminal),
             ("ed", "Ed", Panel::Ed),
         ] {
             bar = bar.child(
@@ -371,6 +378,7 @@ impl Metrics {
                         Panel::Preview => preview,
                         Panel::Files => files,
                         Panel::Outline => state.panels.outline,
+                        Panel::Terminal => state.terminal.borrow().visible(),
                         Panel::Ed => state.panels.ed,
                     })
                     .on_press(move |s: &mut Workspace, tx: &mut Tx| {
