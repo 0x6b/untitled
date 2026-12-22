@@ -1297,7 +1297,7 @@ fn message_time(time: &ZonedDateTime, now: &ZonedDateTime) -> String {
         _ if now.date().yesterday().is_ok_and(|day| time.date() == day) => {
             time.strftime("Yesterday %H:%M").to_string()
         }
-        _ if time.year() == now.year() => time.strftime("%b %-d %H:%M").to_string(),
+        _ if time.year() == now.year() => time.strftime("%m-%d %H:%M").to_string(),
         _ => time.strftime("%Y-%m-%d %H:%M").to_string(),
     }
 }
@@ -2823,6 +2823,9 @@ mod tests {
         assert_eq!(label("2026-12-31T15:59:00Z"), "1 min ago");
         assert_eq!(label("2026-12-31T15:00:00Z"), "Today 00:00");
         assert_eq!(label("2026-12-31T14:59:59Z"), "Yesterday 23:59");
+        assert_eq!(label("2026-12-29T15:04:00Z"), "2026-12-30 00:04");
+        let later = "2027-02-01T01:00:00+09:00[Asia/Tokyo]".parse::<ZonedDateTime>().unwrap();
+        assert_eq!(message_time(&now, &later), "01-01 01:00");
     }
 
     #[test]
