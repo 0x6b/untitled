@@ -142,10 +142,13 @@ pub fn debug(name: &'static str) {
     record(name, Level::Debug, |_| {});
 }
 
-/// Record an I/O error category without formatting its message or cause chain.
+/// Record the category and OS code without formatting the message or cause chain.
 pub fn failure(name: &'static str, error: &io::Error) {
     record(name, Level::Error, |line| {
         let _ = write!(line, " kind={:?}", error.kind());
+        if let Some(code) = error.raw_os_error() {
+            let _ = write!(line, " os_error={code}");
+        }
     });
 }
 

@@ -84,7 +84,7 @@ Both editors write local diagnostics to the same file:
 
 The file holds at most 5,000,000 bytes (5 MB). If the next record would exceed that limit, the editor clears the old contents before writing it. It creates no backups. If the file is unavailable or another process is writing to it, the editor skips the record and keeps running.
 
-The default `info` level includes startup, shutdown, and window or terminal readiness, as well as failures such as session saves, disk sync, and requests to open a file in a running desktop window. Records contain UTC timestamps, process IDs, fixed event names, and I/O error categories where available. Ordinary events exclude document and input text, document paths, command arguments, credentials, and raw error messages.
+The default `info` level includes startup, shutdown, and window or terminal readiness, as well as failures such as session saves, disk sync, and requests to open a file in a running desktop window. Records contain UTC timestamps, process IDs, fixed event names, and, when available, I/O error categories and numeric OS error codes. Ordinary events exclude document and input text, document paths, command arguments, credentials, and raw error messages.
 
 On a Rust panic, `runtime.panic` includes the source filename, line and column when available, the panic message (up to 4,096 bytes before escaping), and a stack trace even without `RUST_BACKTRACE`. **Check the log before sharing it.** Panic messages can include document text, input, paths, or other sensitive values. The Windows ARM64 ZIP ships without debug symbols, so individual frames may show only addresses and `<unknown>`.
 
