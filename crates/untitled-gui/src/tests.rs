@@ -1411,7 +1411,14 @@ fn palette_filters_before_tab_and_waits_for_enter_to_run() {
         rt.frame(0.2);
     }
     assert_eq!(rt.state.session.get_mut().active().cmd, "toggle");
-    assert!(rt.find("command-palette-option-toggle-file-browser").is_some());
+    let option = "command-palette-option-toggle-file-browser";
+    let height = rt.presented(option).unwrap().0[3];
+    rt.update(|s, tx| {
+        s.zoom(2);
+        s.changed(tx);
+    });
+    rt.frame(0.2);
+    assert!(rt.presented(option).unwrap().0[3] > height);
     rt.key(KeyEvent { key: Key::Down, mods: rune::Mods::NONE });
     rt.frame(0.2);
     assert_eq!(rt.state.session.get_mut().active().cmd, "toggle-file-browser");

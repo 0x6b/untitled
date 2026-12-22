@@ -5,7 +5,7 @@ use std::{
 
 use rune::{El, Key, KeyEvent, Mods, TextHighlight, Tx, col, row, text};
 use rune_kit::{
-    Button, ButtonVariant, ControlSize, Kit, SidebarHeader, TextInput,
+    Button, ButtonVariant, ControlSize, Kit, SidebarHeader,
     glyphs::{CLOSE, EYE},
 };
 use unicode_width::UnicodeWidthStr;
@@ -14,7 +14,7 @@ use untitled_presentation::{search_filter, search_status};
 
 use crate::{
     Workspace,
-    palette::prompt_edit,
+    palette::prompt_field,
     view::{Metrics, wheel_steps},
 };
 
@@ -57,6 +57,7 @@ pub(super) fn panel(
     m: Metrics,
     kit: &Kit,
 ) -> SearchPanel {
+    let kit = &m.panel_kit(kit);
     let action = |icon, label: &'static str, key: Key, mods| {
         m.panel_button(kit, icon)
             .label(label)
@@ -81,20 +82,13 @@ pub(super) fn panel(
         .pt(0.)
         .radius(0.)
         .fill(kit.c.layer_02);
-    let (edit, caret) = prompt_edit(ed, preedit, width, kit, m.theme);
-    let mut field = TextInput::new(&edit)
-        .plain()
-        .width(Some(width))
-        .height(m.line + 8.)
-        .build(kit)
+    let field = prompt_field(ed, preedit, width, kit, m, !ed.search_results_focused())
+        .w(width)
         .key("search-input")
         .on_press(|s: &mut Workspace, tx: &mut Tx| {
             s.session.get_mut().active().focus_search_input();
             s.changed(tx);
         });
-    if !ed.search_results_focused() {
-        field = field.child(caret.absolute(8., (m.line + 8. - kit.ty.ui_compact.line_px()) / 2.));
-    }
     let filter = Button::new(search_filter(ed))
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Small)
@@ -106,13 +100,14 @@ pub(super) fn panel(
     if ed.search_results_focused() {
         status.push_str(" · q Ed · y/Y links");
     }
+    let controls = kit.text_size(28.);
     let mut panel = col()
         .key("global-search")
         .clip_soft(0.)
         .child(header)
         .child(field)
         .child(
-            row().h(28.).items_center().px(4.).gap(4.).child(filter).child(
+            row().h(controls).items_center().px(4.).gap(4.).child(filter).child(
                 text(status.clone())
                     .help(format!("{status}\ny Copy Link · Y Copy Permalink · q Quote in Ed"))
                     .font(kit.ty.ui_compact)
@@ -123,9 +118,9 @@ pub(super) fn panel(
         );
     let mut matched = ed.cmd.clone();
     // Reserve the whole picker page so late rows cannot move a pointer target.
-    let available = (height - 2. * m.line - 36.) / ed.rows.clamp(1, 8) as f32;
-    let compact = available < 42.;
-    let line = available.clamp(16., if compact { 32. } else { 52. });
+    let available = (height - 2. * m.line - 8. - controls) / ed.rows.clamp(1, 8) as f32;
+    let compact = available < kit.ty.ui.line_px() + kit.ty.ui_compact.line_px() + 8.;
+    let line = available.clamp(kit.ty.ui.line_px(), kit.text_size(if compact { 32. } else { 52. }));
     let Some(page) = ed.picker_page() else { return SearchPanel { panel, selected: 0, matched } };
     let selected = page.selected;
     let count = page.count;
@@ -147,7 +142,7 @@ pub(super) fn panel(
         let index = page.start + offset;
         let location =
             if chat { path.display().to_string() } else { format!("{}:{number}", path.display()) };
-        let mut item = if compact { row().items_center().gap(4.) } else { col().py(3.) };
+        let mut item = if compact { row().items_center().gap(4.) } else { col().py(4.) };
         if index == selected {
             // Smart-case search can match a different spelling than the input.
             if !highlight.is_empty() && highlight.len() == matched.len() {
@@ -156,7 +151,7 @@ pub(super) fn panel(
             item = item.fill(kit.c.layer_02);
         }
         let mut label = text(location.clone())
-            .font(kit.ty.ui_compact)
+            .font(if chat { kit.ty.ui_compact } else { kit.ty.ui_compact.mono() })
             .color(if index == selected { kit.c.text_accent } else { kit.c.text_muted })
             .truncate();
         if compact {

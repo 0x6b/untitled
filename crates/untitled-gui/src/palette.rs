@@ -17,15 +17,15 @@ use view::{Metrics, TITLE_HEIGHT, caret_color};
 use super::*;
 
 // The editor owns input, including Japanese conversion. Rune only renders the snapshot.
-pub fn prompt_edit(
+fn prompt_edit(
     ed: &Editor,
     preedit: &str,
     width: f32,
-    kit: &Kit,
+    style: rune::TextStyle,
     theme: &Theme,
 ) -> (TextEdit, El) {
     let (prompt, end) = ed.prompt_display(preedit);
-    let mut cells = ((width - 24.) / (kit.ty.ui_compact.size * 0.6)).max(1.) as usize;
+    let mut cells = ((width - 24.) / (style.size * 0.6)).max(1.) as usize;
     let mut start = end;
     for (i, g) in prompt[..end].grapheme_indices(true).rev() {
         let Some(left) = cells.checked_sub(g.width()) else {
@@ -37,7 +37,7 @@ pub fn prompt_edit(
     let mut edit = TextEdit::new(&prompt[start..]);
     edit.set_caret(end - start);
     let mut cursor = el()
-        .size(2., kit.ty.ui_compact.line_px())
+        .size(2., style.line_px())
         .fill(caret_color(theme, ed.japanese_enabled()));
     if OS_IME {
         cursor = cursor.ime_cursor();
@@ -46,11 +46,35 @@ pub fn prompt_edit(
         .a11y_hidden()
         .child(
             text(prompt[start..end].to_owned())
-                .font(kit.ty.ui_compact)
+                .font(style)
                 .color(Color::TRANSPARENT),
         )
         .child(cursor);
     (edit, caret)
+}
+
+pub fn prompt_field(
+    ed: &Editor,
+    preedit: &str,
+    width: f32,
+    kit: &Kit,
+    m: Metrics,
+    focused: bool,
+) -> El {
+    let height = m.line + 8.;
+    let style = kit.ty.ui.mono();
+    let (edit, caret) = prompt_edit(ed, preedit, width, style, m.theme);
+    let field = TextInput::new(&edit)
+        .plain()
+        .text_style(style)
+        .width(None)
+        .height(height)
+        .build(kit);
+    if focused {
+        field.child(caret.absolute(8., (height - style.line_px()) / 2.))
+    } else {
+        field
+    }
 }
 
 pub fn build(
@@ -63,9 +87,8 @@ pub fn build(
     layer: &mut Vec<El>,
 ) {
     let search = ed.mode() == Mode::Search;
-    let width = (window - 24.).clamp(1., if search { 320. } else { 520. });
-    let field = if search { width - 180. } else { width };
-    let (edit, caret) = prompt_edit(ed, preedit, field, kit, m.theme);
+    let kit = &m.panel_kit(kit);
+    let width = (window - 24.).clamp(1., kit.text_size(if search { 320. } else { 520. }));
     let close = |s: &mut Workspace| {
         if s.preedit.is_empty() {
             s.session
@@ -75,6 +98,10 @@ pub fn build(
         }
     };
     let header = if search {
+        let mut find_kit = kit.clone();
+        find_kit.ty.ui_compact = kit.ty.ui.mono();
+        let field = width - kit.text_size(180.);
+        let (edit, caret) = prompt_edit(ed, preedit, field, find_kit.ty.ui_compact, m.theme);
         let count = match ed.search_count() {
             Some(0) => "No matches".into(),
             Some(1) => "1 match".into(),
@@ -100,14 +127,14 @@ pub fn build(
                 close(s);
                 s.changed(tx);
             })
-            .build(kit)
+            .build(&find_kit)
             .child(caret.absolute(12., 8.));
         if ed.japanese_active_clause().is_none() {
             Popover::new("find")
                 .open(true)
                 .content_key("find-bar")
                 .label("Find")
-                .at(window - 8., TITLE_HEIGHT + 6.)
+                .at(window - 8., TITLE_HEIGHT + 8.)
                 .placement(Placement::BottomEnd)
                 .gutter(0.)
                 .padding(0.)
@@ -121,12 +148,7 @@ pub fn build(
         }
         header
     } else {
-        TextInput::new(&edit)
-            .plain()
-            .width(None)
-            .height(m.line + 8.)
-            .build(kit)
-            .child(caret.absolute(8., (m.line + 8. - kit.ty.ui_compact.line_px()) / 2.))
+        prompt_field(ed, preedit, width, kit, m, true)
     };
     let (key, label) = if ed.mode() == Mode::Files {
         ("picker", "Picker")
@@ -142,10 +164,10 @@ pub fn build(
     .open(true)
     .anchor_rect([if search { window - 8. } else { window / 2. }, TITLE_HEIGHT, 0., 0.])
     .placement(if search { Placement::BottomEnd } else { Placement::Bottom })
-    .gutter(6.)
+    .gutter(8.)
     .width(width)
     .header(header)
-    .padding(3.)
+    .padding(4.)
     .max_height((height - m.line - 32.).clamp(m.line, 9. * m.line))
     .on_close(close);
     let filtering = !ed.cmd.is_empty();
@@ -155,22 +177,24 @@ pub fn build(
     }
     if let Some(page) = ed.picker_page() {
         let mut available = height - m.line - 32.;
-        if !page.preview.is_empty() && available >= 50. {
-            let mut footer = col().w_full().px(10.).py(4.);
+        let preview_line = kit.ty.ui_compact.line_px();
+        let minimum = m.line + preview_line + 12.;
+        if !page.preview.is_empty() && available >= minimum {
+            let mut footer = col().w_full().px(8.).py(4.);
             for line in page.preview {
-                if available < 50. {
+                if available < minimum {
                     break;
                 }
                 footer = footer.child(
                     text(line)
-                        .h(18.)
-                        .font(kit.ty.ui_compact)
+                        .h(preview_line)
+                        .font(kit.ty.ui_compact.mono())
                         .color(kit.c.text_muted)
                         .truncate(),
                 );
-                available -= 18.;
+                available -= preview_line;
             }
-            list = list.footer(footer).max_height((available - 9.).clamp(22., 176.));
+            list = list.footer(footer).max_height((available - 12.).clamp(m.line, 8. * m.line));
         }
         list = list
             .empty_message(picker_message(page.status))
@@ -182,7 +206,7 @@ pub fn build(
                         let (dir, name) = path.rsplit_once(MAIN_SEPARATOR).unwrap_or(("", path));
                         let mut body = row().items_center().gap(8.).child(
                             text(name.to_owned())
-                                .font(kit.ty.ui)
+                                .font(kit.ty.ui.mono())
                                 .color(kit.c.text_base)
                                 .truncate()
                                 .max_w(width * 0.6),
@@ -190,7 +214,7 @@ pub fn build(
                         for detail in [dir, preview].into_iter().filter(|s| !s.is_empty()) {
                             body = body.child(
                                 text(detail.to_owned())
-                                    .font(kit.ty.ui_compact)
+                                    .font(kit.ty.ui_compact.mono())
                                     .color(kit.c.text_muted)
                                     .truncate()
                                     .shrink(),
@@ -219,7 +243,7 @@ pub fn build(
                     }
                     PickerRow::Search { .. } => unreachable!("global search uses the sidebar"),
                 }
-                .height(22.)
+                .height(m.line)
             }))
             .on_choose(|s, id, tx| {
                 if s.preedit.is_empty()
@@ -250,7 +274,10 @@ pub fn build(
             .active(selected)
             .empty_message(empty)
             .items(names.into_iter().map(|name| {
-                let mut item = PopupItem::new(name.to_string(), name.to_string()).height(22.);
+                let style = if args { kit.ty.ui.mono() } else { kit.ty.ui };
+                let mut item = PopupItem::new(name.to_string(), name.to_string())
+                    .label_with(text(name.to_string()).font(style).color(kit.c.text_base).truncate())
+                    .height(m.line);
                 if !args && width > 280. {
                     let mut caps = row().gap(4.).items_center();
                     let bindings = command_bindings(&name, |_| true);

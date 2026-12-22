@@ -32,7 +32,7 @@ use rune::Runtime;
 use rune::{Color, El, Ime, ScrollSpec, TextHighlight, TextStyle, Tx, col, el, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, FileNode, FileTree, IconButton, IconButtonVariant, Kit,
-    Markdown, MissingImage, ScrollBar, SidebarHeader, TextInput, Tree, TreeItem, TreeModel,
+    Markdown, MissingImage, ScrollBar, SidebarHeader, Tree, TreeItem, TreeModel,
     TreeStyle,
     glyphs::{CLOSE, EYE},
     markdown::Highlight,
@@ -58,7 +58,7 @@ use crate::tests::panel_key;
 use crate::tests::repeat_key;
 use crate::{
     GuiCommand, K, Menu, Mods, Session, SidebarFocus, Workspace, markdown::MarkdownView,
-    palette::prompt_edit, view::Metrics,
+    palette::prompt_field, view::Metrics,
 };
 
 fn file_path(editor: &Editor) -> Option<&Path> {
@@ -1169,17 +1169,8 @@ impl Browser {
             SidebarHeader::new("Explorer").action(actions),
         );
         if let Some(prompt) = self.editing_filter.as_ref().filter(|_| self.focused) {
-            let (edit, caret) = prompt_edit(prompt, "", width, kit, theme);
-            let field = TextInput::new(&edit)
-                .plain()
-                .width(Some(width))
-                .height(line)
-                .build(kit);
-            panel = panel.child(
-                field
-                    .key("file-filter")
-                    .child(caret.absolute(8., (line - kit.ty.ui_compact.line_px()) / 2.)),
-            );
+            let field = prompt_field(prompt, "", width, kit, metrics, true);
+            panel = panel.child(field.w(width).key("file-filter"));
         } else if !self.query().is_empty() {
             panel = panel.child(label(format!("/{}", self.query()), ink));
         }
