@@ -10,7 +10,7 @@ For a key-by-key comparison with Helix, see [Helix keymap support](KEYMAP.md).
 - [Built-in Japanese input](#built-in-japanese-input)
 - [Next edit suggestions](#next-edit-suggestions)
 - [Desktop chat](#desktop-chat)
-  - [Git diffs and commits](#git-diffs-and-commits)
+  - [Git and jj diffs and commits](#git-and-jj-diffs-and-commits)
   - [Conversation history and handoff](#conversation-history-and-handoff)
   - [Writing guidance and skills](#writing-guidance-and-skills)
   - [What Ed can read](#what-ed-can-read)
@@ -267,17 +267,23 @@ Press <kbd>Enter</kbd> with just `/`, `/ed` or `$` in the draft to list commands
 
 `/new`, `/history`, `/copy`, `/quote` and `/search` run locally. `/search 第三章 結び` opens an editable search across all conversations for the whole phrase, including the space. `/search` alone opens an empty search field.
 
-### Git diffs and commits
+### Git and jj diffs and commits
 
-In a Jujutsu (jj) workspace, use the gutter for diffs and Terminal (F12) for `jj commit`. Ed's diff and commit tools currently support Git only. They never fall back to Git when `.jj` and `.git` share a folder.
+Ed uses Jujutsu (jj) when `.jj` and `.git` share a folder. It never falls back to Git in a jj workspace.
 
 To review a tracked manuscript and write your own commit message **without sending the diff to OpenAI**, run `/commit` in Ed.
 
 Ask in your own words. For example, `Git の差分を見せて` or `Show the Git diff` asks for a summary. `今日はこのへんで。コミットしておいて。` or `Commit this file` asks for a commit proposal.
 
-In the main chat, the model decides when to use Git tools and can misinterpret your request. Reading a Git diff sends the tracked file’s full changes since HEAD to OpenAI **without a first-use notice or a sharing prompt**. This includes deleted passages and changes outside your selection. Ed ignores Git replacement objects and marks a missing final newline on the affected side of the diff.
+In the main chat, the model decides when to read a diff and can misinterpret your request. Reading a diff sends the current file’s full changes since Git HEAD or the merged parents of jj’s `@` to OpenAI **without a first-use notice or a sharing prompt**. This includes deleted passages and changes outside your selection. Other files’ names and contents stay out of the diff tool’s response. Ed ignores Git replacement objects and marks a missing final newline on the affected side of the diff.
 
-**Saving and committing are separate steps.** [Focusing Ed](#tabs) normally saves the manuscript and formats Markdown. `:send-chat` also attempts that save before capturing the manuscript when it moves focus to Ed. Only if edits remain unsaved does Ed offer **Save and view diff**. You can edit the commit message before confirming. Only **Commit this file** records the commit. Esc cancels without undoing a save or recalling a sent diff.
+**Saving and committing are separate steps.** [Focusing Ed](#tabs) normally saves the manuscript and formats Markdown. `:send-chat` also attempts that save before capturing the manuscript when it moves focus to Ed. Only if edits remain unsaved does Ed offer **Save and view diff**. You can edit the commit message before confirming. Esc cancels without undoing a save or recalling a sent diff.
+
+In jj, **Commit** records all listed files, replaces the current description and starts an empty change on top. Review the full list of saved changes, including newly tracked files and deletions. The suggested message covers only the open file. Ed snapshots the workspace locally for review without advancing `@`. If the snapshot changes before confirmation, review again. In a colocated repository, Ed updates Git HEAD and the index, so unstage Git changes first.
+
+Set `user.name` and `user.email` in your jj user config. Use Terminal (F12) for signed, conflicted or shared changes, changes with descendants, bookmarks or tags, and workspaces with repository-specific settings, scoped config or custom tracking rules.
+
+In Git, **Commit** records only the open manuscript.
 
 Ed displays the author and committer from Git locally and never changes your Git settings. If either name or email is missing, you can preview the diff but cannot commit. Open Terminal (F12), set the missing values in the manuscript repository with `git config user.name "Your Name"` or `git config user.email "you@example.org"`, then reopen `/commit`.
 
@@ -458,7 +464,7 @@ Hover over a marker to preview the change. Red `-` lines show the original text 
 
 Markers refresh in the background for tracked UTF-8 files up to 2 MiB. They skip conflicts and untracked files. They compare text without running Git filters, so conversions and file permissions can give different results in `git status`.
 
-The editor reads jj directly without running the CLI or snapshotting the working copy. New files get markers after jj tracks them. If the working-copy tree is stale or multiple operations need reconciliation, markers wait for you to resolve that in jj.
+The gutter reads jj directly without running the CLI or snapshotting the working copy. New files get markers after jj tracks them. If the working-copy tree is stale or multiple operations need reconciliation, markers wait for you to resolve that in jj.
 
 Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> or run `:toggle-outline` to toggle Outline. It includes unsaved headings and follows the cursor, or the top of the page when scrolling or reading. It keeps two headings on either side of the current section when space permits. Click a heading to jump there without leaving the editor or preview.
 
