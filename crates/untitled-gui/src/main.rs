@@ -8,6 +8,7 @@ mod ed;
 mod font;
 mod ghosttext;
 mod git_marks;
+mod history;
 mod inline_images;
 mod input;
 mod ipc;

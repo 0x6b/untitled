@@ -31,6 +31,58 @@ pub fn describe(editor: &Editor) -> (Kind, String) {
     }
 }
 
+impl super::session::Session {
+    pub fn project_drafts(&self) -> HashSet<String> {
+        let Some(root) = self.project_root() else { return HashSet::new() };
+        self.tabs
+            .iter()
+            .filter_map(|ed| ed.persistent_document_id().map(str::to_owned))
+            .chain(
+                self.closed_ids
+                    .iter()
+                    .filter(|id| self.closed_projects.get(*id).is_some_and(|p| p == root))
+                    .cloned(),
+            )
+            .collect()
+    }
+}
+
+pub fn project_files(root: &Path) -> HashSet<PathBuf> {
+    ignore::WalkBuilder::new(root)
+        .require_git(false)
+        .build()
+        .flatten()
+        .filter(|entry| entry.file_type().is_some_and(|ty| ty.is_file()))
+        .map(|entry| entry.into_path())
+        .collect()
+}
+
+#[derive(Default, Debug)]
+pub struct HistoryFile {
+    pub document: String,
+    pub path: PathBuf,
+    pub title: String,
+}
+
+pub fn history_files(db: &Path, root: &Path, drafts: &HashSet<String>) -> Result<Vec<HistoryFile>> {
+    let visible = project_files(root);
+    let files = store::documents(db, |doc| {
+        let editor = decode_editor(&doc.state)?;
+        let title = match describe(&editor) {
+            (Kind::Scratch, title) if drafts.contains(&doc.id) => title,
+            (Kind::Saved, _)
+                if visible.contains(&editor.path)
+                    || (drafts.contains(&doc.id) && editor.path.starts_with(root)) =>
+            {
+                editor.path.strip_prefix(root).map_err(Error::other)?.display().to_string()
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(HistoryFile { document: doc.id, path: editor.path, title }))
+    })?;
+    Ok(files.into_iter().flatten().collect())
+}
+
 #[derive(Debug)]
 pub struct Entry {
     pub id: String,

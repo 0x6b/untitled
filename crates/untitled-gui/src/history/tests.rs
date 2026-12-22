@@ -1,0 +1,195 @@
+use super::{FileVersion, History, HistoryFile, HistoryRow, Version, timeline::day_label};
+
+#[test]
+fn recent_calendar_days_cross_years_and_stop_at_six() {
+    use jiff::civil::date;
+    let today = date(2026, 1, 3);
+    assert_eq!(day_label(today, today), "Today");
+    assert_eq!(day_label(today, date(2026, 1, 2)), "Yesterday");
+    assert_eq!(day_label(today, date(2026, 1, 1)), "2 days ago");
+    assert_eq!(day_label(today, date(2025, 12, 28)), "6 days ago");
+    assert_eq!(day_label(today, date(2025, 12, 27)), "2025-12-27");
+    assert_eq!(day_label(date(2026, 12, 22), date(2026, 12, 15)), "12-15");
+}
+
+#[test]
+fn repeated_minutes_keep_the_title_and_restart_on_a_new_day() {
+    let mut h = History::default();
+    for (i, time) in [
+        "2001-02-04T12:30:54Z",
+        "2001-02-04T12:30:01Z",
+        "2001-02-04T12:29:00Z",
+        "2001-02-03T12:29:00Z",
+    ]
+    .iter()
+    .enumerate()
+    {
+        h.commits.push((
+            "a".into(),
+            FileVersion {
+                id: format!("git:{i}"),
+                label: i.to_string(),
+                summary: "title".into(),
+                time: time.parse::<jiff::Timestamp>().unwrap().as_millisecond(),
+                blob: None,
+            },
+        ));
+    }
+    h.rebuild();
+    let row = |i| h.tree.row(i).unwrap().0.row_label();
+    assert!(row(0).starts_with("2001-02-"));
+    assert_eq!(row(2).trim(), "title · a");
+    assert_eq!(row(3).len(), "12:29 title · a".len());
+    assert!(row(4).starts_with("2001-02-"));
+    assert_eq!(row(5).len(), row(3).len());
+}
+
+fn file(name: &str) -> std::sync::Arc<HistoryFile> {
+    HistoryFile { document: name.into(), path: name.into(), title: name.into() }.into()
+}
+
+#[test]
+fn interleaved_edits_use_each_files_own_endpoints_and_split_at_ten_minutes() {
+    let mut h = History::default();
+    let start = jiff::ZonedDateTime::now()
+        .with()
+        .hour(12)
+        .minute(0)
+        .build()
+        .unwrap()
+        .timestamp()
+        .as_millisecond();
+    for (name, revision, offset) in
+        [("a", 3, 1_200_000), ("b", 1, 1_199_999), ("a", 2, 600_000), ("a", 1, 0)]
+    {
+        h.local.push((
+            file(name),
+            HistoryRow { revision, parent: revision - 1, time: start + offset, blob: None },
+        ));
+    }
+    h.rebuild();
+    assert_eq!(h.tree.visible_len(), 3);
+    let session = h.tree.visible_id(1).unwrap();
+    assert_eq!(h.tree.children(Some(session)).count(), 2);
+    let a = h.tree.get("group-a:r3:1").unwrap();
+    assert_eq!(a.parent, 1);
+    assert!(matches!(a.version, Some(Version::Local(3))));
+    assert_eq!(h.tree.get("b:r1").unwrap().parent, 0);
+    h.document = Some("a".into());
+    h.path = "a".into();
+    h.filtered = true;
+    h.rebuild();
+    assert!(!h.tree.contains("b:r1"));
+    assert!(!h.tree.contains("group-a:r3:1"));
+}
+
+#[test]
+fn matches_every_equal_save_and_never_the_closest_timestamp() {
+    let mut h = History::default();
+    for (revision, byte) in [(1, 1), (2, 2), (3, 1)] {
+        h.local.push((
+            file("a"),
+            HistoryRow {
+                revision,
+                parent: revision - 1,
+                time: revision * 100,
+                blob: Some(vec![byte; 20]),
+            },
+        ));
+    }
+    h.commits.push((
+        "a".into(),
+        FileVersion {
+            id: "git:12345678".into(),
+            label: "12345678".into(),
+            summary: "draft".into(),
+            time: 201,
+            blob: Some(vec![1; 20]),
+        },
+    ));
+    h.rebuild();
+    assert_eq!(h.tree.visible_len(), 4);
+    for id in ["git:12345678:\"a\"", "a:r3"] {
+        assert!(h.tree.get(id).unwrap().label.contains("draft"));
+        assert_eq!(h.commit_hash(id), Some("12345678"));
+    }
+    assert_eq!(h.commit_hash("a:r2"), None);
+    assert!(!h.tree.get("a:r2").unwrap().label.contains("r2"));
+    h.commits.push(("b".into(), h.commits[0].1.clone()));
+    h.rebuild();
+    assert_eq!(h.tree.children(Some("git:12345678")).count(), 2);
+    assert!(matches!(h.version("git:12345678:\"b\""), Some(Version::Commit(_))));
+}
+
+#[test]
+fn late_local_match_keeps_the_selected_and_pinned_content() {
+    let mut h = History::default();
+    h.commits.push((
+        "a".into(),
+        FileVersion {
+            id: "jj:12345678".into(),
+            label: "zypqrstu".into(),
+            summary: "draft".into(),
+            time: 201,
+            blob: Some(vec![1; 20]),
+        },
+    ));
+    h.rebuild();
+    let id = h.tree.visible_id(1).unwrap().to_owned();
+    h.tree.select(&id);
+    h.pinned = Some(id.clone());
+    h.local.push((
+        file("a"),
+        HistoryRow { revision: 105, parent: 104, time: 100, blob: Some(vec![1; 20]) },
+    ));
+    h.rebuild();
+    assert_eq!(h.tree.cursor(), Some(id.as_str()));
+    assert_eq!(h.pinned.as_ref(), Some(&id));
+    assert!(matches!(h.version(&id), Some(Version::Local(105))));
+    assert_eq!(h.commit_hash(&id), Some("12345678"));
+}
+
+#[test]
+fn saved_revisions_between_commits_stay_unbuilt_until_expanded() {
+    let mut h = History::default();
+    for revision in (1..=10_002).rev() {
+        let byte = match revision {
+            1 => 1,
+            10_002 => 2,
+            _ => 3,
+        };
+        h.local.push((
+            file("a"),
+            HistoryRow {
+                revision,
+                parent: revision - 1,
+                time: revision,
+                blob: Some(vec![byte; 20]),
+            },
+        ));
+    }
+    for byte in [1, 2] {
+        h.commits.push((
+            "a".into(),
+            FileVersion {
+                id: format!("git:{byte}"),
+                label: byte.to_string(),
+                summary: "edit".into(),
+                time: if byte == 1 { 1 } else { 20_000 },
+                blob: Some(vec![byte; 20]),
+            },
+        ));
+    }
+    h.rebuild();
+    assert_eq!(h.tree.visible_len(), 4);
+    assert_eq!(h.commit_hash(h.tree.visible_id(1).unwrap()), Some("2"));
+    assert_eq!(h.commit_hash(h.tree.visible_id(3).unwrap()), Some("1"));
+    let group = h.tree.visible_id(2).unwrap().to_owned();
+    assert_eq!(h.groups[&group].len(), 10000);
+    assert!(!h.tree.contains("a:r5000"));
+    h.tree.toggle(&group);
+    h.populate_group(&group);
+    assert_eq!(h.tree.visible_len(), 10_004);
+    assert_eq!(h.tree.visible_id(3), Some("a:r10001"));
+    assert_eq!(h.tree.visible_id(10_002), Some("a:r2"));
+}
