@@ -350,6 +350,8 @@ In `/ed skills`, click a skill or use ↑, ↓ and Enter to edit its `SKILL.md` 
 
 ### What Ed can read
 
+Each main chat request tells Ed which workspace and document were active when you sent it. For projects, Ed receives the folder name and a project-relative path or draft title. For Files and Scratch, it receives the filename or draft title. GhostText identifies the document as `GhostText` without the site or page URL. This context omits absolute paths and is not added to side chats or the saved transcript.
+
 **In a project, Ed can send unsaved text from its tabs and text from unopened project files to OpenAI.** Open tabs reflect the moment you send. Ed can search and read unopened UTF-8 files up to 2 MiB on demand, skipping hidden and ignored paths, symbolic links and binary files. Outside a project, Ed can read only the current document, its history and its chats.
 
 Try “List the headings and find every mention of ‘river’ in this draft.” Ed can read by line number or follow a match into the surrounding paragraphs. The sidebar shows what Ed read for the latest request.

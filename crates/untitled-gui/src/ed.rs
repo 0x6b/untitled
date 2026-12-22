@@ -174,7 +174,7 @@ pub fn start(
     handle: AppHandle<Workspace>,
 ) {
     let id = chat.thread.id;
-    let messages = ed::messages(&chat.thread);
+    let messages = ed::request_messages(&chat.thread, session);
     chat.view.sent_selection =
         turn.is_some() && session.active().external_selections().next().is_some();
     let count = chat.thread.messages.len();

@@ -9,7 +9,7 @@ use std::{
 
 use agents::{Agents, NAMESPACE, namespace};
 use serde_json::{Value, json};
-use untitled_core::editor::{DocumentId, session::Session};
+use untitled_core::editor::{DocumentId, archive::describe, session::Session};
 use untitled_markdown::link_destinations;
 pub use untitled_openai::Message;
 use untitled_openai::{Role, chat as stream, chat_instructions, function};
@@ -216,6 +216,29 @@ fn plain_message(m: &chat::Message) -> Message {
     }
 }
 
+/// Attach the live workspace only to the outgoing main-chat request, never to history.
+pub fn request_messages(thread: &Thread, session: &Session) -> Vec<Message> {
+    let mut input = messages(thread);
+    if thread.btw.is_some() {
+        return input;
+    }
+    let Some(last) = input.last_mut().filter(|m| m.role == Role::User) else { return input };
+    let workspace = match session.project_root() {
+        Some(root) => match root.file_name() {
+            Some(name) => format!("Project ({})", name.to_string_lossy()),
+            None => "Project".into(),
+        },
+        None => session.workspace_name(),
+    };
+    write!(last.content, "\n\nWorkspace: {}", json!(workspace)).unwrap();
+    // annotated() already includes the relative path or draft title for project requests.
+    if thread.target(thread.messages.len() - 1).is_none() {
+        let title = session.tabs.get(session.panes.active()).map(|editor| describe(editor).1);
+        write!(last.content, "\nActive document when sent: {}", json!(title)).unwrap();
+    }
+    input
+}
+
 pub fn messages(thread: &Thread) -> Vec<Message> {
     if let Some(aside) = &thread.btw {
         let mut history = annotated(aside.parent, &aside.snapshot, &aside.targets);
@@ -344,6 +367,62 @@ mod tests {
     }
 
     #[test]
+    fn request_context_uses_only_the_current_workspace_and_safe_document_label() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("session.sqlite");
+        let file = dir.path().join("private.md");
+        std::fs::write(&file, "secret text").unwrap();
+        let mut session = Session::open_locked(&db, vec![file], |_| {}).unwrap();
+        let mut thread = Thread {
+            messages: vec![chat::Message::new(chat::Role::User, "/web Rust")],
+            ..Default::default()
+        };
+        let sent = request_messages(&thread, &session);
+        assert_eq!(
+            sent[0].content,
+            "/web Rust\n\nWorkspace: \"Files\"\nActive document when sent: \"private.md\""
+        );
+        assert_eq!(web_query(&sent[0].content), Ok(Some("Rust")));
+
+        session.new_in_scratch();
+        let sent = request_messages(&thread, &session);
+        assert_eq!(
+            sent[0].content,
+            "/web Rust\n\nWorkspace: \"Scratch\"\nActive document when sent: \"[scratch]\""
+        );
+
+        session.switch_to_ghosttext();
+        session.add(None).unwrap();
+        session.active().ghosttext_source = Some(untitled_core::editor::GhostTextSource {
+            host: Some("private.example".into()),
+            page_url: Some("https://private.example/page".into()),
+            field_id: None,
+        });
+        let sent = request_messages(&thread, &session);
+        assert_eq!(
+            sent[0].content,
+            "/web Rust\n\nWorkspace: \"GhostText\"\nActive document when sent: \"GhostText\""
+        );
+
+        let root = dir.path().join("Novel");
+        std::fs::create_dir(&root).unwrap();
+        session.open_folder(&root).unwrap();
+        let sent = request_messages(&thread, &session);
+        assert_eq!(
+            sent[0].content,
+            "/web Rust\n\nWorkspace: \"Project (Novel)\"\nActive document when sent: null"
+        );
+
+        session.new_scratch();
+        thread.targets.insert(0, session.active().title());
+        let sent = request_messages(&thread, &session);
+        assert_eq!(sent[0].content.matches("Active document when sent").count(), 1);
+        assert!(sent[0].content.ends_with("Workspace: \"Project (Novel)\""));
+        assert_eq!(thread.messages[0].content, "/web Rust");
+        assert!(!messages(&thread)[0].content.contains("Workspace:"));
+    }
+
+    #[test]
     fn project_targets_survive_streaming_without_rewriting_the_transcript() {
         let dir = tempdir().unwrap();
         let db = dir.path().join("chat.sqlite");
@@ -376,6 +455,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(&messages(&side)[..2], sent);
+        assert_eq!(request_messages(&side, &draft()), messages(&side));
     }
 
     #[test]
