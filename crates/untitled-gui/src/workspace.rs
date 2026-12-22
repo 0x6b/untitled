@@ -1,3 +1,4 @@
+mod close;
 use std::{
     cell::RefCell, collections::{HashMap, HashSet}, io::Error, mem::replace, ops::Range, path::PathBuf,
     rc::Rc, thread::spawn, time::SystemTime,
@@ -45,7 +46,6 @@ use crate::{
 };
 use std::{thread::sleep, time::Instant};
 use untitled_core::editor::session::CheckpointSchedule;
-use rune::QuitResponse;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Panel {
@@ -63,7 +63,7 @@ pub(super) enum SidebarFocus {
 }
 
 #[derive(Default)]
-pub(super) struct InactiveView {
+struct InactiveView {
     project_lint: Option<review::ProjectReview>,
     terminal: Terminal,
     browser: Browser,
@@ -78,7 +78,7 @@ pub(super) struct DeferredSync {
 
 pub(super) struct Workspace {
     pub(super) current: WorkspaceId,
-    pub(super) inactive: HashMap<WorkspaceId, InactiveView>,
+    inactive: HashMap<WorkspaceId, InactiveView>,
     pub(super) session: RefCell<Session>,
     last_focus: (DocumentId, bool),
     pub(super) file: PathBuf,
@@ -358,23 +358,6 @@ impl Workspace {
                 false
             });
         });
-    }
-
-    fn quit(&mut self, _: &mut Tx) -> QuitResponse {
-        if !self.chat_flush() {
-            self.session.get_mut().active().msg = "Chat not saved".into();
-            return QuitResponse::Defer;
-        }
-        let session = self.session.get_mut();
-        for ed in session.all_tabs_mut() {
-            ed.finish_image_label(false);
-        }
-        if let Err(e) = session.persist(&self.file) {
-            session.active().msg = e.to_string();
-            return QuitResponse::Defer;
-        }
-        self.nes.shutdown();
-        QuitResponse::Quit
     }
 }
 

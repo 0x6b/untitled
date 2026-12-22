@@ -7,7 +7,6 @@ use std::{
 use arboard::Clipboard;
 use crossterm::event::ModifierKeyCode;
 use rune::{Clause, Ime, Key, KeyEvent, PhysicalKeyCode, Tx};
-use untitled_assistant::review::Review;
 use untitled_core::editor::{
     Editor, InputOrigin, Pending,
     named::{Builtin, ClipboardRequest, Outcome, PrefixCommand},
@@ -16,7 +15,7 @@ use untitled_core::editor::{
 use untitled_host::{clipboard::RichClipboard, open_external};
 
 use crate::{
-    GuiCommand, K, Menu, Mode, Mods, Panel, SidebarFocus, Workspace, font::Font,
+    GuiCommand, K, Mode, Mods, Panel, SidebarFocus, Workspace, font::Font,
     inline_images::paste,
 };
 
@@ -68,69 +67,6 @@ impl Workspace {
         self.preedit_clause = None;
         self.suggestion_composing(false);
         tx.blur();
-    }
-
-    pub(super) fn close_project(&mut self, confirmed: bool, tx: &mut Tx) {
-        if self.session.get_mut().project_root().is_none() {
-            self.session.get_mut().active().msg = "No folder open".into();
-            return;
-        }
-        if self.project_chat_busy()
-            || self.session.get_mut().tabs.iter().any(|e| {
-                self.reviews
-                    .borrow()
-                    .get(e.buffer.document_id())
-                    .is_some_and(Review::busy)
-            })
-        {
-            self.session.get_mut().active().msg =
-                "Finish Ed or Review first, or switch workspaces instead".into();
-            return;
-        }
-        if !confirmed && self.terminal.get_mut().has_live_shell() {
-            self.editor_menu = Some(Menu::CloseFolder(self.current.clone()));
-            return;
-        }
-        if !self.chat_flush() {
-            self.session.get_mut().active().msg = "Chat not saved".into();
-            return;
-        }
-        let session = self.session.get_mut();
-        if let Err(err) = session.close_folder() {
-            session.active().msg = format!("Close failed: {err}");
-            return;
-        }
-        self.reviews
-            .get_mut()
-            .retain(|id, _| session.all_tabs().any(|e| e.buffer.document_id() == id));
-        self.previews = Default::default();
-        self.panes = Default::default();
-        self.images = Default::default();
-        self.focus_editor(tx);
-        let previous = self.current.clone();
-        self.changed(tx);
-        self.inactive.remove(&previous);
-    }
-
-    pub fn close(&mut self, index: usize, last: LastTab, tx: &mut Tx) {
-        if !self.chat_flush() {
-            self.session.get_mut().active().msg = "Chat not saved".into();
-            return;
-        }
-        let session = self.session.get_mut();
-        session.tabs[index].finish_image_label(false);
-        let id = session.tabs[index].buffer.document_id().clone();
-        if let Err(e) = session.close_tab_at(index, &self.file, last) {
-            session.active().msg = e.to_string();
-        } else {
-            self.tab_order.forget(&id);
-            self.reviews.get_mut().remove(&id);
-            if session.tabs.is_empty() {
-                tx.quit();
-            } else {
-                self.focus_editor(tx);
-            }
-        }
     }
 
     pub fn toggle(&mut self, panel: Panel, tx: &mut Tx) {
