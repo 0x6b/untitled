@@ -20,7 +20,10 @@ use gix::{
 };
 use imara_diff::{Algorithm, Diff, InternedInput, Interner, Token, UnifiedDiffPrinter};
 
-use crate::provider::{Provider, checkout};
+use crate::{
+    JjProposal,
+    provider::{Provider, checkout},
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -82,9 +85,7 @@ fn wsl_notice(message: &str) -> Option<String> {
     let path = message
         .strip_prefix("The git directory at \"")?
         .strip_suffix("\" is considered unsafe as it's not owned by the current user.")?;
-    let unc = path
-        .strip_prefix(r"\\?\UNC\")
-        .or_else(|| path.strip_prefix(r"\\"))?;
+    let unc = path.strip_prefix(r"\\?\UNC\").or_else(|| path.strip_prefix(r"\\"))?;
     let (host, _) = unc.split_once('\\')?;
     if !host.eq_ignore_ascii_case("wsl.localhost") && !host.eq_ignore_ascii_case("wsl$") {
         return None;
@@ -107,11 +108,7 @@ fn wsl_ownership_notice_shows_only_the_reported_checkout() {
             .unwrap()
             .ends_with("//wsl.localhost/Ubuntu/home/原稿 A")
     );
-    assert!(
-        notice(r"\\wsl$\Debian\book")
-            .unwrap()
-            .ends_with("//wsl$/Debian/book")
-    );
+    assert!(notice(r"\\wsl$\Debian\book").unwrap().ends_with("//wsl$/Debian/book"));
     assert!(notice(r"\\wsl.localhost.example\Ubuntu\book").is_none());
     assert!(notice(r"C:\book").is_none());
     assert!(wsl_notice("Permission denied").is_none());
@@ -199,12 +196,12 @@ pub fn inspect(file: &Path, unsaved: bool) -> Result<Proposal, Error> {
 
 pub enum Review {
     Git(Proposal),
-    Jj(crate::JjProposal),
+    Jj(JjProposal),
 }
 
 pub fn review(file: &Path, unsaved: bool) -> Result<Review, Error> {
     match inspect(file, unsaved) {
-        Err(Error::JjWorkspace) => crate::JjProposal::inspect(file).map(Review::Jj),
+        Err(Error::JjWorkspace) => JjProposal::inspect(file).map(Review::Jj),
         result => result.map(Review::Git),
     }
 }
@@ -305,7 +302,10 @@ fn snapshot(manuscript: Manuscript) -> Result<Proposal, Error> {
     if staged.id != entry.object_id() || staged.mode.to_tree_entry_mode() != Some(entry.mode()) {
         return Err(Error::Staged);
     }
-    if staged.flags.intersects(Flags::INTENT_TO_ADD | Flags::SKIP_WORKTREE | Flags::ASSUME_VALID) {
+    if staged
+        .flags
+        .intersects(Flags::INTENT_TO_ADD | Flags::SKIP_WORKTREE | Flags::ASSUME_VALID)
+    {
         return Err(Error::SpecialIndexEntry);
     }
 
@@ -338,7 +338,9 @@ pub(super) fn unified(before: &str, after: &str) -> Result<String, Error> {
     let input = InternedInput::new(before, after);
     let mut diff = Diff::compute(Algorithm::Histogram, &input);
     diff.postprocess_lines(&input);
-    Ok(diff.unified_diff(&DiffPrinter(&input.interner), Default::default(), &input).to_string())
+    Ok(diff
+        .unified_diff(&DiffPrinter(&input.interner), Default::default(), &input)
+        .to_string())
 }
 
 impl Proposal {
@@ -524,7 +526,10 @@ fn requirements(
 }
 
 pub(super) fn text(bytes: &[u8]) -> Result<&str, Error> {
-    str::from_utf8(bytes).ok().filter(|s| !s.contains('\0')).ok_or(Error::NotText)
+    str::from_utf8(bytes)
+        .ok()
+        .filter(|s| !s.contains('\0'))
+        .ok_or(Error::NotText)
 }
 
 fn identity(

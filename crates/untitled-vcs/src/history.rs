@@ -7,7 +7,7 @@ use std::{
 };
 
 use futures::{AsyncReadExt, executor::block_on};
-use gix::{ObjectId, bstr::ByteSlice};
+use gix::{Id, ObjectId, Repository, bstr::ByteSlice, hash::Kind};
 use jj_lib::{
     backend::{CommitId, FileId, TreeValue},
     commit::Commit,
@@ -36,7 +36,7 @@ pub struct FileVersion {
 }
 
 enum Source {
-    Git(Box<gix::Repository>, PathBuf),
+    Git(Box<Repository>, PathBuf),
     Jj(Arc<ReadonlyRepo>, Commit, RepoPathBuf),
 }
 
@@ -93,7 +93,7 @@ fn jj_file(commit: &Commit, path: &RepoPathBuf) -> io::Result<Option<FileId>> {
 /// Walk all parents breadth first, stopping each lineage at creation. A merge
 /// that takes its content from a parent doesn't introduce another version.
 fn walk<I: Eq + Hash, C, F: Eq>(
-    head: I,
+    head: &I,
     count: usize,
     load: impl Fn(&I) -> io::Result<C>,
     lookup: impl Fn(&C, usize) -> io::Result<Option<F>>,
@@ -101,7 +101,7 @@ fn walk<I: Eq + Hash, C, F: Eq>(
     version: impl Fn(&C, &F) -> io::Result<FileVersion>,
     mut emit: impl FnMut(Vec<(usize, FileVersion)>) -> bool,
 ) -> io::Result<()> {
-    let first = load(&head)?;
+    let first = load(head)?;
     let mut files = Vec::new();
     for i in 0..count {
         if let Some(file) = lookup(&first, i)? {
@@ -185,7 +185,7 @@ pub fn project_history(
                 let Some(head) = repo.head().map_err(Error::other)?.id() else { continue };
                 let shallow = repo.shallow_commits().map_err(Error::other)?;
                 walk(
-                    head.detach(),
+                    &head.detach(),
                     paths.len(),
                     |id| repo.find_commit(*id).map_err(Error::other),
                     |commit, i| git_file(commit, relative[i]),
@@ -193,7 +193,7 @@ pub fn project_history(
                         if shallow.as_ref().is_some_and(|ids| ids.contains(&commit.id)) {
                             Vec::new()
                         } else {
-                            commit.parent_ids().map(|id| id.detach()).collect()
+                            commit.parent_ids().map(Id::detach).collect()
                         }
                     },
                     |commit, file| {
@@ -209,8 +209,7 @@ pub fn project_history(
                                 .to_str_lossy()
                                 .into_owned(),
                             time: commit.time().map_err(Error::other)?.seconds.saturating_mul(1000),
-                            blob: (file.kind() == gix::hash::Kind::Sha1)
-                                .then(|| file.as_bytes().to_vec()),
+                            blob: (file.kind() == Kind::Sha1).then(|| file.as_bytes().to_vec()),
                         })
                     },
                     &mut report,
@@ -224,7 +223,7 @@ pub fn project_history(
                     .map_err(Error::other)?;
                 let git = head.store().backend_impl::<GitBackend>().is_some();
                 walk(
-                    head.id().clone(),
+                    head.id(),
                     paths.len(),
                     |id| block_on(head.store().get_commit_async(id)).map_err(Error::other),
                     |commit, i| jj_file(commit, &relative[i]),
@@ -307,5 +306,7 @@ fn read(path: &Path, version: &FileVersion, parent: bool) -> io::Result<String> 
             data
         }
     };
-    Ok(text(&data).map_err(|e| Error::new(ErrorKind::InvalidData, e))?.to_owned())
+    Ok(text(&data)
+        .map_err(|e| Error::new(ErrorKind::InvalidData, e))?
+        .to_owned())
 }

@@ -1,8 +1,11 @@
-use std::{fs, path::Path, slice};
+#[cfg(test)]
+use std::slice::from_ref;
+use std::{fs, path::Path};
 
 use futures::executor::block_on;
+use gix::hash::Kind;
 use jj_lib::{
-    backend::{CopyId, TreeValue},
+    backend::{CopyId, TreeValue::File},
     config::StackedConfig,
     merged_tree_builder::MergedTreeBuilder,
     ref_name::WorkspaceName,
@@ -44,15 +47,17 @@ fn approval_covers_the_exact_jj_change() {
         let name = WorkspaceName::DEFAULT;
         let (ws, repo) = block_on(async {
             if colocated {
-                Workspace::init_colocated_git(&settings, root, name, gix::hash::Kind::Sha1).await
+                Workspace::init_colocated_git(&settings, root, name, Kind::Sha1).await
             } else {
-                Workspace::init_internal_git(&settings, root, name, gix::hash::Kind::Sha1).await
+                Workspace::init_internal_git(&settings, root, name, Kind::Sha1).await
             }
         })
         .unwrap();
-        let old =
-            block_on(repo.store().get_commit_async(repo.view().get_wc_commit_id(name).unwrap()))
-                .unwrap();
+        let old = block_on(
+            repo.store()
+                .get_commit_async(repo.view().get_wc_commit_id(name).unwrap()),
+        )
+        .unwrap();
         let manuscript = root.join("原稿.md");
         let other = root.join("notes.md");
         fs::write(&manuscript, "draft\n").unwrap();
@@ -71,7 +76,9 @@ fn approval_covers_the_exact_jj_change() {
         p.record(&manuscript, "first").unwrap();
         let updated = block_on(ws.load_at_head()).unwrap();
         let wc = block_on(
-            updated.store().get_commit_async(updated.view().get_wc_commit_id(name).unwrap()),
+            updated
+                .store()
+                .get_commit_async(updated.view().get_wc_commit_id(name).unwrap()),
         )
         .unwrap();
         let parent = block_on(updated.store().get_commit_async(&wc.parent_ids()[0])).unwrap();
@@ -110,7 +117,7 @@ fn jj_reads_parent_without_snapshotting_saved_edits() {
         let workspace = block_on(setup(root, colocated));
         let heads = workspace.repo_loader().op_heads_store();
         let before = block_on(heads.get_op_heads()).unwrap();
-        let paths = slice::from_ref(&file);
+        let paths = from_ref(&file);
         let status = markers(&[], paths);
         assert_eq!(status[&file].baseline.as_ref().unwrap().head, "base\n");
         assert!(status[&file].changed && !status[&file].staged);
@@ -152,20 +159,28 @@ async fn setup(root: &Path, colocated: bool) -> Workspace {
         UserSettings::from_config_and_home_dir(StackedConfig::with_defaults(), None).unwrap();
     let name = WorkspaceName::DEFAULT;
     let (mut workspace, repo) = if colocated {
-        Workspace::init_colocated_git(&settings, root, name, gix::hash::Kind::Sha1).await
+        Workspace::init_colocated_git(&settings, root, name, Kind::Sha1).await
     } else {
-        Workspace::init_internal_git(&settings, root, name, gix::hash::Kind::Sha1).await
+        Workspace::init_internal_git(&settings, root, name, Kind::Sha1).await
     }
     .unwrap();
     let path = RepoPathBuf::from_relative_path("原稿 A.md").unwrap();
     let mut tx = repo.start_transaction();
-    let mut parent = repo.store().get_commit_async(repo.store().root_commit_id()).await.unwrap();
+    let mut parent = repo
+        .store()
+        .get_commit_async(repo.store().root_commit_id())
+        .await
+        .unwrap();
     for (i, mut bytes) in [&b"base\n"[..], &b"snapshot\n"[..]].into_iter().enumerate() {
         let id = repo.store().write_file(&path, &mut bytes).await.unwrap();
         let mut tree = MergedTreeBuilder::new(parent.tree());
         tree.set_or_remove(
             path.clone(),
-            Some(TreeValue::File { id, executable: false, copy_id: CopyId::placeholder() }),
+            Some(File {
+                id,
+                executable: false,
+                copy_id: CopyId::placeholder(),
+            }),
         );
         let mut parents = vec![parent.id().clone()];
         if colocated && i == 1 {
@@ -179,8 +194,13 @@ async fn setup(root: &Path, colocated: bool) -> Workspace {
             .await
             .unwrap();
     }
-    tx.repo_mut().set_wc_commit(name.to_owned(), parent.id().clone()).unwrap();
+    tx.repo_mut()
+        .set_wc_commit(name.to_owned(), parent.id().clone())
+        .unwrap();
     let repo = tx.commit("fixture").await.unwrap();
-    workspace.check_out(repo.op_id().clone(), None, &parent).await.unwrap();
+    workspace
+        .check_out(repo.op_id().clone(), None, &parent)
+        .await
+        .unwrap();
     workspace
 }

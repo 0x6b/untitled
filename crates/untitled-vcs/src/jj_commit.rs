@@ -1,14 +1,20 @@
 use std::{
-    env, fs,
+    env::{split_paths, var, var_os},
+    fs::read,
     path::{Path, PathBuf},
 };
 
+#[cfg(windows)]
+use dirs::config_dir;
+use dirs::home_dir;
 use futures::{AsyncReadExt, StreamExt, executor::block_on};
+use gix::{Id, Repository};
 use jj_lib::{
     backend::{Signature, TreeId, TreeValue},
     commit::Commit,
     config::{ConfigGetResultExt, ConfigLayer, ConfigSource, StackedConfig},
-    git,
+    file_util::expand_home_path,
+    git::{get_git_repo, reset_head},
     gitignore::GitIgnoreFile,
     lock::FileLock,
     matchers::{EverythingMatcher, NothingMatcher},
@@ -29,11 +35,12 @@ use crate::{
     provider::{Provider, checkout},
 };
 
-fn problem(e: impl ToString) -> Error {
-    Error::Jj(e.to_string())
+fn problem(message: &str) -> Error {
+    Error::Jj(message.to_owned())
 }
-fn publish(e: impl ToString) -> Error {
-    Error::JjPublish(e.to_string())
+
+fn jj_error<E: ToString>(variant: fn(String) -> Error) -> impl FnOnce(E) -> Error {
+    move |e| variant(e.to_string())
 }
 
 /// Only the manuscript diff is shared. The approval covers the entire snapshot.
@@ -89,7 +96,7 @@ async fn prepare(file: &Path, approval: Option<(&JjProposal, &str)>) -> Result<J
     let _git_lock = if colocated {
         Some(
             FileLock::try_lock(workspace.repo_path().join("git_import_export.lock"))
-                .map_err(problem)?
+                .map_err(jj_error(Error::Jj))?
                 .ok_or(Error::Busy)?,
         )
     } else {
@@ -107,35 +114,45 @@ async fn prepare(file: &Path, approval: Option<(&JjProposal, &str)>) -> Result<J
             return Err(problem("use jj for repository or workspace settings"));
         }
     }
-    let repo =
-        Jj::load(&workspace).await.ok_or_else(|| problem("check operations with jj status"))?;
+    let repo = Jj::load(&workspace)
+        .await
+        .ok_or_else(|| problem("check operations with jj status"))?;
     let view = repo.view();
     let id = view.get_wc_commit_id(&name).ok_or(Error::Changed)?;
-    let commit = repo.store().get_commit_async(id).await.map_err(problem)?;
+    let commit = repo.store().get_commit_async(id).await.map_err(jj_error(Error::Jj))?;
     if commit.has_conflict() {
         return Err(problem("resolve conflicts in jj first"));
     }
-    let parent = commit.parent_tree(repo.index()).await.map_err(problem)?;
-    let git_repo = git::get_git_repo(repo.store()).map_err(problem)?;
+    let parent = commit.parent_tree(repo.index()).await.map_err(jj_error(Error::Jj))?;
+    let git_repo = get_git_repo(repo.store()).map_err(jj_error(Error::Jj))?;
     if colocated
         && discover(root)?.common_dir().canonicalize()? != git_repo.common_dir().canonicalize()?
     {
         return Err(problem("unrelated Git repository"));
     }
     let options = snapshot_options(root, &git_repo, &settings)?;
-    let mut locked = workspace.start_working_copy_mutation().await.map_err(problem)?;
+    let mut locked = workspace
+        .start_working_copy_mutation()
+        .await
+        .map_err(jj_error(Error::Jj))?;
     if locked.locked_wc().old_tree().tree_ids() != commit.tree_ids()
         || locked.locked_wc().old_operation_id() != repo.op_id()
     {
         return Err(problem("run jj status to refresh the working copy"));
     }
     // Dropping the preview lock without finish leaves @ and the operation log untouched.
-    let (tree, stats) = locked.locked_wc().snapshot(&options).await.map_err(problem)?;
-    let tree_id =
-        tree.tree_ids().as_resolved().ok_or_else(|| problem("resolve conflicts in jj first"))?;
+    let (tree, stats) = locked
+        .locked_wc()
+        .snapshot(&options)
+        .await
+        .map_err(jj_error(Error::Jj))?;
+    let tree_id = tree
+        .tree_ids()
+        .as_resolved()
+        .ok_or_else(|| problem("resolve conflicts in jj first"))?;
     let path = file.strip_prefix(root).map_err(|_| Error::NotFile)?;
-    let key = RepoPathBuf::from_relative_path(path).map_err(problem)?;
-    let saved = fs::read(&file)?;
+    let key = RepoPathBuf::from_relative_path(path).map_err(jj_error(Error::Jj))?;
+    let saved = read(&file)?;
     if blob(&tree, &key).await?.as_ref() != Some(&saved) {
         return Err(problem("check tracking and file conversions with jj status"));
     }
@@ -185,29 +202,49 @@ async fn prepare(file: &Path, approval: Option<(&JjProposal, &str)>) -> Result<J
     if &proposal != expected || proposal.preview_only.is_some() {
         return Err(Error::Changed);
     }
-    let described =
-        builder.set_description(format!("{message}\n")).write().await.map_err(problem)?;
+    let described = builder
+        .set_description(format!("{message}\n"))
+        .write()
+        .await
+        .map_err(jj_error(Error::Jj))?;
     let next = tx
         .repo_mut()
         .new_commit(vec![described.id().clone()], tree)
         .write()
         .await
-        .map_err(problem)?;
-    tx.repo_mut().edit(proposal.name.clone(), &next).await.map_err(problem)?;
-    tx.repo_mut().rebase_descendants().await.map_err(problem)?;
-    if repo.loader().op_heads_store().get_op_heads().await.map_err(problem)?
+        .map_err(jj_error(Error::Jj))?;
+    tx.repo_mut()
+        .edit(proposal.name.clone(), &next)
+        .await
+        .map_err(jj_error(Error::Jj))?;
+    tx.repo_mut()
+        .rebase_descendants()
+        .await
+        .map_err(jj_error(Error::Jj))?;
+    if repo
+        .loader()
+        .op_heads_store()
+        .get_op_heads()
+        .await
+        .map_err(jj_error(Error::Jj))?
         != [proposal.operation.clone()]
     {
         return Err(Error::Changed);
     }
     if colocated {
         check_git(&proposal, &repo, &commit)?;
-        git::reset_head(tx.repo_mut(), &proposal.name, root, (Some(&commit), &next))
+        reset_head(tx.repo_mut(), &proposal.name, root, (Some(&commit), &next))
             .await
-            .map_err(publish)?;
+            .map_err(jj_error(Error::JjPublish))?;
     }
-    let updated = tx.commit(format!("commit {}", commit.id().hex())).await.map_err(publish)?;
-    locked.finish(updated.op_id().clone()).await.map_err(publish)?;
+    let updated = tx
+        .commit(format!("commit {}", commit.id().hex()))
+        .await
+        .map_err(jj_error(Error::JjPublish))?;
+    locked
+        .finish(updated.op_id().clone())
+        .await
+        .map_err(jj_error(Error::JjPublish))?;
     Ok(proposal)
 }
 
@@ -230,7 +267,7 @@ async fn changed_paths(parent: &MergedTree, tree: &MergedTree) -> Result<Vec<Str
     let mut files = Vec::new();
     let mut changes = parent.diff(tree, &EverythingMatcher);
     while let Some(entry) = changes.next().await {
-        let values = entry.values.map_err(problem)?;
+        let values = entry.values.map_err(jj_error(Error::Jj))?;
         let kind = if values.before.is_absent() {
             "A"
         } else if values.after.is_absent() {
@@ -244,10 +281,10 @@ async fn changed_paths(parent: &MergedTree, tree: &MergedTree) -> Result<Vec<Str
 }
 
 async fn blob(tree: &MergedTree, key: &RepoPath) -> Result<Option<Vec<u8>>, Error> {
-    let value = tree.path_value(key).await.map_err(problem)?;
+    let value = tree.path_value(key).await.map_err(jj_error(Error::Jj))?;
     match value.as_resolved() {
         Some(Some(TreeValue::File { id, .. })) => {
-            let mut reader = tree.store().read_file(key, id).await.map_err(problem)?;
+            let mut reader = tree.store().read_file(key, id).await.map_err(jj_error(Error::Jj))?;
             let mut data = Vec::new();
             reader.read_to_end(&mut data).await?;
             Ok(Some(data))
@@ -271,16 +308,18 @@ fn check_git(p: &JjProposal, repo: &ReadonlyRepo, commit: &Commit) -> Result<(),
     if git.index_path() != git.git_dir().join("index") {
         return Err(Error::AlternateIndex);
     }
-    let head = git.head()?.id().map(|id| id.detach());
+    let head = git.head()?.id().map(Id::detach);
     let parent = commit.parent_ids().first().ok_or(Error::Changed)?;
     let expected = (parent != repo.store().root_commit_id()).then_some(parent);
-    if head.as_ref().map(|id| id.as_bytes()) != expected.map(|id| id.as_bytes())
+    if head.as_ref().map(|id| id.as_bytes()) != expected.map(ObjectId::as_bytes)
         || repo.view().git_head(&p.name).as_resolved() != Some(&expected.cloned())
     {
         return Err(problem("Git HEAD changed; run jj status"));
     }
     let index = git.index_or_empty()?;
-    let base = head.map(|id| git.index_from_tree(&git.find_commit(id)?.tree_id()?)).transpose()?;
+    let base = head
+        .map(|id| git.index_from_tree(&git.find_commit(id)?.tree_id()?))
+        .transpose()?;
     let mut count = 0;
     let staged = || problem("unstage Git changes first");
     for entry in index.entries() {
@@ -292,8 +331,10 @@ fn check_git(p: &JjProposal, repo: &ReadonlyRepo, commit: &Commit) -> Result<(),
         if entry.flags.contains(Flags::INTENT_TO_ADD) {
             continue;
         }
-        let old =
-            base.as_ref().and_then(|b| b.entry_by_path(entry.path(&index))).ok_or_else(staged)?;
+        let old = base
+            .as_ref()
+            .and_then(|b| b.entry_by_path(entry.path(&index)))
+            .ok_or_else(staged)?;
         if old.id != entry.id || old.mode != entry.mode {
             return Err(staged());
         }
@@ -306,11 +347,11 @@ fn check_git(p: &JjProposal, repo: &ReadonlyRepo, commit: &Commit) -> Result<(),
 }
 
 fn settings() -> Result<UserSettings, Error> {
-    let home = dirs::home_dir();
+    let home = home_dir();
     let mut config = StackedConfig::with_defaults();
     let mut paths = Vec::new();
-    if let Some(paths_env) = env::var_os("JJ_CONFIG") {
-        paths.extend(env::split_paths(&paths_env));
+    if let Some(paths_env) = var_os("JJ_CONFIG") {
+        paths.extend(split_paths(&paths_env));
     } else {
         if cfg!(unix) {
             paths.extend([PathBuf::from("/etc/jj/config.toml"), PathBuf::from("/etc/jj/conf.d")]);
@@ -319,7 +360,7 @@ fn settings() -> Result<UserSettings, Error> {
             paths.push(home.join(".jjconfig.toml"));
         }
         #[cfg(windows)]
-        let dir = dirs::config_dir();
+        let dir = config_dir();
         #[cfg(not(windows))]
         let dir = xdg_config();
         if let Some(dir) = dir {
@@ -328,9 +369,13 @@ fn settings() -> Result<UserSettings, Error> {
     }
     for path in paths {
         if path.is_dir() {
-            config.load_dir(ConfigSource::User, path).map_err(problem)?;
+            config
+                .load_dir(ConfigSource::User, path)
+                .map_err(jj_error(Error::Jj))?;
         } else if path.try_exists()? {
-            config.load_file(ConfigSource::User, path).map_err(problem)?;
+            config
+                .load_file(ConfigSource::User, path)
+                .map_err(jj_error(Error::Jj))?;
         }
     }
     if config.get_value("--scope").is_ok()
@@ -341,31 +386,31 @@ fn settings() -> Result<UserSettings, Error> {
         return Err(problem("use jj for scoped settings or custom immutable revisions"));
     }
     let mut overrides = ConfigLayer::empty(ConfigSource::EnvOverrides);
-    for (key, var) in [("user.name", "JJ_USER"), ("user.email", "JJ_EMAIL")] {
-        if let Ok(value) = env::var(var) {
-            overrides.set_value(key, value).map_err(problem)?;
+    for (key, env_name) in [("user.name", "JJ_USER"), ("user.email", "JJ_EMAIL")] {
+        if let Ok(value) = var(env_name) {
+            overrides.set_value(key, value).map_err(jj_error(Error::Jj))?;
         }
     }
     config.add_layer(overrides);
-    UserSettings::from_config_and_home_dir(config, home).map_err(problem)
+    UserSettings::from_config_and_home_dir(config, home).map_err(jj_error(Error::Jj))
 }
 
 fn xdg_config() -> Option<PathBuf> {
-    env::var_os("XDG_CONFIG_HOME")
+    var_os("XDG_CONFIG_HOME")
         .filter(|p| !p.is_empty())
         .map(PathBuf::from)
-        .or_else(|| dirs::home_dir().map(|h| h.join(".config")))
+        .or_else(|| home_dir().map(|h| h.join(".config")))
 }
 
 fn snapshot_options(
     root: &Path,
-    git: &gix::Repository,
+    git: &Repository,
     settings: &UserSettings,
 ) -> Result<SnapshotOptions<'static>, Error> {
     if settings
         .get_string("snapshot.auto-track")
         .optional()
-        .map_err(problem)?
+        .map_err(jj_error(Error::Jj))?
         .is_some_and(|s| s != "all()")
     {
         return Err(problem("use jj for custom snapshot.auto-track rules"));
@@ -373,20 +418,18 @@ fn snapshot_options(
     let HumanByteSize(limit) = settings
         .get_value_with("snapshot.max-new-file-size", TryInto::try_into)
         .optional()
-        .map_err(problem)?
+        .map_err(jj_error(Error::Jj))?
         .unwrap_or(HumanByteSize(1024 * 1024));
     let mut ignores = GitIgnoreFile::empty();
-    let global =
-        if let Some(path) = git.config_snapshot().string("core.excludesFile") {
-            Some(root.join(jj_lib::file_util::expand_home_path(
-                text(&path)?,
-                dirs::home_dir().as_deref(),
-            )))
-        } else {
-            xdg_config().map(|dir| dir.join("git/ignore"))
-        };
+    let global = if let Some(path) = git.config_snapshot().string("core.excludesFile") {
+        Some(root.join(expand_home_path(text(&path)?, home_dir().as_deref())))
+    } else {
+        xdg_config().map(|dir| dir.join("git/ignore"))
+    };
     for path in global.into_iter().chain([git.common_dir().join("info/exclude")]) {
-        ignores = ignores.chain_with_file(RepoPath::root(), path).map_err(problem)?;
+        ignores = ignores
+            .chain_with_file(RepoPath::root(), path)
+            .map_err(jj_error(Error::Jj))?;
     }
     Ok(SnapshotOptions {
         base_ignores: ignores,

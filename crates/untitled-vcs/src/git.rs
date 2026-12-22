@@ -1,8 +1,8 @@
 use std::{path::Path, sync::Arc};
 
 use gix::{
-    ObjectId, Repository,
-    index::entry::Flags,
+    ObjectId, Repository, Tree,
+    index::{File, entry::Flags},
     path::{into_bstr, to_unix_separators_on_windows},
 };
 
@@ -14,8 +14,8 @@ use crate::{
 
 pub(crate) struct Git<'a> {
     repo: &'a Repository,
-    tree: gix::Tree<'a>,
-    index: gix::index::File,
+    tree: Tree<'a>,
+    index: File,
 }
 
 impl<'a> Git<'a> {

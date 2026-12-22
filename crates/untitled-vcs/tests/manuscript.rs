@@ -1,6 +1,10 @@
 use std::{env, fs, path::Path, process::Command};
 
+#[cfg(test)]
+use gix::ObjectId;
 use tempfile::{TempDir, tempdir};
+#[cfg(test)]
+use untitled_vcs::project_history;
 use untitled_vcs::{Error, Requirement, file_history, history, inspect, markers, read_version};
 
 const FILE: &str = "原稿/第三章.md";
@@ -41,7 +45,7 @@ fn project_history_keeps_changed_files_together_and_skips_unchanged_paths() {
     let file = root.join(FILE);
     let other = root.join("other");
     let mut batches = Vec::new();
-    untitled_vcs::project_history([file.clone(), other.clone()], |batch| {
+    project_history([file.clone(), other.clone()], |batch| {
         batches.push(batch);
         true
     })
@@ -97,7 +101,7 @@ fn streams_only_recorded_content_and_loads_text_lazily() {
     assert_eq!(latest.summary, "改稿");
     let seconds = output(root, &["show", "-s", "--format=%ct", id.trim()]);
     assert_eq!(latest.time, seconds.trim().parse::<i64>().unwrap() * 1000);
-    let expected = gix::ObjectId::from_hex(blob.trim().as_bytes()).unwrap();
+    let expected = ObjectId::from_hex(blob.trim().as_bytes()).unwrap();
     assert_eq!(latest.blob.as_deref(), Some(expected.as_bytes()));
     fs::write(&file, b"\0binary").unwrap();
     git(root, &["commit", "-am", "binary"]);

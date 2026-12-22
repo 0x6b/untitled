@@ -1,6 +1,7 @@
 use std::{path::Path, sync::Arc};
 
 use futures::{AsyncReadExt, executor::block_on};
+use gix::sec::Trust;
 use jj_lib::{
     backend::TreeValue,
     commit::Commit,
@@ -36,9 +37,7 @@ impl Jj {
             if discover(root).ok()?.workdir()?.canonicalize().ok()? != root {
                 return None;
             }
-        } else if gix::sec::Trust::from_path_ownership(&root.join(".jj")).ok()?
-            != gix::sec::Trust::Full
-        {
+        } else if Trust::from_path_ownership(&root.join(".jj")).ok()? != Trust::Full {
             return None;
         }
         default_workspace_loader_factory()

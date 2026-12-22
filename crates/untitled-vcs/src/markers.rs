@@ -1,6 +1,6 @@
 use std::{
     collections::HashMap,
-    fs,
+    fs::read,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -31,7 +31,7 @@ pub(crate) trait MarkerSource {
 }
 
 pub(crate) fn changed(file: &Path, before: &str) -> Option<bool> {
-    let saved = fs::read(file).ok()?;
+    let saved = read(file).ok()?;
     let saved = text(&saved).ok()?;
     Some(saved != before && !(saved.contains("\r\n") && saved.replace("\r\n", "\n") == before))
 }
@@ -49,7 +49,10 @@ pub fn markers(files: &[PathBuf], panes: &[PathBuf]) -> HashMap<PathBuf, Status>
         }) else {
             continue;
         };
-        groups.entry(key.clone()).or_insert_with(HashMap::new).insert(file, prefix.join(name));
+        groups
+            .entry(key.clone())
+            .or_insert_with(HashMap::new)
+            .insert(file, prefix.join(name));
     }
     let mut result = HashMap::new();
     for ((provider, root), paths) in groups {
