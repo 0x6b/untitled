@@ -21,7 +21,7 @@ struct WrittenSave<'a> {
 }
 
 impl Editor {
-    pub(super) fn save_to(&mut self, path: PathBuf) -> Result<()> {
+    pub(super) fn save_to(&mut self, path: PathBuf, project: bool) -> Result<()> {
         if let Some(journal) = &self.buffer.journal
             && path != self.path
         {
@@ -34,7 +34,7 @@ impl Editor {
         }
         CheckedSave { editor: self, path, existed: previous.is_some() }
             .write()?
-            .commit()
+            .commit(project)
     }
 
     pub(super) fn sync_draft(&mut self, current: Option<&String>, save: bool) -> Result<bool> {
@@ -43,13 +43,14 @@ impl Editor {
         if !save || conflict {
             return Ok(changed);
         }
+        let project = self.workspace_root.as_ref().is_some_and(|root| self.path.starts_with(root));
         CheckedSave {
             path: self.path.clone(),
             editor: self,
             existed: current.is_some(),
         }
         .write()?
-        .commit()?;
+        .commit(project)?;
         Ok(true)
     }
 }
@@ -93,7 +94,7 @@ impl<'a> CheckedSave<'a> {
 }
 
 impl WrittenSave<'_> {
-    fn commit(self) -> Result<()> {
+    fn commit(self, project: bool) -> Result<()> {
         let editor = self.editor;
         if let Some(fork) = self.fork {
             // Pending proposals and in-flight tool selections belong to the original document.
@@ -104,8 +105,8 @@ impl WrittenSave<'_> {
             }
             editor.buffer.journal = Some(fork);
         }
-        if let Some(text) = self.formatted {
-            editor.apply_format(&text);
+        if let Some(text) = &self.formatted {
+            editor.apply_format(text);
         }
         #[cfg(feature = "ime")]
         if self.dictionary {
@@ -116,6 +117,10 @@ impl WrittenSave<'_> {
         editor.path = self.path;
         editor.buffer.baseline = Some(editor.buffer.text.clone());
         editor.mark_disk_revision();
+        if project && let Some(journal) = &editor.buffer.journal {
+            let written = self.formatted.as_deref().unwrap_or(&editor.buffer.text);
+            journal.record_write(&editor.path, written.as_bytes());
+        }
         editor.buffer.dirty = false;
         editor.disk_conflict = false;
         editor.cache()

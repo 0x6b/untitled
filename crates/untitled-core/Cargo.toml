@@ -22,6 +22,7 @@ pulldown-cmark.workspace = true
 regex-cursor.workspace = true
 serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
+sha1.workspace = true
 tempfile.workspace = true
 tree-sitter.workspace = true
 tree-sitter-md.workspace = true

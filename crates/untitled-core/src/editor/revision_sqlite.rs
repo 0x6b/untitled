@@ -14,6 +14,7 @@ use std::{
 
 use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::from_slice;
+use sha1::{Digest, Sha1};
 #[cfg(test)]
 use untitled_store::inspection::closed_documents;
 use untitled_store::{
@@ -54,6 +55,7 @@ pub(super) struct Journal {
     saved: Arc<AtomicI64>,
     prepared: RefCell<Option<PreparedTab>>,
     discarded: Arc<Mutex<Vec<Revision>>>,
+    pending_blobs: Arc<Mutex<Vec<Arc<store::SavedBlob>>>>,
 }
 impl Journal {
     pub(super) fn new(database: &Path) -> Self {
@@ -67,7 +69,22 @@ impl Journal {
             saved: Default::default(),
             prepared: RefCell::default(),
             discarded: Default::default(),
+            pending_blobs: Default::default(),
         }
+    }
+
+    pub(super) fn record_write(&self, path: &Path, bytes: &[u8]) {
+        let blob_id = Sha1::new()
+            .chain_update(format!("blob {}\0", bytes.len()))
+            .chain_update(bytes)
+            .finalize()
+            .into();
+        self.pending_blobs.lock().unwrap().push(Arc::new(store::SavedBlob {
+            revision: self.disk,
+            path: path.to_owned(),
+            saved_at: jiff::Timestamp::now().as_millisecond(),
+            blob_id,
+        }));
     }
 
     pub(super) fn check_new_path(&self, path: &Path) -> Result<()> {
@@ -112,6 +129,10 @@ impl Journal {
 impl Editor {
     pub fn persistent_document_id(&self) -> Option<&str> {
         document_id(self)
+    }
+
+    pub fn current_revision(&self) -> Option<i64> {
+        self.buffer.journal.as_ref().map(|journal| journal.current)
     }
 
     pub(super) fn mark_disk_revision(&mut self) {
@@ -222,6 +243,7 @@ pub(super) fn prepare_session(
     }
     let committed = Arc::new(AtomicBool::new(false));
     let mut archived = Vec::new();
+    let mut written = Vec::new();
     let documents = documents
         .into_iter()
         .enumerate()
@@ -255,6 +277,10 @@ pub(super) fn prepare_session(
             if let Some(through) = discarded.iter().map(|r| r.ids.0).max() {
                 archived.push((j.discarded.clone(), through));
             }
+            let saved_blobs = j.pending_blobs.lock().unwrap().clone();
+            if let Some(last) = saved_blobs.last() {
+                written.push((j.pending_blobs.clone(), last.clone()));
+            }
             let revisions = b
                 .undo
                 .iter()
@@ -276,7 +302,7 @@ pub(super) fn prepare_session(
                 path: e.path.clone(),
                 state,
                 revisions,
-                saved_blobs: Vec::new(),
+                saved_blobs,
             })
         })
         .collect::<Vec<_>>();
@@ -299,6 +325,14 @@ pub(super) fn prepare_session(
         // newest live group may still grow and be discarded during this write.
         for (discarded, through) in archived {
             discarded.lock().unwrap().retain(|r| r.ids.0 > through);
+        }
+        // Saves can revisit older revisions. Drain only this snapshot's prefix,
+        // unless an overlapping checkpoint already committed it.
+        for (pending, last) in written {
+            let mut pending = pending.lock().unwrap();
+            if let Some(end) = pending.iter().position(|entry| Arc::ptr_eq(entry, &last)) {
+                pending.drain(..=end);
+            }
         }
         committed.store(true, Relaxed);
         Ok(())
@@ -372,6 +406,7 @@ impl Editor {
             saved: Arc::new(AtomicI64::new(doc.last)),
             prepared: RefCell::new(prepared),
             discarded: Default::default(),
+            pending_blobs: Default::default(),
         });
         Ok(())
     }

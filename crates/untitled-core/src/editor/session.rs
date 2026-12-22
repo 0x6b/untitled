@@ -334,7 +334,8 @@ impl Editor {
         } else {
             self.path.clone()
         };
-        self.save_to(path)
+        let project = self.workspace_root.as_ref().is_some_and(|root| path.starts_with(root));
+        self.save_to(path, project)
     }
 }
 pub fn open_file(path: &Path) -> Result<Editor> {
@@ -881,7 +882,8 @@ impl Session {
                 self.persist(history)?;
             }
         }
-        self.active().save_to(path)?;
+        let project = matches!(self.destination(&path), WorkspaceId::Project(_));
+        self.active().save_to(path, project)?;
         self.route_saved_tab();
         Ok(())
     }

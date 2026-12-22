@@ -669,6 +669,46 @@ fn project_move_preserves_dirty_branches_and_rebinds_closed_history() -> Result<
 }
 
 #[test]
+fn disk_saves_capture_formatted_bytes_and_survive_overlapping_checkpoints() -> Result<()> {
+    let dir = tempdir()?;
+    let db = dir.path().join("session.sqlite");
+    let path = dir.path().join("draft.md");
+    fs::write(&path, "日本語Rust入門\n")?;
+    let mut s = Session::restore(&db)?;
+    s.open_folder(dir.path())?;
+    s.add(Some(path.clone()))?;
+    let id = document_id(s.active()).unwrap().to_owned();
+    s.persist(&db)?;
+    assert!(store::history_rows(&db, &id, &path)?[0].blob.is_none());
+
+    s.active().save_file("")?;
+    assert_eq!(fs::read_to_string(&path)?, "日本語 Rust 入門\n");
+    let first = s.prepare_sqlite_checkpoint(&db)?;
+    keys(s.active(), "iA ");
+    assert!(s.active().sync_with_disk(true)?);
+    keys(s.active(), "B ");
+    first()?;
+    let rows = store::history_rows(&db, &id, &path)?;
+    assert_eq!(rows.len(), 2);
+    // git hash-object --stdin for the formatted UTF-8 bytes, including the newline.
+    let blob = rows[0].blob.as_ref().unwrap();
+    let hex = blob.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    assert_eq!(hex, "41e7a321f58af544fa2180e4dcf721890a2e3ba4");
+    assert_eq!(recover_revision(&db, &id, rows[0].revision)?, "日本語 Rust 入門\n");
+    fs::write(&path, "external\n")?;
+    assert!(s.active().save_file("").is_err());
+    s.persist(&db)?;
+    let rows = store::history_rows(&db, &id, &path)?;
+    assert_eq!(rows.len(), 4);
+    assert!(rows[0].blob.is_none());
+    assert!(rows[1].blob.is_some());
+    assert_eq!(recover_revision(&db, &id, rows[1].revision)?, "A 日本語 Rust 入門\n");
+    assert!(rows[2].blob.is_some());
+    assert!(rows[3].blob.is_none());
+    Ok(())
+}
+
+#[test]
 fn save_as_keeps_both_path_identities_and_copies_branch_history() -> Result<()> {
     use crate::editor::named::Builtin;
 
@@ -684,6 +724,7 @@ fn save_as_keeps_both_path_identities_and_copies_branch_history() -> Result<()> 
         alias.join(target.file_name().unwrap())
     };
     let mut s = Session::restore(&db)?;
+    s.open_folder(dir.path())?;
     s.add(Some(source.clone()))?;
     let original = document_id(s.active()).unwrap().to_owned();
     keys(s.active(), "iold \x1buiCopy of \x1b");
@@ -702,6 +743,11 @@ fn save_as_keeps_both_path_identities_and_copies_branch_history() -> Result<()> 
     assert_eq!(s.active().path, source);
     assert_eq!(fs::read_to_string(&target)?, "Copy of original\n");
     s.persist(&db)?;
+    let rows = store::history_rows(&db, &copy, &target.canonicalize()?)?;
+    assert_eq!(rows[0].revision, 3);
+    assert!(rows[0].blob.is_some());
+    assert!(rows[1..].iter().all(|row| row.blob.is_none()));
+    assert!(store::history_rows(&db, &original, &source)?.iter().all(|row| row.blob.is_none()));
     drop(s);
 
     let mut s = Session::restore(&db)?;

@@ -222,7 +222,7 @@ impl Session {
                 persist_document(&checked.root.join(path), &text, false)
             }
             FileOperation::SaveScratch { path, .. } => {
-                self.active().save_to(checked.root.join(path))
+                self.active().save_to(checked.root.join(path), true)
             }
             FileOperation::Move { from, path, .. } => {
                 self.move_document(&checked.root.join(from), &checked.root.join(path))
