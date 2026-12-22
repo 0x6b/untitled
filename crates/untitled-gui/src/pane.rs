@@ -1042,16 +1042,16 @@ impl Workspace {
         let mut status = if palette {
             String::new()
         } else if let Some((label, scope)) = mode_badge(mode) {
-            bar = bar.pl(5.).child(
+            bar = bar.pl(8.).child(
                 Badge::new(label)
                     .colors(
                         Color::srgb(theme[scope].bg.unwrap()),
                         Color::srgb(theme[scope].fg.unwrap()),
                         None,
                     )
-                    .font(m.mono())
+                    .font(TextStyle { weight: 600., ..m.ui() })
                     .build(kit)
-                    .h((line - 2.).min(18.)),
+                    .h(line - 2.),
             );
             if overflow { String::new() } else { ed.msg.clone() }
         } else {
@@ -1110,8 +1110,8 @@ impl Workspace {
                 .grow(1.)
                 .shrink()
                 .clip_soft(0.)
-                .pl(if prompt { 0. } else { 12. })
-                .font(m.mono())
+                .pl(if prompt { 0. } else { 8. })
+                .font(if prompt { m.mono() } else { m.ui() })
                 .color(if prompt {
                     Color::srgb(theme["ui.statusline"].fg.unwrap())
                 } else {
@@ -1133,14 +1133,14 @@ impl Workspace {
             bar = bar.child(
                 text(if japanese { "あ" } else { "A" })
                     .key("ime-mode")
-                    .font(m.mono())
+                    .font(m.ui())
                     .pr(8.)
                     .color(status_color),
             );
         }
-        bar = bar.child(text(details).pr(8.).font(m.mono()).color(status_color));
+        bar = bar.child(text(details).pr(8.).font(m.ui().features("'tnum' 1")).color(status_color));
         if let Some(url) = self.previews.borrow().url(ed) {
-            bar = bar.child(text("Preview ↗").font(m.mono()).color(status_color).on_press(
+            bar = bar.child(text("Preview ↗").font(m.ui()).color(status_color).on_press(
                 move |_: &mut Workspace| {
                     let _ = open_external(&url);
                 },
@@ -1149,13 +1149,13 @@ impl Workspace {
         if self.ghosttext.can_focus(ed) {
             bar = bar.child(
                 text("Browser ↗")
-                    .font(m.mono())
+                    .font(m.ui())
                     .color(status_color)
                     .on_press(move |s: &mut Workspace| s.focus_browser_field(tab)),
             );
         }
         if self.ghosttext.reconnecting(ed) {
-            bar = bar.child(text("Reconnecting…").font(m.mono()).color(status_color));
+            bar = bar.child(text("Reconnecting…").font(m.ui()).color(status_color));
         }
         (page, Some(bar))
     }

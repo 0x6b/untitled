@@ -489,7 +489,12 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .items_center()
             .clip_soft(0.)
             .pl(5.)
-            .child(text(label).font(m.mono()).color(m.status_color()).grow(1.));
+            .child(
+                text(label)
+                    .font(if preview { m.ui() } else { m.mono() })
+                    .color(m.status_color())
+                    .grow(1.),
+            );
         (body, Some(bar))
     } else if panes.tabs().len() == 1 {
         s.pane(&mut session, cx, &kit, 0, m, (left, 0., main, pane_h))
