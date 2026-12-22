@@ -33,6 +33,40 @@ pub(crate) struct Javascript {
     targets: Option<Vec<String>>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum Topic {
+    Ranges,
+    Markdown,
+    Project,
+    Review,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Reference {
+    #[schemars(length(min = 1, max = 4))]
+    topics: Vec<Topic>,
+}
+
+impl Reference {
+    pub(crate) fn read(self) -> Value {
+        let mut result = json!({});
+        for topic in self.topics {
+            match topic {
+                Topic::Ranges => result["ranges"] = include_str!("javascript/ranges.d.ts").into(),
+                Topic::Markdown => {
+                    result["types"] = markdown::types();
+                    result["markdown"] = markdown::reference().into();
+                }
+                Topic::Project => result["project"] = include_str!("javascript/project.d.ts").into(),
+                Topic::Review => result["review"] = include_str!("javascript/review.d.ts").into(),
+            }
+        }
+        result
+    }
+}
+
 #[derive(Deserialize)]
 struct Edit {
     key: Option<String>,

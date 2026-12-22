@@ -1,8 +1,12 @@
 # Ed tools
 
+## read_javascript_api
+
+Look up unfamiliar methods as TypeScript declarations with runnable JavaScript examples. Request all needed topics together: ranges (search and positions), markdown (element types and traversal), project (files), review (proposals). Works alongside any skill.
+
 ## run_javascript
 
-Compute exact counts, check patterns or transform repeated passages locally across Markdown elements or files. Supply a synchronous JavaScript function body using `current`, `project` and `return`. Return compact findings, not entire drafts. Only propose changes the writer requested. Returns result, read sources and pending Review counts; never writes files. An error discards this call's proposals.
+Compute exact counts, check patterns or transform repeated passages locally across Markdown elements or files. Supply a synchronous JavaScript function body using `current`, `project` and `return`. Look up methods with `read_javascript_api`. Return compact findings, not entire drafts. Only propose changes the writer requested. Returns result, read sources and pending Review counts; never writes files. An error discards this call's proposals.
 
 ## read_vcs_diff
 

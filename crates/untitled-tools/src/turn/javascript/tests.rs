@@ -10,6 +10,49 @@ fn draft(text: &str) -> Document {
 }
 
 #[test]
+fn javascript_reference_examples_run_as_published() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let text = "## 節\n\n🍣図12 雨 `雨` [雨](url) ひとり 一人[^old]\n\n> 雨\n\n- **雨**\n  - 雨\n\n[^old]: 注";
+    fs::write(root.join("a.md"), text).unwrap();
+    fs::write(root.join("b.md"), "一人").unwrap();
+    let mut session = Session::default();
+    session.open_folder(&root).unwrap();
+    session.add(Some(root.join("a.md"))).unwrap();
+    let (_, mut doc) = Document::capture_tabs(&mut session, PathBuf::new(), 1);
+    for (topic, expected) in [
+        ("ranges", json!([[[3, "12"]]])),
+        ("markdown", json!([[[1, "## 節"]], 3])),
+        ("project", json!([[{"path":"a.md", "kana":1, "kanji":1}]])),
+        ("review", json!([2, 1])),
+    ] {
+        let api = doc.invoke("read_javascript_api", &json!({"topics":[topic]}), |_| panic!());
+        let mut actual = Vec::new();
+        for example in api[topic].as_str().unwrap().split("@example").skip(1) {
+            let code = example
+                .lines()
+                .skip(1)
+                .map_while(|line| line.trim_start().strip_prefix("* "))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let (_, mut doc) = Document::capture_tabs(&mut session, PathBuf::new(), 1);
+            let targets = (topic == "review").then(|| json!([]));
+            let out = doc.invoke("run_javascript", &json!({"code":code,"targets":targets}), |_| {
+                Ok(Receipt::Proposed(1))
+            });
+            assert!(out.get("error").is_none(), "{code}: {out}");
+            if topic == "review" {
+                assert_eq!(out["proposed"]["change_sets"], 1);
+                actual.push(out["proposed"]["edits"].clone());
+            } else {
+                actual.push(out["result"].clone());
+            }
+        }
+        assert_eq!(json!(actual), expected, "{topic}");
+    }
+}
+
+#[test]
 fn javascript_reads_markdown_and_preserves_source_positions() {
     let mut doc = draft(
         "---\ntitle: 試験\n---\n# 章\n\n> 引用\n\n🍣雨と雨 `雨` [雨](url) [^1]\n\n[^1]: 注\n",
@@ -45,6 +88,12 @@ fn javascript_reads_markdown_and_preserves_source_positions() {
         "{out}"
     );
     assert!(!Document::is_read("run_javascript"));
+    let api = doc.invoke(
+        "read_javascript_api",
+        &json!({"topics":["ranges","project","markdown","review"]}),
+        |_| panic!(),
+    );
+    assert!(api["types"]["SpanType"].as_array().unwrap().contains(&json!("FootnoteReference")));
 }
 
 #[test]

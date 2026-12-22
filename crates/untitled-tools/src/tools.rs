@@ -8,7 +8,7 @@ use super::{
     history::*,
     lines::*,
     project::{ProjectFile, ProjectPage},
-    turn::javascript::Javascript,
+    turn::javascript::{Javascript, Reference},
 };
 
 const DOCUMENT: &str = "Document UUID from list_documents, or null for the current tab.";
@@ -450,6 +450,7 @@ macro_rules! tools {
                 definition::<VcsDiff>("read_vcs_diff", selected, ""),
                 definition::<ProposeMultiFileEdits>("propose_multi_file_edits", false, ""),
                 definition::<Javascript>("run_javascript", selected, ""),
+                definition::<Reference>("read_javascript_api", selected, ""),
                 $(definition::<$input>(stringify!($read), selected, &shape(&schema::<$output>(SchemaSettings::default().for_serialize()))),)*
                 $(definition::<$args>(stringify!($action), selected, ""),)*
             ];
@@ -469,6 +470,7 @@ macro_rules! tools {
                 if !args.is_object() { return Err("Expected a JSON object"); }
                 let invalid = |_| "Invalid arguments. Check the tool's field names, types and allowed values.";
                 match name {
+                    "read_javascript_api" => Ok(Reference::deserialize(args).map_err(invalid)?.read()),
                     "run_javascript" => Ok(self.javascript(args, || true, apply)),
                     "propose_multi_file_edits" => {
                         let batch = ProposeMultiFileEdits::deserialize(args).map_err(invalid)?;

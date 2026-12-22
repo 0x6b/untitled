@@ -8,6 +8,11 @@ macro_rules! kinds {
         enum $name { $($item),+ }
         impl $name {
             const NAMES: &'static [&'static str] = &[$(stringify!($item)),+];
+            const DECLARATION: &'static str = concat!(
+                "declare enum ", stringify!($name), " {\n",
+                $("  ", stringify!($item), " = \"", stringify!($item), "\",\n",)+
+                "}\n"
+            );
         }
     };
 }
@@ -47,6 +52,10 @@ kinds!(SpanType {
 
 pub(super) fn types() -> Value {
     json!({"BlockType": BlockType::NAMES, "SpanType": SpanType::NAMES})
+}
+
+pub(super) fn reference() -> String {
+    [BlockType::DECLARATION, SpanType::DECLARATION, include_str!("markdown.d.ts")].concat()
 }
 
 // Emit a flat stream so nesting never recurses through the Rust or JSON stack.

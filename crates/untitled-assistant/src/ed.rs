@@ -326,6 +326,7 @@ fn read_source<'a>(
         return None;
     }
     Some(match name {
+        "read_javascript_api" => "JavaScript API",
         "list_research" => "research history",
         "read_research" => result["task"].as_str().unwrap_or("saved research"),
         "read_project_file" => args["path"].as_str()?,
