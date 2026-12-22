@@ -782,7 +782,7 @@ impl Workspace {
             let (clock, next) = startup::clock();
             cx.wake_at_wall_time(SystemTime::now() + next);
             let mut weather = self.weather.borrow_mut();
-            if matches!(*weather, Weather::Idle) && self.watch.is_some() {
+            if matches!(*weather, Weather::Idle) {
                 *weather = Weather::Fetching(());
                 let handle = self.handle.clone();
                 spawn(move || {

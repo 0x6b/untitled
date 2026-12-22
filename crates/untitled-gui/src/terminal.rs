@@ -334,12 +334,7 @@ impl Shell {
             let wake = || {
                 let id = workspace.clone();
                 handle.update_if(move |s, tx| {
-                    let active = s.current == id;
-                    let terminal = if active {
-                        s.terminal.get_mut()
-                    } else if let Some(view) = s.inactive.get_mut(&id) {
-                        &mut view.terminal
-                    } else {
+                    let Some((terminal, active)) = s.terminal_for(&id) else {
                         return false;
                     };
                     if let Some(shell) = &mut terminal.shell {
