@@ -2,12 +2,14 @@
 //! The editor supplies paths, never the model.
 
 mod git;
+mod history;
 mod jj;
 mod jj_commit;
 mod manuscript;
 mod markers;
 mod provider;
 
+pub use history::{FileVersion, file_history, project_history, read_parent, read_version};
 pub use jj_commit::JjProposal;
 pub use manuscript::{
     Error, Identity, Proposal, Requirement, Review, Revision, history, inspect, review,

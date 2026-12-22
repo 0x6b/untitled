@@ -1,7 +1,7 @@
 use std::{env, fs, path::Path, process::Command};
 
 use tempfile::{TempDir, tempdir};
-use untitled_vcs::{Error, Requirement, history, inspect, markers};
+use untitled_vcs::{Error, Requirement, file_history, history, inspect, markers, read_version};
 
 const FILE: &str = "原稿/第三章.md";
 
@@ -34,15 +34,97 @@ fn book() -> TempDir {
 }
 
 #[test]
+fn project_history_keeps_changed_files_together_and_skips_unchanged_paths() {
+    let dir = book();
+    let root = dir.path();
+    git(root, &["commit", "-am", "second"]);
+    let file = root.join(FILE);
+    let other = root.join("other");
+    let mut batches = Vec::new();
+    untitled_vcs::project_history([file.clone(), other.clone()], |batch| {
+        batches.push(batch);
+        true
+    })
+    .unwrap();
+    assert_eq!(batches.len(), 2);
+    assert_eq!(batches[0].len(), 1);
+    assert_eq!(batches[0][0].0, file.canonicalize().unwrap());
+    assert_eq!(batches[1].len(), 2);
+    assert_eq!(batches[1][0].1.id, batches[1][1].1.id);
+    for (path, v) in &batches[1] {
+        assert_eq!(
+            read_version(path, v).unwrap(),
+            if path.ends_with(FILE) { "旅\n" } else { "other\n" }
+        );
+    }
+}
+
+#[test]
 fn jj_takes_precedence_even_when_unreadable_or_added_after_preview() {
     let dir = book();
     let file = dir.path().join(FILE);
     let proposal = inspect(&file, false).unwrap();
     fs::create_dir(dir.path().join(".jj")).unwrap();
+    assert!(file_history(&file, |_| panic!("fell back to Git")).is_err());
     assert!(markers(&[], std::slice::from_ref(&file)).is_empty());
     assert!(matches!(inspect(&file, false), Err(Error::JjWorkspace)));
     assert!(matches!(proposal.record(&file, false, "test"), Err(Error::JjWorkspace)));
     assert_eq!(output(dir.path(), &["log", "-1", "--format=%s"]), "初稿\n");
+}
+
+#[test]
+fn streams_only_recorded_content_and_loads_text_lazily() {
+    let dir = book();
+    let root = dir.path();
+    let file = root.join(FILE);
+    git(root, &["commit", "-am", "改稿\n\nnotes"]);
+    let id = output(root, &["rev-parse", "HEAD"]);
+    let blob = output(root, &["rev-parse", &format!("HEAD:{FILE}")]);
+    fs::write(root.join("other"), "unrelated").unwrap();
+    git(root, &["commit", "-am", "other"]);
+    fs::write(&file, "staged").unwrap();
+    git(root, &["add", FILE]);
+    let mut versions = Vec::new();
+    file_history(&file, |v| {
+        versions.push(v);
+        true
+    })
+    .unwrap();
+    assert_eq!(versions.len(), 2);
+    let latest = &versions[0];
+    assert_eq!(latest.id, format!("git:{}", id.trim()));
+    assert_eq!(latest.label, &id[..8]);
+    assert_eq!(latest.summary, "改稿");
+    let seconds = output(root, &["show", "-s", "--format=%ct", id.trim()]);
+    assert_eq!(latest.time, seconds.trim().parse::<i64>().unwrap() * 1000);
+    let expected = gix::ObjectId::from_hex(blob.trim().as_bytes()).unwrap();
+    assert_eq!(latest.blob.as_deref(), Some(expected.as_bytes()));
+    fs::write(&file, b"\0binary").unwrap();
+    git(root, &["commit", "-am", "binary"]);
+    assert_eq!(read_version(&file, latest).unwrap(), "駅\n");
+    assert_eq!(untitled_vcs::read_parent(&file, latest).unwrap(), "旅\n");
+    assert_eq!(untitled_vcs::read_parent(&file, &versions[1]).unwrap(), "");
+    assert_eq!(read_version(&file, &versions[1]).unwrap(), "旅\n");
+    let mut count = 0;
+    file_history(&file, |v| {
+        count += 1;
+        assert_eq!(read_version(&file, &v).unwrap_err().kind(), std::io::ErrorKind::InvalidData);
+        false
+    })
+    .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[test]
+fn no_versions_outside_a_repo_or_for_an_untracked_file() {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("new");
+    fs::write(&file, "draft").unwrap();
+    file_history(&file, |_| panic!("outside repo")).unwrap();
+    git(dir.path(), &["init", "--template="]);
+    file_history(&file, |_| panic!("unborn branch")).unwrap();
+    git(dir.path(), &["commit", "--allow-empty", "-m", "initial"]);
+    file_history(&file, |_| panic!("untracked")).unwrap();
 }
 
 #[test]

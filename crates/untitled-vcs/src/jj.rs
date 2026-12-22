@@ -3,6 +3,7 @@ use std::{path::Path, sync::Arc};
 use futures::{AsyncReadExt, executor::block_on};
 use jj_lib::{
     backend::TreeValue,
+    commit::Commit,
     config::StackedConfig,
     default_backend_factories::{
         default_backend_factories, default_working_copy_factories, default_workspace_loader_factory,
@@ -57,6 +58,14 @@ impl Jj {
     }
 
     pub fn open(root: &Path) -> Option<Self> {
+        let (repo, commit) = Self::working_copy_commit(root)?;
+        Some(Self {
+            current: commit.tree(),
+            parent: block_on(commit.parent_tree(repo.index())).ok()?,
+        })
+    }
+
+    pub(super) fn working_copy_commit(root: &Path) -> Option<(Arc<ReadonlyRepo>, Commit)> {
         let settings =
             UserSettings::from_config_and_home_dir(StackedConfig::with_defaults(), None).ok()?;
         let workspace = Self::workspace(root, &settings)?;
@@ -67,10 +76,7 @@ impl Jj {
             if workspace.working_copy().tree().ok()?.tree_ids() != commit.tree_ids() {
                 return None;
             }
-            Some(Self {
-                current: commit.tree(),
-                parent: commit.parent_tree(repo.index()).await.ok()?,
-            })
+            Some((repo, commit))
         })
     }
 

@@ -12,7 +12,7 @@ use jj_lib::{
     workspace::Workspace,
 };
 use tempfile::tempdir;
-use untitled_vcs::{Error, Review, inspect, markers, review};
+use untitled_vcs::{Error, Review, file_history, inspect, markers, read_version, review};
 
 #[test]
 fn approval_covers_the_exact_jj_change() {
@@ -121,9 +121,27 @@ fn jj_reads_parent_without_snapshotting_saved_edits() {
         fs::write(&file, "edited\n").unwrap();
         let unknown = root.join("unknown");
         fs::write(&unknown, "untracked").unwrap();
+        file_history(&unknown, |_| panic!("untracked")).unwrap();
         assert!(markers(&[unknown], &[]).is_empty());
         assert_eq!(markers(paths, paths)[&file].baseline.as_ref().unwrap().head, "base\n");
         assert!(matches!(inspect(&file, false), Err(Error::JjWorkspace)));
+        let mut versions = Vec::new();
+        file_history(&file, |version| {
+            versions.push(version);
+            true
+        })
+        .unwrap();
+        assert_eq!(versions.len(), 2);
+        assert!(versions[0].label.starts_with("@ "));
+        assert!(!versions[1].label.starts_with('@'));
+        assert_ne!(versions[0].id, versions[1].id);
+        assert_eq!(untitled_vcs::read_parent(&file, &versions[0]).unwrap(), "base\n");
+        assert_eq!(untitled_vcs::read_parent(&file, &versions[1]).unwrap(), "");
+        for (version, expected) in versions.iter().zip(["snapshot\n", "base\n"]) {
+            assert!(version.id.starts_with("jj:"));
+            assert_eq!(version.blob.as_ref().unwrap().len(), 20);
+            assert_eq!(read_version(&file, version).unwrap(), expected);
+        }
         assert_eq!(block_on(heads.get_op_heads()).unwrap(), before);
         assert_eq!(fs::read_to_string(&file).unwrap(), "edited\n");
     }
