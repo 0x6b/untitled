@@ -1,4 +1,14 @@
+use std::{
+    fs,
+    thread::sleep,
+    time::{Duration, Instant},
+};
+
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
+use untitled_core::test_support::tempdir;
+
 use super::{FileVersion, History, HistoryFile, HistoryRow, Version, timeline::day_label};
+use crate::{Session, Workspace, app, tests::panel_key};
 
 #[test]
 fn recent_calendar_days_cross_years_and_stop_at_six() {
@@ -192,4 +202,74 @@ fn saved_revisions_between_commits_stay_unbuilt_until_expanded() {
     assert_eq!(h.tree.visible_len(), 10_004);
     assert_eq!(h.tree.visible_id(3), Some("a:r10001"));
     assert_eq!(h.tree.visible_id(10_002), Some("a:r2"));
+}
+
+#[track_caller]
+fn wait(rt: &mut Runtime<Workspace>, ready: impl Fn(&mut Workspace) -> bool) {
+    let start = Instant::now();
+    while !ready(&mut rt.state) {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        sleep(Duration::from_millis(10));
+        rt.drain_headless_handle_updates();
+    }
+    rt.frame(0.1);
+}
+
+#[test]
+fn project_history_compares_both_directions_and_opens_a_copy() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("book");
+    fs::create_dir(&root).unwrap();
+    let path = root.join("draft.txt");
+    fs::write(&path, "first\n").unwrap();
+    let db = dir.path().join("session.sqlite");
+    let mut session = Session::open_locked(&db, vec![root.clone(), path.clone()], |_| {}).unwrap();
+    for value in ["second\n", "third\n"] {
+        let ed = session.active();
+        assert!(ed.apply_review_edits(&[(
+            0..ed.buffer.text().len(),
+            &ed.buffer.text().to_owned(),
+            value
+        )]));
+        ed.sync_with_disk(true).unwrap();
+    }
+    session.persist(&db).unwrap();
+    let mut rt = app(session, db, None).headless_runtime((1000., 650.), Env::new(true, 1.));
+    rt.frame(0.1);
+    panel_key(&mut rt, 'h');
+    wait(&mut rt, |s| s.history.local.len() == 3);
+    assert!(rt.find("history-panel").is_some());
+    assert_eq!(rt.state.history.tree.visible_len(), 3);
+    let doc = rt.state.history.document.clone().unwrap();
+    assert!(!rt.state.history.tree.contains(&format!("{doc}:r2")));
+    let press = |rt: &mut Runtime<Workspace>, key| {
+        rt.key(KeyEvent { key, mods: Mods::NONE });
+        rt.frame(0.1);
+    };
+    for key in ["j", "j", "d"] {
+        press(&mut rt, Key::Text(key.into()));
+    }
+    wait(&mut rt, |s| s.history.content.is_some());
+    assert!(rt.state.history.content.as_ref().unwrap().as_ref().unwrap().contains("+third"));
+    for key in ["l", "j", "j", "p"] {
+        press(&mut rt, Key::Text(key.into()));
+    }
+    assert_eq!(rt.state.history.tree.cursor().unwrap(), format!("{doc}:r2"));
+    wait(&mut rt, |s| s.history.content.is_some());
+    let content = |rt: &Runtime<Workspace>| rt.state.history.content.clone().unwrap().unwrap();
+    assert_eq!(content(&rt), "second\n");
+    press(&mut rt, Key::Text("d".into()));
+    wait(&mut rt, |s| s.history.content.is_some());
+    assert!(content(&rt).contains("-first\n+second"));
+    press(&mut rt, Key::Text("D".into()));
+    wait(&mut rt, |s| s.history.content.is_some());
+    assert!(content(&rt).contains("-second\n+third"));
+    press(&mut rt, Key::Enter);
+    wait(&mut rt, |s| s.session.get_mut().active().path.as_os_str().is_empty());
+    let session = rt.state.session.get_mut();
+    assert_eq!(session.project_root(), Some(root.as_path()));
+    assert_eq!(session.active().buffer.text(), "second\n");
+    assert_eq!(fs::read_to_string(path).unwrap(), "third\n");
+    assert!(rt.state.history.preview.is_none());
+    assert!(rt.state.panels.files);
 }

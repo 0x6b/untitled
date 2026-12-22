@@ -12,6 +12,7 @@ use super::Workspace;
 pub(super) struct Checkpoint {
     schedule: CheckpointSchedule,
     saving: bool,
+    stamp: Option<(untitled_core::editor::TextVersion, bool)>,
 }
 
 impl Workspace {
@@ -42,6 +43,12 @@ impl Workspace {
                     return false;
                 };
                 let handle = s.handle.clone();
+                let session = s.session.get_mut();
+                s.checkpoint.stamp =
+                    (session.project_root().is_some() && !session.tabs.is_empty()).then(|| {
+                        let buffer = &session.active().buffer;
+                        (buffer.text_version().clone(), buffer.is_dirty())
+                    });
                 spawn(move || {
                     let result = save.and_then(|write| write());
                     handle.update_if(move |s, _| {
@@ -49,6 +56,16 @@ impl Workspace {
                         if let Err(e) = result {
                             s.session.get_mut().checkpoint_failed(&e, failure);
                             return true;
+                        }
+                        let session = s.session.get_mut();
+                        if s.panels.history
+                            && !session.tabs.is_empty()
+                            && let Some((version, dirty)) = s.checkpoint.stamp.take()
+                            && let buffer = &session.active().buffer
+                            && dirty == buffer.is_dirty()
+                            && &version == buffer.text_version()
+                        {
+                            s.load_local_history(true);
                         }
                         false
                     });

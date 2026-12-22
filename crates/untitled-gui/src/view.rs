@@ -6,7 +6,7 @@ use rune::{
 use rune_kit::{
     Button, ControlSize, Dialog, IconButton, IconButtonVariant, KeybindMetrics, Kit, MenuItem,
     Placement, SidebarHeader, Toast, ToastRegion,
-    glyphs::{CLOSE, EYE, FILE_TEXT, FOLDER, PLUS, SPARKLE},
+    glyphs::{CLOCK, CLOSE, EYE, FILE_TEXT, FOLDER, PLUS, SPARKLE},
     shell::{
         SplitPane, SplitView, TabItem, TabOrientation, TabOverflow::Scroll, TabStrip,
         WindowTitlebar,
@@ -31,7 +31,7 @@ static TERMINAL: Icon = Icon {
     view: 16.,
     body: r#"<path d="M2 3.5L6.5 8 2 12.5M8 12.5H14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
-pub const PANEL_BUTTONS: f32 = 112.;
+pub const PANEL_BUTTONS: f32 = 134.;
 pub const TITLE_HEIGHT: f32 = if cfg!(target_os = "macos") { 34. } else { 28. };
 
 const MIN_ZOOM: i8 = -5;
@@ -96,6 +96,7 @@ impl Panel {
         match self {
             Self::Files => &FOLDER,
             Self::Outline => &FILE_TEXT,
+            Self::History => &CLOCK,
             Self::Preview => &EYE,
             Self::Terminal => &TERMINAL,
             Self::Ed => &SPARKLE,
@@ -362,17 +363,21 @@ impl Metrics {
         menu.build(kit, layer)
     }
 
-    fn panel_buttons(self, state: &Workspace, kit: &Kit, preview: bool, files: bool) -> El {
+    fn panel_buttons(self, state: &Workspace, kit: &Kit, preview: bool, files: bool, project: bool) -> El {
         let mut kit = kit.clone();
         kit.c.text_base = self.status_color();
-        let mut bar = row().key("panel-buttons").w(PANEL_BUTTONS).gap(2.).items_center();
+        let mut bar = row().key("panel-buttons").gap(2.).items_center();
         for (key, label, panel) in [
             ("files", "Explorer", Panel::Files),
             ("toggle-outline", "Outline", Panel::Outline),
+            ("toggle-history", "History (Ctrl+Shift+H)", Panel::History),
             ("native-preview", "Preview", Panel::Preview),
             ("toggle-terminal", "Terminal", Panel::Terminal),
             ("ed", "Ed", Panel::Ed),
         ] {
+            if panel == Panel::History && !project {
+                continue;
+            }
             bar = bar.child(
                 self.panel_button(&kit, panel.icon())
                     .label(label)
@@ -381,6 +386,7 @@ impl Metrics {
                         Panel::Preview => preview,
                         Panel::Files => files,
                         Panel::Outline => state.panels.outline,
+                        Panel::History => state.panels.history,
                         Panel::Terminal => state.terminal.borrow().visible(),
                         Panel::Ed => state.panels.ed,
                     })
@@ -432,7 +438,9 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let cell = font * (9. / 16.);
     let name = session.workspace_name();
     let selector_width = (name.width() as f32 * cell + 12.).min(width * 0.25);
-    let status_width = (width - PANEL_BUTTONS - selector_width).max(0.);
+    let project = session.project_root().is_some();
+    let buttons = if project { PANEL_BUTTONS } else { PANEL_BUTTONS - 22. };
+    let status_width = (width - buttons - selector_width).max(0.);
     let m = Metrics { font, line, cell, theme, status_width };
     let mut kit = Kit::neutral(dark);
     kit.metrics.keybind = Some(KeybindMetrics {
@@ -449,7 +457,8 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         && !s.chat_focused
         && s.sidebar_focus.is_none()
         && !s.terminal.borrow().focused();
-    let widths = s.panels.layout(width, session.display, files || outline, search);
+    let history = s.panels.history && project;
+    let widths = s.panels.layout(width, session.display, files || outline || history, search);
     let main = widths.editor;
     let left = widths.files;
     let terminal = s.terminal.borrow().visible();
@@ -572,6 +581,8 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             &kit,
             |s| s.chat.close_reference(),
         ))
+    } else if history && left > 0. && s.sidebar_focus == Some(SidebarFocus::History) {
+        s.history.overlay(preview_width, pane_h, m, &kit)
     } else if files && left > 0. {
         s.browser.overlay(preview_width, pane_h, m, &kit)
     } else {
@@ -628,7 +639,14 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         if left > 0. {
             let files = match search_panel {
                 Some(results) => results.panel,
-                None => s.browser.panel(s, &mut session, files, left, m, &kit),
+                None => {
+                    let upper = (files || outline).then(|| s.browser.panel(s, &mut session, files, left, m, &kit));
+                    if history {
+                        s.history.panel(s, upper, m, &kit)
+                    } else {
+                        upper.unwrap()
+                    }
+                }
             };
             split = split
                 .sidebar(
@@ -769,6 +787,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let collapsed = match s.sidebar_focus {
         Some(SidebarFocus::Files) => !files || left == 0.,
         Some(SidebarFocus::Outline(_)) => !outline || left == 0.,
+        Some(SidebarFocus::History) => !history || left == 0.,
         None => false,
     };
     if (s.chat_focused && widths.ed == 0.) || collapsed {
@@ -792,7 +811,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 .items_center()
                 .child(status.expect("focused pane"))
                 .child(selector)
-                .child(m.panel_buttons(s, &kit, preview, files)),
+                .child(m.panel_buttons(s, &kit, preview, files, project).w(buttons)),
         )
         .children(layer)
         .on_wheel(move |s: &mut Workspace, w, tx| {
@@ -809,7 +828,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .on_drop_files(Workspace::open_files)
         .on_paste_content(|s: &mut Workspace, content, tx| {
             if s.lightbox.is_some() || s.composing() || s.reading()
-                || matches!(s.sidebar_focus, Some(SidebarFocus::Outline(_))) {
+                || matches!(s.sidebar_focus, Some(SidebarFocus::Outline(_) | SidebarFocus::History)) {
                 return;
             }
             let value = content.text();

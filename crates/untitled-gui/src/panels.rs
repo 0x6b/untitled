@@ -14,6 +14,7 @@ pub struct Panels {
     pub workspace_menu: bool,
     pub files: bool,
     pub outline: bool,
+    pub history: bool,
     pub ed: bool,
     pub search_width: Option<f32>,
     pub left: RefCell<PaneState>,
@@ -36,7 +37,7 @@ impl Panels {
     pub fn resize(&mut self, panel: Panel, size: f32) {
         let Some(mut w) = self.visible.get() else { return };
         match panel {
-            Panel::Files | Panel::Outline => {
+            Panel::Files | Panel::Outline | Panel::History => {
                 w.editor += w.files - size;
                 w.files = size;
             }

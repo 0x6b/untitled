@@ -24,6 +24,7 @@ const LINKS: [(&str, &str, bool); 2] = [("Copy Link", "y", false), ("Copy Permal
 pub enum Menu {
     Editor(PointerPress, EditContext),
     Explorer(PointerPress, PathBuf, bool),
+    History(PointerPress, bool, Option<String>),
     PreviewLink(PointerPress, String),
     Tab(PointerPress, usize),
     ConfirmClose(HashSet<DocumentId>),
@@ -179,6 +180,28 @@ impl Menu {
             }
             Self::Tab(point, i) => Self::tab_menu(session, point, i),
             Self::Explorer(point, ref path, dir) => Self::explorer_menu(session, point, path, dir),
+            Self::History(point, pinned, ref hash) => {
+                let menu = context_menu("history-menu", el(), Some(point))
+                .label("History")
+                .item(item(if pinned { "Clear Comparison" } else { "Select for Compare" }, "m", |s, tx| {
+                    s.focus_history(tx);
+                    s.pin_history();
+                }))
+                .item(item("Compare with Parent or Selection", "d", |s, tx| {
+                    s.focus_history(tx);
+                    s.history_key(K::Char('d'), crate::Mods::NONE, tx);
+                }))
+                .item(item("Compare with Current", "Shift+D", |s, tx| {
+                    s.focus_history(tx);
+                    s.history_key(K::Char('D'), crate::Mods::SHIFT, tx);
+                }));
+                if let Some(hash) = hash.clone() {
+                    menu.item(item("Copy Commit Hash", "y", move |s, tx| {
+                        s.focus_history(tx);
+                        input::copy(&mut s.clipboard, hash.clone(), tx);
+                    }))
+                } else { menu }
+            }
             Self::PreviewLink(point, ref address) => {
                 let url = address.clone();
                 let copy = address.clone();

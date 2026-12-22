@@ -140,6 +140,7 @@ pub struct Browser {
 
 pub(super) struct FilePreview {
     path: PathBuf,
+    pub(super) title: Option<String>,
     text: String,
     target: Option<(usize, Range<usize>)>,
     query: Option<String>,
@@ -169,11 +170,11 @@ impl FilePreview {
         file
     }
 
-    fn new(path: PathBuf, source: &str) -> Self {
+    pub(super) fn new(path: PathBuf, source: &str) -> Self {
         let text = source
             .replace("\r\n", "\n")
             .replace(|c: char| c != '\n' && c.is_control(), " ");
-        Self { path, text, target: None, query: None }
+        Self { path, title: None, text, target: None, query: None }
     }
 
     fn at_line(path: &str, source: &str, line: Option<usize>) -> Self {
@@ -1371,7 +1372,9 @@ impl FilePreview {
         let ink = Color::srgb(inactive.fg.unwrap());
         let mono = TextStyle::new(font, 400.).mono();
         let (title, body) = if let Some(file) = preview {
-            let title = if file.query.is_some() {
+            let title = if let Some(title) = &file.title {
+                title.clone()
+            } else if file.query.is_some() {
                 file.path.display().to_string()
             } else if let Some((number, _)) = &file.target {
                 format!("{}:{number}", file_name(&file.path))

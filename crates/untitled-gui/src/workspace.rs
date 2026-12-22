@@ -55,12 +55,14 @@ pub(super) enum Panel {
     Ed,
     Files,
     Outline,
+    History,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum SidebarFocus {
     Files,
     Outline(usize),
+    History,
 }
 
 #[derive(Default)]
@@ -69,6 +71,7 @@ struct InactiveView {
     terminal: Terminal,
     browser: Browser,
     explorer: bool,
+    history: bool,
     tabs: TabOrder,
 }
 
@@ -96,6 +99,7 @@ pub(super) struct Workspace {
     pub(super) lint_run: Option<std::sync::Arc<()>>,
     pub(super) terminal: RefCell<Terminal>,
     pub(super) browser: Browser,
+    pub(super) history: crate::history::History,
     pub(super) git: git_marks::Git,
     pub(super) ghosttext: GhostText,
     pub(super) nes: Nes,
@@ -233,6 +237,7 @@ impl Workspace {
                     terminal: self.terminal.replace(next.terminal),
                     tabs: replace(&mut self.tab_order, next.tabs),
                     explorer: replace(&mut self.panels.files, next.explorer),
+                    history: replace(&mut self.panels.history, next.history),
                 },
             );
             self.sidebar_focus = None;
@@ -243,6 +248,7 @@ impl Workspace {
         }
         let files_focused = self.sidebar_focus == Some(SidebarFocus::Files);
         self.browser.update(session, self.panels.files, files_focused, tx);
+        self.sync_history();
     }
 
     fn sync_editor(&mut self, tx: &mut Tx) {
@@ -354,6 +360,7 @@ pub(super) fn app(
             lint_run: None,
             terminal: Default::default(),
             browser: Default::default(),
+            history: Default::default(),
             git: Default::default(),
             ghosttext: Default::default(),
             nes: Default::default(),

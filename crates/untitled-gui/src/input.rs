@@ -95,6 +95,13 @@ impl Workspace {
                 }
             }
             Panel::Files => self.toggle_explorer(tx),
+            Panel::History if self.panels.history => {
+                self.panels.history = false;
+                if self.sidebar_focus == Some(SidebarFocus::History) {
+                    self.focus_editor(tx);
+                }
+            }
+            Panel::History => self.focus_history(tx),
             Panel::Ed if self.panels.ed => {
                 self.panels.ed = false;
                 if self.chat_focused {
@@ -159,6 +166,7 @@ impl Workspace {
             Quote => self.quote_in_ed(tx),
             ToggleFiles => self.toggle(Panel::Files, tx),
             ToggleOutline => self.toggle(Panel::Outline, tx),
+            ToggleHistory => self.toggle(Panel::History, tx),
             TogglePreview => self.toggle(Panel::Preview, tx),
             OpenPreview => {
                 let ed = session.active();
@@ -501,7 +509,7 @@ impl Workspace {
         let mut binding = PrefixCommand::shortcut(shortcut, mods);
         let preview_prefix = take(&mut self.previews.get_mut().prefix);
         if let Some(Gui(
-            cmd @ (GuiCommand::Chat | GuiCommand::ToggleFiles | GuiCommand::ToggleOutline),
+            cmd @ (GuiCommand::Chat | GuiCommand::ToggleFiles | GuiCommand::ToggleOutline | GuiCommand::ToggleHistory),
         )) = binding
         {
             if self.terminal.get_mut().focused()
@@ -512,6 +520,9 @@ impl Workspace {
                 if !tx.key_repeat() {
                     match cmd {
                         GuiCommand::Chat => self.toggle_chat_prompt(tx),
+                        GuiCommand::ToggleHistory if self.sidebar_focus != Some(SidebarFocus::History) => {
+                            self.focus_history(tx);
+                        }
                         GuiCommand::ToggleFiles
                             if self.sidebar_focus != Some(SidebarFocus::Files)
                                 && self.panels.files =>
@@ -549,6 +560,10 @@ impl Workspace {
                 return;
             }
             self.chat_key(key, mods, tx);
+            return;
+        }
+        if self.sidebar_focus == Some(SidebarFocus::History) {
+            self.history_key(key, mods, tx);
             return;
         }
         if let Some(SidebarFocus::Outline(index)) = self.sidebar_focus {

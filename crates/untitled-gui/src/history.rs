@@ -1,16 +1,30 @@
 #[cfg(test)]
 mod tests;
 mod timeline;
+mod view;
 
 use std::{
+    io,
     path::PathBuf,
-    sync::{Arc, mpsc::Sender},
+    sync::{
+        Arc,
+        mpsc::{Sender, channel},
+    },
+    thread::{sleep, spawn},
+    time::Duration,
 };
 
+use imara_diff::{Algorithm, BasicLineDiffPrinter, Diff, InternedInput};
+use rune::Tx;
 use rune_kit::TreeModel;
-use untitled_core::editor::archive::HistoryFile;
+use untitled_core::editor::{
+    TextVersion,
+    archive::{self, HistoryFile},
+};
 use untitled_store::HistoryRow;
-use untitled_vcs::FileVersion;
+use untitled_vcs::{FileVersion, project_history, read_version};
+
+use crate::{K, Menu, Mods, Panel, SidebarFocus, Workspace};
 
 #[derive(Clone)]
 enum Version {
@@ -29,6 +43,13 @@ struct Entry {
     parent: i64,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Preview {
+    Text,
+    Parent,
+    Current,
+}
+
 #[derive(Default)]
 pub(super) struct History {
     root: Option<PathBuf>,
@@ -39,8 +60,19 @@ pub(super) struct History {
     commits: Vec<(PathBuf, FileVersion)>,
     tree: TreeModel<Entry>,
     groups: std::collections::HashMap<String, Vec<usize>>,
+    split: Option<f32>,
     pinned: Option<String>,
+    preview: Option<Preview>,
+    content: Option<Result<String, String>>,
+    // Workers keep only weak tickets. Closing the panel or switching tabs invalidates replies.
+    scan: Arc<()>,
+    lookup: Arc<()>,
+    render: Arc<()>,
     next: Option<Sender<()>>,
+    scanning: bool,
+    local_error: Option<String>,
+    vcs_error: Option<String>,
+    checkpoint: Option<(TextVersion, bool)>,
 }
 
 impl History {
@@ -55,4 +87,382 @@ impl History {
     fn version(&self, id: &str) -> Option<Version> {
         self.tree.get(id)?.version.clone()
     }
+
+    fn close_preview(&mut self) {
+        self.preview = None;
+        self.content = None;
+        self.render = Arc::new(());
+    }
+}
+
+impl Workspace {
+    pub(super) fn focus_history(&mut self, tx: &mut Tx) {
+        if self.session.get_mut().project_root().is_none() {
+            self.session.get_mut().active().msg = "History requires an open project".into();
+            return;
+        }
+        self.focus_editor(tx);
+        self.session.get_mut().active().cancel_japanese();
+        self.panels.reset();
+        self.panels.history = true;
+        self.sidebar_focus = Some(SidebarFocus::History);
+    }
+
+    pub(super) fn sync_history(&mut self) {
+        let session = self.session.get_mut();
+        let h = &mut self.history;
+        if self.sidebar_focus != Some(SidebarFocus::History) && h.preview.is_some() {
+            h.close_preview();
+        }
+        let root = session.project_root().filter(|_| self.panels.history).map(PathBuf::from);
+        let target = (root.is_some() && !session.tabs.is_empty())
+            .then(|| session.active())
+            .and_then(|ed| ed.persistent_document_id().map(|id| (id.to_owned(), ed.path.clone())));
+        let (document, path) = target.map(|(id, p)| (Some(id), p)).unwrap_or_default();
+        if h.root == root && h.document == document && h.path == path {
+            return;
+        }
+        *h = History {
+            split: h.split,
+            filtered: h.filtered && document.is_some(),
+            document,
+            path,
+            root: root.clone(),
+            ..Default::default()
+        };
+        if matches!(self.editor_menu, Some(Menu::History(..))) {
+            self.editor_menu = None;
+        }
+        let Some(root) = root else { return };
+        h.rebuild();
+        {
+            h.scanning = true;
+            let ticket = Arc::downgrade(&h.scan);
+            let handle = self.handle.clone();
+            spawn(move || {
+                let mut batch = Vec::new();
+                let result = project_history(archive::project_files(&root), |versions| {
+                    if ticket.upgrade().is_none() {
+                        return false;
+                    }
+                    if batch.len() >= 64 {
+                        let (send, recv) = channel();
+                        let page = std::mem::take(&mut batch);
+                        let pending = ticket.clone();
+                        handle.update_if(move |s, _| {
+                            if pending.upgrade().is_none() {
+                                return false;
+                            }
+                            s.history.commits.extend(page);
+                            s.history.next = Some(send);
+                            s.refresh_history_rows();
+                            true
+                        });
+                        if recv.recv().is_err() {
+                            return false;
+                        }
+                    }
+                    batch.extend(versions);
+                    true
+                });
+                handle.update_if(move |s, _| {
+                    if ticket.upgrade().is_none() {
+                        return false;
+                    }
+                    let h = &mut s.history;
+                    h.scanning = false;
+                    h.commits.extend(batch);
+                    h.vcs_error = result.err().map(|e| format!("VCS: {e}"));
+                    s.refresh_history_rows();
+                    true
+                });
+            });
+        }
+        self.load_local_history(false);
+    }
+
+    fn refresh_history_rows(&mut self) {
+        self.history.rebuild();
+        // Late matches can change both the parent and the selection.
+        if self.history.preview.is_some() {
+            self.history_content(false);
+        }
+    }
+
+    pub(super) fn load_local_history(&mut self, saved: bool) {
+        let h = &mut self.history;
+        let Some(root) = h.root.clone() else { return };
+        let session = self.session.get_mut();
+        let ed = session.active();
+        let stamp = (ed.buffer.text_version().clone(), ed.buffer.is_dirty());
+        if h.checkpoint.as_ref() == Some(&stamp) {
+            return;
+        }
+        if saved {
+            h.checkpoint = Some(stamp);
+        }
+        h.lookup = Arc::new(());
+        let ticket = Arc::downgrade(&h.lookup);
+        let drafts = session.project_drafts();
+        let (db, handle) = (self.file.clone(), self.handle.clone());
+        spawn(move || {
+            let result = (|| -> io::Result<_> {
+                let mut rows = Vec::new();
+                for file in archive::history_files(&db, &root, &drafts)? {
+                    if ticket.upgrade().is_none() {
+                        break;
+                    }
+                    let file = Arc::new(file);
+                    rows.extend(
+                        untitled_store::history_rows(&db, &file.document, &file.path)?
+                            .into_iter()
+                            .map(|v| (file.clone(), v)),
+                    );
+                }
+                rows.sort_by_key(|(_, v)| std::cmp::Reverse((v.time, v.revision)));
+                Ok(rows)
+            })();
+            handle.update_if(move |s, _| {
+                if ticket.upgrade().is_none() {
+                    return false;
+                }
+                let h = &mut s.history;
+                match result {
+                    Ok(rows) => {
+                        h.local = rows;
+                        h.local_error = None;
+                    }
+                    Err(e) => h.local_error = Some(format!("Local: {e}")),
+                }
+                s.refresh_history_rows();
+                true
+            });
+        });
+    }
+
+    pub(super) fn pin_history(&mut self) {
+        let h = &mut self.history;
+        if let Some(id) = h.tree.cursor().filter(|id| h.version(id).is_some()) {
+            h.pinned = (h.pinned.as_deref() != Some(id)).then(|| id.to_owned());
+            h.close_preview();
+        }
+    }
+
+    pub(super) fn history_key(&mut self, key: K, mods: Mods, tx: &mut Tx) {
+        if !mods.is_empty() && !(mods == Mods::SHIFT && matches!(key, K::Char('d' | 'D'))) {
+            return;
+        }
+        let h = &mut self.history;
+        if key == K::Esc {
+            if h.preview.is_some() {
+                h.close_preview();
+            } else {
+                self.toggle(Panel::History, tx);
+            }
+            return;
+        }
+        if key == K::Char('r') && !tx.key_repeat() {
+            h.root = None;
+            self.sync_history();
+            return;
+        }
+        if key == K::Char('f') && !tx.key_repeat() && h.document.is_some() {
+            h.filtered = !h.filtered;
+            h.pinned = None;
+            h.close_preview();
+            h.rebuild();
+            return;
+        }
+        let Some(id) = h.tree.cursor().map(str::to_owned) else { return };
+        match key {
+            K::Up | K::Down | K::Char('j' | 'k') => {
+                let delta = if matches!(key, K::Up | K::Char('k')) { -1 } else { 1 };
+                let pos = h.tree.visible_row(&id).unwrap_or(0).saturating_add_signed(delta);
+                if let Some(next) = h.tree.visible_id(pos).map(str::to_owned) {
+                    h.tree.select(&next);
+                }
+            }
+            K::Char('h') | K::Left => {
+                if h.tree.is_expanded(&id) {
+                    h.tree.set_expanded(&id, false);
+                } else if let Some(parent) = h.tree.parent(&id).map(str::to_owned) {
+                    h.tree.select(&parent);
+                    h.tree.set_expanded(&parent, false);
+                }
+                h.compact_times();
+            }
+            K::Enter if !tx.key_repeat() && h.tree.is_branch(&id) && h.version(&id).is_some() => {
+                return self.history_content(true);
+            }
+            K::Char('l') | K::Right | K::Enter if !tx.key_repeat() => {
+                return self.activate_history(tx);
+            }
+            K::Char('m') if !tx.key_repeat() => return self.pin_history(),
+            K::Char('y') if !tx.key_repeat() => {
+                if let Some(hash) = h.commit_hash(&id) {
+                    crate::input::copy(&mut self.clipboard, hash.to_owned(), tx);
+                }
+                return;
+            }
+            K::Char('p' | 'd' | 'D') if !tx.key_repeat() => {
+                let mode = match key {
+                    K::Char('p') => Preview::Text,
+                    K::Char('D') => Preview::Current,
+                    _ if mods == Mods::SHIFT => Preview::Current,
+                    _ => Preview::Parent,
+                };
+                if h.preview == Some(mode) {
+                    return h.close_preview();
+                }
+                h.preview = Some(mode);
+            }
+            _ => return,
+        }
+        if let Some(selected) = h.tree.cursor() {
+            tx.scroll_into_view_in("history-tree", selected.to_owned());
+        }
+        self.history_content(false);
+    }
+
+    fn activate_history(&mut self, tx: &mut Tx) {
+        let h = &mut self.history;
+        let Some(id) = h.tree.cursor().map(str::to_owned) else { return };
+        if h.tree.is_branch(&id) {
+            h.tree.toggle(&id);
+            h.populate_group(&id);
+            h.compact_times();
+            self.history_content(false);
+        } else if id == "more" {
+            if let Some(next) = h.next.take() {
+                let _ = next.send(());
+            }
+        } else if id == "current" {
+            self.focus_editor(tx);
+        } else {
+            self.history_content(true);
+        }
+    }
+
+    fn history_content(&mut self, open: bool) {
+        let h = &mut self.history;
+        h.render = Arc::new(());
+        h.content = None;
+        if !open && h.preview.is_none() {
+            return;
+        }
+        let Some(entry) = h.tree.cursor().and_then(|id| h.tree.get(id)) else { return };
+        let Some(selected) = entry.version.clone() else { return };
+        let file = entry.file.clone();
+        let document = file.document.clone();
+        let editor = self.session.get_mut().tabs.iter().find(|ed| {
+            if document.is_empty() {
+                ed.path == file.path
+            } else {
+                ed.persistent_document_id() == Some(&document)
+            }
+        });
+        let current = editor.map(|ed| ed.buffer.snapshot());
+        let mode = if open { None } else { h.preview };
+        let base = h.base(entry).and_then(|e| Some((e.file.clone(), e.version.clone()?)));
+        let selected = if mode == Some(Preview::Parent) && base.is_none() {
+            h.commit(entry).cloned().map(Version::Commit).unwrap_or(selected)
+        } else {
+            selected
+        };
+        let revision = match &selected {
+            Version::Local(id) => Some(*id),
+            Version::Current => editor.and_then(|ed| ed.current_revision()),
+            Version::Commit(_) => None,
+        };
+        let parent = if matches!(selected, Version::Current) {
+            revision.and_then(|id| {
+                h.local
+                    .iter()
+                    .find(|(f, v)| f.document == document && v.revision == id)
+                    .map(|(_, v)| v.parent)
+            })
+        } else {
+            Some(entry.parent)
+        };
+        let (path, db, handle) = (file.path.clone(), self.file.clone(), self.handle.clone());
+        let ticket = Arc::downgrade(&h.render);
+        spawn(move || {
+            if !open {
+                sleep(Duration::from_millis(50));
+            }
+            if ticket.upgrade().is_none() {
+                return;
+            }
+            let read = |v| match v {
+                Version::Current => match &current {
+                    Some(text) => Ok(text.as_ref().clone()),
+                    None if path.as_os_str().is_empty() => archive::read(
+                        &db,
+                        &document,
+                        untitled_store::checkpoint(&db, &document)?.current,
+                    ),
+                    None => std::fs::read_to_string(&path),
+                },
+                Version::Local(0) => Ok(String::new()),
+                Version::Local(id) => archive::read(&db, &document, id),
+                Version::Commit(ref version) => read_version(&path, version),
+            };
+            let result = (|| -> io::Result<String> {
+                match mode {
+                    Some(Preview::Parent) => {
+                        let before = match (base, &selected) {
+                            (Some((source, Version::Local(id))), _) if id != 0 => {
+                                archive::read(&db, &source.document, id)?
+                            }
+                            (Some((_, v)), _) => read(v)?,
+                            (_, Version::Commit(v)) => untitled_vcs::read_parent(&path, v)?,
+                            _ if parent.is_none() && revision.is_some_and(|id| id != 0) => {
+                                return Err(io::Error::other("Parent not yet available"));
+                            }
+                            _ => read(Version::Local(parent.unwrap_or(0)))?,
+                        };
+                        Ok(diff(&before, &read(selected)?))
+                    }
+                    Some(Preview::Current) => Ok(diff(&read(selected)?, &read(Version::Current)?)),
+                    _ => read(selected),
+                }
+            })();
+            handle.update_if(move |s, tx| {
+                if ticket.upgrade().is_none() || s.sidebar_focus != Some(SidebarFocus::History) {
+                    return false;
+                }
+                if open {
+                    match result {
+                        Ok(body) => {
+                            s.focus_editor(tx);
+                            let session = s.session.get_mut();
+                            session.new_scratch();
+                            session.active().replace(0, 0, &body);
+                            s.changed(tx);
+                        }
+                        Err(e) => s.session.get_mut().active().msg = format!("History: {e}"),
+                    }
+                } else {
+                    s.history.content = Some(result.map_err(|e| e.to_string()));
+                }
+                true
+            });
+        });
+    }
+}
+
+fn line_diff(input: &InternedInput<&str>) -> Diff {
+    let mut diff = Diff::compute(Algorithm::Histogram, input);
+    diff.postprocess_lines(input);
+    diff
+}
+
+fn diff(from: &str, to: &str) -> String {
+    if from == to {
+        return "No changes".into();
+    }
+    let input = InternedInput::new(from, to);
+    let diff = line_diff(&input);
+    diff.unified_diff(&BasicLineDiffPrinter(&input.interner), Default::default(), &input)
+        .to_string()
 }
