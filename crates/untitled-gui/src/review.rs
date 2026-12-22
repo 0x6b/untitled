@@ -251,7 +251,8 @@ impl SourceDiff {
                 .into_iter()
                 .map(|r| Span::new(r.start, r.end).bg(color.alpha(0.16), 0.))
                 .collect();
-            self.blocks.push(ChangeBlock { value: value.into_owned(), color, spans });
+            self.blocks
+                .push(ChangeBlock { value: value.into_owned(), color, spans });
         }
     }
 
@@ -428,7 +429,9 @@ impl ReviewCard for Review {
         let chrome = line + 2. * (padding.1 + 1.);
         let body = lines.last().map_or(0., |row| row.block_max.ceil());
         // The Markdown preview has an unbounded card in its own scrolling document.
-        let limit = if limit.is_finite() && let Some(fifth) = lines.get(4) {
+        let limit = if limit.is_finite()
+            && let Some(fifth) = lines.get(4)
+        {
             limit.min(chrome + fifth.block_max.ceil())
         } else {
             limit
@@ -450,7 +453,12 @@ impl ReviewCard for Review {
         } else {
             content.child(reason)
         };
-        let content = col().w_full().h(height - line - 2.).px(padding.0).py(padding.1).child(content);
+        let content = col()
+            .w_full()
+            .h(height - line - 2.)
+            .px(padding.0)
+            .py(padding.1)
+            .child(content);
         let panel = col()
             .key("floating-review")
             .size(width, height)
@@ -461,7 +469,11 @@ impl ReviewCard for Review {
             .child(header)
             .child(content);
         // Keep the drop shadow outside the clip and behind an opaque surface.
-        let frame = col().size(width, height).radius(11.).fill(kit.c.layer_01).child(panel);
+        let frame = col()
+            .size(width, height)
+            .radius(11.)
+            .fill(kit.c.layer_01)
+            .child(panel);
         (
             col()
                 .w_full()

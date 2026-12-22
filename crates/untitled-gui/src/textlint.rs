@@ -12,6 +12,7 @@ use std::{
 
 use async_channel::{Sender, bounded};
 use textlint_v8::{LintMessage, Textlint};
+use tokio::runtime::Builder;
 use untitled_assistant::{
     ed::{ProjectEdits, project_markdown},
     review::{Finding, Graphemes},
@@ -73,7 +74,7 @@ pub fn lint_project(
     open: HashMap<PathBuf, Arc<String>>,
     run: &Weak<()>,
 ) -> (Vec<ProjectEdits<Finding>>, usize) {
-    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let runtime = Builder::new_current_thread().build().unwrap();
     let mut results = Vec::new();
     let mut skipped = 0;
     for (path, text) in project_markdown(root, open) {

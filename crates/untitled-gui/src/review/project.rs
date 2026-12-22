@@ -1,3 +1,5 @@
+#[cfg(feature = "textlint")]
+use std::thread::spawn;
 use std::{
     collections::HashMap,
     fs,
@@ -5,6 +7,8 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Weak},
 };
+#[cfg(feature = "textlint")]
+use std::{collections::HashSet, fmt::Write as _};
 
 use untitled_assistant::{
     ed::{ProjectEdits, valid_project_file},
@@ -12,6 +16,8 @@ use untitled_assistant::{
 };
 use untitled_core::editor::{DocumentId, Editor, Mode, session::Session};
 
+#[cfg(feature = "textlint")]
+use crate::textlint::lint_project;
 use crate::{Workspace, failure, sync};
 
 type Message = (i64, usize);
@@ -45,9 +51,10 @@ impl File {
     fn pending(&self, reviews: &Reviews) -> Option<usize> {
         match &self.state {
             State::Queued(_, pending) => Some(pending.changes.len()),
-            State::Open(id, token) => {
-                reviews.get(id).filter(|r| token.ptr_eq(&r.token())).map(Review::pending_count)
-            }
+            State::Open(id, token) => reviews
+                .get(id)
+                .filter(|r| token.ptr_eq(&r.token()))
+                .map(Review::pending_count),
             State::Done => Some(0),
             State::Stale => None,
         }
@@ -93,7 +100,10 @@ impl File {
         }
         self.attach(ed, reviews);
         ed.set_mode(Mode::Normal);
-        reviews.get_mut(ed.buffer.document_id()).unwrap().step_within(ed, forward, true)
+        reviews
+            .get_mut(ed.buffer.document_id())
+            .unwrap()
+            .step_within(ed, forward, true)
     }
 }
 
@@ -170,14 +180,17 @@ impl ProjectReview {
     pub fn origin(&self, session: &Session) -> Option<String> {
         let (id, _) = self.origin.as_ref()?;
         let ed = session.tabs.iter().find(|ed| ed.buffer.document_id() == id)?;
-        Some(ed.path.strip_prefix(&self.root).map_or_else(
-            |_| ed.title(),
-            |path| path.display().to_string(),
-        ))
+        Some(
+            ed.path
+                .strip_prefix(&self.root)
+                .map_or_else(|_| ed.title(), |path| path.display().to_string()),
+        )
     }
 
     pub fn pending(&self, reviews: &Reviews) -> bool {
-        self.files.iter().any(|file| file.pending(reviews).is_some_and(|n| n > 0))
+        self.files
+            .iter()
+            .any(|file| file.pending(reviews).is_some_and(|n| n > 0))
     }
 
     pub fn new(root: PathBuf) -> Self {
@@ -342,9 +355,8 @@ impl Workspace {
         session.active().msg = "Checking project Markdown…".into();
         let run = Arc::downgrade(self.lint_run.insert(Arc::new(())));
         let handle = self.handle.clone();
-        std::thread::spawn(move || {
-            let (mut results, mut skipped) =
-                crate::textlint::lint_project(root.clone(), open, &run);
+        spawn(move || {
+            let (mut results, mut skipped) = lint_project(root.clone(), open, &run);
             handle.update(move |s, tx| {
                 let session = s.session.get_mut();
                 if run.strong_count() == 0 || session.project_root() != Some(&root) {
@@ -362,8 +374,11 @@ impl Workspace {
                     }
                 }
                 let mut project = ProjectReview::new(root);
-                let reserved: std::collections::HashSet<_> =
-                    s.project_reviews.values().flat_map(ProjectReview::queued_paths).collect();
+                let reserved: HashSet<_> = s
+                    .project_reviews
+                    .values()
+                    .flat_map(ProjectReview::queued_paths)
+                    .collect();
                 let total = results.len();
                 results.retain(|file| !reserved.contains(file.path.as_path()));
                 skipped += total - results.len();
@@ -395,7 +410,7 @@ impl Workspace {
                     format!("Project lint: {count} · Alt+n/p to navigate")
                 };
                 if skipped > 0 {
-                    ed.msg.push_str(&format!(" · {skipped} skipped"));
+                    let _ = write!(ed.msg, " · {skipped} skipped");
                 }
                 s.project_lint = (count > 0).then_some(project);
                 s.changed(tx);
@@ -436,24 +451,38 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(all(test, unix))]
+    use std::os::unix::fs::symlink;
+    #[cfg(all(feature = "textlint", test))]
+    use std::thread::sleep;
+    #[cfg(all(feature = "textlint", test))]
+    use std::time;
+
     use rune::Env;
     use untitled_assistant::review::ChangeSet;
     use untitled_core::{editor::named::GuiCommand, test_support::temp_project};
 
     use super::*;
+    #[cfg(test)]
+    use crate::app;
+    #[cfg(all(feature = "textlint", test))]
+    use crate::tests::editor;
 
     fn proposal(root: &Path, name: &str, at: usize) -> ProjectEdits {
         ProjectEdits {
             path: root.join(name),
             text: Arc::new("abcdefgh\n".into()),
-            changes: vec![ChangeSet { reason: name.into(), edits: vec![(at..at + 1, "X".into())] }],
+            changes: vec![ChangeSet {
+                reason: name.into(),
+                edits: vec![(at..at + 1, "X".into())],
+            }],
         }
     }
 
     #[test]
     #[cfg(feature = "textlint")]
     fn project_lint_tracks_unsaved_text_and_visits_only_pending_files() {
-        use std::time::{Duration, Instant};
+        use std::time::Instant;
 
         let dir = temp_project().unwrap();
         let root = dir.path().join("Book");
@@ -470,18 +499,17 @@ mod tests {
         }
         let mut session = Session::open_locked(&db, vec![root], |_| {}).unwrap();
         session.add(Some(draft.clone())).unwrap();
-        let mut rt =
-            crate::app(session, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
+        let mut rt = app(session, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
         rt.frame(0.);
         let ed = rt.state.session.get_mut().active();
         let end = ed.buffer.text().len();
         ed.replace(end, end, "\n三回試します。\n");
         ed.set_mode(Mode::Normal);
         rt.state.review_command(GuiCommand::LintProject);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + time::Duration::from_secs(10);
         while rt.state.lint_run.is_some() {
             assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(10));
+            sleep(time::Duration::from_millis(10));
             rt.drain_headless_handle_updates();
             rt.frame(0.02);
         }
@@ -508,9 +536,9 @@ mod tests {
     #[test]
     #[cfg(feature = "textlint")]
     fn stop_lint_invalidates_the_buffer_worker_and_allows_a_fresh_run() {
-        use std::time::{Duration, Instant};
+        use std::time::Instant;
 
-        let mut rt = crate::tests::editor("三回試します。\n");
+        let mut rt = editor("三回試します。\n");
         let s = &mut rt.state;
         let id = s.session.get_mut().active().buffer.document_id().clone();
         s.review_command(GuiCommand::Lint);
@@ -518,10 +546,10 @@ mod tests {
         s.review_command(GuiCommand::StopLint);
         assert!(first.upgrade().is_none());
         s.review_command(GuiCommand::Lint);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + time::Duration::from_secs(10);
         while rt.state.reviews.get_mut()[&id].pending_count() == 0 {
             assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(10));
+            sleep(time::Duration::from_millis(10));
             rt.drain_headless_handle_updates();
         }
         rt.frame(0.2);
@@ -548,8 +576,7 @@ mod tests {
         }
         let mut session = Session::open_locked(&db, vec![root.into()], |_| {}).unwrap();
         session.add(Some(root.join("a.md"))).unwrap();
-        let mut rt =
-            crate::app(session, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
+        let mut rt = app(session, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
         rt.frame(0.);
         let s = &mut rt.state;
         let message = (12, 3);
@@ -607,8 +634,7 @@ mod tests {
         let mut session = Session::open_locked(&db, vec![root.into()], |_| {}).unwrap();
         session.add(Some(root.join("origin.txt"))).unwrap();
         session.active().set_external_selection(4..4);
-        let mut rt =
-            crate::app(session, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
+        let mut rt = app(session, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
         let s = &mut rt.state;
         let message = (12, 3);
         let mut project = ProjectReview::new(root.into());
@@ -665,8 +691,7 @@ mod tests {
         }
         let mut session = Session::open_locked(&db, vec![root.into()], |_| {}).unwrap();
         session.add(Some(root.join("a.txt"))).unwrap();
-        let mut rt =
-            crate::app(session, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
+        let mut rt = app(session, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
         let s = &mut rt.state;
         let message = (5, 1);
         let mut project = ProjectReview::new(root.into());
@@ -700,8 +725,7 @@ mod tests {
         let id = ed.buffer.document_id().clone();
         let lint = Review::start_lint(&mut ed.buffer);
         let token = lint.token();
-        let mut rt =
-            crate::app(session, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
+        let mut rt = app(session, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
         let s = &mut rt.state;
         s.reviews.get_mut().insert(id.clone(), lint);
         let mut project = ProjectReview::new(root.into());
@@ -715,7 +739,7 @@ mod tests {
             0,
         );
         s.project_reviews.insert((1, 1), project);
-        std::os::unix::fs::symlink(root.join("c.txt"), root.join("b.txt")).unwrap();
+        symlink(root.join("c.txt"), root.join("b.txt")).unwrap();
         s.visit_project_review((1, 1), None, true);
         assert_eq!(s.session.get_mut().active().title(), "c.txt");
         assert!(token.ptr_eq(&s.reviews.get_mut()[&id].token()));
