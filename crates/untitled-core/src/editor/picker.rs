@@ -653,7 +653,7 @@ impl Session {
                 if e.path.as_os_str().is_empty() {
                     e.title()
                 } else {
-                    e.path.to_string_lossy().replace(char::is_control, "�")
+                    e.path.to_string_lossy().replace(char::is_control, "◆")
                 }
             })
             .collect();

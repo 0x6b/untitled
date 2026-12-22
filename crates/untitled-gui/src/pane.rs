@@ -1121,7 +1121,7 @@ impl Workspace {
             && let Some(placeholder) = ed.regex_placeholder()
         {
             let start = status.len();
-            status.push_str(&placeholder.replace(char::is_control, "�"));
+            status.push_str(&placeholder.replace(char::is_control, "◆"));
             spans.push(Span::new(start, status.len()).color(status_color));
         }
         let mut details = String::new();

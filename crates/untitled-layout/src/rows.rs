@@ -68,7 +68,7 @@ impl Cell<'_> {
 pub fn whitespace_mark(c: &Cell<'_>, text: &str) -> Option<&'static str> {
     let byte = text.as_bytes().get(c.at)?;
     if *byte == b'\n' || (*byte == b'\r' && text.as_bytes().get(c.at + 1) == Some(&b'\n')) {
-        return Some("↵");
+        return Some("¶");
     }
     if *byte == b'\t' {
         return Some(["→", "→ ", "→  ", "→   "][c.width - 1]);
@@ -91,7 +91,7 @@ fn whitespace_tracks_tab_stops_wraps_and_line_endings() {
     };
     assert_eq!(
         marks("\t\r\n    \n", 8),
-        [Some("→   "), Some("↵"), None, None, Some("┆"), None, Some("↵"), None]
+        [Some("→   "), Some("¶"), None, None, Some("┆"), None, Some("¶"), None]
     );
     assert_eq!(marks("a\t", 3), [None, Some("→  "), None]);
     assert_eq!(marks("猫\t", 4), [None, Some("→ "), None]);
@@ -208,7 +208,7 @@ fn scan<'a>(
             let (mut glyph, mut width) = match g {
                 "\t" => ("    ", 4 - col % 4),
                 _ if newline || g.is_empty() => (" ", 1),
-                _ if g.chars().any(char::is_control) || natural == 0 => ("�", 1),
+                _ if g.chars().any(char::is_control) || natural == 0 => ("◆", 1),
                 _ if natural == 1 && !wide.is_empty() && !g.is_ascii() => {
                     let base = g.chars().next().unwrap();
                     let i = wide.partition_point(|&(_, end)| end < base);
@@ -236,7 +236,7 @@ fn scan<'a>(
             if width > cols - col {
                 width = cols - col;
                 if g != "\t" {
-                    glyph = "�";
+                    glyph = "◆";
                 }
             }
             let cell = Cell {

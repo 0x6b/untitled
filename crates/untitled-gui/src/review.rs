@@ -170,7 +170,7 @@ fn preview_text(text: &str) -> Cow<'_, str> {
         return text.into();
     }
     let breaks = text[body.len()..].graphemes(true).count();
-    format!("{body}{}", "↵".repeat(breaks)).into()
+    format!("{body}{}", "¶".repeat(breaks)).into()
 }
 
 pub fn change_colors(kit: &Kit) -> (Color, Color) {
@@ -212,7 +212,7 @@ impl SourceDiff {
             if matches!(before, Cow::Borrowed(_)) {
                 bytes.extend(removed.into_iter().map(|r| start + r.start));
             } else {
-                // A trailing ↵ takes more bytes than either LF or CRLF in the manuscript.
+                // A trailing ¶ can differ in byte length from the original line ending.
                 let mut removed = removed.into_iter().peekable();
                 let offsets = before.grapheme_indices(true).zip(fix.before.grapheme_indices(true));
                 for ((at, _), (byte, _)) in offsets {

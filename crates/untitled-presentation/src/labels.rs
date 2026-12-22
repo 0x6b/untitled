@@ -15,7 +15,7 @@ pub fn menu_label(row: MenuRow) -> String {
 }
 
 pub fn tab_title(ed: &Editor) -> String {
-    let mut title = ed.title().replace(char::is_control, "�");
+    let mut title = ed.title().replace(char::is_control, "◆");
     if ed.buffer.is_dirty() {
         title.push_str(" •");
     }

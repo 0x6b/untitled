@@ -128,7 +128,7 @@ impl Sidebar {
                         at: 0,
                         target: parent.thread,
                         kind: Kind::Handoff(Some(child)),
-                        label: "↩ Open original conversation".into(),
+                        label: "← Open original conversation".into(),
                     },
                 );
             } else if parent.count <= self.main_chat().thread.messages.len() {

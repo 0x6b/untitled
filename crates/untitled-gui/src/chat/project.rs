@@ -80,7 +80,7 @@ impl Workspace {
         }
         if let Some(origin) = project.origin(&self.session.borrow()) {
             group = group.child(
-                link(format!("↩ {origin}"), None)
+                link(format!("← {origin}"), None)
                     .font(kit.ty.ui_compact)
                     .self_start()
                     .truncate()

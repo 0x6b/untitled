@@ -1461,5 +1461,5 @@ fn file_name(path: &Path) -> String {
     path.file_name()
         .unwrap()
         .to_string_lossy()
-        .replace(char::is_control, "�")
+        .replace(char::is_control, "◆")
 }

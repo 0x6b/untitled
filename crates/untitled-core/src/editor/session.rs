@@ -259,7 +259,7 @@ impl Editor {
             title.push_str(&parent.file_name().unwrap_or(parent.as_os_str()).to_string_lossy());
         }
         // A terminal title is an OSC string: never emit control bytes from a path.
-        Some(title.replace(char::is_control, "�"))
+        Some(title.replace(char::is_control, "◆"))
     }
     pub(super) fn validate_history(&mut self) -> bool {
         let text = self.buffer.text.as_str();
