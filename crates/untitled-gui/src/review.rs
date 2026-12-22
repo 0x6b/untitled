@@ -9,7 +9,7 @@ use rune::{
     El, ScrollSpec, Span, Tx, col,
     color::Color,
     row, text,
-    text::{RichLayoutOptions, measure_line_metrics_with, measure_with},
+    text::{RichLayoutOptions, measure_line_metrics_with},
 };
 use rune_kit::{
     Kit, ScrollBar, SidebarHeader,
@@ -218,36 +218,42 @@ impl SourceDiff {
         }
     }
 
-    pub fn height(&self, m: Metrics, width: f32) -> f32 {
+    pub fn editor_rows(&self, m: Metrics, width: f32) -> usize {
         let inner = (width - 2. * DIFF_PADDING).max(1.);
-        let mut height = 0.;
+        let mut rows = 0;
         for block in &self.blocks {
-            let (_, body) = measure_with(
+            rows += measure_line_metrics_with(
                 &block.value,
-                &[],
-                m.grid_font(m.mono()),
+                m.grid_font(m.mono()).lh(m.line),
                 Some(inner),
                 RichLayoutOptions::default().wrap_anywhere(),
-            );
-            if height > 0. {
-                height += DIFF_GAP;
-            }
-            height += body.ceil() + 2. * DIFF_PADDING;
+            )
+            .len();
         }
-        height
+        rows
     }
 
-    pub fn render(self, m: Metrics) -> El {
+    pub fn render(self, m: Metrics, editor: bool) -> El {
         let ink = Color::srgb(m.theme["ui.text"].fg.unwrap());
-        let mut blocks = col().key("source-changes").w_full().gap(DIFF_GAP);
+        let mut font = m.grid_font(m.mono());
+        let mut blocks = col().key("source-changes").w_full();
+        if editor {
+            font = font.lh(m.line);
+        } else {
+            blocks = blocks.gap(DIFF_GAP);
+        }
         for block in self.blocks {
+            let mut frame = change_frame(block.color);
+            if editor {
+                frame = frame.py(0.);
+            }
             blocks = blocks.child(
-                change_frame(block.color).child(
+                frame.child(
                     text(block.value)
                         .spans(block.spans)
                         .w_full()
                         .wrap_anywhere()
-                        .font(m.grid_font(m.mono()))
+                        .font(font)
                         .color(ink)
                         .selectable(true),
                 ),
@@ -262,7 +268,7 @@ pub fn source_changes(review: &Review, kit: &Kit, m: Metrics) -> El {
     for fix in review.preview().fixes {
         diff.prepare(fix, kit, None);
     }
-    diff.render(m)
+    diff.render(m, false)
 }
 
 pub trait ReviewCard {

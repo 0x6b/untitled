@@ -432,14 +432,14 @@ impl Workspace {
             }
             // Reserve whole rows independently so neither panel covers editable text.
             for (at, group) in groups {
-                let pixels = group.height(m, w);
-                if pixels > 0. {
-                    diffs.push((at, ((pixels + 12.) / line).ceil() as usize, group));
+                let count = group.editor_rows(m, w);
+                if count > 0 {
+                    diffs.push((at, count, group));
                 }
             }
             let diff_rows = diffs.first().filter(|d| d.0 == end).map_or(0, |d| d.1);
             let available = (rows - 2).saturating_sub(end - first).max(4);
-            // Keep at least one replacement line and its padding visible on short screens.
+            // Keep the first two replacement lines visible on short screens when possible.
             let max_card_rows = (available - diff_rows.min(2)).max(3);
             let limit = max_card_rows as f32 * line - 12.;
             let (element, pixels) = review.card(self, kit, m, (w, limit), ed);
@@ -762,14 +762,13 @@ impl Workspace {
                 .grow(1.)
                 .min_h(0.)
                 .scroll(ScrollSpec::default())
-                .child(source_diff.render(m))
+                .child(source_diff.render(m, true))
                 .scroll_bar(kit);
             proposals.push(
                 col()
                     .key(format!("editor-proposal-{i}"))
                     .size(w, count as f32 * line)
                     .absolute(frame_left, y * line)
-                    .py(6.)
                     .child(diff),
             );
         }

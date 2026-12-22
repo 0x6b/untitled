@@ -2029,12 +2029,15 @@ fn proposal_text_matches_the_manuscript_across_zoom_changes() {
         let body = label("回答の形式");
         assert_eq!(body.text_style.as_ref().unwrap().size, size);
         let diff = label(after);
-        assert_eq!(diff.text_style, body.text_style);
+        let [_, y, _, line] = rt.presented("text-0-2").unwrap().0;
+        let mut expected = body.text_style.clone().unwrap();
+        expected.line_height = line;
+        assert_eq!(diff.text_style, Some(expected));
         assert_eq!(diff.text_color, body.text_color);
         assert_eq!(diff.rect[0], body.rect[0]);
-        let [left, top, _, _] = rt.presented("source-changes").unwrap().0;
+        let [left, top, _, height] = rt.presented("source-changes").unwrap().0;
+        assert_eq!((top, height), (y + line, line));
         assert!(!elements.iter().any(|e| e.rect[1] >= top && e.text.as_deref() == Some(before)));
-        let [_, y, _, line] = rt.presented("text-0-2").unwrap().0;
         assert!(elements.iter().any(|e| e.rect == [left, y, review::DIFF_BORDER, line]));
         let [card_left, card, _, height] = rt.presented("floating-review").unwrap().0;
         assert_eq!(card_left, left);
