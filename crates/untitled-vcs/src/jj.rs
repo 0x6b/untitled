@@ -8,9 +8,10 @@ use jj_lib::{
         default_backend_factories, default_working_copy_factories, default_workspace_loader_factory,
     },
     merged_tree::MergedTree,
-    repo::Repo,
+    repo::{ReadonlyRepo, Repo},
     repo_path::RepoPathBuf,
     settings::UserSettings,
+    workspace::Workspace,
 };
 
 use crate::{
@@ -25,7 +26,7 @@ pub(crate) struct Jj {
 }
 
 impl Jj {
-    pub fn open(root: &Path) -> Option<Self> {
+    pub(super) fn workspace(root: &Path, settings: &UserSettings) -> Option<Workspace> {
         if !root.join(".jj").symlink_metadata().ok()?.is_dir() {
             return None;
         }
@@ -39,20 +40,28 @@ impl Jj {
         {
             return None;
         }
-        let settings =
-            UserSettings::from_config_and_home_dir(StackedConfig::with_defaults(), None).ok()?;
-        let workspace = default_workspace_loader_factory()
+        default_workspace_loader_factory()
             .create(root)
             .ok()?
-            .load(&settings, &default_backend_factories(), &default_working_copy_factories())
-            .ok()?;
+            .load(settings, &default_backend_factories(), &default_working_copy_factories())
+            .ok()
+    }
+
+    // load_at_head may write a reconciliation operation, even during a preview.
+    pub(super) async fn load(workspace: &Workspace) -> Option<Arc<ReadonlyRepo>> {
+        let loader = workspace.repo_loader();
+        let heads = loader.op_heads_store().get_op_heads().await.ok()?;
+        let [head] = heads.as_slice() else { return None };
+        let op = loader.load_operation(head).await.ok()?;
+        workspace.load_at(&op).await.ok()
+    }
+
+    pub fn open(root: &Path) -> Option<Self> {
+        let settings =
+            UserSettings::from_config_and_home_dir(StackedConfig::with_defaults(), None).ok()?;
+        let workspace = Self::workspace(root, &settings)?;
         block_on(async {
-            // load_at_head may write a reconciliation operation. Never merge or snapshot on poll.
-            let loader = workspace.repo_loader();
-            let heads = loader.op_heads_store().get_op_heads().await.ok()?;
-            let [head] = heads.as_slice() else { return None };
-            let op = loader.load_operation(head).await.ok()?;
-            let repo = workspace.load_at(&op).await.ok()?;
+            let repo = Self::load(&workspace).await?;
             let id = repo.view().get_wc_commit_id(workspace.workspace_name())?;
             let commit = repo.store().get_commit_async(id).await.ok()?;
             if workspace.working_copy().tree().ok()?.tree_ids() != commit.tree_ids() {

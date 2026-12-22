@@ -266,26 +266,14 @@ fn snapshot(manuscript: Manuscript) -> Result<Proposal, Error> {
     if staged.id != entry.object_id() || staged.mode.to_tree_entry_mode() != Some(entry.mode()) {
         return Err(Error::Staged);
     }
-    if staged
-        .flags
-        .intersects(Flags::INTENT_TO_ADD | Flags::SKIP_WORKTREE | Flags::ASSUME_VALID)
-    {
+    if staged.flags.intersects(Flags::INTENT_TO_ADD | Flags::SKIP_WORKTREE | Flags::ASSUME_VALID) {
         return Err(Error::SpecialIndexEntry);
     }
 
     let blob = repo.find_blob(entry.object_id())?;
     let before = text(&blob.data)?;
     let saved = read(root.join(&path))?;
-    let after = text(&saved)?;
-    if before == after {
-        return Err(Error::Unchanged);
-    }
-    let input = InternedInput::new(before, after);
-    let mut diff = Diff::compute(Algorithm::Histogram, &input);
-    diff.postprocess_lines(&input);
-    let diff = diff
-        .unified_diff(&DiffPrinter(&input.interner), Default::default(), &input)
-        .to_string();
+    let diff = unified(before, text(&saved)?)?;
 
     let author = identity(&repo, "author", repo.author().transpose()?)?;
     let committer = identity(&repo, "committer", repo.committer().transpose()?)?;
@@ -302,6 +290,16 @@ fn snapshot(manuscript: Manuscript) -> Result<Proposal, Error> {
         preview_only,
         saved,
     })
+}
+
+pub(super) fn unified(before: &str, after: &str) -> Result<String, Error> {
+    if before == after {
+        return Err(Error::Unchanged);
+    }
+    let input = InternedInput::new(before, after);
+    let mut diff = Diff::compute(Algorithm::Histogram, &input);
+    diff.postprocess_lines(&input);
+    Ok(diff.unified_diff(&DiffPrinter(&input.interner), Default::default(), &input).to_string())
 }
 
 impl Proposal {
