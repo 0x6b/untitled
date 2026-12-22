@@ -343,6 +343,7 @@ mod tests {
         super::{
             KkcCore,
             lattice::{Lattice, LookupCache},
+            to_katakana,
         },
         *,
     };
@@ -475,7 +476,7 @@ mod tests {
     #[test]
     fn special_candidates_are_inserted_after_fifth_word_candidate() {
         let core = KkcCore::open().unwrap();
-        let c = core.convert_all("u+3042");
+        let c = core.convert_katakana("u+3042");
         let w: Vec<&Cand> = c
             .iter()
             .filter(|x| {
@@ -533,7 +534,7 @@ mod tests {
     #[test]
     fn real_dictionary_conversion_matches_swift_golden_top() {
         let core = KkcCore::open().unwrap();
-        let c = core.convert_all("きょうはいいてんきですね");
+        let c = core.convert_katakana(&to_katakana("きょうはいいてんきですね"));
         // Swift 版 (golden) の 1 位とビット一致
         assert_eq!(c[0].text, "強はいい天気ですね");
         assert_eq!(c[0].value.to_bits(), 0xc21825e3);

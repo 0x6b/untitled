@@ -55,8 +55,7 @@ impl KkcCore {
         })
     }
 
-    fn convert_all(&self, reading: &str) -> Vec<Cand> {
-        let katakana = to_katakana(reading);
+    fn convert_katakana(&self, katakana: &str) -> Vec<Cand> {
         let chars: Vec<_> = katakana.chars().collect();
         let lattice = USER_DICTIONARY
             .with_borrow_mut(|dictionary| {
@@ -68,7 +67,7 @@ impl KkcCore {
                 )
             })
             .run(&self.dict, 9, None);
-        process(&self.dict, &lattice, &katakana)
+        process(&self.dict, &lattice, katakana)
     }
 }
 
@@ -76,7 +75,7 @@ pub(super) fn reading_score(reading: &str, boundaries: &[usize]) -> (usize, f32)
     let katakana = to_katakana(reading);
     CORE.with(|core| {
         let best = core
-            .convert_all(reading)
+            .convert_katakana(&katakana)
             .into_iter()
             .find(|c| !c.clause_ends.is_empty() && c.matches_reading(&katakana));
         let Some(best) = best else { return (0, f32::NEG_INFINITY) };
@@ -107,7 +106,7 @@ pub(super) fn convert_with_clauses(
     }
     let katakana = to_katakana(reading);
     let ranked = CORE.with(|core| {
-        core.convert_all(reading)
+        core.convert_katakana(&katakana)
             .into_iter()
             // The editor confirms the whole preedit, not only its first clause.
             .filter(|c| c.matches_reading(&katakana) && !c.text.chars().any(char::is_control))
