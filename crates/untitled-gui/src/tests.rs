@@ -1476,6 +1476,36 @@ fn file_picker_shortcuts_take_priority_over_save_and_paste() {
 }
 
 #[test]
+fn explorer_file_keys_edit_the_selected_file_path() {
+    let dir = temp_project().unwrap();
+    create_dir(dir.path().join("chapters")).unwrap();
+    let draft = dir.path().join("draft.md");
+    write(&draft, "Chapter one\n").unwrap();
+    let mut rt = editor("");
+    focus_explorer(&mut rt, dir.path());
+    let press = |rt: &mut Runtime<Workspace>, key| {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.1);
+    };
+    press(&mut rt, Key::Up);
+    press(&mut rt, Key::Text("r".into()));
+    assert!(rt.state.sidebar_focus == Some(SidebarFocus::Files));
+    press(&mut rt, Key::Down);
+    press(&mut rt, Key::Text("r".into()));
+    press(&mut rt, Key::Text("-2".into()));
+    assert_eq!(rt.state.session.get_mut().active().cmd, "rename-file draft-2.md");
+    press(&mut rt, Key::Escape);
+    panel_key(&mut rt, 'b');
+    press(&mut rt, Key::Text("m".into()));
+    press(&mut rt, Key::Text("chapters/".into()));
+    assert_eq!(rt.state.session.get_mut().active().cmd, "move-file chapters/draft.md");
+    assert!(draft.exists());
+    press(&mut rt, Key::Enter);
+    assert!(!draft.exists());
+    assert!(dir.path().join("chapters/draft.md").is_file());
+}
+
+#[test]
 fn explorer_file_menu_targets_clicked_entry_and_waits_for_enter() {
     let dir = temp_project().unwrap();
     let folder = dir.path().join("chapters");

@@ -40,6 +40,7 @@ use rune_kit::{
 };
 use untitled_core::editor::{
     Editor, Heading, Mode, TextVersion, is_markdown,
+    named::Builtin,
     session::{FileOrder, absolute},
     text_file_prefix,
 };
@@ -873,6 +874,21 @@ impl Workspace {
                     if let Some((false, path)) = b.selected() {
                         let path = path.to_owned();
                         self.copy_browser_file(&path, c == 'Y' || mods.contains(Mods::SHIFT));
+                    }
+                }
+                K::Char(c @ ('r' | 'm')) if !repeat => {
+                    if let Some((false, path)) = b.selected() {
+                        let path = path.to_owned();
+                        let command = if c == 'r' { Builtin::RenameFile } else { Builtin::MoveFile };
+                        b.blur();
+                        self.sidebar_focus = None;
+                        self.prompt_project_file(command, &path, false);
+                    }
+                }
+                K::Char('x') if !repeat => {
+                    if let Some((_, path)) = b.selected() {
+                        let path = path.to_owned();
+                        self.reveal_path(&path);
                     }
                 }
                 K::Char('o') if !repeat => self.file_command(GuiCommand::OpenFolder),

@@ -208,7 +208,7 @@ impl Menu {
     ) -> rune_kit::Menu {
         let prompt = |label, command| {
             let path = path.to_owned();
-            item(label, "", move |s, _| s.prompt_explorer_file(command, &path, dir))
+            item(label, "", move |s, _| s.prompt_project_file(command, &path, dir))
         };
         let mut menu = context_menu("explorer-file", el(), Some(point))
             .label(if dir { "Folder" } else { "File" })
@@ -417,7 +417,7 @@ impl Menu {
 }
 
 impl Workspace {
-    fn prompt_explorer_file(&mut self, command: Builtin, path: &Path, dir: bool) {
+    pub(super) fn prompt_project_file(&mut self, command: Builtin, path: &Path, dir: bool) {
         let session = self.session.get_mut();
         let Some(root) = session.project_root() else { return };
         let moving = matches!(command, Builtin::RenameFile | Builtin::MoveFile);
@@ -463,7 +463,7 @@ impl Workspace {
         self.reveal_path(&path);
     }
 
-    fn reveal_path(&mut self, path: &Path) {
+    pub(super) fn reveal_path(&mut self, path: &Path) {
         #[cfg(windows)]
         let result = Command::new("explorer.exe")
             .arg("/select,")
