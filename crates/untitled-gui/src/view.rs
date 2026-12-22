@@ -292,7 +292,6 @@ impl Metrics {
             .size(width, self.line)
             .items_center()
             .px(6.)
-            .gap(4.)
             .hover_fill(kit.c.layer_02)
             .help(help)
             .child(
@@ -302,7 +301,6 @@ impl Metrics {
                     .shrink()
                     .truncate_fade(),
             )
-            .child(text("▴").font(self.mono()).color(self.status_color()))
             .on_press(|s: &mut Workspace| {
                 if !s.composing() {
                     s.panels.workspace_menu = !s.panels.workspace_menu;
@@ -428,7 +426,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let line = (font * (26. / 19.) * scale).round() / scale;
     let cell = font * (9. / 16.);
     let name = session.workspace_name();
-    let selector_width = ((name.width() + 1) as f32 * cell + 16.).min(width * 0.25);
+    let selector_width = (name.width() as f32 * cell + 12.).min(width * 0.25);
     let status_width = (width - PANEL_BUTTONS - selector_width).max(0.);
     let m = Metrics { font, line, cell, theme, status_width };
     let mut kit = Kit::neutral(dark);
