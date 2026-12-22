@@ -12,7 +12,94 @@ use jj_lib::{
     workspace::Workspace,
 };
 use tempfile::tempdir;
-use untitled_vcs::{Error, inspect, markers};
+use untitled_vcs::{Error, Review, inspect, markers, review};
+
+#[test]
+fn approval_covers_the_exact_jj_change() {
+    use std::{env, process::Command};
+
+    // Isolate identity settings without changing the test runner's environment.
+    if env::var_os("UNTITLED_JJ_TEST").is_none() {
+        let dir = tempdir().unwrap();
+        let config = dir.path().join("config.toml");
+        fs::write(&config, "[user]\nname='Writer'\nemail='writer@example.org'\n").unwrap();
+        assert!(
+            Command::new(env::current_exe().unwrap())
+                .args(["--exact", "approval_covers_the_exact_jj_change", "--nocapture"])
+                .env("UNTITLED_JJ_TEST", "1")
+                .env("JJ_CONFIG", config)
+                .env_remove("JJ_USER")
+                .env_remove("JJ_EMAIL")
+                .status()
+                .unwrap()
+                .success()
+        );
+        return;
+    }
+    for colocated in [false, true] {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let settings =
+            UserSettings::from_config_and_home_dir(StackedConfig::with_defaults(), None).unwrap();
+        let name = WorkspaceName::DEFAULT;
+        let (ws, repo) = block_on(async {
+            if colocated {
+                Workspace::init_colocated_git(&settings, root, name, gix::hash::Kind::Sha1).await
+            } else {
+                Workspace::init_internal_git(&settings, root, name, gix::hash::Kind::Sha1).await
+            }
+        })
+        .unwrap();
+        let old =
+            block_on(repo.store().get_commit_async(repo.view().get_wc_commit_id(name).unwrap()))
+                .unwrap();
+        let manuscript = root.join("原稿.md");
+        let other = root.join("notes.md");
+        fs::write(&manuscript, "draft\n").unwrap();
+        fs::write(&other, "private\n").unwrap();
+        fs::write(root.join(".gitignore"), "secret\n").unwrap();
+        fs::write(root.join("secret"), "ignored").unwrap();
+        let Review::Jj(p) = review(&manuscript, false).unwrap() else { panic!() };
+        assert_eq!(p.preview_only, None);
+        assert_eq!(p.diff, "@@ -1,0 +1,1 @@\n+draft\n");
+        assert_eq!(p.files.len(), 3);
+        assert!(p.files.iter().any(|s| s.contains("notes.md")));
+        fs::write(&other, "changed\n").unwrap();
+        assert!(matches!(p.record(&manuscript, "first"), Err(Error::Changed)));
+        assert_eq!(block_on(ws.load_at_head()).unwrap().op_id(), repo.op_id());
+        let Review::Jj(p) = review(&manuscript, false).unwrap() else { panic!() };
+        p.record(&manuscript, "first").unwrap();
+        let updated = block_on(ws.load_at_head()).unwrap();
+        let wc = block_on(
+            updated.store().get_commit_async(updated.view().get_wc_commit_id(name).unwrap()),
+        )
+        .unwrap();
+        let parent = block_on(updated.store().get_commit_async(&wc.parent_ids()[0])).unwrap();
+        assert_eq!(parent.change_id(), old.change_id());
+        assert_eq!(parent.description(), "first\n");
+        assert_eq!(parent.author().name, "Writer");
+        assert_ne!(wc.change_id(), old.change_id());
+        assert_eq!(wc.description(), "");
+        assert_eq!(wc.tree_ids(), parent.tree_ids());
+        assert!(matches!(review(&manuscript, false), Err(Error::Unchanged)));
+        fs::write(&manuscript, "revised\n").unwrap();
+        let Review::Jj(p) = review(&manuscript, false).unwrap() else { panic!() };
+        assert_eq!(p.diff, "@@ -1,1 +1,1 @@\n-draft\n+revised\n");
+        if colocated {
+            let git = |args: &[&str]| {
+                let output = Command::new("git").current_dir(root).args(args).output().unwrap();
+                assert!(output.status.success());
+                output.stdout
+            };
+            assert_eq!(git(&["show", "HEAD:notes.md"]), b"changed\n");
+            fs::write(&other, "staged\n").unwrap();
+            git(&["add", "notes.md"]);
+            fs::write(&other, "changed\n").unwrap();
+            assert!(p.record(&manuscript, "second").is_err());
+            assert_eq!(git(&["show", ":notes.md"]), b"staged\n");
+        }
+    }
+}
 
 #[test]
 fn jj_reads_parent_without_snapshotting_saved_edits() {

@@ -8851,6 +8851,7 @@ dependencies = [
 name = "untitled-vcs"
 version = "0.13.0"
 dependencies = [
+ "dirs",
  "dunce",
  "futures",
  "gix",

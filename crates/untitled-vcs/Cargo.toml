@@ -5,6 +5,7 @@ edition = "2024"
 license.workspace = true
 
 [dependencies]
+dirs.workspace = true
 dunce.workspace = true
 futures.workspace = true
 gix.workspace = true

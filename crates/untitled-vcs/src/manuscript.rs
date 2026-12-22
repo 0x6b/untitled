@@ -24,8 +24,12 @@ use crate::provider::{Provider, checkout};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("Ed cannot commit in a jj workspace yet. Use Terminal (F12) to review and commit with jj.")]
+    #[error("Git operations are disabled in a jj workspace")]
     JjWorkspace,
+    #[error("Cannot review this jj workspace: {0}")]
+    Jj(String),
+    #[error("Check jj status and git status before retrying: {0}")]
+    JjPublish(String),
     #[error("save the manuscript first")]
     Unsaved,
     #[error("expected a regular file in a worktree")]
@@ -46,9 +50,9 @@ pub enum Error {
     SpecialIndexEntry,
     #[error("expected UTF-8 text without NUL bytes")]
     NotText,
-    #[error("unchanged since HEAD")]
+    #[error("no changes to the manuscript")]
     Unchanged,
-    #[error("Git state or manuscript changed; review again")]
+    #[error("repository or manuscript changed; review again")]
     Changed,
     #[error("preview only: check Git identity, signing, hooks and conversion settings")]
     PreviewOnly,
@@ -191,6 +195,41 @@ pub fn inspect(file: &Path, unsaved: bool) -> Result<Proposal, Error> {
         return Err(Error::Busy);
     }
     snapshot(manuscript)
+}
+
+pub enum Review {
+    Git(Proposal),
+    Jj(crate::JjProposal),
+}
+
+pub fn review(file: &Path, unsaved: bool) -> Result<Review, Error> {
+    match inspect(file, unsaved) {
+        Err(Error::JjWorkspace) => crate::JjProposal::inspect(file).map(Review::Jj),
+        result => result.map(Review::Git),
+    }
+}
+
+impl Review {
+    pub fn diff(&self) -> &str {
+        match self {
+            Self::Git(p) => &p.diff,
+            Self::Jj(p) => &p.diff,
+        }
+    }
+
+    pub fn matches_text(&self, text: &str) -> bool {
+        match self {
+            Self::Git(p) => p.matches_text(text),
+            Self::Jj(p) => p.matches_text(text),
+        }
+    }
+
+    pub fn ready(&self) -> bool {
+        match self {
+            Self::Git(p) => p.preview_only.is_empty(),
+            Self::Jj(p) => p.preview_only.is_none(),
+        }
+    }
 }
 
 struct DiffPrinter<'a>(&'a Interner<&'a str>);
