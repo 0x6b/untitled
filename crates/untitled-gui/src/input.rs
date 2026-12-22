@@ -575,7 +575,7 @@ impl Workspace {
             && !(mods == Mods::CONTROL && self.session.get_mut().active().mode() == Mode::Files)
         {
             self.focus_editor(tx);
-            return self.session.get_mut().new_scratch();
+            return self.session.get_mut().new_in_scratch();
         }
         if let Some(PrefixCommand::Tab(cmd)) = binding {
             let active = self.session.get_mut().panes.active();

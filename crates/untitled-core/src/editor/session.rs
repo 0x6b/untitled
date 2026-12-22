@@ -634,7 +634,7 @@ impl Session {
                 return Some(Outcome::Done);
             }
             if PrefixCommand::shortcut(key, mods) == Some(PrefixCommand::Builtin(Builtin::New)) {
-                self.new_scratch();
+                self.new_in_scratch();
                 return Some(Outcome::Done);
             }
             let prompt = self.active();
@@ -644,7 +644,7 @@ impl Session {
                     Pending::Space => matches!(
                         PrefixCommand::bound(Pending::Space, key),
                         Some(
-                            PrefixCommand::Builtin(Builtin::New)
+                            PrefixCommand::Builtin(Builtin::New | Builtin::NewInProject)
                                 | PrefixCommand::Workspace(
                                     WorkspaceCommand::Workspaces | WorkspaceCommand::GlobalSearch
                                 )

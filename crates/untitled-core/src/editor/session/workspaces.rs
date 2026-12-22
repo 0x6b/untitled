@@ -498,6 +498,13 @@ impl Session {
         title
     }
 
+    pub fn new_in_scratch(&mut self) {
+        if self.workspace_id() != &Scratch {
+            self.switch_to_workspace(Scratch);
+        }
+        self.new_scratch();
+    }
+
     pub(in crate::editor) fn prepare_scratch(&mut self) {
         if matches!(self.workspace_id(), Files | GhostText) {
             self.switch_to_workspace(Scratch);
@@ -540,6 +547,39 @@ mod tests {
     use fs::rename;
 
     use super::*;
+
+    #[test]
+    fn new_commands_keep_project_and_independent_drafts_separate() -> Result<()> {
+        let root = tempdir()?;
+        let mut s = Session::default();
+        s.open_folder(root.path())?;
+        let project = s.conversation_scope();
+        let run = |s: &mut Session, name: &str| {
+            s.active().cmd = name.into();
+            s.submit_command(&mut vec![], |_| unreachable!());
+        };
+        run(&mut s, "new-in-project");
+        assert_eq!(s.conversation_scope(), project);
+        assert!(s.active().mode() == Mode::Insert);
+        s.active().replace(0, 0, "chapter");
+        run(&mut s, "new");
+        assert_eq!(s.workspace_id(), &Scratch);
+        assert_eq!(s.tabs.len(), 1);
+        assert_ne!(s.conversation_scope(), project);
+        assert!(s.active().mode() == Mode::Insert);
+        s.active().replace(0, 0, "note");
+        run(&mut s, "new-in-project");
+        assert_eq!(s.workspace_id(), &Scratch);
+        assert_eq!(s.tabs.len(), 2);
+        assert_eq!(s.tabs[0].buffer.text(), "note");
+        assert_eq!(s.active().buffer.text(), "");
+        assert!(s.active().mode() == Mode::Insert);
+        s.open_folder(root.path())?;
+        assert_eq!(s.tabs.len(), 1);
+        assert_eq!(s.active().buffer.text(), "chapter");
+        assert!(read_dir(root.path())?.next().is_none());
+        Ok(())
+    }
 
     #[test]
     fn legacy_session_partitions_once_and_keeps_live_tabs_and_split() -> Result<()> {

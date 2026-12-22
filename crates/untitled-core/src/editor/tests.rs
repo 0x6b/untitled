@@ -120,6 +120,7 @@ fn command_completion_shows_shortcuts_for_the_active_frontend() {
     for (name, gui, expected) in [
         ("new", true, if mac { "Space n / Cmd-t" } else { "Space n / Ctrl-t" }),
         ("new", false, "Space n"),
+        ("new-in-project", false, "Space N"),
         ("reopen-closed-tab", true, if mac { "Cmd-Shift-t" } else { "Ctrl-Shift-t" }),
         ("chat", true, "Ctrl-Shift-e"),
         ("open-preview", true, ""),

@@ -327,7 +327,7 @@ fn project_file_commands_create_move_and_save_in_place() -> Result<()> {
         assert_eq!(s.active().buffer.text.as_str(), "雨");
         assert!(s.active().buffer.dirty);
     }
-    s.builtin(Builtin::New, "");
+    s.builtin(Builtin::NewInProject, "");
     s.active().key(K::Char('雪'));
     s.active().key(K::Esc);
     s.builtin(Builtin::Write, "notes/draft.md");

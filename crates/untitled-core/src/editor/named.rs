@@ -28,6 +28,7 @@ commands!(Builtin {
     Theme: "theme",
     Version: "show-version",
     New: "new",
+    NewInProject: "new-in-project",
     NewFile: "new-file",
     RenameFile: "rename-file",
     MoveFile: "move-file",
@@ -223,7 +224,8 @@ impl PrefixCommand {
                 ('s', Self::Editor(SpaceCommand::Headings), "Table of contents"),
                 ('l', Self::Editor(SpaceCommand::Reload), "Reload"),
                 ('m', Self::Builtin(Builtin::Format), "Format"),
-                ('n', Self::Builtin(Builtin::New), "New tab"),
+                ('n', Self::Builtin(Builtin::New), "New draft in Scratch"),
+                ('N', Self::Builtin(Builtin::NewInProject), "New draft in project or Scratch"),
                 ('q', Self::Builtin(Builtin::ForceQuit), "Discard tab"),
                 ('w', Self::WindowMenu, "Window commands"),
                 ('y', Self::Editor(SpaceCommand::Copy), "Copy selections"),
@@ -409,7 +411,10 @@ impl Session {
             return Some(self.submit_command(register, clipboard));
         }
         let bound = PrefixCommand::bound(ed.pending(), key);
-        if let Some(PrefixCommand::Builtin(cmd @ (Builtin::New | Builtin::ForceQuit))) = bound {
+        if let Some(PrefixCommand::Builtin(
+            cmd @ (Builtin::New | Builtin::NewInProject | Builtin::ForceQuit),
+        )) = bound
+        {
             return Some(self.builtin(cmd, ""));
         }
         ed.space_key(key, clipboard).then_some(match bound {
@@ -428,7 +433,8 @@ impl Session {
     pub fn builtin(&mut self, command: Builtin, arg: &str) -> Outcome {
         self.active().finish_command();
         match command {
-            Builtin::New => self.new_scratch(),
+            Builtin::New => self.new_in_scratch(),
+            Builtin::NewInProject => self.new_scratch(),
             Builtin::NewFile | Builtin::RenameFile | Builtin::MoveFile => {
                 if arg.is_empty() {
                     self.prompt_file_command(command, "");
@@ -643,8 +649,8 @@ impl Editor {
             }
             #[cfg(feature = "ime")]
             UserDictionary => self.msg = "Command requires a workspace".into(),
-            New | QuitAll | Only | Theme | OpenProject | OpenUri | NewFile | RenameFile
-            | MoveFile => {
+            New | NewInProject | QuitAll | Only | Theme | OpenProject | OpenUri | NewFile
+            | RenameFile | MoveFile => {
                 self.msg = "Command requires a workspace".into();
             }
         }

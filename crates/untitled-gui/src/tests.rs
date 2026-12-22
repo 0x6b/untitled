@@ -121,6 +121,17 @@ fn empty_project_accepts_keys_and_workspace_switches_before_opening_a_file() {
     let s = rt.state.session.get_mut();
     assert_eq!(s.tabs.len(), 1);
     assert_eq!(s.active().path, path);
+    press(&mut rt, Key::Text(" N".into()), plain);
+    let s = rt.state.session.get_mut();
+    assert_eq!(s.tabs.len(), 2);
+    assert_eq!(s.project_root(), path.parent());
+    assert!(s.active().mode() == Mode::Insert);
+    press(&mut rt, Key::Escape, plain);
+    press(&mut rt, Key::Text(" n".into()), plain);
+    assert_eq!(rt.state.current, WorkspaceId::Scratch);
+    let s = rt.state.session.get_mut();
+    assert_eq!(s.tabs.len(), 2);
+    assert!(s.active().mode() == Mode::Insert);
 }
 
 #[test]
