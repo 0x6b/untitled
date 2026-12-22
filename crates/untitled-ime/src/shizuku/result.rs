@@ -88,10 +88,10 @@ fn process_clause_candidate(dict: &Dictionary, data: &CandidateData) -> Cand {
 }
 
 /// 第 1 文節だけの候補
-fn first_clause_candidate(data: &CandidateData) -> Cand {
-    let (first, value) = &data.clauses[0];
-    let count = first.data_end_index.max(0) as usize;
-    Cand::new(first.text.clone(), *value, data.data[..=count].to_vec(), Source::FirstClause)
+fn first_clause_candidate(mut data: CandidateData) -> Cand {
+    let (first, value) = data.clauses.into_iter().next().unwrap();
+    data.data.truncate((first.data_end_index + 1) as usize);
+    Cand::new(first.text, value, data.data, Source::FirstClause)
 }
 
 /// `getUniqueCandidate`: 同じ text は先に現れた位置に、value か ruby_count が大きい方を残す。
@@ -122,33 +122,24 @@ fn get_unique(candidates: impl IntoIterator<Item = Cand>, seen: &HashSet<String>
     result
 }
 
-/// `areInIncreasingOrder` で安定ソートする。
-fn sort_stable(v: &mut [Cand], less: impl Fn(&Cand, &Cand) -> bool) {
-    v.sort_by(|a, b| {
-        if less(a, b) {
-            Ordering::Less
-        } else if less(b, a) {
-            Ordering::Greater
-        } else {
-            Ordering::Equal
-        }
-    });
-}
-
 /// swift-algorithms の `min(count:sortedBy:)`。同点は到着順。
-fn min_count(mut v: Vec<Cand>, count: usize, less: impl Fn(&Cand, &Cand) -> bool) -> Vec<Cand> {
-    sort_stable(&mut v, less);
+fn min_count(
+    mut v: Vec<Cand>,
+    count: usize,
+    compare: impl Fn(&Cand, &Cand) -> Ordering,
+) -> Vec<Cand> {
+    v.sort_by(compare);
     v.truncate(count);
     v
 }
 
-fn by_value_desc(a: &Cand, b: &Cand) -> bool {
-    a.value > b.value
+fn by_value_desc(a: &Cand, b: &Cand) -> Ordering {
+    b.value.partial_cmp(&a.value).unwrap_or(Ordering::Equal)
 }
 
 /// ルビが長い順、同じなら value が高い順
-fn by_ruby_then_value(a: &Cand, b: &Cand) -> bool {
-    if a.ruby_count == b.ruby_count { a.value > b.value } else { a.ruby_count > b.ruby_count }
+fn by_ruby_then_value(a: &Cand, b: &Cand) -> Ordering {
+    b.ruby_count.cmp(&a.ruby_count).then_with(|| by_value_desc(a, b))
 }
 
 /// `getKatakanaScore`: 小さいほどカタカナ語らしい。
@@ -239,17 +230,15 @@ fn email_address_candidates(reading: &str) -> Vec<Cand> {
     let Some(at) = reading.rfind('@') else {
         return Vec::new();
     };
-    let id = &reading[..at];
-    let domain_prefix = &reading[at + 1..];
+    let (id, wanted) = reading.split_at(at);
     if !(id.is_empty() || is_english_sentence(id)) {
         return Vec::new();
     }
     let base: f32 = if id.is_empty() { -20.0 } else { -13.0 };
-    let wanted = format!("@{domain_prefix}");
     EMAIL_DOMAINS
         .iter()
         .enumerate()
-        .filter(|(_, d)| d.starts_with(&wanted))
+        .filter(|(_, d)| d.starts_with(wanted))
         .map(|(i, d)| special_cand(format!("{id}{d}"), reading, base - i as f32))
         .collect()
 }
@@ -305,7 +294,8 @@ pub fn process(dict: &Dictionary, lattice: &ScoredLattice, reading_katakana: &st
     // 文節のみ変換するパターン
     let mut seen: HashSet<String> =
         full_candidates.iter().map(|c| canonical_key(&c.text)).collect();
-    let unique_first_clause = get_unique(clause_result.iter().map(first_clause_candidate), &seen);
+    let unique_first_clause =
+        get_unique(clause_result.into_iter().map(first_clause_candidate), &seen);
     let first_clause_candidates = min_count(unique_first_clause, 5, by_ruby_then_value);
     seen.extend(first_clause_candidates.iter().map(|c| canonical_key(&c.text)));
 
@@ -321,12 +311,13 @@ pub fn process(dict: &Dictionary, lattice: &ScoredLattice, reading_katakana: &st
         });
         let additional = additional_candidates(reading_katakana);
         let mut candidates = get_unique(dic_candidates.chain(additional), &seen);
-        sort_stable(&mut candidates, by_ruby_then_value);
-        seen.extend(candidates.iter().map(|c| canonical_key(&c.text)));
-        // 賢く変換するパターン。途中に挟む
-        let wise = get_unique(special_candidates(reading_katakana), &seen);
-        let at = candidates.len().min(5);
-        candidates.splice(at..at, wise);
+        candidates.sort_by(by_ruby_then_value);
+        let special = special_candidates(reading_katakana);
+        if !special.is_empty() {
+            seen.extend(candidates.iter().map(|c| canonical_key(&c.text)));
+            let at = candidates.len().min(5);
+            candidates.splice(at..at, get_unique(special, &seen));
+        }
         candidates
     };
 
@@ -396,8 +387,8 @@ mod tests {
     fn first_clause_order_prefers_longer_ruby() {
         let a = cand("short", "ア", -1.0);
         let b = cand("long", "アアア", -9.0);
-        assert!(by_ruby_then_value(&b, &a));
-        assert!(!by_ruby_then_value(&a, &b));
+        assert_eq!(by_ruby_then_value(&b, &a), Ordering::Less);
+        assert_eq!(by_ruby_then_value(&a, &b), Ordering::Greater);
     }
 
     #[test]
