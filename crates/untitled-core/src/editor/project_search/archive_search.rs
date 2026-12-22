@@ -273,8 +273,8 @@ mod tests {
         scope.closed.insert(id.clone(), scope.workspace.clone());
         for (history, expected) in [(false, "match current"), (true, "match old")] {
             let mut hits = Vec::new();
-            archived(&scope, "match", history, &cancelled, |hit| {
-                match hit.target {
+            archived(&scope, "match", history, &cancelled, |Entry { hit, target }| {
+                match target {
                     Target::Closed(doc) if !history => assert_eq!(doc, id),
                     Target::Revision(doc, _) if history => assert_eq!(doc, id),
                     _ => panic!("wrong source"),
@@ -310,8 +310,8 @@ mod tests {
         conversations(&scope, "match", None, &cancelled, |_| panic!("case mismatch"))?;
         for limit in [1, 71] {
             let mut positions = Vec::new();
-            conversations(&scope, "Match", None, &cancelled, |hit| {
-                let Target::Chat(id, position) = hit.target else { panic!("wrong source") };
+            conversations(&scope, "Match", None, &cancelled, |Entry { hit, target }| {
+                let Target::Chat(id, position) = target else { panic!("wrong source") };
                 assert_eq!(id, thread.id);
                 assert_eq!(&hit.snippet[hit.highlight], "Match");
                 positions.push(position);

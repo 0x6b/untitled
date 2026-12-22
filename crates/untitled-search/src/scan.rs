@@ -23,6 +23,7 @@ use unicode_segmentation::UnicodeSegmentation;
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
 /// Zero-based line and grapheme column in the searched text.
+#[derive(Clone)]
 pub struct Hit {
     pub path: Arc<Path>,
     pub line: usize,

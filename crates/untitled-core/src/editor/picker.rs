@@ -907,10 +907,10 @@ impl Editor {
             .take(limit)
             .map(|i| match &p.source {
                 Source::Search(s) => {
-                    let hit = &s.results[i];
+                    let Entry { hit, target } = &s.results[i];
                     PickerRow::Search {
-                        path: hit.label.strip_prefix(&s.root).unwrap_or(&hit.label),
-                        chat: matches!(hit.target, project_search::Target::Chat(..)),
+                        path: hit.path.strip_prefix(&s.root).unwrap_or(&hit.path),
+                        chat: matches!(target, project_search::Target::Chat(..)),
                         line: hit.line + 1,
                         column: hit.column + 1,
                         snippet: &hit.snippet,

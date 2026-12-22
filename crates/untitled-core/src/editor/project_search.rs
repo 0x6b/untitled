@@ -71,7 +71,7 @@ struct Scope {
 
 #[derive(Clone)]
 pub(super) enum Target {
-    File(PathBuf),
+    File,
     Live(Option<String>, usize, Arc<String>),
     Closed(String),
     Revision(String, i64),
@@ -80,12 +80,8 @@ pub(super) enum Target {
 
 #[derive(Clone)]
 pub(super) struct Entry {
-    pub label: PathBuf,
+    pub hit: Hit,
     pub target: Target,
-    pub line: usize,
-    pub column: usize,
-    pub snippet: String,
-    pub highlight: Range<usize>,
 }
 
 struct Preview {
@@ -94,9 +90,22 @@ struct Preview {
     messages: Vec<chat::Excerpt>,
 }
 
+fn stale() -> Error {
+    Error::other("Match changed; search again")
+}
+
+fn revalidate<'a>(hit: &Hit, literal: &Literal, text: &'a str) -> Result<(&'a str, Position)> {
+    let line = text.lines().nth(hit.line).ok_or_else(stale)?;
+    let range = literal.find(line).ok_or_else(stale)?;
+    let current = Hit::matched(hit.path.clone(), hit.line, line, range);
+    if current.snippet != hit.snippet {
+        return Err(stale());
+    }
+    Ok((line, Position::new(hit.line, current.column)))
+}
+
 impl Entry {
     pub fn link(&self, session: &mut Session, permanent: bool, quote: bool) -> Result<String> {
-        let stale = || Error::other("Match changed; search again");
         let query = session.active().cmd.clone();
         let db = session
             .sqlite_history
@@ -106,7 +115,7 @@ impl Entry {
             Target::Chat(id, pos) => {
                 let title = chat::link_title(db?, *id)?;
                 let link = Uri::Chat(*id, Some(*pos)).markdown(&format!("Ed › {title}"));
-                return Ok(if quote { quoted(&link, &self.snippet) } else { link });
+                return Ok(if quote { quoted(&link, &self.hit.snippet) } else { link });
             }
             Target::Live(id, index, snapshot) => {
                 let index = match id {
@@ -124,7 +133,8 @@ impl Entry {
                 let uri = session.tab_uri(index, permanent && (!quote || ed.can_permalink()))?;
                 (uri, path, snapshot.clone())
             }
-            Target::File(path) => {
+            Target::File => {
+                let path = self.hit.path.as_ref();
                 if permanent && !quote {
                     return Err(Error::other(
                         "Open the file and search again to create a permalink",
@@ -136,9 +146,9 @@ impl Entry {
                 {
                     Uri::project(root, relative)
                 } else {
-                    Uri::File(path.clone())
+                    Uri::File(path.to_owned())
                 };
-                (uri, path.clone(), Arc::new(read_to_string(path)?))
+                (uri, path.to_owned(), Arc::new(read_to_string(path)?))
             }
             Target::Closed(id) | Target::Revision(id, _) => {
                 let db = db?.to_owned();
@@ -160,14 +170,8 @@ impl Entry {
                 (Uri::Doc(id.clone(), permanent.then_some(rev)), editor.path, Arc::new(text))
             }
         };
-        let content = text.lines().nth(self.line).ok_or_else(stale)?;
-        let at = Literal::new(&query)?.find(content).ok_or_else(stale)?;
-        if Hit::matched(Arc::from(self.label.as_path()), self.line, content, at).snippet
-            != self.snippet
-        {
-            return Err(stale());
-        }
-        let line = self.line + 1;
+        let (content, _) = revalidate(&self.hit, &Literal::new(&query)?, &text)?;
+        let line = self.hit.line + 1;
         let name = path.file_name().map(|s| s.to_string_lossy());
         let label = document_label(name.as_deref(), &text, Some(line));
         let link = Uri::Lines(Box::new(base), line, line).markdown(&label);
@@ -181,21 +185,13 @@ impl Entry {
         content: &str,
         at: Range<usize>,
     ) -> Self {
-        let hit = Hit::matched(Arc::from(label.as_path()), line, content, at);
-        Self {
-            label,
-            target,
-            line,
-            column: hit.column,
-            snippet: hit.snippet,
-            highlight: hit.highlight,
-        }
+        Self { hit: Hit::matched(label.into(), line, content, at), target }
     }
 
     fn preview(&self, db: &Path) -> Result<Preview> {
         let text = match &self.target {
             Target::Live(_, _, text) => text.clone(),
-            Target::File(path) => Arc::new(read_to_string(path)?),
+            Target::File => Arc::new(read_to_string(&self.hit.path)?),
             Target::Closed(id) => decode_editor(&checkpoint(db, id)?.state)?.buffer.snapshot(),
             Target::Revision(id, rev) => Arc::new(read(db, id, *rev)?),
             Target::Chat(thread, position) => {
@@ -205,11 +201,11 @@ impl Entry {
                 for item in &mut messages {
                     if item.position == *position as i64 {
                         line = text.lines().count() + 1;
-                        let matched = &self.snippet[self.highlight.clone()];
+                        let matched = &self.hit.snippet[self.hit.highlight.clone()];
                         if let Some(at) = item.text.find(matched) {
                             line += item.text[..at].matches('\n').count();
                         } else if item.truncated {
-                            item.text = format!("…{}…", self.snippet);
+                            item.text = format!("…{}…", self.hit.snippet);
                         }
                     }
                     let role = if item.role == chat::Role::User { "You" } else { "Ed" };
@@ -218,35 +214,27 @@ impl Entry {
                 return Ok(Preview { text, line, messages });
             }
         };
-        let start = self.line.saturating_sub(8);
+        let start = self.hit.line.saturating_sub(8);
         let lines = text.lines().skip(start).take(17).collect::<Vec<_>>();
         Ok(Preview {
             text: lines.join("\n"),
-            line: self.line - start + 1,
+            line: self.hit.line - start + 1,
             messages: Vec::new(),
         })
     }
 
     pub fn open(self, session: &mut Session, query: &str) -> Result<()> {
-        let stale = || Error::other("Match changed; search again");
         let literal = Literal::new(query)?;
-        let locate = |text: &str| {
-            let line = text.lines().nth(self.line).ok_or_else(stale)?;
-            let range = literal.find(line).ok_or_else(stale)?;
-            let hit = Hit::matched(Arc::from(self.label.as_path()), self.line, line, range);
-            if hit.snippet != self.snippet {
-                return Err(stale());
-            }
-            Ok(Position::new(self.line, hit.column))
-        };
+        let locate = |text: &str| revalidate(&self.hit, &literal, text).map(|(_, pos)| pos);
         match self.target {
-            Target::File(path) => {
+            Target::File => {
+                let path = self.hit.path.as_ref();
                 if let Some(tab) = session.all_tabs().find(|e| e.path == path) {
                     locate(tab.buffer.text())?;
                 } else {
-                    locate(&read_to_string(&path)?)?;
+                    locate(&read_to_string(path)?)?;
                 }
-                session.add(Some(path))?;
+                session.add(Some(path.to_owned()))?;
             }
             Target::Live(Some(id), _, _) | Target::Closed(id) => {
                 if let Some(tab) =
@@ -444,20 +432,20 @@ impl Search {
             let tabs: Vec<_> = live
                 .into_iter()
                 .map(|(workspace, i, e)| {
-                    let first = e
-                        .buffer
-                        .text()
-                        .lines()
-                        .find(|l| !l.trim().is_empty())
-                        .unwrap_or("")
-                        .trim()
-                        .chars()
-                        .take(36)
-                        .collect::<String>();
-                    let label = if e.path.as_os_str().is_empty() {
-                        PathBuf::from(format!("{workspace} · {} {first}", e.title()))
+                    let label: Arc<Path> = if e.path.as_os_str().is_empty() {
+                        let first = e
+                            .buffer
+                            .text()
+                            .lines()
+                            .map(str::trim)
+                            .find(|l| !l.is_empty())
+                            .unwrap_or_default()
+                            .chars()
+                            .take(36)
+                            .collect::<String>();
+                        PathBuf::from(format!("{workspace} · {} {first}", e.title())).into()
                     } else {
-                        e.path.clone()
+                        e.path.as_path().into()
                     };
                     (label, e.persistent_document_id().map(str::to_owned), i, e.buffer.snapshot())
                 })
@@ -471,13 +459,10 @@ impl Search {
                             return Ok(());
                         }
                         if let Some(at) = literal.find(l)
-                            && !send(Entry::matched(
-                                label.clone(),
-                                Target::Live(id.clone(), i, text.clone()),
-                                line,
-                                l,
-                                at,
-                            ))
+                            && !send(Entry {
+                                hit: Hit::matched(label.clone(), line, l, at),
+                                target: Target::Live(id.clone(), i, text.clone()),
+                            })
                         {
                             return Ok(());
                         }
@@ -491,21 +476,14 @@ impl Search {
             let q = query.to_owned();
             workers.spawn(SearchSource::Files, move |stop, send| {
                 scan(&root, &q, &paths, stop, |hit| {
-                    let path = hit.path.to_path_buf();
-                    let target = if let Some(text) = paths.get(&path) {
-                        let (index, id) = &indices[&path];
+                    let path = hit.path.as_ref();
+                    let target = if let Some(text) = paths.get(path) {
+                        let (index, id) = &indices[path];
                         Target::Live(id.clone(), *index, text.clone())
                     } else {
-                        Target::File(path.clone())
+                        Target::File
                     };
-                    send(Entry {
-                        label: path,
-                        target,
-                        line: hit.line,
-                        column: hit.column,
-                        snippet: hit.snippet,
-                        highlight: hit.highlight,
-                    })
+                    send(Entry { hit, target })
                 })
             });
         }
@@ -605,7 +583,7 @@ impl Search {
             return None;
         }
         let Preview { text, line, .. } = self.context.as_ref()?;
-        let label = &self.results[selected].label;
+        let label = self.results[selected].hit.path.as_ref();
         let title = label.strip_prefix(&self.root).unwrap_or(label);
         Some((title.to_str().unwrap_or("Preview"), text, *line))
     }
