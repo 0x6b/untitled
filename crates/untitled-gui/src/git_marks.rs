@@ -27,6 +27,7 @@ struct Pane {
     request: Option<(TextVersion, Arc<Baseline>)>,
     running: bool,
     rows: Arc<Rows>,
+    hovered: Option<usize>,
 }
 
 impl Workspace {
@@ -76,6 +77,7 @@ impl Workspace {
             return Some(pane.rows.clone());
         }
         pane.request = Some((version.clone(), base.clone()));
+        pane.hovered = None;
         pane.running = true;
         let base = base.clone();
         let buffer = ed.buffer.snapshot();
@@ -153,19 +155,37 @@ pub fn blue(kit: &Kit) -> Color {
     Color::srgb(if kit.dark { 0x70baff } else { 0x0969da })
 }
 
+impl Git {
+    pub fn hovered(&self, p: usize) -> Option<usize> {
+        self.panes[p].borrow().hovered
+    }
+}
+
 impl Change {
-    pub fn paint(&self, page: El, kit: &Kit, y: f32, line: f32) -> El {
+    pub fn marker(&self, kit: &Kit, p: usize, at: usize, y: f32, line: f32) -> El {
         let (red, green) = change_colors(kit);
-        match self.kind {
+        let mark = match self.kind {
             Row::Added | Row::Modified => {
                 let color = if self.kind == Row::Added { green } else { blue(kit) };
-                page.child(el().size(3., line - 2.).fill(color).absolute(5., y + 1.))
+                el().size(3., line - 2.).fill(color).absolute(5., 1.)
             }
             Row::Deleted | Row::DeletedAtEnd => {
-                let top = if self.kind == Row::DeletedAtEnd { y + line - 3. } else { y };
-                page.child(el().size(7., 3.).fill(red).absolute(3., top))
+                let top = if self.kind == Row::DeletedAtEnd { line - 3. } else { 0. };
+                el().size(7., 3.).fill(red).absolute(3., top)
             }
-        }
+        };
+        el().key(format!("git-mark-{p}-{at}"))
+            .size(13., line)
+            .absolute(0., y)
+            .child(mark)
+            .hover_delays(Duration::from_millis(180), Duration::ZERO)
+            .on_hover_change(move |s: &mut Workspace, inside, tx| {
+                let hovered = &mut s.git.panes[p].get_mut().hovered;
+                if inside || *hovered == Some(at) {
+                    *hovered = inside.then_some(at);
+                    tx.instant();
+                }
+            })
     }
 }
 

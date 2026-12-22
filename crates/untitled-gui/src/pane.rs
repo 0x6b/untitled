@@ -35,6 +35,7 @@ use crate::{
     view::{self, Metrics, TITLE_HEIGHT, caret_color, solid_background, wheel_steps},
 };
 
+mod git_preview;
 mod timing;
 
 const SCROLL_WIDTH: f32 = 12.;
@@ -559,6 +560,8 @@ impl Workspace {
         let moving_block =
             moving.is_some() && ed.mode() == Mode::Normal && ed.external_selection().is_empty();
         let mut overlay_cursor = None;
+        let mut git_preview = None;
+        let ligatures = self.font.jetbrains && self.font.ligatures;
         let mut painted_row = Vec::new();
         let mut visible = cells.cells_from_row(top).take_while(|c| c.row < end).peekable();
         while let Some(c) = visible.next() {
@@ -604,7 +607,14 @@ impl Workspace {
                     if source.line_start
                         && let Some(row) = rows.get(source.line)
                     {
-                        page = row.paint(page, kit, y, line);
+                        page = page.child(row.marker(kit, p, source.line, y, line));
+                        if self.git.hovered(p) == Some(source.line)
+                            && (sticky.is_none() || y >= line)
+                        {
+                            git_preview = git_preview::card(
+                                row, source.line, kit, m, ligatures, (width - SCROLL_WIDTH, height, y),
+                            );
+                        }
                     }
                 }
                 let number = c.number(caret.line).to_string();
@@ -733,7 +743,6 @@ impl Workspace {
             if visible.peek().is_none_or(|next| next.row != c.row) {
                 // Keep viewport position, relative line numbers and hit testing outside the memo.
                 let key = format!("text-{p}-{}", c.row);
-                let ligatures = self.font.jetbrains && self.font.ligatures;
                 let version = (&painted_row, font.to_bits(), cw.to_bits(), line.to_bits(), ligatures);
                 let content = memo(key, version, || render_row(&painted_row, m, ligatures));
                 page = page.child(content.absolute(left, y));
@@ -1006,6 +1015,9 @@ impl Workspace {
                     s.changed(tx);
                 });
             page = page.child(track);
+        }
+        if let Some(preview) = git_preview {
+            page = page.child(preview);
         }
         if let Some(range) = clause
             && !menu.is_empty()
