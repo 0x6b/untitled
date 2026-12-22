@@ -1,9 +1,17 @@
-use std::ptr::{NonNull, null_mut};
+use std::{
+    cell::Cell,
+    ptr::{NonNull, null_mut},
+};
 
 use block2::RcBlock;
 use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags};
 
-pub fn install(switch: impl Fn(u8, bool) -> bool + 'static) -> impl Fn() {
+thread_local! {
+    // AppKit needs a synchronous answer before Rune can dispatch the key.
+    pub(super) static CAPTURE_JIS: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(super) fn install(switch: impl Fn(u8) + 'static) -> impl Fn() {
     let handler = RcBlock::new(move |event: NonNull<NSEvent>| {
         // AppKit calls local monitors on the main thread with a live event.
         let key = unsafe { event.as_ref() };
@@ -16,11 +24,13 @@ pub fn install(switch: impl Fn(u8, bool) -> bool + 'static) -> impl Fn() {
             | NSEventModifierFlags::Control
             | NSEventModifierFlags::Option
             | NSEventModifierFlags::Command;
-        if !key.modifierFlags().intersects(shortcuts) && switch(alias, key.isARepeat()) {
-            null_mut()
-        } else {
-            event.as_ptr()
+        if key.modifierFlags().intersects(shortcuts) || !CAPTURE_JIS.get() {
+            return event.as_ptr();
         }
+        if !key.isARepeat() {
+            switch(alias);
+        }
+        null_mut()
     });
     // Intercept before AppKit's text input context can consume the JIS mode keys.
     let monitor = unsafe {

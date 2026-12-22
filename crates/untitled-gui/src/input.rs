@@ -24,6 +24,17 @@ pub(super) fn copy(clipboard: &mut RichClipboard, value: String, tx: &mut Tx) {
 }
 
 impl Workspace {
+    #[cfg(all(target_os = "macos", feature = "ime"))]
+    pub(super) fn install_jis(handle: rune::AppHandle<Self>) -> impl Fn() {
+        crate::macos_ime::install(move |key| {
+            handle.update(move |s, tx| {
+                if !s.terminal.get_mut().focused() && !s.session.get_mut().tabs.is_empty() {
+                    s.key(&KeyEvent { key: Key::Function(key), mods: rune::Mods::NONE }, tx);
+                }
+            });
+        })
+    }
+
     pub fn reading(&self) -> bool {
         let session = self.session.borrow();
         !session.tabs.is_empty()

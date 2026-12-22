@@ -409,7 +409,7 @@ enum WorkspaceAction {
 pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let mut session = s.session.borrow_mut();
     #[cfg(all(target_os = "macos", feature = "ime"))]
-    CAPTURE_JIS.set(
+    crate::macos_ime::CAPTURE_JIS.set(
         !session.tabs.is_empty()
             && !s.terminal.borrow().focused()
             && s.preedit.is_empty()

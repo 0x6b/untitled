@@ -15,11 +15,6 @@ mod key_help;
 #[cfg(all(target_os = "macos", feature = "ime"))]
 mod macos_ime;
 mod markdown;
-#[cfg(all(target_os = "macos", feature = "ime"))]
-thread_local! {
-    // AppKit needs a synchronous answer before Rune can dispatch the key.
-    static CAPTURE_JIS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
 mod nes;
 mod palette;
 mod pane;
@@ -62,8 +57,6 @@ use ghosttext::GhostText;
 use inline_images::Images;
 use input::ShiftTap;
 use ipc::Endpoint;
-#[cfg(all(target_os = "macos", feature = "ime"))]
-use macos_ime::install;
 use markdown::Lightbox;
 use nes::Nes;
 use pane::{Caret, Wheel};
@@ -72,10 +65,6 @@ use prediction::Prediction;
 use presentation::MarkdownPresentation;
 use preview::Previews;
 use review::ReviewCard;
-#[cfg(all(target_os = "macos", feature = "ime"))]
-use rune::Key;
-#[cfg(all(target_os = "macos", feature = "ime"))]
-use rune::KeyEvent;
 use rune::{App, AppHandle, AppSpec, PointerPress, QuitResponse, Titlebar, Tx};
 use rune_kit::shell::TabDragState;
 use sidebar::Browser;
@@ -433,25 +422,7 @@ fn main() -> Result<()> {
             }
         });
         #[cfg(all(target_os = "macos", feature = "ime"))]
-        let remove = {
-            let handle = app.handle();
-            install(move |key, repeat| {
-                if !CAPTURE_JIS.get() {
-                    return false;
-                }
-                if !repeat {
-                    handle.update(move |s, tx| {
-                        if !s.terminal.get_mut().focused() && !s.session.get_mut().tabs.is_empty() {
-                            s.key(
-                                &KeyEvent { key: Key::Function(key), mods: rune::Mods::NONE },
-                                tx,
-                            );
-                        }
-                    });
-                }
-                true
-            })
-        };
+        let remove = Workspace::install_jis(app.handle());
         app.run();
         #[cfg(all(target_os = "macos", feature = "ime"))]
         remove();
