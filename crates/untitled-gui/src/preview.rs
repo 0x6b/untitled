@@ -355,7 +355,8 @@ impl Workspace {
             .key("preview")
             .w_full()
             .h_full()
-            .fill(view.paper)
+            // Avoid Rune's large opaque-rect fast path, as in the editor.
+            .gradient(view.paper, view.paper)
             .px(8.)
             .py(8.)
             .on_layout_tx(|s: &mut Workspace, rect, tx| {

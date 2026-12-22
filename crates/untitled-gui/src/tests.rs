@@ -837,6 +837,28 @@ fn preview_diagram_captures_input_until_escape_or_click() {
 }
 
 #[test]
+fn preview_paints_browser_paper_without_the_opaque_rect_fast_path() {
+    use rune::{color::Color, render::Kind};
+
+    for (dark, rgb) in [(false, 0xffffff), (true, 0x0d1117)] {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("session.sqlite");
+        let mut session = Session::restore(&file).unwrap();
+        add_file(&mut session, dir.path());
+        let mut rt = app(session, file, None).headless_runtime((1440., 900.), Env::new(dark, 1.));
+        rt.frame(0.);
+        rt.update(|s, tx| s.toggle(Panel::Preview, tx));
+        rt.frame(0.2);
+        let bounds = rt.presented("preview").unwrap().0;
+        let bg = rt.instances().iter().rev().find(|i| i.rect == bounds).unwrap();
+        let paper = Color::srgb(rgb).premul_srgb(1.);
+        assert_eq!(bg.fill, paper);
+        assert_eq!(bg.kind(), Some(Kind::Gradient));
+        assert_eq!(bg.uv, paper);
+    }
+}
+
+#[test]
 fn embedded_preview_tracks_editor_zoom() {
     let mut rt = editor("# 見出し\n\n本文");
     let ctrl = |c| KeyEvent { key: Key::Command(c), mods: rune::Mods::CTRL };
