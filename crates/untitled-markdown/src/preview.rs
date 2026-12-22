@@ -117,8 +117,13 @@ pub fn reply_sections(markdown: &str) -> Vec<Section> {
         .collect()
 }
 
+const COMPARE: &str = "compare";
+
 /// The original fence for the last comparison that the reply UI labels A, B, …
 pub fn last_comparison(markdown: &str) -> Option<&str> {
+    if !markdown.contains(COMPARE) {
+        return None;
+    }
     let block = split_sections(markdown, true)
         .into_iter()
         .rfind(|s| matches!(s.section, Section::Compare(_)))?;
@@ -127,7 +132,7 @@ pub fn last_comparison(markdown: &str) -> Option<&str> {
 
 fn comparison(source: &str) -> Option<Section> {
     let mut lines = source.lines();
-    let fence = lines.next()?.trim_end().strip_suffix("compare")?.trim_end();
+    let fence = lines.next()?.trim_end().strip_suffix(COMPARE)?.trim_end();
     let closing = lines.next_back()?.trim();
     if !closing.starts_with(fence) || !closing.chars().all(|c| fence.starts_with(c)) {
         return None;
@@ -214,7 +219,7 @@ fn split_sections(markdown: &str, reply: bool) -> Vec<LocatedSection> {
             Tag::Paragraph | Tag::Heading { .. } | Tag::CodeBlock(_) | Tag::List(_) if !reply => {
                 Section::Markdown(source.to_owned())
             }
-            Tag::CodeBlock(CodeBlockKind::Fenced(lang)) if reply && lang.as_ref() == "compare" => {
+            Tag::CodeBlock(CodeBlockKind::Fenced(lang)) if reply && lang.as_ref() == COMPARE => {
                 let Some(block) = comparison(source) else { continue };
                 block
             }
