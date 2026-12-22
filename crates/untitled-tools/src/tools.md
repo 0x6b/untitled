@@ -1,12 +1,12 @@
 # Ed tools
 
-## read_git_diff
+## read_vcs_diff
 
-Only on an explicit Git diff or commit request, read the whole current file's changes since HEAD, including deleted text. Returns `{diff}` without a separate sharing prompt. The editor asks the writer to save unsaved changes first. Use `diff_revisions` for editor history.
+Only on an explicit version control diff or commit request, read the whole current file's changes against its version control baseline, including deleted text. Returns `{diff}` without a separate sharing prompt. The editor asks the writer to save unsaved changes first. Use `diff_revisions` for editor history.
 
-## propose_git_commit
+## propose_commit
 
-After `read_git_diff` in this turn, suggest a one-line subject in the writer's language for a requested commit. Returns `pending` for local review. Only the writer can commit. Never ask for identity details in chat.
+After `read_vcs_diff` in this turn, suggest a one-line subject in the writer's language for a requested commit. Returns `pending` for local review. Only the writer can commit. Never ask for identity details in chat.
 
 ## read_document
 

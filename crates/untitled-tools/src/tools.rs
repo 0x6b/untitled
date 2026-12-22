@@ -18,7 +18,7 @@ const KINDS: &str = "Use null for saved files and scratch drafts. List specific 
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct GitDiff {}
+struct VcsDiff {}
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -27,7 +27,7 @@ struct CommitMessage {
 }
 
 impl Document {
-    fn propose_git_commit(&self, args: CommitMessage) -> ToolResult<Action> {
+    fn propose_commit(&self, args: CommitMessage) -> ToolResult<Action> {
         if args.message.trim().is_empty() || args.message.chars().any(char::is_control) {
             return Err("Expected a one-line subject");
         }
@@ -446,7 +446,7 @@ macro_rules! tools {
      actions { $( $action:ident($args:ty), )* }) => {
         pub fn tools(selected: bool) -> Vec<Tool> {
             let mut tools = vec![
-                definition::<GitDiff>("read_git_diff", selected, ""),
+                definition::<VcsDiff>("read_vcs_diff", selected, ""),
                 definition::<ProposeMultiFileEdits>("propose_multi_file_edits", false, ""),
                 $(definition::<$input>(stringify!($read), selected, &shape(&schema::<$output>(SchemaSettings::default().for_serialize()))),)*
                 $(definition::<$args>(stringify!($action), selected, ""),)*
@@ -482,10 +482,10 @@ macro_rules! tools {
                         self.acted = true;
                         Ok(json!(receipt))
                     },
-                    "read_git_diff" => {
-                        GitDiff::deserialize(args).map_err(invalid)?;
+                    "read_vcs_diff" => {
+                        VcsDiff::deserialize(args).map_err(invalid)?;
                         if self.acted { return Err("An action already completed this turn"); }
-                        Ok(json!(apply(Action::GitDiff)?))
+                        Ok(json!(apply(Action::VcsDiff)?))
                     },
                     $(stringify!($read) => {
                         let output: $output = self.$read(&<$input>::deserialize(args).map_err(invalid)?)?;
@@ -526,7 +526,7 @@ tools! {
         read_research(ReadResearch) -> ResearchReport,
     }
     actions {
-        propose_git_commit(CommitMessage),
+        propose_commit(CommitMessage),
         propose_file_operations(ProposeFileOperations),
         propose_edits(ProposeEdits),
         create_scratch(CreateScratch),

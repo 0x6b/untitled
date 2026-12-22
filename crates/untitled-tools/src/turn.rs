@@ -92,7 +92,7 @@ pub struct ChangeSet {
 }
 
 pub enum Action {
-    GitDiff,
+    VcsDiff,
     ShowSearch(String),
     CommitMessage(String),
     Edits { edits: Vec<ProposedEdit>, reasons: Vec<String> },
@@ -488,7 +488,7 @@ impl Action {
             Action::ProjectEdits(_) => Err("Project review requires the graphical editor"),
             Action::FileOperation(_) => Err("File confirmation requires the graphical editor"),
             Action::ShowSearch(_) => Err("The Search panel requires a focused chat"),
-            Action::GitDiff | Action::CommitMessage(_) => Err("Git confirmation is unavailable"),
+            Action::VcsDiff | Action::CommitMessage(_) => Err("Commit confirmation is unavailable"),
             Action::Open(id) => {
                 let panes = session.panes;
                 let result = session.open_archived(&id).map(|()| {
@@ -603,14 +603,14 @@ mod tests {
     }
 
     #[test]
-    fn main_chat_offers_git_tools_with_or_without_a_selection() {
+    fn main_chat_offers_vcs_tools_with_or_without_a_selection() {
         let mut session = draft();
         for range in [0..0, 0..3] {
             session.active().set_external_selection(range);
             let (_, doc) = Document::capture_tabs(&mut session, PathBuf::new(), 1);
             let tools = doc.tools();
-            assert!(tools.iter().any(|t| t.name == "read_git_diff"));
-            assert!(tools.iter().any(|t| t.name == "propose_git_commit"));
+            assert!(tools.iter().any(|t| t.name == "read_vcs_diff"));
+            assert!(tools.iter().any(|t| t.name == "propose_commit"));
         }
     }
 

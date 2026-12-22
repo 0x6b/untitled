@@ -316,7 +316,7 @@ fn receive(
                 };
                 let _ = request.confirm.send(result);
             }
-            Update::Apply(Action::GitDiff) => {
+            Update::Apply(Action::VcsDiff) => {
                 let editor = session.active();
                 if !request.target.as_ref().is_some_and(|t| t.matches_tab(editor))
                     || chat.view.confirming()
@@ -327,7 +327,7 @@ fn receive(
                 match Commit::start(editor, Some(request.confirm.clone())) {
                     Ok(commit) => {
                         if commit.waiting() {
-                            chat.view.sources.push("Git diff".into());
+                            chat.view.sources.push("VCS diff".into());
                         }
                         chat.view.commit = Some(commit);
                     }
@@ -335,9 +335,9 @@ fn receive(
                         chat.notice = error.to_string();
                         let _ = request.confirm.send(Err(
                             if matches!(error, untitled_vcs::Error::Unchanged) {
-                                "Unchanged since HEAD"
+                                "No changes from the version control baseline"
                             } else {
-                                "Git unavailable; see local notice"
+                                "Diff unavailable; see local notice"
                             },
                         ));
                     }
@@ -349,7 +349,7 @@ fn receive(
                     .commit
                     .as_mut()
                     .filter(|c| c.waiting())
-                    .ok_or("First request a Git diff this turn")
+                    .ok_or("First request a VCS diff this turn")
                     .map(|commit| {
                         commit.suggest(&message);
                         Receipt::Pending
@@ -859,16 +859,16 @@ fn check_git_approval(dirty: bool) {
         token: token.clone(),
     });
     assert!(
-        doc.invoke("read_git_diff", &json!({"path":"other"}), |_| panic!())
+        doc.invoke("read_vcs_diff", &json!({"path":"other"}), |_| panic!())
             .get("error")
             .is_some()
     );
-    let premature = doc.invoke("propose_git_commit", &json!({"message":"Subject"}), |action| {
+    let premature = doc.invoke("propose_commit", &json!({"message":"Subject"}), |action| {
         rt.update(|s, tx| s.ed_updates(id, &token, vec![Update::Apply(action)], tx));
         replies.try_recv().unwrap()
     });
     assert!(premature.get("error").is_some());
-    rt.update(|s, tx| s.ed_updates(id, &token, vec![Update::Apply(Action::GitDiff)], tx));
+    rt.update(|s, tx| s.ed_updates(id, &token, vec![Update::Apply(Action::VcsDiff)], tx));
     let click = |rt: &mut Runtime<Workspace>, label| {
         rt.frame(0.1);
         let (x, y) = rt.find(label).unwrap_or_else(|| panic!("missing {label}"));
@@ -882,9 +882,9 @@ fn check_git_approval(dirty: bool) {
         click(&mut rt, "Save and view diff");
     }
     assert_eq!(fs::read_to_string(&path).unwrap(), "new\n");
-    let diff = doc.invoke("read_git_diff", &json!({}), |_| replies.try_recv().unwrap());
+    let diff = doc.invoke("read_vcs_diff", &json!({}), |_| replies.try_recv().unwrap());
     assert_eq!(diff, json!({"diff":"@@ -1,1 +1,1 @@\n-old\n+new\n"}));
-    let result = doc.invoke("propose_git_commit", &json!({"message":"Subject"}), |action| {
+    let result = doc.invoke("propose_commit", &json!({"message":"Subject"}), |action| {
         rt.update(|s, tx| s.ed_updates(id, &token, vec![Update::Apply(action)], tx));
         replies.try_recv().unwrap()
     });

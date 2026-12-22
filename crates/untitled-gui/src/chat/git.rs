@@ -248,7 +248,7 @@ impl Workspace {
                 chat.view.commit = None;
                 chat.notice = notice;
             }
-            Ok(None) if commit.waiting() => chat.view.sources.push("Git diff".into()),
+            Ok(None) if commit.waiting() => chat.view.sources.push("VCS diff".into()),
             Ok(None) => (),
             Err(Error::InvalidInput) => chat.notice = Error::InvalidInput.to_string(),
             Err(error) => {

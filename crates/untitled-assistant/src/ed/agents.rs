@@ -319,8 +319,8 @@ mod tests {
             "create_scratch",
             "open_document",
             "restore_revision",
-            "read_git_diff",
-            "propose_git_commit",
+            "read_vcs_diff",
+            "propose_commit",
             "spawn_agent",
         ] {
             assert!(!Document::is_read(name), "{name}");
