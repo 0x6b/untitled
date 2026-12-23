@@ -433,7 +433,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<Contents> {
     let mut next = 0;
     for i in 0..count {
         let entry = zip.by_index(i)?;
-        let name = entry.name().to_owned();
+        let name = entry.name()?.into_owned();
         let directory = name == "config/ed/";
         let kind = if directory { 0o040000 } else { 0o100000 };
         let header = next as usize + 30;
@@ -450,7 +450,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Result<Contents> {
         }
         next = entry
             .data_start()
-            .checked_add(entry.compressed_size())
+            .and_then(|start| start.checked_add(entry.compressed_size()))
             .filter(|&n| n <= bytes.len() as u64)
             .ok_or_else(|| invalid("Invalid ZIP range"))?;
         let size = usize::try_from(entry.size()).map_err(Error::other)?;
