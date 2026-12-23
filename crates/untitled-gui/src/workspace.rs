@@ -328,11 +328,10 @@ pub(super) fn app(
         include_bytes!("../../../assets/fonts/JetBrainsMono-Bold.ttf"),
         include_bytes!("../../../assets/fonts/WarpnineMono-Regular.ttf"),
         include_bytes!("../../../assets/fonts/WarpnineMono-Bold.ttf"),
-        include_bytes!("../../../assets/fonts/WarpnineSans-VF.ttf"),
         include_bytes!("../../../assets/fonts/NotoColorEmoji.ttf"),
     ];
     let font = Font::load(&file);
-    spec.families = (Font::UI, font.families());
+    spec.families = (font.families(), font.families());
     let app = App::new(spec)
         .emoji_family("Noto Color Emoji")
         .script_fallback(*b"Zmth", "Warpnine Mono, JetBrains Mono")

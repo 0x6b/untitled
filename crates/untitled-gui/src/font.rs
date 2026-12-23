@@ -17,8 +17,6 @@ impl Default for Font {
 }
 
 impl Font {
-    pub const UI: &'static str = "Warpnine Sans, Warpnine Mono, JetBrains Mono, Noto Color Emoji";
-
     pub fn families(self) -> &'static str {
         if self.jetbrains {
             "JetBrains Mono, Warpnine Mono, Noto Color Emoji"

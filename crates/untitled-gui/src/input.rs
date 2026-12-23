@@ -18,9 +18,7 @@ use untitled_host::{clipboard::RichClipboard, open_external};
 
 #[cfg(all(target_os = "macos", feature = "ime"))]
 use crate::macos_ime::install;
-use crate::{
-    GuiCommand, K, Mode, Mods, Panel, SidebarFocus, Workspace, font::Font, inline_images::paste,
-};
+use crate::{GuiCommand, K, Mode, Mods, Panel, SidebarFocus, Workspace, inline_images::paste};
 
 #[derive(Default, PartialEq)]
 pub(super) enum ShiftTap {
@@ -220,7 +218,8 @@ impl Workspace {
             ToggleFont | ToggleLigatures => {
                 if command == ToggleFont {
                     self.font.jetbrains = !self.font.jetbrains;
-                    tx.set_font_families(Font::UI, self.font.families());
+                    let families = self.font.families();
+                    tx.set_font_families(families, families);
                 } else {
                     self.font.ligatures = !self.font.ligatures;
                 }

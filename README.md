@@ -14,7 +14,7 @@ A minimal Markdown editor, just for my needs.
 - Files save when you switch documents, focus Ed, or leave the window (with terminal focus reporting). External changes reload when there are no unsaved edits.
 - Press `Space n` (`:new`) for an independent draft in Scratch or `Space N` (`:new-in-project`) for a draft in the current project. Outside a project, both open a new draft in Scratch.
 - Every empty scratch tab shows the local date, time, and current weather in Celsius. [wttr.in](https://wttr.in) estimates the location from the connection's IP address; no document text or device location is sent. If weather is unavailable, only the clock is shown.
-- Built-in [light](assets/themes/warpnine-odyssey.toml) and [dark](assets/themes/warpnine-odyssey-dark.toml) Warpnine Odyssey themes. The desktop editor prefers bundled Warpnine Sans, Warpnine Mono, JetBrains Mono and Noto Color Emoji. It can use system fonts for missing glyphs. The terminal editor uses the terminal's font.
+- Built-in [light](assets/themes/warpnine-odyssey.toml) and [dark](assets/themes/warpnine-odyssey-dark.toml) Warpnine Odyssey themes. `:toggle-font` switches the desktop editor and UI between Warpnine Mono and JetBrains Mono. The editor also bundles Noto Color Emoji and can use system fonts for missing glyphs. The terminal editor uses the terminal's font.
 - The tab bar and each pane's status bar stay visible in Insert mode.
 - `:select-tab N` and `:move-tab N` work even when the terminal intercepts shortcuts. `:reopen-closed-tab` reopens tabs in reverse close order, even after restarting. Named files reopen from disk. Scratch and GhostText drafts reopen with their text and available undo/redo at the time of closing.
 
@@ -103,6 +103,6 @@ The desktop editor uses [icons adapted from Zed](assets/icons/NOTICE-Zed). See t
 
 Ed's [writing skills](docs/USAGE.md#writing-guidance-and-skills) include an adaptation of [yomiyasu-pocket](https://github.com/nanaism/yomiyasu-pocket) by nanaism ([MIT](crates/untitled-assistant/src/defaults/yomiyasu/LICENSE)).
 
-See also the licenses for the bundled [Warpnine Sans and Mono](assets/fonts/LICENSE-Warpnine), [JetBrains Mono](assets/fonts/LICENSE-JetBrainsMono) and [Noto Color Emoji](assets/fonts/LICENSE-Emoji) fonts and the [Shizuku engine and Japanese input data](crates/untitled-ime/assets/NOTICE).
+See also the licenses for the bundled [Warpnine Mono](assets/fonts/LICENSE-Warpnine), [JetBrains Mono](assets/fonts/LICENSE-JetBrainsMono) and [Noto Color Emoji](assets/fonts/LICENSE-Emoji) fonts and the [Shizuku engine and Japanese input data](crates/untitled-ime/assets/NOTICE).
 
 The [syntax highlighting queries](assets/queries) and [PaperColor Light theme](assets/themes/papercolor-light.toml) are based on Helix and retain the [Mozilla Public License 2.0](LICENSE-MPL-2.0). The [GhostText patch](docs/ghosttext) includes the upstream MIT notice for the GhostText code it contains.

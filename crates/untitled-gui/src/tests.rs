@@ -755,15 +755,14 @@ fn ui_and_editor_prefer_bundled_faces() {
     let mut rt = editor("");
     let ui = TextStyle::new(16., 400.);
     let preview = MarkdownView::body_font(16.);
-    let sans: &[u8] = include_bytes!("../../../assets/fonts/WarpnineSans-VF.ttf");
     let mono: &[u8] = include_bytes!("../../../assets/fonts/WarpnineMono-Regular.ttf");
     let jetbrains: &[u8] = include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
     let emoji: &[u8] = include_bytes!("../../../assets/fonts/NotoColorEmoji.ttf");
     for (style, sample, expected) in [
-        (ui, "Files", sans),
+        (ui, "Files", mono),
         (ui, "日本語", mono),
         (ui, "👻", emoji),
-        (preview, "Preview", sans),
+        (preview, "Preview", mono),
         (preview, "日本語", mono),
         (preview, "⌘", mono),
         (preview, "⊕", mono),
@@ -846,6 +845,16 @@ fn font_commands_restore_independent_choices_without_changing_the_document() {
             rt.frame(0.02);
         }
         assert_eq!((rt.state.font.jetbrains, rt.state.font.ligatures), (jetbrains, ligatures));
+        let expected: &[u8] = if jetbrains {
+            include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")
+        } else {
+            include_bytes!("../../../assets/fonts/WarpnineMono-Regular.ttf")
+        };
+        for style in [TextStyle::new(16., 400.), MarkdownView::body_font(16.)] {
+            let layout = rt.core_mut().text.layout_rich("Files", &[], style, 1., None);
+            let run = layout.lines().next().unwrap().glyph_runs().next().unwrap();
+            assert!(run.font().blob.data() == expected, "wrong face after {prefix}");
+        }
         let ed = rt.state.session.get_mut().active();
         assert_eq!(ed.buffer.text(), "東京===京都");
         assert_eq!(ed.buffer.head(), head);
