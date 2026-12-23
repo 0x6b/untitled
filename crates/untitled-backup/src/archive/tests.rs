@@ -13,8 +13,8 @@ use untitled_core::editor;
 use super::*;
 
 #[test]
-fn restored_scratch_keeps_its_ed_thread_and_ime_learning() -> io::Result<()> {
-    use untitled_store::{chat, ime};
+fn restore_keeps_scratch_history_chat_and_ime_but_excludes_device_identity() -> io::Result<()> {
+    use untitled_store::{chat, device_identity, ime, save_device_identity};
 
     use crate::restore::Plan;
 
@@ -28,15 +28,31 @@ fn restored_scratch_keeps_its_ed_thread_and_ime_learning() -> io::Result<()> {
     session.persist(&db)?;
     let document = session.active().persistent_document_id().unwrap();
     let uuid = untitled_store::revisions(&db, document)?[&1].uuid;
-    let mut thread =
-        chat::Thread { document: Some(document.into()), draft: "未送信".into(), ..Default::default() };
+    let mut thread = chat::Thread {
+        document: Some(document.into()),
+        draft: "未送信".into(),
+        ..Default::default()
+    };
     drop(session);
     chat::Store::open(&chat::path(&db))?.save(&mut thread)?;
     let mut learning = ime::Rows::default();
     learning.candidates.push_back(("げんこう".into(), "原稿".into()));
     ime::Store::open(&db)?.0.save(&learning)?;
+    assert_eq!(device_identity(&db)?, None);
+    let old = b"fake-previous-node-state";
+    let current = b"fake-current-node-state";
+    save_device_identity(&db, Some(old.repeat(1024)))?;
+    save_device_identity(&db, Some(current.to_vec()))?;
+    let error = database("state/session.sqlite", &fs::read(&db)?).unwrap_err();
+    assert!(error.to_string().contains("device identity"));
     let bytes = create(&roots)?;
-    Plan::new(&roots)?.apply(&inspect(&bytes)?)?;
+    let archive = inspect(&bytes)?;
+    let copy = &archive.files["state/session.sqlite"];
+    assert!(!copy.windows(old.len()).any(|w| w == old));
+    assert!(!copy.windows(current.len()).any(|w| w == current));
+    assert_eq!(device_identity(&db)?, Some(current.to_vec()));
+    Plan::new(&roots)?.apply(&archive)?;
+    assert_eq!(device_identity(&db)?, None);
     let mut session = editor::session::Session::restore(&db)?;
     assert_eq!(session.active().buffer.text(), "原稿");
     let document = session.active().persistent_document_id().unwrap();
@@ -123,7 +139,8 @@ fn committed_wal_survives_without_migration_or_sidecars() -> Result<(), Box<dyn 
 }
 
 #[test]
-fn version_three_archive_upgrades_after_restore_and_keeps_the_original() -> Result<(), Box<dyn Error>> {
+fn version_three_archive_upgrades_after_restore_and_keeps_the_original()
+-> Result<(), Box<dyn Error>> {
     use crate::restore::Plan;
 
     let dir = tempdir()?;
@@ -140,6 +157,7 @@ fn version_three_archive_upgrades_after_restore_and_keeps_the_original() -> Resu
         "CREATE TABLE legacy AS SELECT document,id,parent,delta,created_at,updated_at FROM nodes;
          DROP TABLE nodes;
          ALTER TABLE legacy RENAME TO nodes;
+         DROP TABLE device_identity;
          PRAGMA user_version=3",
     )?;
     let archive = inspect(&create(&roots)?)?;

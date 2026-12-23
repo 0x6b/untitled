@@ -163,7 +163,7 @@ fn config_paths(root: &Path) -> Result<BTreeSet<String>> {
     Ok(paths)
 }
 
-fn snapshot(path: &Path, limit: usize) -> Result<Vec<u8>> {
+fn snapshot(path: &Path, limit: usize, session: bool) -> Result<Vec<u8>> {
     // READ_ONLY alone can still create sidecars. Under the editor lock, use
     // immutable only for a clean database: it would ignore a live WAL.
     let wal = exists(&path.with_extension("sqlite-wal"), false)?;
@@ -201,10 +201,31 @@ fn snapshot(path: &Path, limit: usize) -> Result<Vec<u8>> {
     if !matches!(result, StepResult::Done) {
         return Err(Error::other("Database busy"));
     }
+    if session && copy.table_exists(None, "device_identity").map_err(Error::other)? {
+        // Never run triggers on the copy. Rebuild it to discard free pages left by key rotation.
+        check_schema(&copy)?;
+        copy.execute_batch("PRAGMA trusted_schema=OFF; DELETE FROM device_identity; VACUUM")
+            .map_err(Error::other)?;
+    }
     let mut bytes = copy.serialize(MAIN_DB).map_err(Error::other)?.to_vec();
     // sqlite3_deserialize requires rollback mode, even after copying all WAL pages.
     bytes[18..20].fill(1);
     Ok(bytes)
+}
+
+fn check_schema(db: &Connection) -> Result<()> {
+    let unsafe_schema: bool = db
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_schema
+         WHERE type IN ('trigger','view') OR (type='table' AND rootpage=0))",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(Error::other)?;
+    if unsafe_schema {
+        return Err(invalid("Unsupported SQLite schema"));
+    }
+    Ok(())
 }
 
 // Mirror the layouts accepted by untitled-store, including unversioned
@@ -212,7 +233,7 @@ fn snapshot(path: &Path, limit: usize) -> Result<Vec<u8>> {
 fn database(path: &str, bytes: &[u8]) -> Result<i64> {
     let (max, checks): (i64, &[(i64, &str)]) = match path {
         "state/session.sqlite" => (
-            4,
+            5,
             &[
                 (0, "id, state, created_at, updated_at FROM workspaces"),
                 (
@@ -223,6 +244,7 @@ fn database(path: &str, bytes: &[u8]) -> Result<i64> {
                 (0, "path, document, created_at, updated_at FROM file_bindings"),
                 (3, "document, revision, path, saved_at, hash_kind, blob_id FROM saved_blobs"),
                 (4, "uuid FROM nodes"),
+                (5, "id, state FROM device_identity"),
             ],
         ),
         "state/ime.sqlite" => (
@@ -267,16 +289,13 @@ fn database(path: &str, bytes: &[u8]) -> Result<i64> {
     if !(0..=max).contains(&version) {
         return Err(invalid(&format!("Unsupported {path} version {version}")));
     }
-    let unsafe_schema: bool = db
-        .query_row(
-            "SELECT EXISTS (SELECT 1 FROM sqlite_schema
-         WHERE type IN ('trigger','view') OR (type='table' AND rootpage=0))",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(Error::other)?;
-    if unsafe_schema {
-        return Err(invalid(path));
+    check_schema(&db)?;
+    if path == "state/session.sqlite"
+        && db.table_exists(None, "device_identity").map_err(Error::other)?
+        && db.query_row("SELECT EXISTS(SELECT 1 FROM device_identity)", [], |r| r.get::<_, bool>(0))
+            .map_err(Error::other)?
+    {
+        return Err(invalid("Backup contains a device identity"));
     }
     for &(since, columns) in checks {
         if since <= version {
@@ -361,7 +380,7 @@ pub(crate) fn create(roots: &Roots) -> Result<Vec<u8>> {
                 }
             }
             let bytes = if prefix == "state" && rel.ends_with(".sqlite") {
-                snapshot(&path, remaining)?
+                snapshot(&path, remaining, name == "state/session.sqlite")?
             } else {
                 read(File::open(path)?, remaining)?
             };

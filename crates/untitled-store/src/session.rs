@@ -116,6 +116,9 @@ const SESSION_MIGRATIONS: &[&[&str]] = &[
         "DROP TABLE nodes",
         "ALTER TABLE nodes_v4 RENAME TO nodes",
     ],
+    &["CREATE TABLE device_identity (
+        id INTEGER PRIMARY KEY CHECK(id = 1), state BLOB NOT NULL
+    )"],
 ];
 
 async fn connect(path: &Path) -> Result<Db> {
@@ -280,6 +283,38 @@ pub fn has_binding(database: &Path, path: &Path) -> Result<bool> {
     run(async {
         let mut db = connect(database).await?;
         Ok(file_binding(&mut db, path).await?.is_some())
+    })
+}
+
+/// Opaque Tailscale state belongs to this installation, never to a workspace.
+pub fn device_identity(database: &Path) -> Result<Option<Vec<u8>>> {
+    run(async {
+        let mut db = connect(database).await?;
+        let rows = query("SELECT state FROM device_identity WHERE id = 1")
+            .exec(&mut db)
+            .await
+            .map_err(Error::other)?;
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        scalar(rows).map(Some).map_err(Error::other)
+    })
+}
+
+pub fn save_device_identity(database: &Path, state: Option<Vec<u8>>) -> Result<()> {
+    run(async {
+        let mut db = connect(database).await?;
+        if let Some(state) = state {
+            statement("INSERT INTO device_identity VALUES (1, ?1)
+                       ON CONFLICT(id) DO UPDATE SET state = excluded.state")
+                .bind(state)
+                .exec(&mut db)
+                .await
+        } else {
+            statement("DELETE FROM device_identity").exec(&mut db).await
+        }
+        .map_err(Error::other)?;
+        Ok(())
     })
 }
 

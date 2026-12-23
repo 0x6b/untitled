@@ -52,13 +52,16 @@ fn stores_adopt_unversioned_data_and_refuse_newer_versions() -> Result<()> {
         };
         open()?;
         let version = match name {
-            "session" => 4,
+            "session" => 5,
             "chat" => 10,
             _ => 1,
         };
         assert_eq!(sql(&path, &["PRAGMA user_version"])?, version);
         if name == "session" {
-            sql(&path, &["DROP TABLE saved_blobs", "PRAGMA user_version"])?;
+            sql(
+                &path,
+                &["DROP TABLE device_identity", "DROP TABLE saved_blobs", "PRAGMA user_version"],
+            )?;
         }
         if name == "chat" {
             sql(
@@ -123,6 +126,7 @@ fn saved_blob_migration_keeps_branches_without_inventing_saves() -> Result<()> {
     sql(
         &path,
         &[
+            "DROP TABLE device_identity",
             "DROP TABLE saved_blobs",
             "ALTER TABLE nodes RENAME TO new_nodes",
             "CREATE TABLE nodes AS SELECT document,id,parent,delta,created_at,updated_at FROM new_nodes",
@@ -134,7 +138,7 @@ fn saved_blob_migration_keeps_branches_without_inventing_saves() -> Result<()> {
         ],
     )?;
     session(&path)?;
-    assert_eq!(sql(&path, &["PRAGMA user_version"])?, 4);
+    assert_eq!(sql(&path, &["PRAGMA user_version"])?, 5);
     let backup = dir.path().join("session.pre-uuid.sqlite");
     assert_eq!(sql(&backup, &["PRAGMA user_version"])?, 2);
     assert_eq!(sql(&backup, &["SELECT count(*) FROM nodes"])?, 3);
@@ -174,7 +178,7 @@ fn workspace_backups_are_required_once_before_upgrading() -> Result<()> {
     let dir = tempdir()?;
     let parent = dir.path().join("user's data");
     fs::create_dir(&parent)?;
-    for (name, version, current) in [("session", 1, 4), ("chat", 6, 10)] {
+    for (name, version, current) in [("session", 1, 5), ("chat", 6, 10)] {
         let path = parent.join(format!("{name}.sqlite"));
         let backup = parent.join(format!("{name}.pre-workspace.sqlite"));
         let open = || match name {
@@ -192,6 +196,7 @@ fn workspace_backups_are_required_once_before_upgrading() -> Result<()> {
             let stamp = format!("PRAGMA user_version={version}");
             let mut setup = vec![change];
             if name == "session" {
+                setup.push("DROP TABLE device_identity");
                 setup.push("DROP TABLE saved_blobs");
             }
             if name == "chat" {
@@ -274,6 +279,7 @@ fn legacy_move_recovers_committed_rows_from_wal() -> Result<()> {
     run(async {
         let mut conn = open_database(&source).await?;
         for sql in [
+            "DROP TABLE device_identity",
             "DROP TABLE saved_blobs",
             "PRAGMA user_version=0",
             "PRAGMA journal_mode=WAL",
