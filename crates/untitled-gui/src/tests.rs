@@ -754,7 +754,8 @@ fn empty_select_palette_shows_and_reuses_the_last_search() {
 fn ui_and_editor_prefer_bundled_faces() {
     let mut rt = editor("");
     let ui = TextStyle::new(16., 400.);
-    let preview = MarkdownView::body_font(16.);
+    let preview = MarkdownView::preview(&Kit::neutral(false), 640., 16.).style.body_text_style();
+    let sans: &[u8] = include_bytes!("../../../assets/fonts/WarpnineSans-VF.ttf");
     let mono: &[u8] = include_bytes!("../../../assets/fonts/WarpnineMono-Regular.ttf");
     let jetbrains: &[u8] = include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
     let emoji: &[u8] = include_bytes!("../../../assets/fonts/NotoColorEmoji.ttf");
@@ -762,7 +763,7 @@ fn ui_and_editor_prefer_bundled_faces() {
         (ui, "Files", mono),
         (ui, "日本語", mono),
         (ui, "👻", emoji),
-        (preview, "Preview", mono),
+        (preview, "Preview", sans),
         (preview, "日本語", mono),
         (preview, "⌘", mono),
         (preview, "⊕", mono),
@@ -850,10 +851,18 @@ fn font_commands_restore_independent_choices_without_changing_the_document() {
         } else {
             include_bytes!("../../../assets/fonts/WarpnineMono-Regular.ttf")
         };
-        for style in [TextStyle::new(16., 400.), MarkdownView::body_font(16.)] {
-            let layout = rt.core_mut().text.layout_rich("Files", &[], style, 1., None);
+        let kit = Kit::neutral(true);
+        let compact = MarkdownView::compact(&kit, 640., 16.).style.body_text_style();
+        let preview = MarkdownView::preview(&kit, 640., 16.).style.body_text_style();
+        for (style, sample, face) in [
+            (TextStyle::new(16., 400.), "Files", expected),
+            (compact, "Chat", expected),
+            (preview, "Preview", include_bytes!("../../../assets/fonts/WarpnineSans-VF.ttf")),
+            (preview, "日本語", include_bytes!("../../../assets/fonts/WarpnineMono-Regular.ttf")),
+        ] {
+            let layout = rt.core_mut().text.layout_rich(sample, &[], style, 1., None);
             let run = layout.lines().next().unwrap().glyph_runs().next().unwrap();
-            assert!(run.font().blob.data() == expected, "wrong face after {prefix}");
+            assert!(run.font().blob.data() == face, "wrong face for {sample} after {prefix}");
         }
         let ed = rt.state.session.get_mut().active();
         assert_eq!(ed.buffer.text(), "東京===京都");
@@ -1018,7 +1027,7 @@ fn preview_paints_browser_paper_without_the_opaque_rect_fast_path() {
 
 #[test]
 fn embedded_preview_tracks_editor_zoom() {
-    let mut rt = editor("# 見出し\n\n本文");
+    let mut rt = editor("# Heading\n\n本文\n\n```\ncode\n```");
     let ctrl = |c| KeyEvent { key: Key::Command(c), mods: rune::Mods::CTRL };
     rt.key(ctrl('='));
     rt.frame(0.2);
@@ -1029,9 +1038,15 @@ fn embedded_preview_tracks_editor_zoom() {
         }
         rt.frame(0.2);
         let elements = rt.elements();
-        for (text, expected) in [("本文", size), ("見出し", size * 2.)] {
+        for (text, expected, family) in [
+            ("本文", size, "Warpnine Mono"),
+            ("Heading", size * 2., "Warpnine Sans"),
+            ("code", size * 13. / 16., "Warpnine Mono"),
+        ] {
             let el = elements.iter().find(|e| e.text.as_deref() == Some(text)).unwrap();
-            assert_eq!(el.text_style.as_ref().unwrap().size, expected);
+            let style = el.text_style.as_ref().unwrap();
+            assert_eq!(style.size, expected);
+            assert_eq!(style.family.as_deref(), Some(family), "{text}");
         }
     }
 }

@@ -1,6 +1,6 @@
 use rune::{
-    Cursor, El, GrowthSpec, Icon, Image, SurfaceFit, TextStyle, Tx, col, color::Color, el, icon,
-    row, text,
+    Cursor, El, Family, GrowthSpec, Icon, Image, SurfaceFit, TextStyle, Tx, col, color::Color, el,
+    icon, row, text,
 };
 use rune_kit::{Kit, Markdown, MarkdownStyle, mermaid::drawing};
 use unicode_width::UnicodeWidthStr;
@@ -109,7 +109,15 @@ impl MarkdownView {
         let border = color(0xd1d9e0, 0x3d444d);
         let link = color(0x0969da, 0x4493f8);
         let scale = size / 16.;
-        let body = Self::body_font(size).lh(size * if compact { 1.4 } else { 1.5 });
+        let body = if compact {
+            Self::body_font(size).lh(size * 1.4)
+        } else {
+            TextStyle::new(size, 400.)
+                .family(Family::Named(
+                    "Warpnine Sans, Warpnine Mono, JetBrains Mono, Noto Color Emoji",
+                ))
+                .lh(size * 1.5)
+        };
         // Match assets/preview/github-markdown.min.css and the overrides in preview.html.
         let mut style = MarkdownStyle::from_kit(kit)
             .diagram_max_width(width - 16.)
