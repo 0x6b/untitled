@@ -220,6 +220,7 @@ impl Metrics {
             .overflow(Scroll { fade_width: 12. })
             .viewport_width(cx.layout_size("tabs").map(|size| size[0]))
             .row_height(TITLE_HEIGHT)
+            .gap(0.)
             .tab_radius(0.)
             .close_icon(&CLOSE)
             .trailing_action(plus)
