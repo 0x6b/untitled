@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{from_reader, to_writer};
 use tempfile::NamedTempFile;
 
+pub const MONO: &str = "Warpnine Mono, JetBrains Mono, Noto Color Emoji";
+pub const SANS: &str = "Warpnine Sans, Warpnine Mono, JetBrains Mono, Noto Color Emoji";
+
 #[derive(Clone, Copy, Deserialize, Serialize)]
 pub struct Font {
     pub jetbrains: bool,
@@ -21,7 +24,7 @@ impl Font {
         if self.jetbrains {
             "JetBrains Mono, Warpnine Mono, Noto Color Emoji"
         } else {
-            "Warpnine Mono, JetBrains Mono, Noto Color Emoji"
+            MONO
         }
     }
 

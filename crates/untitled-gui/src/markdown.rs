@@ -112,11 +112,7 @@ impl MarkdownView {
         let body = if compact {
             Self::body_font(size).lh(size * 1.4)
         } else {
-            TextStyle::new(size, 400.)
-                .family(Family::Named(
-                    "Warpnine Sans, Warpnine Mono, JetBrains Mono, Noto Color Emoji",
-                ))
-                .lh(size * 1.5)
+            TextStyle::new(size, 400.).family(Family::Named(crate::font::SANS)).lh(size * 1.5)
         };
         // Match assets/preview/github-markdown.min.css and the overrides in preview.html.
         let mut style = MarkdownStyle::from_kit(kit)
