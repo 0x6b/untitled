@@ -134,6 +134,7 @@ pub struct Browser {
     expanded: bool,
     preview: RefCell<Option<FilePreview>>,
     outline: RefCell<Option<(TextVersion, Vec<Heading>)>>,
+    pub(super) center_heading: Cell<bool>,
     pub wheel_anchor: Option<(TextVersion, usize)>,
     outline_view: Rc<Cell<Option<(usize, f32, f32)>>>,
     split: Option<f32>,
@@ -791,6 +792,7 @@ impl Workspace {
             return;
         }
         ed.set_external_selection(at..at);
+        self.browser.center_heading.set(!ed.reading);
         self.browser.wheel_anchor = None;
         self.reveal_preview(at, tx);
         self.focus_editor(tx);

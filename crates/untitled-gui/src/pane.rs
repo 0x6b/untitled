@@ -339,7 +339,11 @@ impl Workspace {
         .min(rows - 1);
         let start = anchor.unwrap_or_else(|| original.row_start(ed.top.min(original.last_row())));
         let mut top = cells.at(to_display(start)).row.min(caret.row);
-        if resized {
+        let center_heading = focused && self.browser.center_heading.take();
+        if center_heading {
+            top = caret.row.saturating_sub((rows - 1) / 2);
+        }
+        if resized || center_heading {
             top = top.min((cells.last_row() + 2).saturating_sub(rows));
         }
         top = top.max((caret.row + 1).saturating_sub(rows - reserved));

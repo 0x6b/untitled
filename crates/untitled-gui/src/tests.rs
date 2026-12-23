@@ -404,6 +404,33 @@ fn outline_left_selects_the_parent_and_right_opens_it() {
 }
 
 #[test]
+fn outline_click_centers_wrapped_rows_and_stops_at_document_edges() {
+    let body = "折り返す本文".repeat(200);
+    let src = format!("# Start\n\n{body}\n\n## Middle\n\n{body}\n\n# End");
+    let mut rt = editor(&src);
+    panel_key(&mut rt, 'o');
+    for heading in ["## Middle", "# End", "## Middle", "# Start"] {
+        let at = src.find(heading).unwrap();
+        let (x, y) = rt.find(&format!("heading-{at}")).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.2);
+        rt.frame(0.2);
+        let ed = rt.state.session.get_mut().active();
+        assert_eq!(ed.buffer.head(), at);
+        let layout = ed.buffer.layout(ed.wrap_cols);
+        match heading {
+            "# Start" => assert_eq!(ed.top, 0),
+            "# End" => assert_eq!(ed.top + ed.rows, layout.last_row() + 2),
+            _ => {
+                let row = layout.at(at).row - ed.top;
+                assert!((2 * row + 1).abs_diff(ed.rows) <= 1, "{row} of {}", ed.rows);
+            }
+        }
+    }
+}
+
+#[test]
 fn outline_tracks_the_viewport_and_keeps_two_neighbours_in_view() {
     let src = (0..50).map(|n| format!("# {n:02}\n\n本文\n\n")).collect::<String>();
     let mut rt = editor(&src);
