@@ -307,7 +307,7 @@ impl Metrics {
             .help(help)
             .child(
                 text(name)
-                    .font(self.mono())
+                    .font(self.ui())
                     .color(self.status_color())
                     .shrink()
                     .truncate_fade(),
@@ -449,11 +449,12 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let line = (font * (26. / 19.) * scale).round() / scale;
     let cell = font * (9. / 16.);
     let name = session.workspace_name();
-    let selector_width = (name.width() as f32 * cell + 12.).min(width * 0.25);
     let project = session.project_root().is_some();
     let buttons = if project { PANEL_BUTTONS } else { PANEL_BUTTONS - 22. };
-    let status_width = (width - buttons - selector_width).max(0.);
-    let m = Metrics { font, line, cell, theme, status_width };
+    let mut m = Metrics { font, line, cell, theme, status_width: width - buttons };
+    let selector_cell = m.compact().ui().size * 0.6;
+    let selector_width = (name.width() as f32 * selector_cell + 12.).ceil().min(width * 0.25);
+    m.status_width = (m.status_width - selector_width).max(0.);
     let mut kit = Kit::neutral(dark);
     kit.glyph.chevron_down = &CHEVRON_DOWN;
     kit.glyph.triangle_right = &CHEVRON_RIGHT;
@@ -519,7 +520,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         };
         let bar = row()
             .key("status-bar")
-            .size(status_width, line)
+            .size(m.status_width, line)
             .items_center()
             .clip_soft(0.)
             .pl(5.)
