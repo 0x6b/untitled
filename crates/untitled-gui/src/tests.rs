@@ -2083,6 +2083,32 @@ fn tab_context_menu_targets_the_clicked_project_file_or_scratch() {
 }
 
 #[test]
+fn tab_titles_ignore_editor_font_and_zoom() {
+    let mut rt = editor("");
+    let check = |rt: &Runtime<Workspace>| {
+        let elements = rt.elements();
+        for label in ["label", "label-rest"] {
+            let el = elements.iter().find(|e| e.key.as_deref() == Some(label)).unwrap();
+            let style = el.text_style.as_ref().unwrap();
+            assert_eq!(style.size, 11.);
+            assert_eq!(style.family.as_deref(), Some("Warpnine Sans"));
+        }
+        elements.iter().find(|e| e.key.as_deref() == Some("t-0")).unwrap().rect
+    };
+    let initial = check(&rt);
+    rt.key(KeyEvent { key: Key::Command('='), mods: rune::Mods::CTRL });
+    rt.frame(0.2);
+    assert_eq!(rt.state.session.get_mut().zoom_steps, 1);
+    assert_eq!(check(&rt), initial);
+    for key in [Key::Escape, Key::Text(":toggle-font".into()), Key::Enter] {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.02);
+    }
+    assert!(rt.state.font.jetbrains);
+    assert_eq!(check(&rt), initial);
+}
+
+#[test]
 fn tab_context_menu_splits_a_background_tab_and_confirms_dirty_closes() {
     let dir = tempdir().unwrap();
     let file = dir.path().join("session.sqlite");

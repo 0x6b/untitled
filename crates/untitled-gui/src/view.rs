@@ -1,7 +1,8 @@
 use std::{f32::consts::FRAC_PI_4, ops::Range};
 
 use rune::{
-    Cx, El, Icon, SurfaceFit, TextStyle, Tx, WheelEvent, col, color::Color, el, icon, row, text,
+    Cx, El, Family, Icon, SurfaceFit, TextStyle, Tx, WheelEvent, col, color::Color, el, icon, row,
+    text,
 };
 use rune_kit::{
     Button, ControlSize, Dialog, IconButton, IconButtonVariant, KeybindMetrics, Kit, MenuItem,
@@ -142,6 +143,21 @@ impl Metrics {
                 || (ed.msg.width() + 18) as f32 * self.cell > self.status_width)
     }
     fn tabs(self, session: &Session, state: &Workspace, cx: &mut Cx<Workspace>, kit: &Kit) -> El {
+        // Rune measures tabs before decoration. Reserve space at the default mono
+        // size, then restyle only the resting and hovered titles, not the avatar.
+        fn style_labels(el: &mut El) {
+            if matches!(el.key_ref(), Some("label" | "label-rest"))
+                && let Some(text) = &mut el.text
+            {
+                let style =
+                    TextStyle { size: 11., ..text.style }.family(Family::Named(crate::font::SANS));
+                text.set_style(style);
+            }
+            for child in &mut el.children {
+                style_labels(child);
+            }
+        }
+
         let plus = IconButton::new(&PLUS)
             .label("New tab")
             .variant(IconButtonVariant::Ghost)
@@ -180,6 +196,7 @@ impl Metrics {
                 .decorate(move |mut slot, _| {
                     // Rune reserves an avatar slot even for text-only tabs.
                     slot.children.retain(|child| child.key_ref() != Some("separator"));
+                    style_labels(&mut slot);
                     if !ghost
                         && let Some(pill) =
                             slot.children.iter_mut().find(|child| child.key_ref() == Some("pill"))
@@ -196,7 +213,7 @@ impl Metrics {
         });
         let active = session.panes.active().to_string();
         let mut tab_kit = kit.clone();
-        tab_kit.ty.ui_compact = kit.ty.ui_compact.mono();
+        tab_kit.ty.ui_compact = kit.ty.ui_compact.family(Family::Named(crate::font::MONO));
         let tabs = TabStrip::new("tabs", TabOrientation::Horizontal)
             .tabs(items)
             .active(Some(&active))
