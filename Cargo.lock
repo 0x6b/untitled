@@ -8577,7 +8577,7 @@ checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
 
 [[package]]
 name = "untitled-assistant"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "crossterm",
  "imara-diff",
@@ -8595,7 +8595,7 @@ dependencies = [
 
 [[package]]
 name = "untitled-backup"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "axum",
  "clap",
@@ -8619,7 +8619,7 @@ dependencies = [
 
 [[package]]
 name = "untitled-core"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "blake3",
  "crossterm",
@@ -8653,7 +8653,7 @@ dependencies = [
 
 [[package]]
 name = "untitled-format"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "dprint-plugin-json",
  "dprint-plugin-markdown-ja",
@@ -8662,7 +8662,7 @@ dependencies = [
 
 [[package]]
 name = "untitled-ghosttext"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "async-channel",
  "axum",
@@ -8675,7 +8675,7 @@ dependencies = [
 
 [[package]]
 name = "untitled-gui"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "arboard",
  "async-channel",
@@ -8724,7 +8724,7 @@ dependencies = [
 
 [[package]]
 name = "untitled-history"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "helix-core",
  "serde",
@@ -8733,7 +8733,7 @@ dependencies = [
 
 [[package]]
 name = "untitled-host"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "arboard",
  "clap",
@@ -8750,7 +8750,7 @@ dependencies = [
 
 [[package]]
 name = "untitled-ime"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "crossterm",
  "flate2",
@@ -8763,7 +8763,7 @@ dependencies = [
 
 [[package]]
 name = "untitled-layout"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "unicode-segmentation",
  "unicode-width 0.2.3",
@@ -8772,7 +8772,7 @@ dependencies = [
 
 [[package]]
 name = "untitled-markdown"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "ammonia",
  "pulldown-cmark 0.13.6",
@@ -8783,7 +8783,7 @@ dependencies = [
 
 [[package]]
 name = "untitled-openai"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -8793,14 +8793,14 @@ dependencies = [
 
 [[package]]
 name = "untitled-presentation"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "untitled-core",
 ]
 
 [[package]]
 name = "untitled-search"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "grep-matcher",
  "grep-regex",
@@ -8812,7 +8812,7 @@ dependencies = [
 
 [[package]]
 name = "untitled-store"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "jiff 1.1.1",
  "serde",
@@ -8827,7 +8827,7 @@ dependencies = [
 
 [[package]]
 name = "untitled-syntax"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "serde",
  "toml",
@@ -8842,11 +8842,11 @@ dependencies = [
 
 [[package]]
 name = "untitled-text"
-version = "0.13.0"
+version = "0.14.0"
 
 [[package]]
 name = "untitled-tools"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "dunce",
  "globset",
@@ -8867,7 +8867,7 @@ dependencies = [
 
 [[package]]
 name = "untitled-tui"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "clap",
  "crossterm",
@@ -8883,7 +8883,7 @@ dependencies = [
 
 [[package]]
 name = "untitled-vcs"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "dirs",
  "dunce",
