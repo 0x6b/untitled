@@ -727,7 +727,7 @@ impl Workspace {
             }
             let whitespace = whitespace_mark(&c, cells.text);
             if whitespace.is_some() && cursor.is_none() {
-                fg = Color::srgb(theme["ui.virtual.indent-guide"].fg.unwrap());
+                fg = Color::srgb(theme["ui.virtual.indent-guide"].fg.unwrap()).alpha(0.5);
             }
             painted_row.push(PaintedCell {
                 col: c.col,
