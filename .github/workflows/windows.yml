@@ -42,13 +42,19 @@ jobs:
         shell: pwsh
         run: |
           $exe = (Resolve-Path 'target/aarch64-pc-windows-msvc/dist/untitled.exe').Path
+          $timer = [Diagnostics.Stopwatch]::StartNew()
           $p = Start-Process $exe -ArgumentList '--pgo-train' -Wait -PassThru -NoNewWindow
+          $timer.Stop()
           if ($p.ExitCode -ne 0) { throw "Training failed: $($p.ExitCode)" }
+          Write-Host "PGO training: $($timer.ElapsedMilliseconds) ms"
+          $raw = Get-ChildItem "$env:RUNNER_TEMP/pgo-raw" -Filter '*.profraw' -File | Measure-Object Length -Sum
+          Write-Host "Raw profiles: $($raw.Count) files, $($raw.Sum) bytes"
           $sysroot = rustc +stable-aarch64-pc-windows-msvc --print sysroot
           $profdata = Join-Path $sysroot 'lib/rustlib/aarch64-pc-windows-msvc/bin/llvm-profdata.exe'
           $profile = "$env:RUNNER_TEMP/untitled.profdata"
           & $profdata merge --failure-mode=any -o $profile "$env:RUNNER_TEMP/pgo-raw"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host "Merged profile: $((Get-Item $profile).Length) bytes"
           & $profdata show $profile
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build distribution executable
