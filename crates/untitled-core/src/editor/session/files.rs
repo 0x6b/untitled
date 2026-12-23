@@ -241,31 +241,35 @@ impl Session {
             FileOperation::SaveScratch { path, .. } => {
                 self.active().save_to(checked.root.join(path), true)
             }
-            FileOperation::Move { from, path, .. } => {
-                self.move_document(&checked.root.join(from), &checked.root.join(path))
-            }
+            FileOperation::Move { from, path, .. } => self.move_document(
+                &checked.root.join(from),
+                &checked.root.join(path),
+                checked.baseline.unwrap().as_bytes(),
+            ),
         }
     }
 
-    fn move_document(&mut self, from: &Path, to: &Path) -> Result<()> {
-        rename_exclusive(from, to)?;
-        if let Some(db) = &self.sqlite_history
-            && let Err(err) = move_binding(db, from, to, |state| {
-                let mut editor = decode_editor(state)?;
-                if editor.path != from {
-                    return Err(Error::other("Document path changed"));
-                }
-                to.clone_into(&mut editor.path);
-                Ok(to_vec(&CheckpointKind::Sqlite.capture(&editor))?)
-            })
-        {
-            rename_exclusive(to, from).map_err(|rollback| {
-                Error::other(format!(
-                    "History update failed ({err}); file left at {}: {rollback}",
-                    to.display()
-                ))
-            })?;
-            return Err(err);
+    fn move_document(&mut self, from: &Path, to: &Path, original: &[u8]) -> Result<()> {
+        if let Some(db) = &self.sqlite_history {
+            let journal = journal_move(db, from, to, original)?;
+            if let Err(err) = rename_exclusive(from, to) {
+                fs::remove_file(journal)?;
+                return Err(err);
+            }
+            if let Err(err) = relocate(db, from, to) {
+                rename_exclusive(to, from).map_err(|rollback| {
+                    Error::other(format!(
+                        "History update failed ({err}); file left at {}: {rollback}",
+                        to.display()
+                    ))
+                })?;
+                fs::remove_file(journal)?;
+                return Err(err);
+            }
+            // Both changes committed. Startup can retire a leftover journal.
+            let _ = fs::remove_file(journal);
+        } else {
+            rename_exclusive(from, to)?;
         }
         for tab in self
             .tabs
@@ -277,6 +281,57 @@ impl Session {
         }
         Ok(())
     }
+}
+
+fn relocate(db: &Path, from: &Path, to: &Path) -> Result<()> {
+    move_binding(db, from, to, |state| {
+        let mut editor = decode_editor(state)?;
+        if editor.path != from {
+            return Err(Error::other("Document path changed"));
+        }
+        to.clone_into(&mut editor.path);
+        Ok(to_vec(&CheckpointKind::Sqlite.capture(&editor))?)
+    })
+}
+
+#[derive(Serialize, Deserialize)]
+struct MoveJournal {
+    from: PathBuf,
+    to: PathBuf,
+    digest: [u8; 32],
+}
+
+fn journal_move(db: &Path, from: &Path, to: &Path, original: &[u8]) -> Result<PathBuf> {
+    let path = db.with_extension("move.json");
+    let entry = MoveJournal { from: from.into(), to: to.into(), digest: hash(original).into() };
+    stage_json(&path, &entry)?.persist_noclobber(&path)?;
+    #[cfg(unix)]
+    fs::File::open(path.parent().unwrap())?.sync_all()?;
+    Ok(path)
+}
+
+// Replay only the SQLite half. Never rename a user's files based on a journal.
+pub(super) fn recover_move(db: &Path) -> Result<()> {
+    let path = db.with_extension("move.json");
+    let Some(MoveJournal { from, to, digest }) = load(&path)? else { return Ok(()) };
+    if has_binding(db, &from)? {
+        let moved = !from.try_exists()?;
+        let current = if moved { &to } else { &from };
+        if from.is_symlink()
+            || !source_text(current).is_ok_and(|text| hash(text.as_bytes()).as_bytes() == &digest)
+        {
+            return Err(Error::other(format!(
+                "Cannot verify interrupted move from {} to {}; check {}",
+                from.display(),
+                to.display(),
+                path.display()
+            )));
+        }
+        if moved {
+            relocate(db, &from, &to)?;
+        }
+    }
+    fs::remove_file(path)
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -421,7 +476,7 @@ fn failed_history_update_restores_source_without_overwriting() -> Result<()> {
     s.open_folder(root.path())?;
     s.add(Some(from.clone()))?;
     s.sqlite_history = Some(root.path().join("missing.sqlite"));
-    assert!(s.move_document(&from, &to).is_err());
+    assert!(s.move_document(&from, &to, b"original").is_err());
     assert_eq!(s.active().path, from);
     assert_eq!(fs::read_to_string(&from)?, "original");
     assert!(!to.exists());
@@ -429,6 +484,44 @@ fn failed_history_update_restores_source_without_overwriting() -> Result<()> {
     assert!(rename_exclusive(&from, &to).is_err());
     assert_eq!(fs::read_to_string(&to)?, "occupied");
     assert_eq!(fs::read_to_string(&from)?, "original");
+    Ok(())
+}
+
+#[test]
+fn interrupted_move_reconciles_history_without_replacing_external_edits() -> Result<()> {
+    let root = temp_project()?;
+    let db = root.path().join("session.sqlite");
+    let from = root.path().join("old.md");
+    let to = root.path().join("new.md");
+    write(&from, "original")?;
+    let mut s = Session::restore(&db)?;
+    s.open_folder(root.path())?;
+    s.add(Some(from.clone()))?;
+    assert!(s.active().apply_review_edits(&[(0..8, "original", "draft original")]));
+    s.persist(&db)?;
+    drop(s);
+    let journal = journal_move(&db, &from, &to, b"original")?;
+    assert_eq!(Session::restore(&db)?.active().path, from);
+    assert!(!journal.exists());
+    journal_move(&db, &from, &to, b"original")?;
+    rename_exclusive(&from, &to)?;
+    write(&from, "unrelated")?;
+    assert!(Session::restore(&db).is_err());
+    assert_eq!(fs::read_to_string(&from)?, "unrelated");
+    remove_file(&from)?;
+    write(&to, "external")?;
+    assert!(Session::restore(&db).is_err());
+    assert!(journal.exists() && has_binding(&db, &from)?);
+    assert_eq!(fs::read_to_string(&to)?, "external");
+    write(&to, "original")?;
+    let mut restored = Session::restore(&db)?;
+    assert_eq!(restored.active().path, to);
+    assert_eq!(restored.active().buffer.text(), "draft original");
+    assert!(restored.active().buffer.is_dirty());
+    assert!(!journal.exists() && !has_binding(&db, &from)?);
+    journal_move(&db, &from, &to, b"original")?;
+    assert_eq!(Session::restore(&db)?.active().path, to);
+    assert!(!journal.exists());
     Ok(())
 }
 

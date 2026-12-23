@@ -318,6 +318,11 @@ fn absent(files: &[Entry]) -> Vec<String> {
 }
 
 pub(crate) fn create(roots: &Roots) -> Result<Vec<u8>> {
+    if exists(&roots.state.join("session.move.json"), false)? {
+        return Err(Error::other(
+            "Open untitled to recover the interrupted file move before backing up",
+        ));
+    }
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default();
     let mut files = Vec::new();

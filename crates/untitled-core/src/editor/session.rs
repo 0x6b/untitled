@@ -791,6 +791,7 @@ impl Session {
         let mut s = if cfg!(test) && !is_database(path) {
             load(path)?.unwrap_or_default()
         } else {
+            files::recover_move(path)?;
             load_session(path)?
         };
         if !s.all_tabs_mut().all(Editor::validate_history)
