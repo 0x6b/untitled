@@ -1,0 +1,13 @@
+Untitled desktop UI icons
+
+Source: Zed Industries and contributors, Zed (GPL-3.0-or-later, see LICENSE)
+https://github.com/zed-industries/zed/tree/f8d55a03a6e2e625a8e26b69aee45035e07a6e0f/assets/icons
+
+On 2026-12-23 Untitled replaced fixed SVG colors with currentColor and added
+a 16 × 16 viewBox to sparkle.svg and image.svg. The original filenames are unchanged.
+
+Zed credits Lucide (including Feather), Phosphor and original artwork:
+https://github.com/zed-industries/zed/blob/f8d55a03a6e2e625a8e26b69aee45035e07a6e0f/crates/icons/README.md#sourcing
+The source does not identify the upstream project for every SVG. We include
+Zed's assets/icons/LICENSES as LICENSE-Zed, the Lucide and Feather notices
+as LICENSE-Lucide, and the Phosphor notice as LICENSE-Phosphor.

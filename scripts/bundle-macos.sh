@@ -20,6 +20,8 @@ contents="$stage/Untitled.app/Contents"
 iconset="$stage/untitled.iconset"
 mkdir -p "$contents/MacOS" "$contents/Resources" "$iconset"
 install -m 755 "$target_dir/dist/untitled" "$contents/MacOS/untitled"
+mkdir -p "$contents/Resources/licenses"
+cp LICENSE assets/icons/NOTICE-Zed assets/icons/LICENSE-* "$contents/Resources/licenses/"
 
 for size in 16 32 128 256 512; do
     retina=$((size * 2))

@@ -99,6 +99,8 @@ This is my editor. I’m not looking for contributions, but feel free to fork it
 
 Untitled's own code is distributed under the [GNU General Public License v3.0 or later](LICENSE). Third-party material retains its applicable license and notices.
 
+The desktop editor uses [icons adapted from Zed](assets/icons/NOTICE-Zed). See the [Zed, Lucide, Feather and Phosphor notices](assets/icons).
+
 Ed's [writing skills](docs/USAGE.md#writing-guidance-and-skills) include an adaptation of [yomiyasu-pocket](https://github.com/nanaism/yomiyasu-pocket) by nanaism ([MIT](crates/untitled-assistant/src/defaults/yomiyasu/LICENSE)).
 
 See also the licenses for the bundled [Warpnine Sans and Mono](assets/fonts/LICENSE-Warpnine), [JetBrains Mono](assets/fonts/LICENSE-JetBrainsMono) and [Noto Color Emoji](assets/fonts/LICENSE-Emoji) fonts and the [Shizuku engine and Japanese input data](crates/untitled-ime/assets/NOTICE).
