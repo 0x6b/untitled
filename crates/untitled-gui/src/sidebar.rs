@@ -58,7 +58,7 @@ use crate::tests::repeat_key;
 use crate::{
     GuiCommand, K, Menu, Mods, Panel, Session, SidebarFocus, Workspace,
     git_marks::blue,
-    icons::{CLOSE, EYE},
+    icons::{self, CLOSE, EYE},
     markdown::MarkdownView,
     palette::prompt_field,
     review::change_colors,
@@ -1266,7 +1266,8 @@ impl Browser {
         .style(style)
         .scroll_bar(true)
         .row(move |node, info| {
-            let item = TreeItem::file(node, info);
+            let icon = icons::explorer(node.icon(info.expanded == Some(true)));
+            let item = TreeItem::new(node.name.clone()).icon(icon);
             match git_colors.get(info.id) {
                 Some(&color) => item.label_color(color),
                 None => item,

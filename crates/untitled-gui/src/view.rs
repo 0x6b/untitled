@@ -24,7 +24,9 @@ use crate::{
     Panel, Session, SidebarFocus, Workspace,
     chat::search_preview,
     context::Menu,
-    icons::{CLOCK, CLOSE, EYE, FOLDER, OUTLINE, PLUS, SPARKLE, TERMINAL},
+    icons::{
+        CHEVRON_DOWN, CHEVRON_RIGHT, CLOCK, CLOSE, EYE, FOLDER, OUTLINE, PLUS, SPARKLE, TERMINAL,
+    },
     inline_images::paste_png,
     palette::build,
     pane::candidates,
@@ -453,6 +455,9 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let status_width = (width - buttons - selector_width).max(0.);
     let m = Metrics { font, line, cell, theme, status_width };
     let mut kit = Kit::neutral(dark);
+    kit.glyph.chevron_down = &CHEVRON_DOWN;
+    kit.glyph.triangle_right = &CHEVRON_RIGHT;
+    kit.glyph.close = &CLOSE;
     kit.metrics.keybind = Some(KeybindMetrics {
         fill: Some(kit.c.layer_02),
         ..KeybindMetrics::kit(&kit)

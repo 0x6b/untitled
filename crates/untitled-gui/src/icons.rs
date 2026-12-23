@@ -1,4 +1,7 @@
+use std::ptr::eq;
+
 use rune::Icon;
+use rune_kit::glyphs;
 
 macro_rules! icon {
     ($name:ident, $file:literal) => {
@@ -10,6 +13,10 @@ macro_rules! icon {
 }
 
 icon!(FOLDER, "folder");
+icon!(FOLDER_OPEN, "folder_open");
+icon!(FILE_TEXT, "file_text_outlined");
+icon!(FILE_CODE, "file_code");
+icon!(FILE_IMAGE, "image");
 icon!(OUTLINE, "list_tree");
 icon!(CLOCK, "clock");
 icon!(EYE, "eye");
@@ -29,3 +36,20 @@ icon!(COPY, "copy");
 icon!(FILE, "file");
 icon!(CHECK, "check");
 icon!(CIRCLE_X, "x_circle");
+
+// Let Rune classify extensions and choose the folder state before swapping artwork.
+pub fn explorer(icon: &'static Icon) -> &'static Icon {
+    if eq(icon, &glyphs::FOLDER) {
+        &FOLDER
+    } else if eq(icon, &glyphs::FOLDER_OPEN) {
+        &FOLDER_OPEN
+    } else if eq(icon, &glyphs::FILE_TEXT) {
+        &FILE_TEXT
+    } else if eq(icon, &glyphs::FILE_CODE) {
+        &FILE_CODE
+    } else if eq(icon, &glyphs::FILE_IMAGE) {
+        &FILE_IMAGE
+    } else {
+        &FILE
+    }
+}
