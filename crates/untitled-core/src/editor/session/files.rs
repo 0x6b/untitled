@@ -236,7 +236,7 @@ impl Session {
         }
         match checked.operation {
             FileOperation::Create { path, text } => {
-                persist_document(&checked.root.join(path), &text, false)
+                persist_document(&checked.root.join(path), &text, None)
             }
             FileOperation::SaveScratch { path, .. } => {
                 self.active().save_to(checked.root.join(path), true)

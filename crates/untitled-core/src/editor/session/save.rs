@@ -7,7 +7,7 @@ use super::*;
 struct CheckedSave<'a> {
     editor: &'a mut Editor,
     path: PathBuf,
-    existed: bool,
+    expected: Option<Arc<String>>,
 }
 
 #[must_use]
@@ -32,7 +32,7 @@ impl Editor {
         if previous.as_ref() != expected {
             return Err(Error::other("File changed or already exists; use :w NEW_PATH"));
         }
-        CheckedSave { editor: self, path, existed: previous.is_some() }
+        CheckedSave { editor: self, path, expected: previous }
             .write()?
             .commit(project)
     }
@@ -49,8 +49,8 @@ impl Editor {
             .is_some_and(|root| self.path.starts_with(root));
         CheckedSave {
             path: self.path.clone(),
+            expected: self.buffer.baseline.clone(),
             editor: self,
-            existed: current.is_some(),
         }
         .write()?
         .commit(project)?;
@@ -60,7 +60,7 @@ impl Editor {
 
 impl<'a> CheckedSave<'a> {
     fn write(self) -> Result<WrittenSave<'a>> {
-        let Self { editor, path, existed } = self;
+        let Self { editor, path, expected } = self;
         #[cfg(feature = "ime")]
         let dictionary = user_dictionary_path().is_ok_and(|dictionary| dictionary == path);
         #[cfg(not(feature = "ime"))]
@@ -84,7 +84,13 @@ impl<'a> CheckedSave<'a> {
         } else {
             None
         };
-        persist_document(&path, formatted.as_deref().unwrap_or(&editor.buffer.text), existed)?;
+        let text = formatted.as_deref().unwrap_or(&editor.buffer.text);
+        if let Err(err) = persist_document(&path, text, expected.as_deref()) {
+            if path == editor.path && disk(&path).is_ok_and(|now| now != expected) {
+                editor.disk_conflict = true;
+            }
+            return Err(err);
+        }
         Ok(WrittenSave {
             editor,
             path,
@@ -128,4 +134,24 @@ impl WrittenSave<'_> {
         editor.disk_conflict = false;
         editor.cache()
     }
+}
+
+#[test]
+fn autosave_rechecks_the_snapshot_after_external_edits() -> Result<()> {
+    let dir = tempdir()?;
+    let path = dir.path().join("draft.md");
+    write(&path, "original\n")?;
+    let mut ed = open_file(&path)?;
+    assert!(ed.apply_review_edits(&[(0..8, "original", "日本語Rust入門")]));
+    let snapshot = disk(&path)?;
+    write(&path, "external\n")?;
+    assert!(ed.sync_draft(snapshot.as_deref(), true).is_err());
+    assert_eq!(fs::read_to_string(&path)?, "external\n");
+    assert_eq!(ed.buffer.text(), "日本語Rust入門\n");
+    assert!(ed.disk_conflict && ed.buffer.is_dirty());
+    write(&path, "original\n")?;
+    ed.sync_with_disk(true)?;
+    assert_eq!(fs::read_to_string(path)?, "日本語 Rust 入門\n");
+    assert!(!ed.disk_conflict && !ed.buffer.is_dirty());
+    Ok(())
 }

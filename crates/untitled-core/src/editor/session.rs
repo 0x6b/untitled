@@ -100,8 +100,9 @@ fn atomic(path: &Path, data: &impl Serialize) -> Result<()> {
     stage_json(path, data)?.persist(path)?;
     Ok(())
 }
-fn persist_document(path: &Path, text: &str, existed: bool) -> Result<()> {
+fn persist_document(path: &Path, text: &str, expected: Option<&String>) -> Result<()> {
     let dir = path.parent().unwrap();
+    let existed = expected.is_some();
     #[cfg(unix)]
     let mut temp = if !existed {
         use std::os::unix::fs::PermissionsExt;
@@ -125,7 +126,11 @@ fn persist_document(path: &Path, text: &str, existed: bool) -> Result<()> {
         temp.as_file().set_permissions(target.metadata()?.permissions())?;
     }
     temp.as_file().sync_all()?;
-    if existed {
+    if let Some(original) = expected {
+        // Formatting and flushing the temporary file can outlast an external save.
+        if disk(path)?.as_deref() != Some(original) {
+            return Err(Error::other("File changed during save; buffer kept"));
+        }
         #[cfg(windows)]
         replace_document(temp, path)?;
         #[cfg(not(windows))]
@@ -920,10 +925,7 @@ impl Session {
         let text = current.as_deref().map_or(USER_DICTIONARY_TEMPLATE, String::as_str);
         if let Some(updated) = with_registered_word(text, reading, spelling)? {
             create_dir_all(path.parent().unwrap())?;
-            if disk(path)? != current {
-                return Err(Error::other("User dictionary changed; retry registration"));
-            }
-            persist_document(path, &updated, current.is_some())?;
+            persist_document(path, &updated, current.as_deref())?;
             if let Some(tab) = tab {
                 tab.accept_disk_text(&updated);
             }
