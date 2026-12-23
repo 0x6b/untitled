@@ -1100,6 +1100,33 @@ fn space_v_toggles_the_embedded_preview_from_the_editor() {
 }
 
 #[test]
+fn ctrl_backspace_toggles_history_but_deletes_a_word_in_the_prompt() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("session.sqlite");
+    let mut session = Session::restore(&db).unwrap();
+    add_file(&mut session, dir.path());
+    session.active().set_mode(Mode::Normal);
+    let mut rt = app(session, db, None).headless_runtime((1440., 900.), Env::new(true, 1.));
+    rt.frame(0.);
+    let backspace = || KeyEvent { key: Key::Backspace, mods: rune::Mods::CTRL };
+    rt.key(backspace());
+    rt.frame(0.2);
+    assert!(rt.find("history-panel").is_some());
+    assert!(rt.state.sidebar_focus == Some(SidebarFocus::History));
+    rt.key(backspace());
+    rt.frame(0.2);
+    assert!(rt.find("history-panel").is_none() && rt.state.sidebar_focus.is_none());
+
+    rt.key(KeyEvent { key: Key::Text(":open draft".into()), mods: rune::Mods::NONE });
+    rt.frame(0.2);
+    assert_eq!(rt.state.session.get_mut().active().cmd, "open draft");
+    rt.key(backspace());
+    rt.frame(0.2);
+    assert_eq!(rt.state.session.get_mut().active().cmd, "open ");
+    assert!(!rt.state.panels.history);
+}
+
+#[test]
 fn panel_shortcuts_leave_page_up_and_prompt_movement_alone() {
     let mut rt = editor(&"line\n".repeat(100));
     let ed = rt.state.session.get_mut().active();

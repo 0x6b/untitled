@@ -509,6 +509,18 @@ impl Workspace {
             key
         };
         let mut binding = PrefixCommand::shortcut(shortcut, mods);
+        if key == K::Backspace && mods == Mods::CONTROL {
+            let ed = self.session.get_mut().active();
+            if self.sidebar_focus == Some(SidebarFocus::History)
+                || (self.sidebar_focus.is_none()
+                    && !self.chat_focused
+                    && !ed.reading
+                    && ed.mode() == Mode::Normal
+                    && ed.pending() == Pending::None)
+            {
+                binding = Some(Gui(GuiCommand::ToggleHistory));
+            }
+        }
         let preview_prefix = take(&mut self.previews.get_mut().prefix);
         if let Some(Gui(
             cmd @ (GuiCommand::Chat

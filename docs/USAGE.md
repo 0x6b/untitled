@@ -496,7 +496,9 @@ Scroll with the mouse wheel over the preview. It opens next to Explorer and cove
 
 ### Project history
 
-On desktop, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> or run `:toggle-history` in a project. History lists editing sessions and Git or jj commits across the project. Press `f` or click the filter beside the eye to show only the active document. Press `r` to refresh after an external commit or rebase. Project scratch drafts and untracked files have local history only.
+On desktop, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> or run `:toggle-history` in a project. In Normal mode or when History has focus, <kbd>Ctrl</kbd>+<kbd>Backspace</kbd> also toggles History.
+
+History lists editing sessions and Git or jj commits across the project. Press `f` or click the filter beside the eye to show only the active document. Press `r` to refresh after an external commit or rebase. Project scratch drafts and untracked files have local history only.
 
 Days appear as **Today**, **Yesterday** and **2 days ago** through **6 days ago**, then `MM-DD` or `YYYY-MM-DD` outside the current year. A gap of 10 minutes or more, midnight, a commit or an Undo branch separates sessions. Saving or switching files does not. Expand a session or commit to choose a file. A single file appears directly on the timeline.
 
