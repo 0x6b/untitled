@@ -28,8 +28,9 @@ use crate::{
 
 impl Workspace {
     pub fn decide_review(&mut self, accept: bool) {
-        let ed = self.session.get_mut().active();
-        let Some(review) = self.reviews.get_mut().get_mut(ed.buffer.document_id()) else { return };
+        let session = self.session.get_mut();
+        let id = session.active().buffer.document_id();
+        let Some(review) = self.reviews.get_mut().get_mut(id) else { return };
         let Some(marker) = review.active_marker() else { return };
         if accept && review.preview().fixes.is_empty() {
             return;
@@ -37,11 +38,12 @@ impl Workspace {
         let mut project =
             ProjectReview::for_review(review, &mut self.project_reviews, &mut self.project_lint);
         if let Some(project) = project.as_deref_mut()
-            && !project.check_active(ed, review)
+            && !project.check_active(session, review)
         {
-            project.step(self.session.get_mut(), self.reviews.get_mut(), true);
+            project.step(session, self.reviews.get_mut(), true);
             return;
         }
+        let ed = session.active();
         ed.set_mode(Mode::Normal);
         ed.set_external_selection(marker.start..marker.start);
         let decision = review.decide(ed, accept);
@@ -56,7 +58,7 @@ impl Workspace {
         if let Some(project) = project
             && review.active_marker().is_none()
         {
-            project.step(self.session.get_mut(), self.reviews.get_mut(), true);
+            project.step(session, self.reviews.get_mut(), true);
         } else if review.visible && review.active_marker().is_none() {
             review.step(ed, true);
         }
@@ -105,7 +107,7 @@ impl Workspace {
                         return;
                     }
                 }
-                let editor = self.session.get_mut().active();
+                let session = self.session.get_mut();
                 let reviews = self.reviews.get_mut();
                 if let Some(review) = reviews.get_mut(&id) {
                     let terminal = self.terminal.get_mut().visible();
@@ -116,16 +118,16 @@ impl Workspace {
                         &mut self.project_reviews,
                         &mut self.project_lint,
                     ) {
-                        project.check_active(editor, review);
-                        project.step(self.session.get_mut(), reviews, forward);
+                        project.check_active(session, review);
+                        project.step(session, reviews, forward);
                     } else {
-                        review.step(editor, forward);
+                        review.step(session.active(), forward);
                     }
                     if terminal {
                         self.toggle_terminal();
                     }
                 } else {
-                    editor.msg = "No review for this document".into();
+                    session.active().msg = "No review for this document".into();
                 }
             }
             _ => unreachable!(),

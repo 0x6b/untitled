@@ -241,7 +241,29 @@ impl ProjectReview {
             .collect()
     }
 
-    pub(super) fn check_active(&mut self, ed: &mut Editor, review: &Review) -> bool {
+    // A move preserves the document and its tracked ranges. A save-as creates a
+    // new document and must never inherit proposals for the original.
+    fn follow_moves(&mut self, session: &Session) {
+        let mut changed = false;
+        for file in &mut self.files {
+            if let State::Open(id, _) = &file.state
+                && let Some(ed) = session.tabs.iter().find(|ed| ed.buffer.document_id() == id)
+                && file.path != ed.path
+                && let Ok(relative) = ed.path.strip_prefix(&self.root)
+            {
+                file.relative = relative.to_string_lossy().into_owned();
+                file.path.clone_from(&ed.path);
+                changed = true;
+            }
+        }
+        if changed {
+            self.files.sort_by(|a, b| a.path.cmp(&b.path));
+        }
+    }
+
+    pub(super) fn check_active(&mut self, session: &mut Session, review: &Review) -> bool {
+        self.follow_moves(session);
+        let ed = session.active();
         let Some(file) = self.files.iter_mut().find(|file| file.path == ed.path) else {
             return false;
         };
@@ -304,8 +326,19 @@ impl ProjectReview {
         path: Option<&str>,
         forward: bool,
     ) {
+        // A chat link may still carry the path shown before the move.
+        let target = path
+            .and_then(|name| self.files.iter().find(|file| file.relative == name))
+            .and_then(|file| match &file.state {
+                State::Open(id, _) => Some(id.clone()),
+                _ => None,
+            });
+        self.follow_moves(session);
         let (start, count) = if let Some(path) = path {
-            let Some(i) = self.files.iter().position(|file| file.relative == path) else {
+            let Some(i) = self.files.iter().position(|file| match &target {
+                Some(id) => matches!(&file.state, State::Open(open, _) if open == id),
+                None => file.relative == path,
+            }) else {
                 return;
             };
             (i, 1)
@@ -679,6 +712,37 @@ mod tests {
         assert_eq!(position(s), ("c.txt".into(), 2));
         s.return_from_review(message);
         assert_eq!(position(s), ("origin.txt".into(), 4));
+    }
+
+    #[test]
+    fn review_follows_a_renamed_document_across_tabs() {
+        use untitled_core::editor::named::Builtin;
+
+        let dir = temp_project().unwrap();
+        let root = dir.path();
+        let db = root.join("session.sqlite");
+        for name in ["a.md", "b.md"] {
+            fs::write(root.join(name), "abcdefgh\n").unwrap();
+        }
+        let session = Session::open_locked(&db, vec![root.into()], |_| {}).unwrap();
+        let mut project = ProjectReview::new(root.into());
+        project.append(None, vec![proposal(root, "a.md", 1), proposal(root, "b.md", 2)], 0);
+        let mut rt = app(session, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
+        let s = &mut rt.state;
+        s.project_lint = Some(project);
+        s.review_command(GuiCommand::NextReview);
+        s.session.get_mut().builtin(Builtin::RenameFile, "z.md");
+        assert_eq!(s.session.get_mut().active().path, root.join("z.md"));
+        fs::write(root.join("a.md"), "unrelated\n").unwrap();
+        s.review_command(GuiCommand::NextReview);
+        assert_eq!(s.session.get_mut().active().path, root.join("b.md"));
+        s.decide_review(false);
+        assert_eq!(s.session.get_mut().active().path, root.join("z.md"));
+        s.session.get_mut().builtin(Builtin::RenameFile, "c.md");
+        s.decide_review(true);
+        assert_eq!(s.session.get_mut().active().buffer.text(), "aXcdefgh\n");
+        assert_eq!(fs::read_to_string(root.join("a.md")).unwrap(), "unrelated\n");
+        assert!(!s.project_lint.as_ref().unwrap().pending(s.reviews.get_mut()));
     }
 
     #[test]
