@@ -17,3 +17,4 @@ toasty-driver-sqlite.workspace = true
 tokio = { workspace = true, features = ["rt"] }
 untitled-history.workspace = true
 url.workspace = true
+uuid.workspace = true

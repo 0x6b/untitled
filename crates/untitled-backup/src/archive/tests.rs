@@ -26,11 +26,10 @@ fn restored_scratch_keeps_its_ed_thread_and_ime_learning() -> io::Result<()> {
     session.add(None)?;
     session.active().paste_markdown(Ok("原稿".into()));
     session.persist(&db)?;
-    let mut thread = chat::Thread {
-        document: Some(session.active().persistent_document_id().unwrap().into()),
-        draft: "未送信".into(),
-        ..Default::default()
-    };
+    let document = session.active().persistent_document_id().unwrap();
+    let uuid = untitled_store::revisions(&db, document)?[&1].uuid;
+    let mut thread =
+        chat::Thread { document: Some(document.into()), draft: "未送信".into(), ..Default::default() };
     drop(session);
     chat::Store::open(&chat::path(&db))?.save(&mut thread)?;
     let mut learning = ime::Rows::default();
@@ -41,6 +40,7 @@ fn restored_scratch_keeps_its_ed_thread_and_ime_learning() -> io::Result<()> {
     let mut session = editor::session::Session::restore(&db)?;
     assert_eq!(session.active().buffer.text(), "原稿");
     let document = session.active().persistent_document_id().unwrap();
+    assert_eq!(untitled_store::revisions(&db, document)?[&1].uuid, uuid);
     assert_eq!(
         chat::Store::open(&chat::path(&db))?
             .latest(Some(document))?
@@ -119,6 +119,38 @@ fn committed_wal_survives_without_migration_or_sidecars() -> Result<(), Box<dyn 
     create(&roots)?;
     assert!(!path.with_extension("sqlite-wal").exists());
     assert!(!path.with_extension("sqlite-shm").exists());
+    Ok(())
+}
+
+#[test]
+fn version_three_archive_upgrades_after_restore_and_keeps_the_original() -> Result<(), Box<dyn Error>> {
+    use crate::restore::Plan;
+
+    let dir = tempdir()?;
+    let roots = roots(&dir.path().canonicalize()?);
+    fs::create_dir_all(&roots.state)?;
+    let path = roots.state.join("session.sqlite");
+    let mut session = editor::session::Session::restore(&path)?;
+    session.add(None)?;
+    session.active().paste_markdown(Ok("旧稿".into()));
+    session.persist(&path)?;
+    let id = session.active().persistent_document_id().unwrap().to_owned();
+    drop(session);
+    Connection::open(&path)?.execute_batch(
+        "CREATE TABLE legacy AS SELECT document,id,parent,delta,created_at,updated_at FROM nodes;
+         DROP TABLE nodes;
+         ALTER TABLE legacy RENAME TO nodes;
+         PRAGMA user_version=3",
+    )?;
+    let archive = inspect(&create(&roots)?)?;
+    Plan::new(&roots)?.apply(&archive)?;
+    let mut session = editor::session::Session::restore(&path)?;
+    assert_eq!(session.active().buffer.text(), "旧稿");
+    let uuid = untitled_store::revisions(&path, &id)?[&1].uuid;
+    assert_eq!(uuid.get_version_num(), 7);
+    assert_eq!(editor::archive::read(&path, &id, 1)?, "旧稿");
+    let original = Connection::open(roots.state.join("session.pre-uuid.sqlite"))?;
+    assert_eq!(original.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?, 3);
     Ok(())
 }
 

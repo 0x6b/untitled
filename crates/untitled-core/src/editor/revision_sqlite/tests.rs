@@ -242,8 +242,11 @@ fn timestamps_distinguish_group_edits_from_checkpoints() -> Result<()> {
     let first_edit = clock();
     keys(session.active(), "iA");
     let end_first_edit = clock();
+    let uuid = session.active().buffer.undo.back().unwrap().uuid;
+    assert_eq!(uuid.get_version_num(), 7);
     sleep(time::Duration::from_millis(10));
     session.persist(&db)?;
+    assert_eq!(store::revisions(&db, &id)?[&2].uuid, uuid);
 
     let read = || timestamps(&db, &id, &file, 2);
     let first = read()?;
@@ -260,6 +263,7 @@ fn timestamps_distinguish_group_edits_from_checkpoints() -> Result<()> {
     sleep(time::Duration::from_millis(10));
     session.persist(&db)?;
     let second = read()?;
+    assert_eq!(store::revisions(&db, &id)?[&2].uuid, uuid);
     assert_eq!(first.map(|t| t.0), second.map(|t| t.0));
     assert!((last_edit..=end_last_edit).contains(&second[0].1));
     assert!(second[0].1 > first[0].1);

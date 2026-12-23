@@ -2,6 +2,7 @@ use std::{iter::from_fn, mem::swap, sync::Arc};
 
 use helix_core::{Assoc, ChangeSet, Range, Rope, Selection};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use super::Origins;
 
@@ -75,6 +76,8 @@ pub struct Revision {
     #[serde(skip)]
     pub ids: (i64, i64), // (this revision, parent), with 0 for the root
     #[serde(skip)]
+    pub uuid: Uuid,
+    #[serde(skip)]
     pub timestamps: (i64, i64), // first and last content edits, in Unix milliseconds
     #[serde(skip)]
     edit_bytes: usize,
@@ -93,6 +96,7 @@ impl Revision {
     pub fn new(ids: (i64, i64), now: i64, spans: Spans, origins: Arc<Origins>) -> Self {
         Self {
             ids,
+            uuid: Uuid::now_v7(),
             timestamps: (now, now),
             edit_bytes: 0,
             text: None,

@@ -52,7 +52,7 @@ fn stores_adopt_unversioned_data_and_refuse_newer_versions() -> Result<()> {
         };
         open()?;
         let version = match name {
-            "session" => 3,
+            "session" => 4,
             "chat" => 10,
             _ => 1,
         };
@@ -124,6 +124,9 @@ fn saved_blob_migration_keeps_branches_without_inventing_saves() -> Result<()> {
         &path,
         &[
             "DROP TABLE saved_blobs",
+            "ALTER TABLE nodes RENAME TO new_nodes",
+            "CREATE TABLE nodes AS SELECT document,id,parent,delta,created_at,updated_at FROM new_nodes",
+            "DROP TABLE new_nodes",
             "INSERT INTO nodes VALUES ('doc',1,0,x'01',1,1),
                 ('doc',2,1,x'02',2,2), ('doc',3,1,x'03',3,3)",
             "PRAGMA user_version=2",
@@ -131,7 +134,13 @@ fn saved_blob_migration_keeps_branches_without_inventing_saves() -> Result<()> {
         ],
     )?;
     session(&path)?;
-    assert_eq!(sql(&path, &["PRAGMA user_version"])?, 3);
+    assert_eq!(sql(&path, &["PRAGMA user_version"])?, 4);
+    let backup = dir.path().join("session.pre-uuid.sqlite");
+    assert_eq!(sql(&backup, &["PRAGMA user_version"])?, 2);
+    assert_eq!(sql(&backup, &["SELECT count(*) FROM nodes"])?, 3);
+    let valid = "SELECT count(DISTINCT uuid) FROM nodes WHERE length(uuid)=16
+                 AND substr(hex(uuid),13,1)='7' AND substr(hex(uuid),17,1) IN ('8','9','A','B')";
+    assert_eq!(sql(&path, &[valid])?, 3);
     assert_eq!(sql(&path, &["SELECT count(*) FROM saved_blobs"])?, 0);
     let branches = "SELECT count(*) FROM nodes WHERE document='doc' AND parent=1
                     AND delta IN (x'02',x'03')";
@@ -165,7 +174,7 @@ fn workspace_backups_are_required_once_before_upgrading() -> Result<()> {
     let dir = tempdir()?;
     let parent = dir.path().join("user's data");
     fs::create_dir(&parent)?;
-    for (name, version, current) in [("session", 1, 3), ("chat", 6, 10)] {
+    for (name, version, current) in [("session", 1, 4), ("chat", 6, 10)] {
         let path = parent.join(format!("{name}.sqlite"));
         let backup = parent.join(format!("{name}.pre-workspace.sqlite"));
         let open = || match name {

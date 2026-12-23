@@ -212,7 +212,7 @@ fn snapshot(path: &Path, limit: usize) -> Result<Vec<u8>> {
 fn database(path: &str, bytes: &[u8]) -> Result<i64> {
     let (max, checks): (i64, &[(i64, &str)]) = match path {
         "state/session.sqlite" => (
-            3,
+            4,
             &[
                 (0, "id, state, created_at, updated_at FROM workspaces"),
                 (
@@ -222,6 +222,7 @@ fn database(path: &str, bytes: &[u8]) -> Result<i64> {
                 (0, "document, id, parent, delta, created_at, updated_at FROM nodes"),
                 (0, "path, document, created_at, updated_at FROM file_bindings"),
                 (3, "document, revision, path, saved_at, hash_kind, blob_id FROM saved_blobs"),
+                (4, "uuid FROM nodes"),
             ],
         ),
         "state/ime.sqlite" => (

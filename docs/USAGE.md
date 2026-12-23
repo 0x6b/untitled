@@ -84,6 +84,8 @@ On desktop, `:q`, `:q!` and `:wq` close one tab. Closing the last tab in a proje
 
 Both editors share session data. The upgrade separates existing drafts and files without guessing project folders. Before upgrading each existing database, untitled saves `session.pre-workspace.sqlite` or `chat.pre-workspace.sqlite` next to it. These one-time snapshots include committed changes from the SQLite write-ahead log. They contain private drafts and conversations. An existing snapshot is never overwritten. If a snapshot cannot be created, that database's upgrade stops.
 
+Before adding UUIDs to existing revisions, untitled saves `session.pre-uuid.sqlite` in the same directory. The upgrade preserves revision numbers, branches and edit times.
+
 Older versions cannot open the upgraded databases. To roll back, quit both editors, move the upgraded databases and their `-wal` and `-shm` files aside, then copy each snapshot back under its original name (`session.sqlite` or `chat.sqlite`). **Snapshots do not include changes made after the upgrade.**
 
 ## Pickers and project search

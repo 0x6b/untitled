@@ -8729,6 +8729,7 @@ dependencies = [
  "helix-core",
  "serde",
  "untitled-text",
+ "uuid",
 ]
 
 [[package]]
@@ -8823,6 +8824,7 @@ dependencies = [
  "tokio",
  "untitled-history",
  "url",
+ "uuid",
 ]
 
 [[package]]

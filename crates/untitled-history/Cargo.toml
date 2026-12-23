@@ -8,3 +8,4 @@ license.workspace = true
 helix-core.workspace = true
 serde = { workspace = true, features = ["rc"] }
 untitled-text.workspace = true
+uuid = { workspace = true, features = ["v7"] }

@@ -22,6 +22,7 @@ use toasty::{
 use toasty_driver_sqlite::Sqlite;
 use tokio::runtime::Builder;
 use untitled_history::Revision;
+use uuid::Uuid;
 
 use super::schema::{backup_before_workspace, migrate, scalar};
 
@@ -72,6 +73,7 @@ async fn file_binding(db: &mut dyn Executor, path: &Path) -> Result<Option<FileB
 struct Node {
     document: String,
     id: i64,
+    uuid: Vec<u8>,
     parent: i64,
     delta: Vec<u8>,
     created_at: i64,
@@ -98,6 +100,22 @@ const SESSION_MIGRATIONS: &[&[&str]] = &[
         saved_at INTEGER NOT NULL, hash_kind TEXT NOT NULL, blob_id BLOB NOT NULL,
         PRIMARY KEY (document, path, hash_kind, blob_id, revision)
     ) WITHOUT ROWID"],
+    // Backfill all branches in one pass without loading deltas into the editor.
+    // UUIDv7: 48-bit migration time, version 7, RFC variant 10 and 74 random bits.
+    &[
+        "CREATE TABLE nodes_v4 (
+            document TEXT NOT NULL, id INTEGER NOT NULL, parent INTEGER NOT NULL,
+            delta BLOB NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+            uuid BLOB NOT NULL CHECK(typeof(uuid) = 'blob' AND length(uuid) = 16),
+            PRIMARY KEY (document, id), UNIQUE (document, uuid)
+        )",
+        "INSERT INTO nodes_v4 SELECT document, id, parent, delta, created_at, updated_at,
+            unhex(printf('%012x', unixepoch('subsec') * 1000) || '7' || substr(hex(randomblob(2)), 2)
+                || substr('89ab', 1 + (random() & 3), 1) || substr(hex(randomblob(8)), 2))
+         FROM nodes",
+        "DROP TABLE nodes",
+        "ALTER TABLE nodes_v4 RENAME TO nodes",
+    ],
 ];
 
 async fn connect(path: &Path) -> Result<Db> {
@@ -107,6 +125,7 @@ async fn connect(path: &Path) -> Result<Db> {
     let mut db = open_database(path).await?;
     backup_before_workspace(&mut db, &path.with_file_name("session.pre-workspace.sqlite"), 1)
         .await?;
+    backup_before_workspace(&mut db, &path.with_file_name("session.pre-uuid.sqlite"), 3).await?;
     migrate(&mut db, "session", &[], SESSION_MIGRATIONS)
         .await
         .map_err(Error::other)?;
@@ -129,6 +148,7 @@ impl Node {
             return Err(invalid_graph());
         }
         let mut revision: Revision = from_slice(&self.delta)?;
+        revision.uuid = Uuid::from_slice(&self.uuid).map_err(|_| invalid_graph())?;
         revision.ids = (self.id, self.parent);
         revision.timestamps = (self.created_at, self.updated_at);
         Ok(revision)
@@ -402,7 +422,7 @@ pub fn save<T: Serialize>(
             for r in revisions {
                 let (id, parent) = r.ids;
                 if id > saved {
-                    new.push((id, parent, r.timestamps, to_vec(r)?));
+                    new.push((id, parent, r.uuid, r.timestamps, to_vec(r)?));
                 } else if id == saved && saved != 0 {
                     update = Some((r.timestamps.1, to_vec(r)?));
                 }
@@ -424,11 +444,12 @@ pub fn save<T: Serialize>(
             let mut new = new.into_iter().peekable();
             while new.peek().is_some() {
                 let mut batch = Node::create_many();
-                for (id, parent, (created_at, updated_at), delta) in new.by_ref().take(128) {
+                for (id, parent, uuid, (created_at, updated_at), delta) in new.by_ref().take(128) {
                     batch = batch.item(
                         Node::create()
                             .document(document)
                             .id(id)
+                            .uuid(uuid.as_bytes().to_vec())
                             .parent(parent)
                             .delta(delta)
                             .created_at(created_at)
