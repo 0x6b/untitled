@@ -19,6 +19,7 @@ pub struct MarkdownMap {
     pub text: String,
     pub index: RowIndex,
     labels: Vec<Label>,
+    show_source: bool,
     headings: Vec<(Range<usize>, usize, String)>,
 }
 
@@ -42,9 +43,11 @@ impl MarkdownMap {
             }
         }
         self.update(&editor.path, editor.buffer.text_version(), original.text, &lines);
+        self.show_source = editor.mode() == Mode::Select;
     }
 
     pub fn update(&mut self, path: &Path, version: &TextVersion, text: &str, lines: &[usize]) {
+        self.show_source = false;
         if !path.as_os_str().is_empty() && !is_markdown(path) {
             *self = Self::default();
             return;
@@ -140,8 +143,13 @@ impl MarkdownMap {
         }
     }
 
+    // Keep the compact layout cached while Select uses document coordinates.
+    fn active_labels(&self) -> &[Label] {
+        if self.show_source { &[] } else { &self.labels }
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.labels.is_empty()
+        self.active_labels().is_empty()
     }
 
     pub fn heading_before(&self, top: usize) -> Option<(usize, usize, &str)> {
@@ -151,9 +159,10 @@ impl MarkdownMap {
     }
 
     pub fn source_at(&self, at: usize) -> usize {
-        match self.labels.partition_point(|l| l.display.start <= at).checked_sub(1) {
+        let labels = self.active_labels();
+        match labels.partition_point(|l| l.display.start <= at).checked_sub(1) {
             Some(i) => {
-                let l = &self.labels[i];
+                let l = &labels[i];
                 if at < l.display.end {
                     l.first + (at - l.display.start)
                 } else {
@@ -165,9 +174,10 @@ impl MarkdownMap {
     }
 
     pub fn display_at(&self, at: usize) -> usize {
-        match self.labels.partition_point(|l| l.source.start <= at).checked_sub(1) {
+        let labels = self.active_labels();
+        match labels.partition_point(|l| l.source.start <= at).checked_sub(1) {
             Some(i) => {
-                let l = &self.labels[i];
+                let l = &labels[i];
                 if at < l.source.end {
                     l.display.start + (if at < l.end { at.max(l.first) } else { l.last } - l.first)
                 } else {
@@ -179,20 +189,22 @@ impl MarkdownMap {
     }
 
     pub fn contains(&self, at: usize) -> bool {
-        self.labels
-            .get(self.labels.partition_point(|l| l.display.end <= at))
+        let labels = self.active_labels();
+        labels
+            .get(labels.partition_point(|l| l.display.end <= at))
             .is_some_and(|l| l.display.contains(&at))
     }
 
     pub fn source_boundary(&self, at: usize) -> usize {
-        match self.labels.binary_search_by_key(&at, |l| l.display.start) {
-            Ok(i) => self.labels[i].source.start,
+        let labels = self.active_labels();
+        match labels.binary_search_by_key(&at, |l| l.display.start) {
+            Ok(i) => labels[i].source.start,
             Err(_) => self.source_at(at),
         }
     }
 
     pub fn move_cursor(&mut self, editor: &mut Editor, key: KeyCode) -> bool {
-        if !matches!(editor.mode(), Mode::Normal | Mode::Select) {
+        if editor.mode() != Mode::Normal {
             return false;
         }
         self.update(&editor.path, editor.buffer.text_version(), editor.buffer.text(), &[]);
@@ -200,15 +212,7 @@ impl MarkdownMap {
             return false;
         }
         let cells = self.index.layout(&self.text, editor.wrap_cols);
-        let selecting = editor.mode() == Mode::Select;
-        editor.move_on_display(
-            key,
-            &cells,
-            |at| self.display_at(at),
-            |at| {
-                if selecting { self.source_boundary(at) } else { self.source_at(at) }
-            },
-        )
+        editor.move_on_display(key, &cells, |at| self.display_at(at), |at| self.source_at(at))
     }
 }
 
@@ -218,12 +222,13 @@ fn unnamed_drafts_show_labels_until_saved_as_plain_text() {
     let mut view = MarkdownMap::default();
     for (mode, expected) in [
         (Mode::Normal, "[link]\n\n[map]"),
-        (Mode::Select, "[link]\n\n[map]"),
+        (Mode::Select, "[link](url)\n\n![map](map.png)"),
+        (Mode::Normal, "[link]\n\n[map]"),
         (Mode::Insert, "[link](url)\n\n[map]"),
     ] {
         editor.set_mode(mode);
         view.prepare(&editor, &editor.buffer.layout(40), true);
-        assert_eq!(view.text, expected);
+        assert_eq!(if view.is_empty() { editor.buffer.text() } else { &view.text }, expected);
     }
     editor.path = "note.txt".into();
     view.prepare(&editor, &editor.buffer.layout(40), true);
@@ -231,7 +236,7 @@ fn unnamed_drafts_show_labels_until_saved_as_plain_text() {
 }
 
 #[test]
-fn only_insert_cursors_expand_their_markdown_paragraphs() {
+fn insert_cursors_expand_only_their_markdown_paragraphs() {
     let source = "# [章](a)\n本文\n![図](map.png) [補足](b)\n\n- [次](c)\n- [末](d)";
     let mut editor = Editor::from_text(source.into());
     editor.path = "note.md".into();
@@ -286,34 +291,34 @@ fn preedit_between_compact_links_maps_back_to_the_document() {
 }
 
 #[test]
-fn compact_selection_moves_by_visible_cells_and_yanks_source() {
+fn select_moves_into_link_destinations_and_yanks_source() {
     let source = "[猫](https://example.org)![図](map.png)後";
     let mut editor = Editor::from_text(source.into());
     editor.path = "note.md".into();
     editor.wrap_cols = 40;
     let mut view = MarkdownMap::default();
     let mut register = Vec::new();
-    editor.key_with_register(KeyCode::Char('v'), &mut register);
     editor.key_with_register(KeyCode::Char('2'), &mut register);
     assert!(view.move_cursor(&mut editor, KeyCode::Right));
     assert_eq!(view.text, "[猫][図]後");
-    assert_eq!(&source[editor.external_selection()], "[猫](https://example.org)");
-    assert!(view.move_cursor(&mut editor, KeyCode::Char('l')));
-    assert_eq!(view.display_at(editor.buffer.head()), "[猫]".len());
-    assert!(view.move_cursor(&mut editor, KeyCode::Left));
-    assert_eq!(view.display_at(editor.buffer.head()), "[猫".len());
-    assert_eq!(editor.buffer.highlight(view.source_at(4)), Some(true));
-    assert_eq!(editor.buffer.highlight(view.source_at(5)), None);
-    editor.key_with_register(KeyCode::Char('3'), &mut register);
-    assert!(view.move_cursor(&mut editor, KeyCode::Char('l')));
-    let before = view.display_at(editor.buffer.head());
+    assert_eq!(editor.buffer.head(), "[猫".len());
+    editor.key_with_register(KeyCode::Char('v'), &mut register);
+    view.prepare(&editor, &editor.buffer.layout(40), true);
+    assert!(view.is_empty());
+    assert_eq!(view.images[0].1, "map.png");
+    for key in [KeyCode::Right, KeyCode::Char('l')] {
+        assert!(!view.move_cursor(&mut editor, key));
+        editor.key_with_register(key, &mut register);
+    }
+    assert_eq!(view.display_at(editor.buffer.head()), source.find("https").unwrap());
+    assert_eq!(&source[editor.external_selection()], "](h");
     editor.key_with_register(KeyCode::Char('y'), &mut register);
-    assert_eq!(register, ["[猫](https://example.org)![図](map.png)"]);
+    assert_eq!(register, ["](h"]);
     assert_eq!(editor.buffer.text(), source);
     assert!(editor.mode() == Mode::Normal && !editor.external_selection().is_empty());
     view.prepare(&editor, &editor.buffer.layout(40), true);
     assert_eq!(view.text, "[猫][図]後");
-    assert_eq!(view.display_at(editor.buffer.head()), before);
+    assert_eq!(view.display_at(editor.buffer.head()), "[猫".len());
 }
 
 #[test]
@@ -323,22 +328,23 @@ fn backward_image_selection_keeps_its_anchor_and_edits_source() {
     editor.wrap_cols = 8;
     let mut view = MarkdownMap::default();
     let mut register = Vec::new();
-    editor.key_with_register(KeyCode::Char('3'), &mut register);
-    assert!(view.move_cursor(&mut editor, KeyCode::Right));
+    let at = editor.buffer.text().find("p.png").unwrap();
+    editor.set_external_selection(at..at);
+    view.prepare(&editor, &editor.buffer.layout(8), true);
+    assert_eq!(view.display_at(at), "a[図".len());
     editor.key_with_register(KeyCode::Char('v'), &mut register);
-    assert!(view.move_cursor(&mut editor, KeyCode::Down));
-    assert_eq!(&editor.buffer.text()[editor.buffer.head()..], "56");
-    assert!(view.move_cursor(&mut editor, KeyCode::Up));
-    for _ in 0..2 {
-        assert!(view.move_cursor(&mut editor, KeyCode::Char('h')));
+    view.prepare(&editor, &editor.buffer.layout(8), true);
+    assert_eq!(view.display_at(editor.buffer.head()), at);
+    for key in [KeyCode::Left, KeyCode::Char('h')] {
+        assert!(!view.move_cursor(&mut editor, key));
+        editor.key_with_register(key, &mut register);
     }
-    assert_eq!(editor.buffer.head(), 1);
+    assert_eq!(&editor.buffer.text()[editor.external_selection()], "map");
     editor.key_with_register(KeyCode::Char('c'), &mut register);
-    assert_eq!(editor.buffer.text(), "ab\n123456");
     assert!(editor.mode() == Mode::Insert);
     assert!(!view.move_cursor(&mut editor, KeyCode::Char('l')));
     editor.key_with_register(KeyCode::Char('l'), &mut register);
-    assert_eq!(editor.buffer.text(), "alb\n123456");
+    assert_eq!(editor.buffer.text(), "a![図](l.png)b\n123456");
 }
 
 #[test]

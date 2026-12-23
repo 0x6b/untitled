@@ -221,7 +221,7 @@ impl Editor {
         self.run_action(action, &mut Vec::new());
         true
     }
-    /// Move through visible cells while keeping all selections in document bytes.
+    /// Move Normal mode cursors through visible cells in a compact layout.
     pub fn move_on_display(
         &mut self,
         key: K,
@@ -229,8 +229,7 @@ impl Editor {
         display_at: impl Fn(usize) -> usize,
         source_at: impl Fn(usize) -> usize,
     ) -> bool {
-        let extend = self.mode() == Mode::Select;
-        let Some(nav) = self.navigation() else { return false };
+        let InputState::Normal(nav) = &mut self.input else { return false };
         if nav.pending != Pending::None {
             return false;
         }
@@ -243,13 +242,6 @@ impl Editor {
         self.msg.clear();
         let doc = self.buffer.document();
         let text = doc.slice(..);
-        let source = |at| doc.byte_to_char(source_at(at));
-        let next = |at: usize, count| {
-            cells.text[at..]
-                .grapheme_indices(true)
-                .nth(count)
-                .map_or(cells.text.len(), |(i, _)| at + i)
-        };
         let sel = self.buffer.selection(&doc).transform(|r| {
             let at = display_at(doc.char_to_byte(r.cursor(text)));
             let mut visual = None;
@@ -258,24 +250,17 @@ impl Editor {
                     .grapheme_indices(true)
                     .nth_back(n - 1)
                     .map_or(0, |(i, _)| i),
-                MoveCharRight => next(at, n),
+                MoveCharRight => cells.text[at..]
+                    .grapheme_indices(true)
+                    .nth(n)
+                    .map_or(cells.text.len(), |(i, _)| at + i),
                 _ => {
                     let (to, col) = visual_target(cells, at, r, action == MoveVisualLineDown, n);
                     visual = Some((0, col));
                     to
                 }
             };
-            let mut range = if extend {
-                // The last visible cell can cover several source characters.
-                let anchor = display_at(doc.char_to_byte(r.flip().cursor(text)));
-                if anchor <= to {
-                    Range::new(source(anchor), source(next(to, 1)))
-                } else {
-                    Range::new(source(next(anchor, 1)), source(to))
-                }
-            } else {
-                Range::point(source(to))
-            };
+            let mut range = Range::point(doc.byte_to_char(source_at(to)));
             range.old_visual_position = visual;
             range
         });
