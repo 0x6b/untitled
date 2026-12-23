@@ -103,6 +103,6 @@ The desktop editor uses [icons adapted from Zed](assets/icons/NOTICE-Zed). See t
 
 Ed's [writing skills](docs/USAGE.md#writing-guidance-and-skills) include an adaptation of [yomiyasu-pocket](https://github.com/nanaism/yomiyasu-pocket) by nanaism ([MIT](crates/untitled-assistant/src/defaults/yomiyasu/LICENSE)).
 
-See also the licenses for the bundled [Warpnine Mono](assets/fonts/LICENSE-Warpnine), [JetBrains Mono](assets/fonts/LICENSE-JetBrainsMono) and [Noto Color Emoji](assets/fonts/LICENSE-Emoji) fonts and the [Shizuku engine and Japanese input data](crates/untitled-ime/assets/NOTICE).
+See also the licenses for the bundled [Warpnine Sans and Mono](assets/fonts/LICENSE-Warpnine), [JetBrains Mono](assets/fonts/LICENSE-JetBrainsMono) and [Noto Color Emoji](assets/fonts/LICENSE-Emoji) fonts and the [Shizuku engine and Japanese input data](crates/untitled-ime/assets/NOTICE).
 
 The [syntax highlighting queries](assets/queries) and [PaperColor Light theme](assets/themes/papercolor-light.toml) are based on Helix and retain the [Mozilla Public License 2.0](LICENSE-MPL-2.0). The [GhostText patch](docs/ghosttext) includes the upstream MIT notice for the GhostText code it contains.

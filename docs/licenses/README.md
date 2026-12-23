@@ -7,7 +7,7 @@ Keep the `licenses/` folder with the application. In the Windows ZIP, `SOURCE.tx
 | `LICENSE` | Untitled and the Shizuku conversion engine (GPL-3.0-or-later) |
 | `FileKey/` | FileKey reference implementation (GPL-3.0-or-later) and its MIT dependencies. See `crates/untitled-backup/web/README.md` in the application source for the pinned revision and build instructions. |
 | `LICENSE-MPL-2.0` | Helix code, syntax queries and the PaperColor Light theme (MPL 2.0) |
-| `LICENSE-Warpnine`, `LICENSE-JetBrainsMono`, `LICENSE-Emoji` | Warpnine Mono, JetBrains Mono and Noto Color Emoji (SIL Open Font License 1.1) |
+| `LICENSE-Warpnine`, `LICENSE-JetBrainsMono`, `LICENSE-Emoji` | Warpnine Sans, Warpnine Mono, JetBrains Mono and Noto Color Emoji (SIL Open Font License 1.1) |
 | `LICENSE-gh-mdp`, `LICENSE-github-markdown-css`, `LICENSE-octicons` | Markdown preview code, styles and icons (MIT) |
 | `NOTICE-Zed`, `LICENSE-Zed`, `LICENSE-Lucide`, `LICENSE-Phosphor` | Zed desktop icons and upstream Lucide, Feather and Phosphor notices (GPL-3.0-or-later, ISC, MIT) |
 | `LICENSE-yomiyasu` | Ed's adaptation of nanaism's yomiyasu-pocket (MIT) |

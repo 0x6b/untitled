@@ -328,6 +328,7 @@ pub(super) fn app(
         include_bytes!("../../../assets/fonts/JetBrainsMono-Bold.ttf"),
         include_bytes!("../../../assets/fonts/WarpnineMono-Regular.ttf"),
         include_bytes!("../../../assets/fonts/WarpnineMono-Bold.ttf"),
+        include_bytes!("../../../assets/fonts/WarpnineSans-VF.ttf"),
         include_bytes!("../../../assets/fonts/NotoColorEmoji.ttf"),
     ];
     let font = Font::load(&file);
