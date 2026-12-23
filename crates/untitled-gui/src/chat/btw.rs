@@ -1,17 +1,11 @@
 use agents::spinner;
-use rune::Icon;
 use rune_kit::{Collapsible, ControlSize};
 #[cfg(test)]
 use tempfile::tempdir;
 use untitled_store::chat::Aside;
 
 use super::*;
-
-static COMMENT: Icon = Icon {
-    name: "side-chat",
-    view: 16.,
-    body: r#"<path d="M2 2.5H14V11H8L4 14V11H2Z" stroke="currentColor" stroke-linejoin="round"/>"#,
-};
+use crate::icons::COMMENT;
 
 pub(super) fn button(kit: &Kit, metrics: Metrics, btw: bool) -> El {
     let label = if btw { "Back to main (Esc)" } else { "Start a side chat (/btw)" };

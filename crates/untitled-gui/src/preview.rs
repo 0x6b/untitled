@@ -35,9 +35,7 @@ use reqwest::Url;
 #[cfg(test)]
 use rune::WheelEvent;
 use rune::{Color, El, GrowthSpec, ScrollSource, ScrollSpec, Tx, col, row};
-use rune_kit::{
-    ControlSize, IconButton, IconButtonVariant, Kit, ScrollBar, glyphs::COPY, markdown::Rendered,
-};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, ScrollBar, markdown::Rendered};
 use serde_json::to_string;
 #[cfg(test)]
 use tempfile::tempdir;
@@ -58,6 +56,7 @@ use crate::tests;
 use crate::{
     Mode, Panel, Workspace,
     context::Menu,
+    icons::COPY,
     inline_images::read_local,
     markdown::MarkdownView,
     review::{ReviewCard, source_changes},

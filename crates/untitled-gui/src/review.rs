@@ -11,10 +11,7 @@ use rune::{
     row, text,
     text::{RichLayoutOptions, measure_line_metrics_with},
 };
-use rune_kit::{
-    Kit, ScrollBar, SidebarHeader,
-    glyphs::{CHECK, CHEVRON_DOWN, CHEVRON_UP, CLOSE},
-};
+use rune_kit::{Kit, ScrollBar, SidebarHeader};
 #[cfg(feature = "textlint")]
 use tokio::runtime::Builder;
 use unicode_segmentation::UnicodeSegmentation;
@@ -23,7 +20,11 @@ use untitled_core::editor::{Editor, named::GuiCommand};
 
 #[cfg(feature = "textlint")]
 use crate::textlint::lint;
-use crate::{Mode, Workspace, view::Metrics};
+use crate::{
+    Mode, Workspace,
+    icons::{CHECK, CHEVRON_DOWN, CHEVRON_UP, CLOSE},
+    view::Metrics,
+};
 
 impl Workspace {
     pub fn decide_review(&mut self, accept: bool) {

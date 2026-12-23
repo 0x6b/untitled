@@ -1,6 +1,8 @@
 use rune::{El, ScrollSpec, col, icon, row, text};
-use rune_kit::{Keybind, Kit, Placement, Popover, ScrollBar, glyphs::CHEVRON_RIGHT};
+use rune_kit::{Keybind, Kit, Placement, Popover, ScrollBar};
 use untitled_core::editor::KeyHelp;
+
+use crate::icons::CHEVRON_RIGHT;
 
 pub fn overlay(kit: &Kit, help: KeyHelp, width: f32, height: f32, pane: usize) -> Vec<El> {
     let cap = |key: &str| Keybind::new(&[key]).keep_case().build(kit);

@@ -13,11 +13,7 @@ use rune::{
     Cx, El, GrowthSpec, ScrollSpec, Span, TextHighlight, TextStyle, Tx, col, color::Color, el,
     icon, row, text,
 };
-use rune_kit::{
-    IconButton, IconButtonVariant, Kit, MissingImage, ScrollBar, SidebarHeader,
-    glyphs::{CLOCK, CLOSE, COPY, SEARCH},
-    shell,
-};
+use rune_kit::{IconButton, IconButtonVariant, Kit, MissingImage, ScrollBar, SidebarHeader, shell};
 use untitled_assistant::definitions::Definitions;
 use untitled_core::{
     editor::{Editor, Mode, Pending as EditorPending, action::Action, session::Session},
@@ -33,6 +29,7 @@ use untitled_store::chat::{
 use crate::{
     GuiCommand, K, Mods, Workspace,
     ed::{Conversation, Conversations},
+    icons::{CLOCK, CLOSE, COPY, SEARCH},
     markdown::MarkdownView,
     sidebar::FilePreview,
     view::{Metrics, caret_color, preedit_run, wheel_steps},

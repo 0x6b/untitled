@@ -1,30 +1,18 @@
 use std::fmt::Write as _;
 
-use rune::{Color, El, Icon, Tx, col, icon, text};
+use rune::{Color, El, Tx, col, icon, text};
 use rune_kit::{
     Kit, SidebarHeader, Tree, TreeItem, TreeStyle,
-    glyphs::{EYE, STAR_FILLED},
     shell::{Sidebar, SplitPane},
 };
 
 use super::{History, Preview, Version, stats::Counts};
 use crate::{
     K, Menu, Mods, Panel, SidebarFocus, Workspace,
+    icons::{COMMIT, EYE, FILTER, STAR_FILLED},
     review::change_colors,
     sidebar::FilePreview,
     view::{Metrics, solid_background},
-};
-
-static FILTER: Icon = Icon {
-    name: "filter-history",
-    view: 16.,
-    body: r#"<path d="M1 3H15M3.5 8H12.5M6 13H10" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"/>"#,
-};
-
-static COMMIT: Icon = Icon {
-    name: "commit",
-    view: 16.,
-    body: r#"<path d="M1 8h3.5M11.5 8H15" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="8" r="3.5" stroke="currentColor" stroke-width="1.5" fill="none"/>"#,
 };
 
 impl History {

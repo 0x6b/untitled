@@ -1,11 +1,8 @@
 use std::collections::HashSet;
 
 use jiff::{Timestamp, ZonedDateTime};
-use rune::{Beat, Easing, El, Icon, Label, Link, Sequence, Tx, col, el, icon, labels, row, text};
-use rune_kit::{
-    Button, Collapsible, ControlSize, Kit, MissingImage,
-    glyphs::{CHECK, CIRCLE_X, CLOSE},
-};
+use rune::{Beat, Easing, El, Label, Link, Sequence, Tx, col, el, icon, labels, row, text};
+use rune_kit::{Button, Collapsible, ControlSize, Kit, MissingImage};
 #[cfg(test)]
 use tempfile::tempdir;
 use untitled_assistant::ed::AgentEvent;
@@ -14,14 +11,13 @@ use untitled_markdown::reply_sections;
 use untitled_store::chat::{ResearchOutcome as Outcome, ResearchRecord as Record};
 
 use super::{Sidebar, skills::reference_links};
-use crate::{Workspace, markdown::MarkdownView};
+use crate::{
+    Workspace,
+    icons::{CHECK, CIRCLE_X, CLOSE, FILE},
+    markdown::MarkdownView,
+};
 
 pub(super) fn spinner(kit: &Kit) -> El {
-    static FILE: Icon = Icon {
-        name: "ed-writing",
-        view: 16.,
-        body: r#"<path d="M3.5 1H9L13.5 5.5V14a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1ZM9 1v3.5a1 1 0 0 0 1 1h3.5" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/>"#,
-    };
     // Slide each stroke into its own clip, then fade all three together.
     const FPS: f32 = 15.;
     const RADIUS: f32 = 0.7;
@@ -37,7 +33,7 @@ pub(super) fn spinner(kit: &Kit) -> El {
         ];
         (width, beats)
     }
-    const LINES: [(f32, [Beat; 6]); 3] = [write(7., 2.), write(7., 14.), write(4.5, 26.)];
+    const LINES: [(f32, [Beat; 6]); 3] = [write(5., 2.), write(5., 14.), write(3., 26.)];
     let ink = kit.c.border_focus;
     let size = kit.text_size(16.);
     let mut file = el().size(16., 16.).child(icon(&FILE, 16.).color(ink));
@@ -50,7 +46,7 @@ pub(super) fn spinner(kit: &Kit) -> El {
             .sequence(Sequence::new(beats).repeating().fps(FPS));
         file = file.child(
             el().size(width, 2. * RADIUS)
-                .absolute(4.5, 7. + i as f32 * 2.5 - RADIUS)
+                .absolute(5.5, 7.5 + i as f32 * 2. - RADIUS)
                 .pixel_snap(false)
                 .clip_rounded(RADIUS)
                 .child(stroke),

@@ -33,7 +33,6 @@ use rune::{Color, El, Ime, ScrollSpec, TextHighlight, TextStyle, Tx, col, el, te
 use rune_kit::{
     Button, ButtonVariant, ControlSize, FileNode, FileTree, IconButton, IconButtonVariant, Kit,
     Markdown, MissingImage, ScrollBar, SidebarHeader, Tree, TreeItem, TreeModel, TreeStyle,
-    glyphs::{CLOSE, EYE},
     markdown::Highlight,
     shell::{Sidebar, SplitPane},
 };
@@ -59,6 +58,7 @@ use crate::tests::repeat_key;
 use crate::{
     GuiCommand, K, Menu, Mods, Panel, Session, SidebarFocus, Workspace,
     git_marks::blue,
+    icons::{CLOSE, EYE},
     markdown::MarkdownView,
     palette::prompt_field,
     review::change_colors,

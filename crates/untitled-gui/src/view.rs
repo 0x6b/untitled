@@ -6,7 +6,6 @@ use rune::{
 use rune_kit::{
     Button, ControlSize, Dialog, IconButton, IconButtonVariant, KeybindMetrics, Kit, MenuItem,
     Placement, SidebarHeader, Toast, ToastRegion,
-    glyphs::{CLOCK, CLOSE, EYE, FILE_TEXT, FOLDER, PLUS, SPARKLE},
     shell::{
         SplitPane, SplitView, TabItem, TabOrientation, TabOverflow::Scroll, TabStrip,
         WindowTitlebar,
@@ -22,18 +21,19 @@ use untitled_presentation::tab_title;
 #[cfg(all(target_os = "macos", feature = "ime"))]
 use crate::macos_ime::CAPTURE_JIS;
 use crate::{
-    Panel, Session, SidebarFocus, Workspace, chat::search_preview, context::Menu,
-    inline_images::paste_png, palette::build, pane::candidates, search::panel,
+    Panel, Session, SidebarFocus, Workspace,
+    chat::search_preview,
+    context::Menu,
+    icons::{CLOCK, CLOSE, EYE, FOLDER, OUTLINE, PLUS, SPARKLE, TERMINAL},
+    inline_images::paste_png,
+    palette::build,
+    pane::candidates,
+    search::panel,
     sidebar::FilePreview,
 };
 
 const DIVIDER: f32 = 1.;
 static APP_ICON: Icon = Icon::svg("untitled", include_str!("../../../assets/icon/untitled.svg"));
-static TERMINAL: Icon = Icon {
-    name: "terminal",
-    view: 16.,
-    body: r#"<path d="M2 3.5L6.5 8 2 12.5M8 12.5H14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
 pub const PANEL_BUTTONS: f32 = 134.;
 pub const TITLE_HEIGHT: f32 = if cfg!(target_os = "macos") { 34. } else { 28. };
 
@@ -98,7 +98,7 @@ impl Panel {
     fn icon(self) -> &'static Icon {
         match self {
             Self::Files => &FOLDER,
-            Self::Outline => &FILE_TEXT,
+            Self::Outline => &OUTLINE,
             Self::History => &CLOCK,
             Self::Preview => &EYE,
             Self::Terminal => &TERMINAL,

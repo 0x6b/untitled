@@ -9,6 +9,7 @@ mod font;
 mod ghosttext;
 mod git_marks;
 mod history;
+mod icons;
 mod inline_images;
 mod input;
 mod ipc;
