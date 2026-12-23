@@ -546,7 +546,7 @@ Document and chat addresses depend on the local session and chat databases. Line
 
 <kbd>Space</kbd> <kbd>o</kbd> supports links with a heading fragment such as `notes.md#決定事項`.
 
-In the desktop editor, supported inline links and images appear as `[label]` in scratch tabs, GhostText drafts, and `.md` and `.markdown` files. Only Insert mode expands the Markdown source, and only in paragraphs containing a cursor. Selecting the whole `[label]` with the arrow keys and pressing <kbd>y</kbd> copies the original Markdown, including the destination. Press <kbd>Space</kbd> <kbd>o</kbd> to open the link under the cursor. The terminal editor always shows the source.
+In the desktop editor, Normal mode shows supported inline links and images as `[label]` in scratch tabs, GhostText drafts, and `.md` and `.markdown` files. Press <kbd>v</kbd> to enter Select mode and reveal all link and image destinations. Select the text you want to replace and press <kbd>c</kbd> to change it. Insert mode shows the source only in paragraphs containing a cursor. Press <kbd>Space</kbd> <kbd>o</kbd> to open the link under the cursor. The terminal editor always shows the source.
 
 Once a heading scrolls out of view, its title stays at the top of the pane on a single dimmed line. The number of `#` marks shows its level. Click it to return to the heading. Only the most recent heading appears, even in nested sections.
 
