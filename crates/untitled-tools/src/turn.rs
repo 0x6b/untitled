@@ -28,7 +28,7 @@ use super::{
     project::{Project, ProjectEdits},
     tools::{
         self, CreateScratch, Cursor, Find, GetOutline, Page, ProposeEdits, ReadConversation,
-        ReadDocument, ReadProjectFile, ReadRevision, ReadUri, Scope, Search, SearchConversations,
+        ReadDocument, ReadProjectFile, ReadUri, Scope, Search, SearchConversations,
         SearchHistory, SearchProject, SearchSource, Tool,
     },
 };
@@ -248,12 +248,10 @@ impl Document {
                 start_line,
                 end_line,
             })?,
-            Uri::Doc(id, Some(revision)) => self.read_revision(&ReadRevision {
-                document_id: Some(id),
-                revision,
-                start_line,
-                end_line,
-            })?,
+            Uri::Doc(id, Some(revision)) => {
+                let text = self.revision(Some(&id), revision)?;
+                Lines::new(&text).read(start_line, end_line)?
+            }
             Uri::File(_) | Uri::Project(..) => {
                 let project = self.project.as_ref().ok_or("No active Project")?;
                 let path = match &source {
@@ -772,8 +770,11 @@ mod tests {
         let current = &first["tabs"]["results"][0]["uri"];
         assert_eq!(doc.call("read_uri", &json!({"uri":current}))["text"], "雨の今");
         let revision = &first["history"]["results"][0];
-        assert_eq!(revision["uri"], format!("untitled://doc/{id}/rev/{}#L1", revision["revision"]));
+        let uuid = untitled_store::revision_uuid(&doc.history, &id, 1).unwrap();
+        assert_eq!(revision["uri"], format!("untitled://doc/{id}/rev/{uuid}#L1"));
         assert_eq!(doc.call("read_uri", &json!({"uri":revision["uri"]}))["text"], "雨\n");
+        let old = format!("untitled://doc/{id}/rev/1#L1");
+        assert_eq!(doc.call("read_uri", &json!({"uri":old}))["text"], "雨\n");
         let range = format!("untitled://doc/{id}#L2-L3");
         assert_eq!(doc.call("read_uri", &json!({"uri":range}))["text"], "雨\n雨\n");
         assert_eq!(first["project"]["results"], json!([]));
@@ -1131,6 +1132,7 @@ mod tests {
 
     #[test]
     fn guessed_document_and_chat_ids_cannot_escape_the_turn_scope() {
+        use untitled_core::uri::RevisionRef;
         use untitled_store::chat::{Message, Role, Store, Thread};
         let dir = tempdir().unwrap();
         let db = dir.path().join("session.sqlite");
@@ -1145,6 +1147,7 @@ mod tests {
         };
         store.save(&mut foreign).unwrap();
         session.persist(&db).unwrap();
+        let uuid = untitled_store::revision_uuid(&db, &outside, 1).unwrap();
         let root = dir.path().join("project");
         create_dir(&root).unwrap();
         for project in [false, true] {
@@ -1194,7 +1197,8 @@ mod tests {
             assert_eq!(doc.call("read_uri", &json!({"uri":chat})), read);
             for denied in [
                 Uri::Doc(outside.clone(), None),
-                Uri::Doc(outside.clone(), Some(1)),
+                Uri::Doc(outside.clone(), Some(RevisionRef::Local(1))),
+                Uri::Doc(outside.clone(), Some(RevisionRef::Uuid(uuid))),
                 Uri::Chat(foreign.id, Some(0)),
                 Uri::Chat(foreign.id, None),
                 Uri::File(db.clone()),

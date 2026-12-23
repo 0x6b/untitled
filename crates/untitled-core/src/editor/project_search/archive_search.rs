@@ -140,7 +140,8 @@ pub(super) fn archived(
             }
         }
         let mut running = true;
-        visit(&scope.db, &id, |revision, _, text| {
+        visit(&scope.db, &id, |node, text| {
+            let revision = node.ids.0;
             if cancelled.load(Relaxed) {
                 return false;
             }

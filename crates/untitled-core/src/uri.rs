@@ -101,9 +101,24 @@ pub fn quoted(link: &str, selection: &str) -> String {
     result
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RevisionRef {
+    Local(i64),
+    Uuid(Uuid),
+}
+
+impl RevisionRef {
+    pub fn resolve(self, db: &Path, document: &str) -> io::Result<i64> {
+        match self {
+            Self::Local(id) => Ok(id),
+            Self::Uuid(uuid) => untitled_store::revision_id(db, document, uuid),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Uri {
-    Doc(String, Option<i64>),
+    Doc(String, Option<RevisionRef>),
     File(PathBuf),
     Project(String, PathBuf),
     /// Message positions are zero-based internally, one-based in links.
@@ -139,8 +154,10 @@ impl Display for Uri {
         match self {
             Self::Doc(id, rev) => {
                 write!(f, "untitled://doc/{id}")?;
-                if let Some(n) = rev {
-                    write!(f, "/rev/{n}")?;
+                match rev {
+                    Some(RevisionRef::Local(n)) => write!(f, "/rev/{n}")?,
+                    Some(RevisionRef::Uuid(uuid)) => write!(f, "/rev/{uuid}")?,
+                    None => {}
                 }
             }
             Self::Project(key, path) => {
@@ -199,7 +216,19 @@ impl FromStr for Uri {
             match path.split('/').collect::<Vec<_>>().as_slice() {
                 ["doc", id] | ["doc", id, "rev", _] => {
                     let id = Uuid::parse_str(id).map_err(|_| invalid())?;
-                    let rev = path.split_once("/rev/").map(|(_, n)| number(n)).transpose()?;
+                    let rev = match path.split_once("/rev/") {
+                        None => None,
+                        Some((_, n)) if n.contains('-') => {
+                            let uuid = Uuid::parse_str(n).map_err(|_| invalid())?;
+                            if uuid.get_version_num() != 7
+                                || uuid.get_variant() != uuid::Variant::RFC4122
+                            {
+                                return Err(invalid());
+                            }
+                            Some(RevisionRef::Uuid(uuid))
+                        }
+                        Some((_, n)) => Some(RevisionRef::Local(number(n)?)),
+                    };
                     Self::Doc(id.to_string(), rev)
                 }
                 ["chat", id] if lines.is_none() => Self::Chat(number(id)?, None),
@@ -285,7 +314,8 @@ mod tests {
             Uri::Chat(1, None),
             Uri::project(Path::new("Novel"), Path::new("drafts/草 稿(#1).md")),
             Uri::Lines(Box::new(Uri::File(file)), 3, 7),
-            Uri::Lines(Box::new(Uri::Doc(Uuid::new_v4().to_string(), Some(23))), 1, 1),
+            Uri::Doc(Uuid::new_v4().to_string(), Some(RevisionRef::Local(23))),
+            Uri::Doc(Uuid::new_v4().to_string(), Some(RevisionRef::Uuid(Uuid::now_v7()))),
         ] {
             assert_eq!(uri.to_string().parse::<Uri>().unwrap(), uri);
         }

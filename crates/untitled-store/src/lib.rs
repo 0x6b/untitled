@@ -10,5 +10,6 @@ pub mod suggestions;
 pub use session::inspection;
 pub use session::{
     Checkpoint, Document, Graph, HistoryRow, SavedBlob, bound_document, checkpoint, document,
-    documents, has_binding, history_rows, invalid_graph, load, move_binding, revisions, save,
+    documents, has_binding, history_rows, invalid_graph, load, move_binding, revision_id,
+    revision_uuid, revisions, save,
 };

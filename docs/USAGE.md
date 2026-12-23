@@ -526,7 +526,7 @@ Only new project saves record blob IDs. The session database upgrade preserves o
 Use `:copy-link` to follow the latest version or `:copy-permalink` to preserve the version you see now. Both copy Markdown. With just a cursor you get a link to the current line. With a selection you also get the selected text as a block quote. For example:
 
 ```markdown
-[第一章.md › 雨の朝](untitled://doc/UUID/rev/12#L5-L6)
+[第一章.md › 雨の朝](untitled://doc/UUID/rev/REVISION-UUID#L5-L6)
 
 > 雨の匂いで目が覚めた。
 > 窓を開けると、まだ街は眠っていた。
@@ -539,7 +539,8 @@ On desktop, right-click a tab for the whole document, the editor for the current
 | Address | Opens |
 |---|---|
 | `untitled://doc/UUID#L2-L4` | Lines 2 through 4 of the current document, including a closed scratch in its own workspace |
-| `untitled://doc/UUID/rev/12#L3` | A new scratch copy of stored revision 12 at line 3 |
+| `untitled://doc/UUID/rev/REVISION-UUID#L3` | A new scratch copy of the stored revision at line 3 |
+| `untitled://doc/UUID/rev/12#L3` | An older permalink to revision 12 in the original local history |
 | `untitled://chat/7/msg/2` | The second message in chat 7. Omit `/msg/2` for the conversation. The terminal shows read-only context. |
 | `file:///path/to/notes.md#L3` | A local file at its current path |
 | `untitled://project/KEY/notes.md#L3` | A file relative to the original active project, without its absolute directory in the citation |

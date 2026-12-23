@@ -915,8 +915,8 @@ fn archive_visits_branches_and_opens_by_identity() -> Result<()> {
     assert_eq!(rows.iter().map(|&(r, p, _)| (r, p)).collect::<Vec<_>>(), [(3, 1), (2, 1), (1, 0)]);
     assert_eq!(archive::read(&db, &scratch, 2)?, "猫旧案犬鳥星旧案月");
     let mut versions = Vec::new();
-    archive::visit(&db, &scratch, |r, updated, text| {
-        versions.push((r, updated, text.to_owned()));
+    archive::visit(&db, &scratch, |r, text| {
+        versions.push((r.ids.0, r.timestamps.1, text.to_owned()));
         true
     })?;
     versions.sort_unstable_by_key(|v| Reverse(v.0));
@@ -926,7 +926,7 @@ fn archive_visits_branches_and_opens_by_identity() -> Result<()> {
         assert_eq!(text, archive::read(&db, &scratch, r)?);
     }
     let mut visits = 0;
-    archive::visit(&db, &named, |_, _, text| {
+    archive::visit(&db, &named, |_, text| {
         visits += 1;
         assert_eq!(text, "原本👩‍💻");
         false
@@ -1021,7 +1021,7 @@ fn closed_ghosttext_replays_the_saved_head_as_a_detached_scratch() -> Result<()>
     assert_eq!(archive::revisions(&db, &id)?.len(), 3);
     assert_eq!(archive::read(&db, &id, 2)?, "ブラウザー👩‍💻旧案");
     let mut found = false;
-    archive::visit(&db, &id, |_, _, text| {
+    archive::visit(&db, &id, |_, text| {
         found |= text == "ブラウザー👩‍💻新案";
         true
     })?;

@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::Serialize;
 use untitled_core::{
     editor::archive::{Entry, Kind, read, revisions, visit, workspace_documents},
-    uri::Uri,
+    uri::{RevisionRef, Uri},
 };
 use untitled_store::chat::{self, Role, Store, context, review_detail, search, search_lineage};
 
@@ -188,7 +188,8 @@ impl Document {
                 continue;
             }
             let mut seen = HashSet::new();
-            visit(&self.history, &doc.id, |revision, updated_at, text| {
+            visit(&self.history, &doc.id, |node, text| {
+                let updated_at = node.timestamps.1;
                 if !(since..until).contains(&updated_at) {
                     return true;
                 }
@@ -202,13 +203,13 @@ impl Document {
                         skip -= 1;
                         continue;
                     }
-                    let base = Uri::Doc(doc.id.clone(), Some(revision));
+                    let base = Uri::Doc(doc.id.clone(), Some(RevisionRef::Uuid(node.uuid)));
                     results.push(HistoryHit {
                         uri: Uri::Lines(Box::new(base), index + 1, index + 1).to_string(),
                         document_id: doc.id.clone(),
                         title: doc.title.clone(),
                         kind: doc.kind,
-                        revision,
+                        revision: node.ids.0,
                         updated_at,
                         line: index + 1,
                         excerpt: excerpt(line, at, query.len()).into(),
@@ -445,21 +446,22 @@ impl Document {
         ))
     }
 
-    fn revision(&self, id: Option<&str>, revision: i64) -> ToolResult<String> {
+    pub(super) fn revision(&self, id: Option<&str>, revision: RevisionRef) -> ToolResult<String> {
         let id = id.or(self.current.as_deref()).ok_or(UNAVAILABLE)?;
         self.check_document(id)?;
+        let revision = revision.resolve(&self.history, id).map_err(|_| UNAVAILABLE)?;
         read(&self.history, id, revision).map_err(|_| UNAVAILABLE)
     }
 
     pub(super) fn read_revision(&self, args: &ReadRevision) -> ToolResult<TextPage> {
-        let text = self.revision(args.document_id.as_deref(), args.revision)?;
+        let text = self.revision(args.document_id.as_deref(), RevisionRef::Local(args.revision))?;
         Lines::new(&text).read(args.start_line, args.end_line)
     }
 
     pub(super) fn diff_revisions(&self, args: &DiffRevisions) -> ToolResult<RevisionDiff> {
         let id = args.document_id.as_deref();
-        let before = self.revision(id, args.from)?;
-        let after = self.revision(id, args.to)?;
+        let before = self.revision(id, RevisionRef::Local(args.from))?;
+        let after = self.revision(id, RevisionRef::Local(args.to))?;
         let input = InternedInput::new(before.as_str(), after.as_str());
         let mut diff = Diff::compute(Algorithm::Histogram, &input);
         diff.postprocess_lines(&input);
@@ -476,7 +478,7 @@ impl Document {
         &self,
         RestoreRevision { document_id, revision }: RestoreRevision,
     ) -> ToolResult<Action> {
-        Ok(Action::Scratch(self.revision(document_id.as_deref(), revision)?))
+        Ok(Action::Scratch(self.revision(document_id.as_deref(), RevisionRef::Local(revision))?))
     }
 
     pub(super) fn open_document(&self, args: OpenDocument) -> ToolResult<Action> {
@@ -486,7 +488,8 @@ impl Document {
             .find(|d| d.id == args.document_id)
             .ok_or(UNAVAILABLE)?;
         if doc.kind == Kind::GhostText {
-            return Ok(Action::Scratch(self.revision(Some(&doc.id), doc.current)?));
+            let text = self.revision(Some(&doc.id), RevisionRef::Local(doc.current))?;
+            return Ok(Action::Scratch(text));
         }
         Ok(Action::Open(args.document_id))
     }

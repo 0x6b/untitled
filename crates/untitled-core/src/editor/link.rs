@@ -11,7 +11,7 @@ use std::{
 use helix_core::{Rope, Selection};
 use percent_encoding::percent_decode_str;
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
-use untitled_store::checkpoint;
+use untitled_store::{checkpoint, revision_uuid};
 use url::Url;
 
 use super::{
@@ -20,7 +20,7 @@ use super::{
 };
 #[cfg(test)]
 use crate::test_support::tempdir;
-use crate::uri::{Uri, document_label, quoted};
+use crate::uri::{RevisionRef, Uri, document_label, quoted};
 
 pub(super) fn paste_destination(
     text: &str,
@@ -266,12 +266,14 @@ impl Session {
             return Err(Error::other("No revision to link yet"));
         }
         // Persist before ending the group: a failed write must not split Undo.
-        self.persist(self.sqlite_history.as_deref().unwrap())?;
+        let db = self.sqlite_history.as_deref().unwrap();
+        self.persist(db)?;
+        let uuid = revision_uuid(db, &id, revision)?;
         let ed = self.all_tabs_mut().nth(index).unwrap();
         if let InputState::Insert(state @ InsertState::Grouped) = &mut ed.input {
             *state = InsertState::Fresh;
         }
-        Ok(Uri::Doc(id, Some(revision)))
+        Ok(Uri::Doc(id, Some(RevisionRef::Uuid(uuid))))
     }
 
     pub fn copy_link(&mut self, index: usize, selection: bool, permanent: bool) -> Result<String> {
@@ -349,7 +351,7 @@ impl Session {
                     .ok_or_else(|| Error::other("No history"))?;
                 let state = checkpoint(db, &id)?.state;
                 check_editor(&decode_editor(&state)?)?;
-                let text = super::archive::read(db, &id, rev)?;
+                let text = super::archive::read(db, &id, rev.resolve(db, &id)?)?;
                 self.prepare_scratch();
                 self.add(None)?;
                 self.active().replace_with_origin(0, 0, &text, None);
@@ -406,7 +408,8 @@ fn permalink_seals_only_the_target_group_and_survives_later_edits() -> Result<()
     let end = s.active().buffer.text().len();
     s.active().replace(end, end, "日");
     let pinned = s.copy_link(index, false, true)?;
-    assert_eq!(pinned, format!("[旅](untitled://doc/{id}/rev/1)"));
+    let uuid = s.active().buffer.undo.back().unwrap().uuid;
+    assert_eq!(pinned, format!("[旅](untitled://doc/{id}/rev/{uuid})"));
     late()?;
     assert_eq!(archive::read(&db, &id, 1)?, "# 旅\n## 雨\n朝日");
     let end = s.active().buffer.text().len();
@@ -414,6 +417,10 @@ fn permalink_seals_only_the_target_group_and_survives_later_edits() -> Result<()
     s.persist(&db)?;
     assert_eq!(archive::read(&db, &id, 1)?, "# 旅\n## 雨\n朝日");
     assert_eq!(archive::read(&db, &id, 2)?, "# 旅\n## 雨\n朝日。");
+    for target in [uuid.to_string(), "1".to_owned()] {
+        s.open_destination(&format!("untitled://doc/{id}/rev/{target}"))?;
+        assert_eq!(s.active().buffer.text(), "# 旅\n## 雨\n朝日");
+    }
     Ok(())
 }
 
@@ -423,11 +430,12 @@ fn link_commands_distinguish_selected_grapheme_from_block_cursor() -> Result<()>
     let dir = tempdir()?;
     let file = dir.path().join("第一章.md");
     write(&file, "# 本文\n## 雨の朝\n鳥の声")?;
-    let mut s = Session::open_locked(&dir.path().join("session.sqlite"), vec![file], |_| {})?;
+    let db = dir.path().join("session.sqlite");
+    let mut s = Session::open_locked(&db, vec![file], |_| {})?;
     let id = s.active().persistent_document_id().unwrap().to_owned();
-    for (mode, name, suffix, quote) in [
-        (Mode::Normal, "copy-link", "", ""),
-        (Mode::Select, "copy-permalink", "/rev/1", "\n\n> 鳥"),
+    for (mode, name, quote) in [
+        (Mode::Normal, "copy-link", ""),
+        (Mode::Select, "copy-permalink", "\n\n> 鳥"),
     ] {
         let ed = s.active();
         let start = ed.buffer.text().find('鳥').unwrap();
@@ -441,6 +449,11 @@ fn link_commands_distinguish_selected_grapheme_from_block_cursor() -> Result<()>
             copied = text;
             Ok(String::new())
         });
+        let suffix = if name == "copy-permalink" {
+            format!("/rev/{}", revision_uuid(&db, &id, 1)?)
+        } else {
+            String::new()
+        };
         assert_eq!(copied, format!("[第一章.md › 雨の朝](untitled://doc/{id}{suffix}#L3){quote}"));
     }
     Ok(())

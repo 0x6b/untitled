@@ -283,6 +283,33 @@ pub fn has_binding(database: &Path, path: &Path) -> Result<bool> {
     })
 }
 
+pub fn revision_uuid(database: &Path, document: &str, id: i64) -> Result<Uuid> {
+    run(async {
+        let mut db = connect(database).await?;
+        let rows = query("SELECT uuid FROM nodes WHERE document = ?1 AND id = ?2")
+            .bind(document)
+            .bind(id)
+            .exec(&mut db)
+            .await
+            .map_err(Error::other)?;
+        let bytes: Vec<u8> = scalar(rows).map_err(Error::other)?;
+        Uuid::from_slice(&bytes).map_err(|_| invalid_graph())
+    })
+}
+
+pub fn revision_id(database: &Path, document: &str, uuid: Uuid) -> Result<i64> {
+    run(async {
+        let mut db = connect(database).await?;
+        let rows = query("SELECT id FROM nodes WHERE document = ?1 AND uuid = ?2")
+            .bind(document)
+            .bind(uuid.as_bytes().to_vec())
+            .exec(&mut db)
+            .await
+            .map_err(Error::other)?;
+        scalar(rows).map_err(Error::other)
+    })
+}
+
 pub fn revisions(database: &Path, id: &str) -> Result<Graph> {
     run(async {
         let mut db = connect(database).await?;

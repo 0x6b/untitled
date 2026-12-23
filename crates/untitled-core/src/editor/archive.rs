@@ -164,7 +164,7 @@ pub fn revisions(path: &Path, id: &str) -> Result<Vec<(i64, i64, i64)>> {
 
 /// Visit each stored revision depth-first, stopping when the callback returns false.
 /// The synthetic empty root (0) is not a stored revision.
-pub fn visit(path: &Path, id: &str, mut f: impl FnMut(i64, i64, &str) -> bool) -> Result<()> {
+pub fn visit(path: &Path, id: &str, mut f: impl FnMut(&Revision, &str) -> bool) -> Result<()> {
     use HistoryDirection::{Redo, Undo};
     let mut graph = store::revisions(path, id)?;
     let mut children = HashMap::new();
@@ -182,7 +182,7 @@ pub fn visit(path: &Path, id: &str, mut f: impl FnMut(i64, i64, &str) -> bool) -
         let revision = graph.get_mut(&id).ok_or_else(invalid_graph)?;
         text = Revision::replay(from_mut(revision), text, direction).ok_or_else(invalid_graph)?;
         if direction == Redo {
-            if !f(id, revision.timestamps.1, &text) {
+            if !f(revision, &text) {
                 break;
             }
             stack.push((id, Undo));

@@ -27,7 +27,7 @@ use super::{
     revision_sqlite::decode_editor,
     session::{Session, WorkspaceId},
 };
-use crate::uri::{Uri, document_label, quoted};
+use crate::uri::{RevisionRef, Uri, document_label, quoted};
 
 const PAGE: usize = 32;
 
@@ -163,11 +163,16 @@ impl Entry {
                     ed.persistent_document_id() == Some(id)
                         && ed.buffer.journal.as_ref().is_some_and(|j| j.current == rev)
                 });
-                if permanent && let Some(index) = live {
-                    session.tab_uri(index, true)?;
-                }
+                let uri = match (permanent, live) {
+                    (false, _) => Uri::Doc(id.clone(), None),
+                    (true, Some(index)) => session.tab_uri(index, true)?,
+                    (true, None) => {
+                        let uuid = untitled_store::revision_uuid(&db, id, rev)?;
+                        Uri::Doc(id.clone(), Some(RevisionRef::Uuid(uuid)))
+                    }
+                };
                 let text = read(&db, id, rev)?;
-                (Uri::Doc(id.clone(), permanent.then_some(rev)), editor.path, Arc::new(text))
+                (uri, editor.path, Arc::new(text))
             }
         };
         let (content, _) = revalidate(&self.hit, &Literal::new(&query)?, &text)?;
@@ -738,9 +743,11 @@ mod tests {
         s.start_global_search()?;
         s.active().prompt_replace(0..0, "rain");
         finish(&mut s);
-        let link = format!("[草稿 › 天気](untitled://doc/{id}/rev/1#L3)");
+        let uuid = s.active().buffer.undo.back().unwrap().uuid;
+        let link = format!("[草稿 › 天気](untitled://doc/{id}/rev/{uuid}#L3)");
         assert!(s.active().select_picker_row(0));
-        for (key, expected) in [('y', link.replace("/rev/1", "")), ('Y', link.clone())] {
+        let live = format!("[草稿 › 天気](untitled://doc/{id}#L3)");
+        for (key, expected) in [('y', live), ('Y', link.clone())] {
             let mut copied = None;
             s.editor_key(K::Char(key), KeyModifiers::NONE, &mut vec![], |request| {
                 let ClipboardRequest::WriteText(text) = request else {
@@ -790,6 +797,7 @@ mod tests {
         let mut s = Session::open_locked(&db, vec![project.clone()], |_| {})?;
         s.new_scratch();
         s.active().replace(0, 0, "old rain");
+        let uuid = s.active().buffer.undo.back().unwrap().uuid;
         s.active().key(K::Esc);
         s.active().key(K::Char('i'));
         s.active().replace(0, 3, "new");
@@ -803,7 +811,7 @@ mod tests {
         let ed = s.active();
         assert_eq!(ed.search_preview().map(|p| p.1), Some("old rain"));
         let link = s.search_link(true)?;
-        assert!(link.ends_with("/rev/1#L1)"));
+        assert!(link.ends_with(&format!("/rev/{uuid}#L1)")));
         assert!(!s.search_link(false)?.contains("/rev/"));
         assert_eq!(s.search_quote()?, format!("{link}\n\n> old rain"));
         let uri = link.split_once("](").unwrap().1.trim_end_matches(')');
