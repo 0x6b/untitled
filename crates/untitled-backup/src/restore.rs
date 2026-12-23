@@ -116,6 +116,10 @@ impl Plan {
         if metadata(&self.journal())?.is_some() {
             return Err(Error::other("Pending restore journal"));
         }
+        self.check_roots()
+    }
+
+    fn check_roots(&self) -> Result<()> {
         for (path, retired) in self.paths() {
             for ancestor in path.ancestors().skip(1) {
                 directory(ancestor)?;
@@ -135,15 +139,11 @@ impl Plan {
     pub fn apply(self, contents: &Contents) -> Result<()> {
         self.check()?;
         let stages = self.stage(&contents.files)?;
-        self.check()?;
-        let result = self.commit();
-        // After a rename the original temporary name need not belong to us.
+        // The journal now owns cleanup. A temporary name can be reused after a rename.
         for stage in stages {
-            if result.is_ok() || !stage.path().join(self.token()).is_file() {
-                let _ = stage.keep();
-            }
+            let _ = stage.keep();
         }
-        result
+        self.commit()
     }
 
     fn stage(&self, files: &BTreeMap<String, Vec<u8>>) -> Result<Vec<TempDir>> {
@@ -161,6 +161,20 @@ impl Plan {
             File::create_new(stage.path().join(self.token()))?.sync_all()?;
             stages.push(stage);
         }
+        // Publish before the first plaintext byte, not just before switching roots.
+        self.publish()?;
+        if let Err(error) = self.write_files(files, &stages).and_then(|()| self.check_roots()) {
+            for stage in stages {
+                stage.close()?;
+            }
+            remove_file(self.journal())?;
+            return Err(error);
+        }
+        Ok(stages)
+    }
+
+    fn write_files(&self, files: &BTreeMap<String, Vec<u8>>, stages: &[TempDir]) -> Result<()> {
+        sync_parent(&self.journal())?;
         for (key, bytes) in files {
             let invalid = || Error::other(format!("Unsafe restore entry: {key}"));
             let (role, name) = key.split_once('/').ok_or_else(invalid)?;
@@ -182,10 +196,10 @@ impl Plan {
                 file.sync_all()?;
             }
         }
-        for stage in &stages {
+        for stage in stages {
             sync_parent(&stage.path().join(self.token()))?;
         }
-        Ok(stages)
+        Ok(())
     }
 
     fn publish(&self) -> Result<()> {
@@ -198,7 +212,6 @@ impl Plan {
     }
 
     fn switch(&self) -> Result<()> {
-        sync_parent(&self.journal())?;
         for (root, retired) in self.paths() {
             if let Some(old) = retired {
                 rename(&root, &old)?;
@@ -210,7 +223,6 @@ impl Plan {
     }
 
     fn commit(&self) -> Result<()> {
-        self.publish()?;
         if let Err(error) = self.switch() {
             self.rollback().map_err(|e| {
                 Error::other(format!("Restore failed ({error}); rollback pending: {e}"))
@@ -228,8 +240,7 @@ impl Plan {
     }
 
     fn rollback(&self) -> Result<()> {
-        // Never recursively delete anything on recovery. Move only marked new
-        // trees aside; only the live install owns TempDir guards for cleanup.
+        // Restore all originals before removing any staging data.
         let restore = |root: PathBuf, retired: Option<PathBuf>| -> Result<()> {
             let present = directory(&root)?;
             let installed =
@@ -256,7 +267,53 @@ impl Plan {
         if let Some(e) = failure {
             return Err(e);
         }
+        for (root, _) in self.paths() {
+            let stage = root.with_file_name(self.token());
+            let marker = stage.join(self.token());
+            if !directory(&stage)?
+                || !metadata(&marker)?.is_some_and(|m| m.is_file() && m.len() == 0)
+            {
+                continue;
+            }
+            // Leave the ownership marker until last so interrupted cleanup can resume.
+            self.clean_stage(&root, &stage, &marker, "")?;
+            remove_file(marker)?;
+            std::fs::remove_dir(stage)?;
+            sync_parent(&root)?;
+        }
         remove_file(self.journal())
+    }
+
+    fn clean_stage(&self, root: &Path, dir: &Path, marker: &Path, prefix: &str) -> Result<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            if path == marker {
+                continue;
+            }
+            let unexpected =
+                || Error::other(format!("Unexpected restore entry: {}", path.display()));
+            let name = entry.file_name().into_string().map_err(|_| unexpected())?;
+            let relative = format!("{prefix}{name}");
+            let kind = entry.file_type()?;
+            if kind.is_dir()
+                && root == self.roots[2]
+                && (relative == "ed" || relative.starts_with("ed/"))
+                && directory(&path)?
+            {
+                self.clean_stage(root, &path, marker, &format!("{relative}/"))?;
+                std::fs::remove_dir(path)?;
+            } else if kind.is_file()
+                && self.roots.iter().zip(ROLES).any(|(base, role)| {
+                    base == root && super::archive::allowed(&format!("{role}/{relative}"))
+                })
+            {
+                remove_file(path)?;
+            } else {
+                return Err(unexpected());
+            }
+        }
+        Ok(())
     }
 }
 

@@ -106,7 +106,7 @@ fn safe(path: &str) -> bool {
         })
 }
 
-fn allowed(path: &str) -> bool {
+pub(super) fn allowed(path: &str) -> bool {
     if TARGETS.contains(&path) {
         return true;
     }

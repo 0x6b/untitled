@@ -112,7 +112,7 @@ fn startup_recovers_between_renames_and_after_install() -> Result<()> {
         for stage in plan.stage(&contents().files)? {
             let _ = stage.keep();
         }
-        plan.publish()?;
+        assert!(plan.journal().exists());
         let mut operations = Vec::new();
         for (root, retired) in plan.paths() {
             if let Some(old) = retired {
@@ -126,11 +126,55 @@ fn startup_recovers_between_renames_and_after_install() -> Result<()> {
         recover(&roots)?;
         recover(&roots)?;
         assert!(!plan.journal().exists());
+        for (root, _) in plan.paths() {
+            assert!(!root.with_file_name(plan.token()).exists());
+        }
         assert!(!roots.data.exists());
         for root in [roots.state, roots.config] {
             assert_eq!(fs::read(root.join("excluded"))?, b"original");
         }
     }
+    Ok(())
+}
+
+#[test]
+fn recovery_preserves_unmarked_directories_and_removes_partial_plaintext() -> Result<()> {
+    let (_temp, roots) = setup()?;
+    let plan = Plan::new(&roots)?;
+    let mut data = contents();
+    data.files.insert("config/ed/skills/book/assets/image.png".into(), vec![1, 2, 3]);
+    for stage in plan.stage(&data.files)? {
+        let _ = stage.keep();
+    }
+    let stage = roots.state.with_file_name(plan.token());
+    fs::write(stage.join("session.sqlite"), "partial")?;
+    let unrelated = roots.data.with_file_name(plan.token());
+    remove_file(unrelated.join(plan.token()))?;
+    fs::write(unrelated.join("keep"), "private")?;
+    recover(&roots)?;
+    assert!(!stage.exists());
+    assert!(!roots.config.with_file_name(plan.token()).exists());
+    assert_eq!(fs::read(unrelated.join("keep"))?, b"private");
+    Ok(())
+}
+
+#[test]
+fn interrupted_cleanup_does_not_delete_unrecognized_files() -> Result<()> {
+    let (_temp, roots) = setup()?;
+    let plan = Plan::new(&roots)?;
+    for stage in plan.stage(&contents().files)? {
+        let _ = stage.keep();
+    }
+    let stage = roots.state.with_file_name(plan.token());
+    let extra = stage.join("unrelated.md");
+    fs::write(&extra, "keep")?;
+    assert!(recover(&roots).is_err());
+    assert_eq!(fs::read(&extra)?, b"keep");
+    assert!(plan.journal().exists());
+    fs::rename(extra, roots.state.join("saved.md"))?;
+    recover(&roots)?;
+    assert!(!stage.exists());
+    assert_eq!(fs::read(roots.state.join("saved.md"))?, b"keep");
     Ok(())
 }
 
