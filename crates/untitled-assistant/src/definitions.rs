@@ -13,12 +13,13 @@ use std::{
     sync::Arc,
 };
 
+use rmcp::{handler::server::wrapper::Parameters, model::Tool, tool};
+use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use serde_yaml_ng::from_str;
 use tempfile::{NamedTempFile, tempdir_in};
 use untitled_core::editor::session::absolute;
-use untitled_openai::function;
 
 use crate::defaults::FILES;
 
@@ -267,13 +268,24 @@ impl PartialEq for Turn {
     }
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct UseSkill {
+    name: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ReadSkillResource {
+    path: String,
+}
+
 impl Turn {
-    pub(crate) fn prepare(&self, tools: &mut Value) -> String {
+    pub(crate) fn prepare(&self, tools: &mut Vec<Tool>) -> String {
         let mut guidance = self.catalog.guidance.clone();
         if self.catalog.skills.is_empty() {
             return guidance;
         }
-        let tools = tools.as_array_mut().unwrap();
         if let Some(name) = &self.active {
             let skill = self.catalog.skills[name].instructions();
             write!(guidance, "\n\nUse ${name} for this request: {skill}").unwrap();
@@ -285,50 +297,55 @@ impl Turn {
                 .map(|(name, skill)| (name, &skill.description))
                 .collect();
             write!(guidance, "\n\nAvailable skills: {}", json!(skills)).unwrap();
-            tools.push(function(
-                "use_skill",
-                "When a skill matches the current request, activate it once and follow the returned instructions. Only one skill per request.",
-                json!({"type":"object", "properties":{"name":{"type":"string"}}}),
-            ));
+            tools.push(Self::use_skill_tool_attr());
         }
-        tools.push(function(
-            "read_skill_resource",
-            "Read a reference or template listed by the active skill. Pass the exact relative path.",
-            json!({"type":"object", "properties":{"path":{"type":"string"}}}),
-        ));
+        tools.push(Self::read_skill_resource_tool_attr());
         guidance
     }
 
-    pub(crate) fn invoke(&mut self, name: &str, args: &Value) -> Option<Value> {
-        match name {
-            "use_skill" => {
-                if self.active.is_some() {
-                    return Some(json!({"error":"A skill is already active"}));
-                }
-                let name = args["name"].as_str().unwrap_or_default();
-                let Some(skill) = self.catalog.skills.get(name) else {
-                    return Some(json!({"error":"Unknown skill"}));
-                };
-                self.active = Some(name.to_owned());
-                Some(skill.instructions())
-            }
-            "read_skill_resource" => {
-                let path = args["path"].as_str().unwrap_or_default();
-                let skill = self.active.as_ref().map(|n| &self.catalog.skills[n]);
-                let Some(text) = skill.and_then(|s| s.resources.get(path)) else {
-                    return Some(json!({"error":"Resource not listed for the active skill"}));
-                };
-                if let Cow::Borrowed(text) = text {
-                    let mut numbered = String::new();
-                    for (i, line) in text.lines().enumerate() {
-                        writeln!(numbered, "{}: {line}", i + 1).unwrap();
-                    }
-                    return Some(json!({"text":numbered}));
-                }
-                Some(json!({"text":text}))
-            }
-            _ => None,
+    #[doc = include_str!("definitions/use_skill.md")]
+    #[tool]
+    fn use_skill(&mut self, Parameters(UseSkill { name }): Parameters<UseSkill>) -> Value {
+        if self.active.is_some() {
+            return json!({"error":"A skill is already active"});
         }
+        let Some(skill) = self.catalog.skills.get(&name) else {
+            return json!({"error":"Unknown skill"});
+        };
+        self.active = Some(name);
+        skill.instructions()
+    }
+
+    #[doc = include_str!("definitions/read_skill_resource.md")]
+    #[tool(annotations(read_only_hint = true))]
+    fn read_skill_resource(
+        &self,
+        Parameters(ReadSkillResource { path }): Parameters<ReadSkillResource>,
+    ) -> Value {
+        let skill = self.active.as_ref().map(|n| &self.catalog.skills[n]);
+        let Some(text) = skill.and_then(|s| s.resources.get(&path)) else {
+            return json!({"error":"Resource not listed for the active skill"});
+        };
+        if let Cow::Borrowed(text) = text {
+            let mut numbered = String::new();
+            for (i, line) in text.lines().enumerate() {
+                writeln!(numbered, "{}: {line}", i + 1).unwrap();
+            }
+            return json!({"text":numbered});
+        }
+        json!({"text":text})
+    }
+
+    pub(crate) fn invoke(&mut self, name: &str, args: &Value) -> Option<Value> {
+        let result = match name {
+            "use_skill" => {
+                UseSkill::deserialize(args).map(|input| self.use_skill(Parameters(input)))
+            }
+            "read_skill_resource" => ReadSkillResource::deserialize(args)
+                .map(|input| self.read_skill_resource(Parameters(input))),
+            _ => return None,
+        };
+        Some(result.unwrap_or_else(|_| json!({"error":"Invalid skill arguments"})))
     }
 }
 
@@ -559,9 +576,9 @@ mod tests {
         let path = dir.join("ED.md");
         write(&path, "custom").unwrap();
         let reopened = Definitions::open(dir.clone());
-        let mut tools = json!([]);
+        let mut tools = Vec::new();
         assert_eq!(reopened.turn(None).unwrap().prepare(&mut tools), "custom");
-        assert_eq!(tools, json!([]));
+        assert!(tools.is_empty());
         remove_file(&path).unwrap();
         assert!(defs.reload().unwrap_err().contains("ED.md"));
         assert!(Definitions::open(dir).turn(None).is_err());
@@ -584,7 +601,7 @@ mod tests {
             assert_eq!(preview.text, source);
         }
         let mut auto = defs.turn(None).unwrap();
-        let prompt = auto.prepare(&mut json!([]));
+        let prompt = auto.prepare(&mut Vec::new());
         assert!(prompt.contains("\"help\""));
         assert!(!prompt.contains("references/USAGE.md"));
         let read = |turn: &mut Turn| {
@@ -594,7 +611,7 @@ mod tests {
         assert!(read(&mut auto)["error"].is_string());
         let help = auto.invoke("use_skill", &json!({"name":"help"})).unwrap();
         assert!(help["instructions"].as_str().unwrap().contains("read_skill_resource"));
-        let manual = defs.turn(Some("help")).unwrap().prepare(&mut json!([]));
+        let manual = defs.turn(Some("help")).unwrap().prepare(&mut Vec::new());
         assert!(manual.contains("references/KEYMAP.md") && !manual.contains(":toggle-preview"));
         assert!(defs.skill_file("help", Some("references/../ED.md")).is_err());
 
@@ -602,7 +619,7 @@ mod tests {
         defs.reload().unwrap();
         assert_eq!(defs.skill_file("help", None).unwrap().path, Some(path));
         let mut edited = Definitions::open(dir.clone()).turn(Some("help")).unwrap();
-        assert!(edited.prepare(&mut json!([])).contains("local instructions"));
+        assert!(edited.prepare(&mut Vec::new()).contains("local instructions"));
         let plan = defs.plan_restore().unwrap();
         assert_eq!(plan.files.len(), 1);
         assert_eq!(plan.files[0].relative, "skills/help/SKILL.md");
@@ -672,12 +689,13 @@ mod tests {
             Some(("tighten", "文章を短くする", Some("[目標の文字数]")))
         );
         let mut auto = defs.turn(None).unwrap();
-        let mut tools = json!([]);
+        let mut tools = Vec::new();
         let prompt = auto.prepare(&mut tools);
         assert!(prompt.contains("個人設定") && prompt.contains("文章を短くする"));
         assert!(!prompt.contains("目標の文字数"));
         assert!(!prompt.contains("手順本文") && !prompt.contains("初版"));
-        assert_eq!(tools[0]["name"], "use_skill");
+        assert_eq!(tools[0].name, "use_skill");
+        assert_eq!(tools[0].input_schema["required"], json!(["name"]));
         let read = |turn: &mut Turn, path: &str| {
             turn.invoke("read_skill_resource", &json!({"path":path})).unwrap()
         };
@@ -699,7 +717,7 @@ mod tests {
         write(temp.path().join("PREFERENCES.md"), "new preference").unwrap();
         assert!(defs.reload().unwrap_err().contains("例.md"));
         let mut manual = defs.turn(Some("tighten")).unwrap();
-        let mut tools = json!([]);
+        let mut tools = Vec::new();
         let prompt = manual.prepare(&mut tools);
         assert!(
             prompt.contains("個人設定") && prompt.contains("手順本文") && prompt.contains(path)
@@ -707,7 +725,8 @@ mod tests {
         assert!(prompt.contains("$tighten"));
         assert!(!prompt.contains("目標の文字数"));
         assert!(!prompt.contains("初版"));
-        assert_eq!(tools[0]["name"], "read_skill_resource");
+        assert_eq!(tools[0].name, "read_skill_resource");
+        assert_eq!(tools[0].input_schema["required"], json!(["path"]));
         assert!(manual.invoke("use_skill", &args).unwrap()["error"].is_string());
         write(root.join(path), "新版").unwrap();
         defs.reload().unwrap();
@@ -748,14 +767,14 @@ mod tests {
         assert!(
             defs.turn(None)
                 .unwrap()
-                .prepare(&mut json!([]))
+                .prepare(&mut Vec::new())
                 .starts_with("editorial policy")
         );
         write(&resource, "template").unwrap();
         defs.restore(&plan).unwrap();
         assert_eq!(read_to_string(&path).unwrap(), DEFAULT_ED);
-        assert!(old.prepare(&mut json!([])).starts_with("editorial policy"));
-        let restored = defs.turn(Some("tighten")).unwrap().prepare(&mut json!([]));
+        assert!(old.prepare(&mut Vec::new()).starts_with("editorial policy"));
+        let restored = defs.turn(Some("tighten")).unwrap().prepare(&mut Vec::new());
         assert!(restored.starts_with(DEFAULT_ED) && restored.contains("個人設定"));
         assert!(defs.turn(Some("logic")).is_ok());
         assert!(!restored.contains("手順本文"));

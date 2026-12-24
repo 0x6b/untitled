@@ -1,0 +1,1 @@
+Open or reuse a background tab. Returns `{opened:title}`. For missing files and GhostText, create a scratch copy from the last checkpoint without recreating the file or connecting to the browser; returns `{created:title}`. The current turn still reads its original snapshots.

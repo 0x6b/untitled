@@ -1,0 +1,1 @@
+Only on an explicit version control diff or commit request, read the whole current file's changes against its version control baseline, including deleted text. Returns `{diff}` without a separate sharing prompt. The editor asks the writer to save unsaved changes first. Use `diff_revisions` for editor history.

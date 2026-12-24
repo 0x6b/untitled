@@ -1,0 +1,1 @@
+Read a source by its `uri` from search or a link the writer supplies. Open tabs, revisions and accessible Project files return a `read_document` page for the linked lines. A past chat returns a `read_conversation` page with up to six initial messages or just the linked message. Use the corresponding reader for more context.

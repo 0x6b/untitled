@@ -1,0 +1,1 @@
+Look up unfamiliar methods as TypeScript declarations with runnable JavaScript examples. Request all needed topics together: ranges (search and positions), markdown (element types and traversal), project (files), review (proposals). Works alongside any skill.

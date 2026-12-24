@@ -114,7 +114,7 @@ impl Document {
         if self.project.is_none() {
             tools.retain(|tool| {
                 !matches!(
-                    tool.name,
+                    tool.name.as_ref(),
                     "search_project"
                         | "read_project_file"
                         | "propose_multi_file_edits"

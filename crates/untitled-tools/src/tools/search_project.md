@@ -1,0 +1,1 @@
+List Project text files with null `query`, or find the first line per file containing a case-sensitive literal. Returns `{output}`. Follow `next_cursor` even on empty pages: each page scans 20 files. Skips hidden, ignored, linked, binary and over-2-MiB files.

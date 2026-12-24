@@ -1,3 +1,5 @@
+use rmcp::handler::server::tool::schema_for_input;
+pub use rmcp::model::Tool;
 use schemars::{JsonSchema, Schema, SchemaGenerator, generate::SchemaSettings};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -75,6 +77,7 @@ pub(super) fn check_search_query(query: &str) -> ToolResult<()> {
 
 #[derive(Default, Deserialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "snake_case")]
+#[schemars(inline)]
 pub(super) enum SearchSource {
     #[default]
     All,
@@ -105,6 +108,7 @@ pub(super) struct ReadProjectFile {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(inline)]
 pub(super) enum FileOperationKind {
     Create,
     Move,
@@ -149,6 +153,7 @@ pub(super) struct Find {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(inline)]
 pub(super) enum Operation {
     Replace,
     InsertBefore,
@@ -157,6 +162,7 @@ pub(super) enum Operation {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(inline)]
 pub(super) struct Edit {
     pub operation: Operation,
     /// Copy selection_id for selection edits. Use null for file edits.
@@ -174,6 +180,7 @@ pub(super) struct Edit {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(inline)]
 pub(super) struct ChangeSet {
     pub reason: String,
     #[schemars(length(min = 1, max = 100))]
@@ -196,6 +203,7 @@ pub(super) struct ProposeMultiFileEdits {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(inline)]
 pub(super) struct FileChanges {
     /// Copy from read_project_file in this turn. List each file once per batch.
     pub file_id: String,
@@ -283,6 +291,7 @@ pub(super) struct SearchHistory {
 
 #[derive(Clone, Copy, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(inline)]
 pub(super) enum Scope {
     CurrentDocument,
     All,
@@ -333,10 +342,9 @@ pub(super) struct Page<T> {
     pub next_cursor: Option<usize>,
 }
 
-const DESCRIPTIONS: &str = include_str!("tools.md");
-
-fn schema<T: JsonSchema>(settings: SchemaSettings) -> Value {
-    settings
+fn output_schema<T: JsonSchema>() -> Value {
+    SchemaSettings::default()
+        .for_serialize()
         .with(|s| {
             s.meta_schema = None;
             s.inline_subschemas = true;
@@ -364,12 +372,6 @@ fn shape(schema: &Value) -> String {
     format!("{{{}}}", fields.join(","))
 }
 
-pub struct Tool {
-    pub name: &'static str,
-    pub description: String,
-    pub input_schema: Value,
-}
-
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SpawnAgent {
@@ -388,6 +390,7 @@ pub struct SpawnAgent {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
+#[schemars(inline)]
 enum AgentType {
     Default,
     Explorer,
@@ -395,6 +398,7 @@ enum AgentType {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
+#[schemars(inline)]
 pub enum AgentItem {
     Text { text: String },
 }
@@ -415,31 +419,41 @@ pub struct CloseAgent {
     pub target: String,
 }
 
-pub fn agent_tools() -> [Tool; 3] {
-    [
-        definition::<SpawnAgent>("spawn_agent", false, ""),
-        definition::<WaitAgent>("wait_agent", false, ""),
-        definition::<CloseAgent>("close_agent", false, ""),
-    ]
+// Ed calls these tools on its turn snapshot. Sharing the MCP definition does
+// not register a handler on the peer router or grant a child agent access.
+macro_rules! definition {
+    ($name:ident($input:ty) $(-> $output:ty)?, $selected:expr) => {{
+        let scope = if $selected { "selected passages" } else { "current tab" };
+        let description = include_str!(concat!("tools/", stringify!($name), ".md"))
+            .trim()
+            .replace("{scope}", scope);
+        let tool = Tool::new(
+            stringify!($name),
+            description,
+            schema_for_input::<$input>().expect("object tool input"),
+        );
+        $(let tool = with_output::<$output>(tool);)?
+        tool
+    }};
 }
 
-fn definition<I: JsonSchema>(name: &'static str, selected: bool, output: &str) -> Tool {
-    let scope = if selected { "selected passages" } else { "current tab" };
-    let description = DESCRIPTIONS
-        .split("\n## ")
-        .skip(1)
-        .filter_map(|section| section.split_once('\n'))
-        .find(|(heading, _)| heading.trim() == name)
-        .unwrap_or_else(|| panic!("Missing tools.md section for {name}"))
-        .1
-        .trim()
-        .replace("{scope}", scope)
-        .replace("{output}", output);
-    Tool {
-        name,
-        description,
-        input_schema: schema::<I>(SchemaSettings::default()),
+fn with_output<T: JsonSchema>(mut tool: Tool) -> Tool {
+    let schema = output_schema::<T>();
+    if let Some(description) = &mut tool.description {
+        *description = description.replace("{output}", &shape(&schema)).into();
     }
+    if schema["type"] == "object" && let Value::Object(fields) = schema {
+        tool.output_schema = Some(fields.into());
+    }
+    tool
+}
+
+pub fn agent_tools() -> [Tool; 3] {
+    [
+        definition!(spawn_agent(SpawnAgent), false),
+        definition!(wait_agent(WaitAgent), false),
+        definition!(close_agent(CloseAgent), false),
+    ]
 }
 
 macro_rules! tools {
@@ -447,12 +461,12 @@ macro_rules! tools {
      actions { $( $action:ident($args:ty), )* }) => {
         pub fn tools(selected: bool) -> Vec<Tool> {
             let mut tools = vec![
-                definition::<VcsDiff>("read_vcs_diff", selected, ""),
-                definition::<ProposeMultiFileEdits>("propose_multi_file_edits", false, ""),
-                definition::<Javascript>("run_javascript", selected, ""),
-                definition::<Reference>("read_javascript_api", selected, ""),
-                $(definition::<$input>(stringify!($read), selected, &shape(&schema::<$output>(SchemaSettings::default().for_serialize()))),)*
-                $(definition::<$args>(stringify!($action), selected, ""),)*
+                definition!(read_vcs_diff(VcsDiff), selected),
+                definition!(propose_multi_file_edits(ProposeMultiFileEdits), false),
+                definition!(run_javascript(Javascript), selected),
+                definition!(read_javascript_api(Reference), selected),
+                $(definition!($read($input) -> $output, selected),)*
+                $(definition!($action($args), selected),)*
             ];
             if !selected {
                 tools.retain(|tool| tool.name != "read_selection");
@@ -549,25 +563,30 @@ mod tests {
         let all = tools(true);
         let mut names = Vec::new();
         for tool in all.iter().chain(&agent_tools()) {
-            let description = &tool.description;
+            let description = tool.description.as_deref().unwrap();
             assert!(
                 !description.is_empty()
                     && !description.contains("{scope}")
                     && !description.contains("{output}")
             );
-            names.push(tool.name);
+            names.push(tool.name.clone());
         }
-        let mut headings: Vec<_> =
-            DESCRIPTIONS.lines().filter_map(|l| l.strip_prefix("## ")).collect();
+        let mut files: Vec<_> = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/tools"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter_map(|name| name.strip_suffix(".md").map(str::to_owned))
+            .collect();
         names.sort_unstable();
-        headings.sort_unstable();
-        assert_eq!(names, headings);
-        assert!(all.iter().any(|t| t.description.contains("in the selected passages")));
+        files.sort_unstable();
+        assert_eq!(names, files);
+        assert!(all.iter().any(|t| {
+            t.description.as_deref().unwrap().contains("in the selected passages")
+        }));
         let unselected = tools(false);
         assert!(
             unselected
                 .iter()
-                .any(|t| t.description.contains("in the current tab"))
+                .any(|t| t.description.as_deref().unwrap().contains("in the current tab"))
         );
         assert!(!unselected.iter().any(|t| t.name == "read_selection"));
     }
@@ -594,7 +613,8 @@ mod tests {
             assert_eq!(kinds["minItems"], 1, "{kinds}");
             assert_eq!(kinds["maxItems"], 3);
         }
-        let description = &tool("find").description;
+        let description = tool("find").description.as_deref().unwrap();
+        assert!(tool("find").output_schema.as_ref().unwrap()["properties"]["matches"].is_object());
         assert!(
             description.contains("matches:[{line,text,truncated}]")
                 && description.contains("next_line"),

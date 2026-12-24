@@ -1,0 +1,1 @@
+Wait for agents to reach a final status. Returns `{status,timed_out}` with statuses keyed by agent id. Completed statuses include the final message. A timeout returns empty status without stopping the agents. Reports are delivered only here.

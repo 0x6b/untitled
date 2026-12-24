@@ -2,7 +2,7 @@
 
 Ed runs short JavaScript programs locally in QuickJS to inspect manuscripts and propose changes through [Review](USAGE.md#review-decisions-and-storage). Only the writer can apply a change. Code Mode supports Markdown structure and Project-wide proposals, including unopened files.
 
-Keep the [existing tools](../crates/untitled-tools/src/tools.md) for literal searches and individual rewrites. Use Code Mode when a task needs counting, cross-references, or a rule that combines several conditions. Ed can compute the result without sending every match back to the model. The writer does not need to switch modes or approve JavaScript.
+Keep the [existing tools](../crates/untitled-tools/src/tools/) for literal searches and individual rewrites. Use Code Mode when a task needs counting, cross-references, or a rule that combines several conditions. Ed can compute the result without sending every match back to the model. The writer does not need to switch modes or approve JavaScript.
 
 ## Code Mode works alongside a skill
 

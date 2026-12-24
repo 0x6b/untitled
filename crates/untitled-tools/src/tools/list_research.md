@@ -1,0 +1,1 @@
+Find saved agent reports without starting a new search. Lists up to 20 delivered reports from this conversation (generation 0) and its handoff ancestors as of each handoff: `{output}`. Tasks show the first 400 characters; `start` is Unix milliseconds. Pass `research_id` to `read_research` for the report and sources.

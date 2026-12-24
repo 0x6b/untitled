@@ -11,6 +11,7 @@ ignore.workspace = true
 imara-diff.workspace = true
 jiff.workspace = true
 pulldown-cmark.workspace = true
+rmcp.workspace = true
 rquickjs.workspace = true
 schemars.workspace = true
 serde.workspace = true

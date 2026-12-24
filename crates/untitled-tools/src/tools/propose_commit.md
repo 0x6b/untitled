@@ -1,0 +1,1 @@
+After `read_vcs_diff` in this turn, suggest a one-line subject in the writer's language for a requested commit. Returns `pending` for local review. Only the writer can commit. Never ask for identity details in chat.

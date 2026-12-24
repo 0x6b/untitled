@@ -35,6 +35,7 @@ pub(crate) struct Javascript {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
+#[schemars(inline)]
 enum Topic {
     Ranges,
     Markdown,

@@ -1,0 +1,5 @@
+Only when the writer explicitly asks to display search results in the editor, use `source: "panel"` with the literal query and a null cursor. This opens the local Search panel, counts as one action and returns no matches to you. For research or an answer in chat, use the read-only sources below.
+
+Find a case-sensitive literal when its location is uncertain. `all` searches accessible open tabs (including Project scratch drafts), Project files if available (first match per file), revision history and other chats for this document or Project. Excludes GhostText documents. Each source returns `{results,next_cursor}` or `{error}`. Continue each unfinished source separately with its name and `next_cursor` as `cursor`, even on empty Project pages. Tab hits include `document_id` (null for current), title, kind, line and excerpt. Use `find` for current-tab context, `search_history` for filters and `search_conversations` for lineage or Review.
+
+Use `read_uri` to check a hit. Cite retrieved sources inline as Markdown links with a descriptive label and the exact returned `uri`. If no URI is available, name the source without inventing a link.

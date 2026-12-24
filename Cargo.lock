@@ -10394,6 +10394,7 @@ dependencies = [
  "imara-diff",
  "jiff 1.1.1",
  "pulldown-cmark 0.13.6",
+ "rmcp",
  "rquickjs",
  "schemars 1.2.3",
  "serde",

@@ -1,0 +1,1 @@
+Read all selected passages in document order, excluding gaps. Returns `{output}` with absolute document lines. Follow `next_cursor` until null to read all passages. Pages split at 200 lines or 32 KiB; a passage keeps its `selection_id` across pages.

@@ -1,0 +1,1 @@
+Spawn a read-only agent for a separate research task. The writer sees the task, so state the question and evidence needed without repeating the agent's permissions. Returns `{agent_id,nickname}` immediately. Use direct tools for simple lookups. Start independent investigations before waiting. Up to two agents can be open this turn. Verify sources before relying on a report.

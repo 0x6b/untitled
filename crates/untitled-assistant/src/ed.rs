@@ -106,8 +106,9 @@ pub fn run(
         .filter(|m| m.role == Role::User)
         .map_or("", |m| m.content.as_str());
     let query = web_query(prompt)?;
-    let mut tools = definitions(document.tools(), true);
+    let mut tools = document.tools();
     let instructions = chat_instructions(&turn.prepare(&mut tools));
+    let tools = definitions(tools, true);
     let remaining = Arc::new(AtomicUsize::new(MAX_REQUESTS_PER_TURN));
     let mut agents = Agents::new(remaining.clone());
     let running = {
@@ -203,7 +204,13 @@ pub fn run_btw(
 fn definitions(tools: Vec<Tool>, delegate: bool) -> Value {
     let mut functions: Vec<_> = tools
         .into_iter()
-        .map(|tool| function(tool.name, &tool.description, tool.input_schema))
+        .map(|tool| {
+            function(
+                &tool.name,
+                tool.description.as_deref().unwrap_or_default(),
+                tool.schema_as_json_value(),
+            )
+        })
         .collect();
     if delegate {
         functions.push(namespace());

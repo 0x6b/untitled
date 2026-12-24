@@ -1,0 +1,1 @@
+Propose one Project file operation at a new path. Use `create` for new text, `move` to move or rename a file without editing it, or `save_scratch` to save the entire current Project scratch tab as it was at send time. Returns `pending` for local confirmation. No file has changed yet.

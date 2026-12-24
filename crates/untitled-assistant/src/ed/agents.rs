@@ -29,7 +29,7 @@ pub(super) fn namespace() -> Value {
     let tools = agent_tools().map(|tool| {
         json!({
             "type":"function", "name":tool.name, "description":tool.description,
-            "strict":false, "parameters":tool.input_schema
+            "strict":false, "parameters":tool.input_schema.as_ref()
         })
     });
     json!({"type":"namespace", "name":NAMESPACE,
@@ -177,7 +177,7 @@ impl Agents {
                             return Err("Agent stopped".into());
                         }
                         let mut tools = doc.tools();
-                        tools.retain(|tool| Document::is_read(tool.name));
+                        tools.retain(|tool| Document::is_read(&tool.name));
                         let mut report = String::new();
                         let active = || token.strong_count() > 0 && running();
                         let result = chat(

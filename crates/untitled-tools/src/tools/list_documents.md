@@ -1,0 +1,1 @@
+List accessible documents with editor history or open tabs. Returns `{output}`. Saved revision number `current` and Unix milliseconds `updated_at` are null before the first checkpoint. Use `read_document` when `closed` is false.

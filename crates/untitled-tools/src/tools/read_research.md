@@ -1,0 +1,1 @@
+Read a saved report using `research_id` from `list_research`. Returns `{output}` with up to 8192 report characters and the original sources, without fetching them again. Continue with the same ID and `next_cursor` as `cursor` until null.
