@@ -8,8 +8,9 @@ use std::{io::Result, path::PathBuf};
 
 use app::run;
 use clap::Parser;
+use untitled_assistant::remote::handle;
 use untitled_backup::{Options, lock_editor};
-use untitled_core::editor::headless;
+use untitled_core::editor::{headless, remote::register_assistant};
 use untitled_host::runtime_log::{LogOptions, debug};
 
 #[derive(Parser)]
@@ -22,6 +23,9 @@ struct Args {
     /// Print the running editor's network status and exit.
     #[arg(long, group = "utility", conflicts_with = "paths")]
     status: bool,
+    /// Remove the local Tailscale identity while the editor is stopped.
+    #[arg(long, group = "utility", conflicts_with = "paths")]
+    logout: bool,
     /// Sign in to Tailscale from the terminal and exit unless --headless is set.
     #[arg(long, conflicts_with_all = ["utility", "paths"])]
     login: bool,
@@ -40,19 +44,27 @@ fn main() -> Result<()> {
     if args.backup.requested() {
         return args.backup.run();
     }
-    untitled_core::editor::remote::register_assistant(untitled_assistant::remote::handle);
+    register_assistant(handle);
     let _guard = lock_editor()?;
+    if args.logout {
+        return headless::logout();
+    }
     if args.login || args.headless.is_some() {
-        return args.log.run("ut.headless", || headless::run(args.headless, args.login, debug));
+        return args
+            .log
+            .run("ut.headless", || headless::run(args.headless, args.login, debug));
     }
     args.log.run("ut.started", || run(args.paths))
 }
 
 #[test]
-fn status_is_a_standalone_query() {
+fn status_and_logout_are_standalone_commands() {
     assert!(Args::try_parse_from(["ut", "--status"]).unwrap().status);
+    assert!(Args::try_parse_from(["ut", "--logout"]).unwrap().logout);
+    assert!(Args::try_parse_from(["ut", "--logout", "--status"]).is_err());
     for other in ["--login", "--headless", "--backup", "draft.md"] {
         assert!(Args::try_parse_from(["ut", "--status", other]).is_err());
+        assert!(Args::try_parse_from(["ut", "--logout", other]).is_err());
     }
 }
 

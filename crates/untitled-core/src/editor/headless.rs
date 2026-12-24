@@ -7,9 +7,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+use tempfile::NamedTempFile;
+#[cfg(test)]
+use tempfile::tempdir;
 use untitled_network::{Connection, Network};
 
-use super::session::{Session, session_path};
+use super::{
+    revision_sqlite,
+    session::{Session, session_path},
+};
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -23,7 +29,11 @@ pub(super) struct LiveStatus {
 
 impl LiveStatus {
     pub(super) fn new(db: &Path) -> Self {
-        Self { path: db.with_extension("status"), lock: None, last: None }
+        Self {
+            path: db.with_extension("status"),
+            lock: None,
+            last: None,
+        }
     }
 
     pub(super) fn update(
@@ -57,11 +67,11 @@ impl LiveStatus {
 
     fn publish(&mut self, text: &str) -> Result<()> {
         let dir = self.path.parent().unwrap();
-        let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+        let mut temp = NamedTempFile::new_in(dir)?;
         temp.write_all(text.as_bytes())?;
         temp.persist(&self.path)?;
         if self.lock.is_none() {
-            let lock = tempfile::NamedTempFile::new_in(dir)?;
+            let lock = NamedTempFile::new_in(dir)?;
             lock.as_file().try_lock()?;
             self.lock = Some(lock.persist(self.path.with_extension("status.lock"))?);
         }
@@ -90,15 +100,27 @@ pub fn status() -> Result<()> {
     Ok(())
 }
 
+/// The caller holds the editor/backup lock, just as for --login.
+pub fn logout() -> Result<()> {
+    let (file, _lock) = Session::lock()?;
+    revision_sqlite::logout(&file)?;
+    println!("Network off. Remove the device separately in Tailscale.");
+    Ok(())
+}
+
 #[test]
 fn status_only_reports_the_live_session() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = tempdir()?;
     let db = dir.path().join("session.sqlite");
     assert_eq!(read_status(&db)?, None);
     let mut session = Session::open_locked(&db, vec![], |_| {})?;
     let (mut network, _peer) = Network::pair();
     session.poll_network(&mut network);
-    assert!(read_status(&db)?.unwrap().starts_with("Network: Connected\nPeers: 1\n"));
+    assert!(
+        read_status(&db)?
+            .unwrap()
+            .starts_with("Network: Connected\nPeers: 1\n")
+    );
     session.logout_network(&mut network, &db);
     session.poll_network(&mut network);
     assert!(read_status(&db)?.unwrap().starts_with("Network: Off\nPeers: 0\n"));

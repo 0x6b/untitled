@@ -305,16 +305,49 @@ pub fn save_device_identity(database: &Path, state: Option<Vec<u8>>) -> Result<(
     run(async {
         let mut db = connect(database).await?;
         if let Some(state) = state {
-            statement("INSERT INTO device_identity VALUES (1, ?1)
-                       ON CONFLICT(id) DO UPDATE SET state = excluded.state")
-                .bind(state)
-                .exec(&mut db)
-                .await
+            statement(
+                "INSERT INTO device_identity VALUES (1, ?1)
+                       ON CONFLICT(id) DO UPDATE SET state = excluded.state",
+            )
+            .bind(state)
+            .exec(&mut db)
+            .await
         } else {
             statement("DELETE FROM device_identity").exec(&mut db).await
         }
         .map_err(Error::other)?;
         Ok(())
+    })
+}
+
+/// With the editor stopped, revoke the identity and its queued operations together.
+pub fn logout<W: DeserializeOwned + Serialize>(
+    database: &Path,
+    detach: impl FnOnce(&mut W),
+) -> Result<()> {
+    run(async {
+        let mut db = connect(database).await?;
+        let mut tx = db.transaction().await.map_err(Error::other)?;
+        statement("DELETE FROM device_identity")
+            .exec(&mut tx)
+            .await
+            .map_err(Error::other)?;
+        if let Some(row) = Workspace::filter_by_id(0)
+            .first()
+            .exec(&mut tx)
+            .await
+            .map_err(Error::other)?
+        {
+            let mut workspace = from_slice(&row.state)?;
+            detach(&mut workspace);
+            statement("UPDATE workspaces SET state = ?1, updated_at = ?2 WHERE id = 0")
+                .bind(to_vec(&workspace)?)
+                .bind(Timestamp::now().as_millisecond())
+                .exec(&mut tx)
+                .await
+                .map_err(Error::other)?;
+        }
+        tx.commit().await.map_err(Error::other)
     })
 }
 

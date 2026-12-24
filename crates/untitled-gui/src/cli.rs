@@ -6,7 +6,7 @@ use std::{io::Result, path::PathBuf};
 
 use clap::Parser;
 use untitled_backup::{Options, lock_editor};
-use untitled_core::editor::headless;
+use untitled_core::editor::headless::{logout, run, status};
 use untitled_host::runtime_log::{LogOptions, debug};
 
 use crate::ipc::open;
@@ -33,6 +33,9 @@ struct Args {
     /// Print the running editor's network status and exit.
     #[arg(long, group = "utility", conflicts_with = "paths")]
     status: bool,
+    /// Remove the local Tailscale identity while the editor is stopped.
+    #[arg(long, group = "utility", conflicts_with = "paths")]
+    logout: bool,
     /// Sign in to Tailscale from the terminal and exit unless --headless is set.
     #[arg(long, conflicts_with_all = ["utility", "paths"])]
     login: bool,
@@ -70,7 +73,14 @@ pub(super) fn startup() -> Result<Option<(LogOptions, Vec<PathBuf>)>> {
     if args.status {
         #[cfg(windows)]
         attach_console();
-        headless::status()?;
+        status()?;
+        return Ok(None);
+    }
+    if args.logout {
+        #[cfg(windows)]
+        attach_console();
+        let _guard = lock_editor()?;
+        logout()?;
         return Ok(None);
     }
     if args.backup.requested() {
@@ -107,7 +117,8 @@ pub(super) fn startup() -> Result<Option<(LogOptions, Vec<PathBuf>)>> {
         #[cfg(windows)]
         attach_console();
         let _guard = lock_editor()?;
-        args.log.run("untitled.headless", || headless::run(args.headless, args.login, debug))?;
+        args.log
+            .run("untitled.headless", || run(args.headless, args.login, debug))?;
         return Ok(None);
     }
     Ok(Some((args.log, args.paths)))

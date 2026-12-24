@@ -2,7 +2,7 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, HashSet, VecDeque},
     io::{Error, Result},
     mem::replace,
     path::{Path, PathBuf},
@@ -23,6 +23,7 @@ use untitled_store::{
     save,
 };
 use untitled_sync::path_to;
+use untitled_workspace::local_document;
 use uuid::Uuid;
 
 use super::{
@@ -147,7 +148,10 @@ impl Journal {
     }
 
     pub(super) fn scratch(database: &Path, document: Uuid) -> Self {
-        Self { document: document.to_string(), ..Self::new(database) }
+        Self {
+            document: document.to_string(),
+            ..Self::new(database)
+        }
     }
 
     pub(super) fn prepare_graph(
@@ -189,7 +193,7 @@ impl Journal {
         // A branch received before a checkpoint can later become part of the
         // live stack. Save those revisions only once.
         if !discarded.is_empty() && redo.iter().any(|r| r.ids.0 <= self.last) {
-            let live = redo.iter().map(|r| r.ids.0).collect::<std::collections::HashSet<_>>();
+            let live = redo.iter().map(|r| r.ids.0).collect::<HashSet<_>>();
             discarded.retain(|r| !live.contains(&r.ids.0));
         }
         self.last = last;
@@ -424,8 +428,9 @@ pub(super) fn prepare_session(
     };
     Ok(move || {
         let args = untitled_workspace::LocalHistory::Checkpoint { ticket };
-        untitled_workspace::local_document("history", args, |input| {
-            if !matches!(input, untitled_workspace::Request::LocalHistory(untitled_workspace::LocalHistory::Checkpoint { ticket: id }) if id == ticket) {
+        local_document("history", args, |input| {
+            if !matches!(input, untitled_workspace::Request::LocalHistory(untitled_workspace::LocalHistory::Checkpoint { ticket: id }) if id == ticket)
+            {
                 return Err(Error::other("Wrong checkpoint ticket"));
             }
             checkpoint()?;
@@ -532,6 +537,13 @@ pub(super) fn load_recent(path: &Path, ids: Vec<String>) -> Result<Vec<Editor>> 
     load(path, |_: &mut IgnoredAny| ids, restore_editor)?
         .map(|(_, editors)| editors)
         .ok_or_else(|| Error::other("Missing project checkpoint"))
+}
+
+pub(super) fn logout(path: &Path) -> Result<()> {
+    if path.try_exists()? {
+        store::logout(path, |w: &mut Workspace| w.session.detach_identity())?;
+    }
+    Ok(())
 }
 
 pub(super) fn load_session(path: &Path) -> Result<Session> {

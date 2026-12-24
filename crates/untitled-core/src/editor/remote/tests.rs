@@ -3,16 +3,31 @@ mod files;
 mod images;
 mod mesh;
 
-use super::*;
-use crate::test_support::temp_project;
 use std::{fs, thread::sleep};
+
+#[cfg(test)]
+use project_search::PAGE;
+#[cfg(test)]
+use untitled_store::save_device_identity;
+#[cfg(test)]
+use untitled_workspace::RepositoryReply;
+#[cfg(test)]
+use uuid::Uuid;
+
+use super::*;
+#[cfg(test)]
+use crate::editor::revision_sqlite::logout;
+use crate::test_support::temp_project;
 
 fn exchange(a: &mut Session, b: &mut Session, net: &mut (Network, Network)) {
     let start = Instant::now();
     loop {
         a.poll_network(&mut net.0);
         b.poll_network(&mut net.1);
-        if [&*a, &*b].iter().all(|s| s.network.queue.is_empty() && s.network.pending.is_empty()) {
+        if [&*a, &*b]
+            .iter()
+            .all(|s| s.network.queue.is_empty() && s.network.pending.is_empty())
+        {
             break;
         }
         assert!(start.elapsed() < Duration::from_secs(10), "MCP timed out");
@@ -26,7 +41,7 @@ fn read_heads_limit_preserves_order_and_full_local_ancestry() {
         path: "draft.md".into(),
         workspace: WorkspaceId::Scratch,
         base: String::new(),
-        shared: (1..=2049).map(uuid::Uuid::from_u128).collect(),
+        shared: (1..=2049).map(Uuid::from_u128).collect(),
         needs_check: false,
     };
     assert_eq!(binding.read_heads(), binding.shared[..2048]);
@@ -38,8 +53,20 @@ fn sync_backlog_leaves_room_for_interactive_calls() {
     let (mut client, _paused_owner) = Network::pair();
     let mut session = Session::default();
     // The owner does not poll, so none of these calls can drain during dispatch.
-    for tool in [Op::Scratch, Op::Reload, Op::History, Op::Projects, Op::Projects, Op::Projects, Op::Projects, Op::Projects] {
-        session.network.queue.push_back(Call::background_for("B", tool, Args::Empty {}));
+    for tool in [
+        Op::Scratch,
+        Op::Reload,
+        Op::History,
+        Op::Projects,
+        Op::Projects,
+        Op::Projects,
+        Op::Projects,
+        Op::Projects,
+    ] {
+        session
+            .network
+            .queue
+            .push_back(Call::background_for("B", tool, Args::Empty {}));
     }
     session.dispatch_calls(&mut client);
     assert_eq!(client.available_slots(), 2);
@@ -48,7 +75,10 @@ fn sync_backlog_leaves_room_for_interactive_calls() {
     assert_eq!(session.network.queue[1].tool, Op::Projects);
 
     for tool in [Op::Read, Op::Save] {
-        session.network.queue.push_back(Call::background_for("B", tool, Args::Empty {}));
+        session
+            .network
+            .queue
+            .push_back(Call::background_for("B", tool, Args::Empty {}));
     }
     session.dispatch_calls(&mut client);
     assert_eq!(client.available_slots(), 0);
@@ -79,7 +109,8 @@ fn remote_project_draft_survives_offline_restart_and_first_write() -> Result<()>
     drop(net);
     a.network.projects.clear();
     for key in [' ', 'N'] {
-        a.editor_key(K::Char(key), KeyModifiers::NONE, &mut vec![], |_| unreachable!()).unwrap();
+        a.editor_key(K::Char(key), KeyModifiers::NONE, &mut vec![], |_| unreachable!())
+            .unwrap();
     }
     assert_eq!(a.workspace_id(), &target);
     assert!(a.active().mode() == Mode::Insert);
@@ -101,7 +132,10 @@ fn remote_project_draft_survives_offline_restart_and_first_write() -> Result<()>
         exchange(&mut a, &mut b, &mut net);
         assert_eq!(b.workspace_id(), &WorkspaceId::Scratch);
         assert_eq!(b.scratch_snapshot()?["drafts"], json!({}));
-        let draft = b.all_tabs().find(|e| e.persistent_document_id() == Some(&id)).unwrap();
+        let draft = b
+            .all_tabs()
+            .find(|e| e.persistent_document_id() == Some(&id))
+            .unwrap();
         assert_eq!(draft.buffer.text(), text);
         assert!(draft.path.as_os_str().is_empty());
         assert_eq!(fs::read_dir(&root)?.count(), 1);
@@ -109,7 +143,10 @@ fn remote_project_draft_survives_offline_restart_and_first_write() -> Result<()>
     let before = a.active().revision_snapshot()?;
     drop((b, net));
     let mut b = Session::open_locked(&owner, vec![], |_| {})?;
-    let draft = b.all_tabs().find(|e| e.persistent_document_id() == Some(&id)).unwrap();
+    let draft = b
+        .all_tabs()
+        .find(|e| e.persistent_document_id() == Some(&id))
+        .unwrap();
     assert_eq!(draft.revision_snapshot()?, before);
     let mut net = Network::pair();
     b.network.enabled = Some(true);
@@ -132,8 +169,16 @@ fn commit_review_resumes_on_a_new_stream_only_after_the_writer_answers() -> Resu
 
     fn changes(season: &str) -> Vec<Suggestion> {
         vec![
-            Suggestion { item: 0, reason: "季節".into(), edits: vec![(0..3, season.into())] },
-            Suggestion { item: 0, reason: "句点".into(), edits: vec![(3..4, "。".into())] },
+            Suggestion {
+                item: 0,
+                reason: "季節".into(),
+                edits: vec![(0..3, season.into())],
+            },
+            Suggestion {
+                item: 0,
+                reason: "句点".into(),
+                edits: vec![(3..4, "。".into())],
+            },
         ]
     }
 
@@ -148,7 +193,10 @@ fn commit_review_resumes_on_a_new_stream_only_after_the_writer_answers() -> Resu
                 assert!(args.get("text").is_none() && args.get("selections").is_none());
                 assert_eq!(args["thread"], if args["fork"] == true { 4 } else { 5 });
                 return update(EdUpdate {
-                    done: true, delta: "余談".into(), thread: Some(5), parent: Some([4, 1]),
+                    done: true,
+                    delta: "余談".into(),
+                    thread: Some(5),
+                    parent: Some([4, 1]),
                     ..Default::default()
                 });
             }
@@ -165,8 +213,11 @@ fn commit_review_resumes_on_a_new_stream_only_after_the_writer_answers() -> Resu
                 assert!(args.get("text").is_none());
                 assert_eq!(args["digest"], blake3::hash("春\n".as_bytes()).to_string());
                 let mut reply = EdUpdate {
-                    done: true, prompt: Some("前の質問".into()), delta: "前の回答".into(),
-                    thread: Some(4), ..Default::default()
+                    done: true,
+                    prompt: Some("前の質問".into()),
+                    delta: "前の回答".into(),
+                    thread: Some(4),
+                    ..Default::default()
                 };
                 if !args["selected"].is_null() {
                     assert_eq!(args["selected"], json!([4, 1]));
@@ -191,9 +242,12 @@ fn commit_review_resumes_on_a_new_stream_only_after_the_writer_answers() -> Resu
             if args["operation"] == "read" {
                 assert_eq!(args["offset"], 3);
                 return update(EdUpdate {
-                    done: true, delta: "案".into(),
+                    done: true,
+                    delta: "案".into(),
                     changes: Some(vec![Suggestion {
-                        item: 0, reason: "季節".into(), edits: vec![(0..3, "夏".into())],
+                        item: 0,
+                        reason: "季節".into(),
+                        edits: vec![(0..3, "夏".into())],
                     }]),
                     ..Default::default()
                 });
@@ -206,11 +260,17 @@ fn commit_review_resumes_on_a_new_stream_only_after_the_writer_answers() -> Resu
         match tool {
             "review" => {
                 assert_eq!(args["preview_only"], false);
-                Ok(untitled_workspace::RepositoryReply { display: "Git · 03.md\n+春".into(), token: Some("opaque.\nstate".into()) })
+                Ok(RepositoryReply {
+                    display: "Git · 03.md\n+春".into(),
+                    token: Some("opaque.\nstate".into()),
+                })
             }
             "commit" => {
                 assert_eq!(args["token"], "opaque.\nstate");
-                Ok(untitled_workspace::RepositoryReply { display: args["decision"].as_str().unwrap().into(), token: None })
+                Ok(RepositoryReply {
+                    display: args["decision"].as_str().unwrap().into(),
+                    token: None,
+                })
             }
             _ => unreachable!(),
         }
@@ -308,7 +368,10 @@ fn commit_review_resumes_on_a_new_stream_only_after_the_writer_answers() -> Resu
     a.finish_manuscript(
         retry,
         Ok(EdReply::Update(Box::new(EdUpdate {
-            done: true, delta: "二案".into(), changes: Some(changes("真夏")), ..Default::default()
+            done: true,
+            delta: "二案".into(),
+            changes: Some(changes("真夏")),
+            ..Default::default()
         }))),
     );
     a.workspace_picker_key(K::Esc);
@@ -325,16 +388,26 @@ fn commit_review_resumes_on_a_new_stream_only_after_the_writer_answers() -> Resu
     a.network.enabled = Some(true);
     assert_eq!(a.operations.feedback.len(), 2);
     let mut net = Network::pair();
-    assert!(a.network_details(&net.0).iter().any(|(_, text)| text.contains("2 review decisions")));
+    assert!(
+        a.network_details(&net.0)
+            .iter()
+            .any(|(_, text)| text.contains("2 review decisions"))
+    );
     a.network.refresh = Some(Instant::now() - Duration::from_secs(3600));
     exchange(&mut a, &mut b, &mut net);
     assert!(a.network.unconfirmed.is_empty());
     assert!(a.operations.feedback.is_empty());
     let rows = a.network_details(&net.0);
     assert!(rows.contains(&("Pending".into(), "None".into())));
-    assert!(rows.iter().any(|(label, text)| label == "Scratch" && text.starts_with("Last checked")));
+    assert!(
+        rows.iter()
+            .any(|(label, text)| label == "Scratch" && text.starts_with("Last checked"))
+    );
     if cfg!(feature = "ime") {
-        assert!(rows.iter().any(|(label, text)| label == "IME" && text.starts_with("Last checked")));
+        assert!(
+            rows.iter()
+                .any(|(label, text)| label == "IME" && text.starts_with("Last checked"))
+        );
     } else {
         assert!(rows.contains(&("IME".into(), "Unavailable".into())));
     }
@@ -432,7 +505,9 @@ fn recovery_preserves_legacy_receipts_without_persisting_requests() -> Result<()
         json!({"kind":"answer-commit"}),
     ] {
         let mut old = json!({"project":"book", "path":"chapter.md", "receipt":"id"});
-        old.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        old.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
         let mut request = old.clone();
         request["text"] = json!("private");
         request["state"] = json!("one-use approval");
@@ -465,7 +540,12 @@ fn logout_keeps_uncertain_results_local_across_restart() -> Result<()> {
     assert!(session.operations.pending.is_empty());
     let rows = session.network_details(&network);
     for kind in ["Save", "Commit"] {
-        assert!(rows.contains(&("At logout".into(), format!("{kind} · Book/chapter.md · check on owner"))));
+        assert!(
+            rows.contains(&(
+                "At logout".into(),
+                format!("{kind} · Book/chapter.md · check on owner")
+            ))
+        );
     }
     session.active().replace(0, 0, "A winter morning");
     let source = session.active().persistent_document_id().unwrap().to_owned();
@@ -484,7 +564,10 @@ fn logout_keeps_uncertain_results_local_across_restart() -> Result<()> {
     for private in ["Journal", "winter.md", "chapter.md", &source] {
         assert!(!report.to_string().contains(private));
     }
-    let draft = rows.iter().position(|(_, detail, _)| detail == "Journal/winter.md · Project offline").unwrap();
+    let draft = rows
+        .iter()
+        .position(|(_, detail, _)| detail == "Journal/winter.md · Project offline")
+        .unwrap();
     let dismiss = rows.iter().position(|(label, _, _)| label == "At logout").unwrap();
     session.show_network(&network);
     assert!(session.active().select_picker_row(dismiss));
@@ -508,6 +591,39 @@ fn logout_keeps_uncertain_results_local_across_restart() -> Result<()> {
 }
 
 #[test]
+fn offline_logout_keeps_the_draft_and_detaches_pending_writes() -> Result<()> {
+    let dir = temp_project()?;
+    let db = dir.path().join("session.sqlite");
+    let mut session = Session::open_locked(&db, vec![], |_| {})?;
+    save_device_identity(&db, Some(vec![1]))?;
+    session.enable_sharing();
+    assert!(session.sharing_enabled());
+    session.active().key(K::Char('文'));
+    session.active().key(K::Esc);
+    session.operations.pending.push(Intent {
+        target: Remote { peer: "A".into(), project: "id".into(), name: "Book".into() },
+        source: None,
+        revision: None,
+        args: from_value(json!({"kind":"save", "project":"id", "path":"chapter.md", "receipt":"old", "digest":"hash"}))?,
+    });
+    session.persist(&db)?;
+    drop(session);
+    for _ in 0..2 {
+        logout(&db)?;
+    }
+    assert!(untitled_store::device_identity(&db)?.is_none());
+    let mut session = Session::open_locked(&db, vec![], |_| {})?;
+    assert!(session.sharing.is_none());
+    assert!(session.operations.pending.is_empty());
+    assert_eq!(session.operations.logout_notices.len(), 1);
+    assert!(session.operations.logout_notices[0].contains("chapter.md"));
+    assert_eq!(session.active().buffer.text(), "文");
+    session.active().key(K::Char('u'));
+    assert_eq!(session.active().buffer.text(), "");
+    Ok(())
+}
+
+#[test]
 fn logout_revokes_sharing_and_pending_confirmation() -> Result<()> {
     let dir = temp_project()?;
     let db = dir.path().join("session.sqlite");
@@ -516,7 +632,7 @@ fn logout_revokes_sharing_and_pending_confirmation() -> Result<()> {
     session.login_network(&mut network, &db);
     assert!(!session.sharing_enabled());
     assert!(untitled_store::device_identity(&db)?.is_none());
-    untitled_store::save_device_identity(&db, Some(vec![1]))?;
+    save_device_identity(&db, Some(vec![1]))?;
     session.sharing = session.device_fingerprint();
     assert!(session.sharing_enabled());
     session.logout_network(&mut network, &db);
@@ -591,14 +707,14 @@ fn remote_search_pages_preview_and_discard_stale_responses() -> Result<()> {
     assert!(link.contains("untitled://project/") && link.ends_with("/b.md#L2)"), "{link}");
     assert!(a.search_quote()?.contains("春の猫"));
     assert!(!a.project_search_running());
-    let mut count = project_search::PAGE;
+    let mut count = PAGE;
     while count < 205 {
         assert!(a.active().select_picker_row(count - 1));
         assert!(a.poll_project_search());
         exchange(&mut a, &mut b, &mut net);
         let page = a.active().picker_page().unwrap();
         assert_eq!(page.selected, count - 1);
-        count = (count + project_search::PAGE).min(205);
+        count = (count + PAGE).min(205);
         assert_eq!(page.count, count);
     }
     assert!(a.active().select_picker_row(204));
@@ -695,7 +811,8 @@ fn two_sessions_open_recent_edit_recover_and_export_over_mcp() -> Result<()> {
     let owner = b.all_tabs().find(|e| e.path == file).unwrap();
     assert_eq!(owner.revision_snapshot()?["current"], a.active().revision_snapshot()?["current"]);
     a.active().key(K::Esc);
-    a.editor_key(K::Char(' '), KeyModifiers::NONE, &mut vec![], |_| unreachable!()).unwrap();
+    a.editor_key(K::Char(' '), KeyModifiers::NONE, &mut vec![], |_| unreachable!())
+        .unwrap();
     a.workspace_key(K::Char('/'), KeyModifiers::NONE).unwrap();
     assert!(a.active().global_search());
     for key in "日本語".chars() {

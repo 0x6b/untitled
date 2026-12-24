@@ -9,7 +9,7 @@ pub mod suggestions;
 #[cfg(feature = "inspection")]
 pub use session::inspection;
 pub use session::{
-    Checkpoint, Document, Graph, HistoryRow, SavedBlob, bound_document, checkpoint, document,
-    device_identity, documents, has_binding, history_rows, invalid_graph, load, move_binding,
-    revision_id, revision_uuid, revisions, save, save_device_identity,
+    Checkpoint, Document, Graph, HistoryRow, SavedBlob, bound_document, checkpoint,
+    device_identity, document, documents, has_binding, history_rows, invalid_graph, load, logout,
+    move_binding, revision_id, revision_uuid, revisions, save, save_device_identity,
 };

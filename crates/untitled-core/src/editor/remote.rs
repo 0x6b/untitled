@@ -172,6 +172,13 @@ impl Call {
     }
 }
 
+impl<T> Session<T> {
+    pub(super) fn detach_identity(&mut self) {
+        self.operations.detach();
+        self.sharing = None;
+    }
+}
+
 impl State {
     fn next_call(&mut self, slots: usize) -> Option<Call> {
         if slots == 0 || self.queue.is_empty() {
@@ -438,8 +445,7 @@ impl Session {
 
     pub fn logout_network(&mut self, network: &mut Network, db: &Path) {
         self.network = State::default();
-        self.operations.detach();
-        self.sharing = None;
+        self.detach_identity();
         self.active().msg = network.logout(db);
         if let Err(err) = self.persist(db) {
             write!(self.active().msg, " Could not checkpoint logout: {err}").unwrap();
@@ -450,8 +456,7 @@ impl Session {
         if self.network.enabled.is_none() {
             let valid = self.sharing_enabled();
             if !valid {
-                self.sharing = None;
-                self.operations.detach();
+                self.detach_identity();
                 self.network.unconfirmed.clear();
             }
             self.network.enabled = Some(valid);
