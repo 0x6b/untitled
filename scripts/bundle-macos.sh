@@ -17,20 +17,10 @@ app="$target_dir/Untitled.app"
 stage=$(mktemp -d "$target_dir/.untitled-bundle.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 contents="$stage/Untitled.app/Contents"
-iconset="$stage/untitled.iconset"
-mkdir -p "$contents/MacOS" "$contents/Resources" "$iconset"
+mkdir -p "$contents/MacOS" "$contents/Resources/licenses"
 install -m 755 "$target_dir/dist/untitled" "$contents/MacOS/untitled"
-mkdir -p "$contents/Resources/licenses"
+cp assets/icon/untitled.icns "$contents/Resources/"
 cp LICENSE assets/icons/NOTICE-Zed assets/icons/LICENSE-* "$contents/Resources/licenses/"
-
-for size in 16 32 128 256 512; do
-    retina=$((size * 2))
-    sips -s format png -z "$size" "$size" assets/icon/untitled.svg \
-        --out "$iconset/icon_${size}x${size}.png" >/dev/null
-    sips -s format png -z "$retina" "$retina" assets/icon/untitled.svg \
-        --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
-done
-iconutil -c icns "$iconset" -o "$contents/Resources/untitled.icns"
 
 cat > "$contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

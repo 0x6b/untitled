@@ -30,6 +30,8 @@ open target/Untitled.app
 
 The script packages the native `dist` build with its app icon. If `CARGO_TARGET_DIR` is set, look for `Untitled.app` there instead. You can move the bundle to Applications for local use. The script does not use a Developer ID or notarize the bundle.
 
+The bundle uses the checked-in `assets/icon/untitled.icns`. After editing `untitled.svg`, run `uv run scripts/pack-macos-icon.py` to regenerate it. Only this step needs Cairo, CairoSVG and Pillow.
+
 To install from the workspace, use `cargo install --locked --path crates/untitled-gui`. Without `--locked`, Cargo can resolve transitive dependencies to versions not compatible with the bundled textlint build.
 
 **Linux and WSLg:** To run Rune with CPU rendering, use `RUNE_CPU_FIRST=only target/release/untitled notes.md`.
