@@ -256,7 +256,7 @@ fn database(path: &str, bytes: &[u8]) -> Result<i64> {
             ],
         ),
         "state/chat.sqlite" => (
-            10,
+            11,
             &[
                 (0, "id, document, draft, updated FROM threads"),
                 (0, "thread_id, position, role, body FROM messages"),
@@ -271,6 +271,7 @@ fn database(path: &str, bytes: &[u8]) -> Result<i64> {
                 (9, "sequence, thread_id, position, item, attempt, agent_id, record FROM research"),
                 (9, "parent_research FROM threads"),
                 (10, "path FROM review_items"),
+                (11, "turn, peer, thread_id, position, metadata FROM manuscript_turns"),
             ],
         ),
         _ => return Err(invalid(path)),
@@ -292,7 +293,8 @@ fn database(path: &str, bytes: &[u8]) -> Result<i64> {
     check_schema(&db)?;
     if path == "state/session.sqlite"
         && db.table_exists(None, "device_identity").map_err(Error::other)?
-        && db.query_row("SELECT EXISTS(SELECT 1 FROM device_identity)", [], |r| r.get::<_, bool>(0))
+        && db
+            .query_row("SELECT EXISTS(SELECT 1 FROM device_identity)", [], |r| r.get::<_, bool>(0))
             .map_err(Error::other)?
     {
         return Err(invalid("Backup contains a device identity"));

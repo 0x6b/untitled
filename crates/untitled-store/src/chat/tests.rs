@@ -6,8 +6,62 @@ use tempfile::tempdir;
 
 use super::*;
 
+#[test]
+fn manuscript_history_excludes_drafts_other_documents_and_duplicate_handles() -> Result<()> {
+    let dir = tempdir()?;
+    let mut store = Store::open(&dir.path().join("chat.sqlite"))?;
+    let mut thread = Thread {
+        document: Some("manuscript:a".into()),
+        draft: "秘密".into(),
+        ..Default::default()
+    };
+    for n in 0..22 {
+        thread.messages.push(Message::new(Role::User, format!("質問{n}")));
+        thread
+            .messages
+            .push(Message::new(Role::Assistant, format!("答え{n}")));
+        store.save_turn(&mut thread, &n.to_string(), "A", "{}")?;
+    }
+    let selected = Some([thread.id, 1]);
+    assert!(
+        store
+            .manuscript_turn("manuscript:b", "fresh", "B", true, selected)?
+            .is_none()
+    );
+    assert_eq!(
+        store
+            .manuscript_turn("manuscript:a", "fresh", "B", true, selected)?
+            .unwrap()
+            .1,
+        1
+    );
+    assert!(
+        store
+            .manuscript_turn("manuscript:a", "fresh", "B", true, Some([thread.id, 3]))?
+            .is_none()
+    );
+    assert!(store.manuscript_history("manuscript:b", "", 0)?.is_empty());
+    assert!(store.manuscript_history("manuscript:a", "秘密", 0)?.is_empty());
+    assert_eq!(store.manuscript_history("manuscript:a", "質問21", 0)?[0].1, 43);
+    assert_eq!(store.manuscript_history("manuscript:a", "答え0", 0)?.len(), 1);
+    assert_eq!(store.manuscript_history("manuscript:a", "", 1)?.len(), 2);
+    assert!(store.manuscript_title_context("manuscript:b", thread.id).is_err());
+    thread.messages.push(Message::new(Role::User, "未完"));
+    store.save(&mut thread)?;
+    let (title, context) = store.manuscript_title_context("manuscript:a", thread.id)?;
+    assert_eq!(title, "質問21");
+    assert!(context.draft.is_empty());
+    assert_eq!(context.messages.len(), 8);
+    assert_eq!(context.messages[0].content, "質問18");
+    assert_eq!(context.messages[7].content, "答え21");
+    store.rename_manuscript_thread("manuscript:a", thread.id, "春")?;
+    assert_eq!(store.manuscript_title_context("manuscript:a", thread.id)?.0, "春");
+    Ok(())
+}
+
 impl Store {
     fn drop_research_schema(&self) -> Result<()> {
+        self.execute("DROP TABLE manuscript_turns")?;
         self.execute("DROP TABLE research")?;
         self.execute("ALTER TABLE threads DROP COLUMN parent_research")
     }

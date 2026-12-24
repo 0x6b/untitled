@@ -357,6 +357,12 @@ const MESSAGE_TARGETS: &str = "CREATE TABLE IF NOT EXISTS message_targets (
     FOREIGN KEY (thread_id, position) REFERENCES messages(thread_id, position) ON DELETE CASCADE
 )";
 
+const TURNS: &str = "CREATE TABLE manuscript_turns (
+    turn TEXT PRIMARY KEY, peer TEXT NOT NULL, thread_id INTEGER NOT NULL, position INTEGER NOT NULL,
+    metadata TEXT,
+    FOREIGN KEY (thread_id, position) REFERENCES messages(thread_id, position) ON DELETE CASCADE
+)";
+
 // Preserve the existing constraints for new and pre-Toasty databases.
 const CREATE: &[&str] = &[
     "CREATE TABLE threads (
@@ -381,6 +387,7 @@ const CREATE: &[&str] = &[
     RESEARCH,
     SKILL_USES,
     MESSAGE_TARGETS,
+    TURNS,
 ];
 const MIGRATIONS: &[&[&str]] = &[
     &[
@@ -407,6 +414,7 @@ const MIGRATIONS: &[&[&str]] = &[
     ],
     &[RESEARCH, "ALTER TABLE threads ADD COLUMN parent_research INTEGER NOT NULL DEFAULT 0"],
     &[REVIEW_PATH],
+    &[TURNS],
 ];
 
 impl Store {
@@ -420,7 +428,7 @@ impl Store {
                 .await
                 .map_err(Error::other)?;
             let backup = path.with_file_name("chat.pre-workspace.sqlite");
-            backup_before_workspace(&mut db, &backup, 6).await?;
+            backup_before_workspace(&mut db, &backup, 10).await?;
             migrate_wal(&mut db, "chat", CREATE, MIGRATIONS)
                 .await
                 .map_err(Error::other)?;
@@ -475,17 +483,71 @@ impl Store {
 
     /// Keep names independent of draft saves and the conversation's recency.
     pub fn set_title(&mut self, id: i64, title: &str, manual: bool) -> Result<bool> {
+        self.update_title(id, title, manual, None)
+    }
+
+    pub fn rename_manuscript_thread(&mut self, scope: &str, id: i64, title: &str) -> Result<bool> {
+        self.update_title(id, title, true, Some(scope))
+    }
+
+    /// Match the history label and include only the last four completed exchanges.
+    pub fn manuscript_title_context(&self, scope: &str, id: i64) -> Result<(String, Thread)> {
+        let query = sql::query(
+            "SELECT coalesce(t.title, substr(q.body, 1, 80)), q.body, a.body
+             FROM manuscript_turns m JOIN threads t ON t.id = m.thread_id
+             JOIN messages q ON q.thread_id = m.thread_id AND q.position = m.position - 1
+             JOIN messages a ON a.thread_id = m.thread_id AND a.position = m.position
+             WHERE t.document = ?1 AND t.id = ?2 AND m.metadata IS NOT NULL
+             ORDER BY m.position DESC LIMIT 4",
+        )
+        .bind(scope)
+        .bind(id);
+        let rows = self
+            .runtime
+            .block_on(query.exec(&mut self.db.clone()))
+            .map_err(Error::other)?;
+        let mut thread = Thread::default();
+        let mut current = None;
+        for row in rows.into_iter().rev() {
+            let (title, question, answer) =
+                <(String, String, String)>::load(row).map_err(Error::other)?;
+            current = Some(title);
+            thread.messages.push(Message::new(Role::User, question));
+            thread.messages.push(Message::new(Role::Assistant, answer));
+        }
+        Ok((current.ok_or_else(|| Error::other("Conversation unavailable"))?, thread))
+    }
+
+    fn update_title(
+        &mut self,
+        id: i64,
+        title: &str,
+        manual: bool,
+        scope: Option<&str>,
+    ) -> Result<bool> {
         let title = title.trim();
         if title.is_empty() || title.contains(['\r', '\n']) {
             return Err(Error::other("Expected a single-line title"));
         }
-        let query = sql::query(
-            "UPDATE threads SET title = ?2, title_source = ?3
-             WHERE id = ?1 AND (?3 = 'manual' OR title IS NULL) RETURNING id",
-        )
-        .bind(id)
-        .bind(title)
-        .bind(if manual { "manual" } else { "auto" });
+        let query = if let Some(scope) = scope {
+            sql::query(
+                "UPDATE threads SET title = ?2, title_source = 'manual'
+                 WHERE id = ?1 AND document = ?3 AND EXISTS (
+                     SELECT 1 FROM manuscript_turns WHERE thread_id = ?1 AND metadata IS NOT NULL
+                 ) RETURNING id",
+            )
+            .bind(id)
+            .bind(title)
+            .bind(scope)
+        } else {
+            sql::query(
+                "UPDATE threads SET title = ?2, title_source = ?3
+                 WHERE id = ?1 AND (?3 = 'manual' OR title IS NULL) RETURNING id",
+            )
+            .bind(id)
+            .bind(title)
+            .bind(if manual { "manual" } else { "auto" })
+        };
         self.runtime
             .block_on(query.exec(&mut self.db))
             .map(|rows| !rows.is_empty())
@@ -719,6 +781,104 @@ impl Store {
     /// Save the transcript and replace only the indicated prompts' research.
     /// A missing or empty entry deletes that prompt's records.
     pub fn save_with_research(&mut self, thread: &mut Thread, positions: &[usize]) -> Result<()> {
+        self.save_transcript(thread, positions, None)
+    }
+
+    pub fn save_turn(
+        &mut self,
+        thread: &mut Thread,
+        turn: &str,
+        peer: &str,
+        metadata: &str,
+    ) -> Result<()> {
+        self.save_transcript(thread, &[], Some((turn, peer, metadata)))
+    }
+
+    /// Only completed owner turns, never resume handles, drafts or local sidebar chats.
+    pub fn manuscript_history(
+        &self,
+        scope: &str,
+        query: &str,
+        page: u32,
+    ) -> Result<Vec<(i64, i64, String, String)>> {
+        self.manuscript_page(scope, query, page, None, false)
+    }
+
+    pub fn manuscript_page(
+        &self,
+        scope: &str,
+        query: &str,
+        page: u32,
+        thread: Option<i64>,
+        latest_only: bool,
+    ) -> Result<Vec<(i64, i64, String, String)>> {
+        let rows = sql::query(
+            "SELECT m.thread_id, m.position,
+                CASE WHEN ?5 AND t.title IS NOT NULL THEN t.title
+                     ELSE substr(q.body, max(1, instr(q.body, ?2)), 80) END,
+                substr(a.body, max(1, instr(a.body, ?2)), 100)
+            FROM manuscript_turns m JOIN threads t ON t.id = m.thread_id
+            JOIN messages q ON q.thread_id = m.thread_id AND q.position = m.position - 1
+            JOIN messages a ON a.thread_id = m.thread_id AND a.position = m.position
+            WHERE t.document = ?1 AND m.metadata IS NOT NULL
+              AND (?4 = 0 OR m.thread_id = ?4)
+              AND (?5 = 0 OR m.position = (SELECT max(position) FROM manuscript_turns
+                    WHERE thread_id = m.thread_id AND metadata IS NOT NULL))
+              AND (instr(q.body, ?2) OR instr(a.body, ?2))
+            ORDER BY t.updated DESC, m.position DESC LIMIT 21 OFFSET ?3",
+        )
+        .bind(scope)
+        .bind(query)
+        .bind(i64::from(page) * 20)
+        .bind(thread.unwrap_or_default())
+        .bind(i64::from(latest_only));
+        self.runtime
+            .block_on(rows.exec(&mut self.db.clone()))
+            .map_err(Error::other)?
+            .into_iter()
+            .map(|row| <(i64, i64, String, String)>::load(row).map_err(Error::other))
+            .collect()
+    }
+
+    /// Explicit resume binds a fresh handle to a completed answer in this manuscript.
+    /// Normal reads and feedback always require the handle's original caller.
+    pub fn manuscript_turn(
+        &mut self,
+        scope: &str,
+        turn: &str,
+        peer: &str,
+        resume: bool,
+        selected: Option<[i64; 2]>,
+    ) -> Result<Option<(i64, usize, String)>> {
+        self.runtime.block_on(async {
+            let [thread, position] = selected.unwrap_or_default();
+            if resume {
+                sql::query("INSERT INTO manuscript_turns(turn, peer, thread_id, position)
+                    SELECT ?1, ?2, m.thread_id, m.position FROM manuscript_turns m
+                    JOIN threads t ON t.id = m.thread_id WHERE t.document = ?3 AND m.metadata IS NOT NULL
+                    AND (?4 = 0 OR (m.thread_id = ?4 AND m.position = ?5))
+                    ORDER BY t.updated DESC, m.position DESC LIMIT 1 ON CONFLICT(turn) DO NOTHING")
+                    .bind(turn).bind(peer).bind(scope).bind(thread).bind(position).exec(&mut self.db).await?;
+            }
+            let rows = sql::query("SELECT h.thread_id, h.position, m.metadata FROM manuscript_turns h
+                JOIN threads t ON t.id = h.thread_id
+                JOIN manuscript_turns m ON m.thread_id = h.thread_id AND m.position = h.position
+                WHERE h.turn = ?1 AND h.peer = ?2 AND t.document = ?3 AND m.metadata IS NOT NULL
+                AND (?4 = 0 OR (m.thread_id = ?4 AND m.position = ?5))")
+                .bind(turn).bind(peer).bind(scope).bind(thread).bind(position).exec(&mut self.db).await?;
+            rows.into_iter().next().map(|row| {
+                let (id, position, metadata) = <(i64,i64,String)>::load(row)?;
+                Ok::<_,toasty::Error>((id, position as usize, metadata))
+            }).transpose()
+        }).map_err(Error::other)
+    }
+
+    fn save_transcript(
+        &mut self,
+        thread: &mut Thread,
+        positions: &[usize],
+        turn: Option<(&str, &str, &str)>,
+    ) -> Result<()> {
         // A streaming tail and Review decisions can change after the fork. Keep the
         // snapshot out of searchable messages and only serialize it on creation.
         let snapshot = thread
@@ -854,6 +1014,11 @@ impl Store {
                             .bind(id).bind(position as i64).bind(to_string(skill).unwrap())
                             .exec(&mut tx).await?;
                     }
+                }
+                if let Some((turn, peer, metadata)) = turn {
+                    sql::query("INSERT INTO manuscript_turns(turn, peer, thread_id, position, metadata) VALUES (?1, ?2, ?3, ?4, ?5)")
+                        .bind(turn).bind(peer).bind(id).bind(thread.messages.len() as i64 - 1).bind(metadata)
+                        .exec(&mut tx).await?;
                 }
                 tx.commit().await?;
                 Ok::<_, toasty::Error>(id)
