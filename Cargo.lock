@@ -10281,6 +10281,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "untitled-ime-history"
+version = "0.14.0"
+
+[[package]]
 name = "untitled-layout"
 version = "0.14.0"
 dependencies = [
@@ -10366,6 +10370,7 @@ dependencies = [
  "toasty-driver-sqlite",
  "tokio",
  "untitled-history",
+ "untitled-ime-history",
  "url",
  "uuid",
 ]

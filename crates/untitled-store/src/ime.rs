@@ -4,7 +4,6 @@ use std::fs::write;
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::{
-    collections::VecDeque,
     fs::OpenOptions,
     io::{Error, Result},
     path::Path,
@@ -19,27 +18,9 @@ use toasty::{
 };
 use toasty_driver_sqlite::Sqlite;
 use tokio::runtime::{Builder, Runtime};
+pub use untitled_ime_history::{LIMIT, PHRASE_LIMIT, Phrase, Rows};
 
 use super::schema::migrate_wal;
-
-pub const LIMIT: usize = 512;
-pub const PHRASE_LIMIT: usize = 256;
-
-#[derive(Clone)]
-pub struct Phrase {
-    pub reading: String,
-    pub text: String,
-    pub confirmations: i64,
-    pub last_confirmed: i64,
-}
-
-/// Oldest first, so a batch can be replayed in insertion order.
-#[derive(Default)]
-pub struct Rows {
-    pub candidates: VecDeque<(String, String)>,
-    pub boundaries: VecDeque<(String, String, bool)>,
-    pub phrases: VecDeque<Phrase>,
-}
 
 pub struct Store {
     db: Db,

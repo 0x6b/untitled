@@ -1,0 +1,5 @@
+[package]
+name = "untitled-ime-history"
+version.workspace = true
+edition = "2024"
+license.workspace = true

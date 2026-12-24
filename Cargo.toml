@@ -8,6 +8,7 @@ members = [
     "crates/untitled-tui",
     "crates/untitled-gui",
     "crates/untitled-ime",
+    "crates/untitled-ime-history",
     "crates/untitled-ghosttext",
     "crates/untitled-assistant",
     "crates/untitled-review",
@@ -51,6 +52,7 @@ untitled-ghosttext = { path = "crates/untitled-ghosttext" }
 untitled-history = { path = "crates/untitled-history" }
 untitled-host = { path = "crates/untitled-host" }
 untitled-ime = { path = "crates/untitled-ime" }
+untitled-ime-history = { path = "crates/untitled-ime-history" }
 untitled-layout = { path = "crates/untitled-layout" }
 untitled-markdown = { path = "crates/untitled-markdown" }
 untitled-network = { path = "crates/untitled-network" }
