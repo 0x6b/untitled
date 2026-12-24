@@ -6,7 +6,7 @@ use rune_kit::{Kit, Markdown, MarkdownStyle, mermaid::drawing};
 use unicode_width::UnicodeWidthStr;
 use untitled_markdown::{Alert, Section, alert_title};
 
-use crate::{Workspace, view::solid_background};
+use crate::{Workspace, font::SANS, view::solid_background};
 
 #[derive(Clone)]
 pub enum Lightbox {
@@ -112,7 +112,7 @@ impl MarkdownView {
         let body = if compact {
             Self::body_font(size).lh(size * 1.4)
         } else {
-            TextStyle::new(size, 400.).family(Family::Named(crate::font::SANS)).lh(size * 1.5)
+            TextStyle::new(size, 400.).family(Family::Named(SANS)).lh(size * 1.5)
         };
         // Match assets/preview/github-markdown.min.css and the overrides in preview.html.
         let mut style = MarkdownStyle::from_kit(kit)
@@ -340,10 +340,11 @@ impl MarkdownView {
                         .items_center()
                         .h(body.size)
                         .child(icon(glyph, body.size).color(fg))
-                        .child(text(alert_title(*kind)).color(fg).font(TextStyle {
-                            line_height: body.size,
-                            ..body
-                        }));
+                        .child(
+                            text(alert_title(*kind))
+                                .color(fg)
+                                .font(TextStyle { line_height: body.size, ..body }),
+                        );
                     let banner = col()
                         .w_full()
                         .pl(gap + 4.)

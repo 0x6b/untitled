@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 
-use rune::{Color, El, Tx, col, icon, text};
+use rune::{Color, El, Tx, col, icon, row, text};
 use rune_kit::{
     Kit, SidebarHeader, Tree, TreeItem, TreeStyle,
     shell::{Sidebar, SplitPane},
@@ -33,7 +33,7 @@ impl History {
             })
             .build(kit);
         let header = SidebarHeader::new(if self.filtered { "History · File" } else { "History" });
-        let mut actions = rune::row().items_center();
+        let mut actions = row().items_center();
         if self.document.is_some() {
             let filter = m
                 .panel_button(kit, &FILTER)

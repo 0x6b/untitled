@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use jiff::{Timestamp, ZonedDateTime};
-use rune::{Beat, Easing, El, Label, Link, Sequence, Tx, col, el, icon, labels, row, text};
+use rune::{Beat, Easing, El, Label, Link, Sequence, Tx, col, el, icon, labels::label, row, text};
 use rune_kit::{Button, Collapsible, ControlSize, Kit, MissingImage};
 #[cfg(test)]
 use tempfile::tempdir;
@@ -54,7 +54,7 @@ pub(super) fn spinner(kit: &Kit) -> El {
     }
     let inset = (size - 16.) / 2.;
     el().role("progressbar")
-        .label(labels::label(Label::Loading))
+        .label(label(Label::Loading))
         .size(size, size)
         .pixel_snap(false)
         .child(file.scale(size / 16.).absolute(inset, inset))

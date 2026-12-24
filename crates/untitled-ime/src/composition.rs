@@ -18,7 +18,7 @@ use crate::{
     history::{self, History, read},
     shizuku::{
         MAX_LENGTH, USER_DICTIONARY, convert, convert_with_clauses, halfwidth, reading_score,
-        to_katakana, user_dictionary,
+        to_katakana, user_dictionary::parse,
     },
 };
 
@@ -50,7 +50,7 @@ pub fn set_user_dictionary(path: PathBuf) {
 }
 
 pub fn validate_user_dictionary(text: &str) -> Result<()> {
-    user_dictionary::parse(text).map(|_| ())
+    parse(text).map(|_| ())
 }
 
 pub fn with_registered_word(text: &str, reading: &str, word: &str) -> Result<Option<String>> {

@@ -21,11 +21,7 @@ impl Default for Font {
 
 impl Font {
     pub fn families(self) -> &'static str {
-        if self.jetbrains {
-            "JetBrains Mono, Warpnine Mono, Noto Color Emoji"
-        } else {
-            MONO
-        }
+        if self.jetbrains { "JetBrains Mono, Warpnine Mono, Noto Color Emoji" } else { MONO }
     }
 
     pub fn load(session: &Path) -> Self {

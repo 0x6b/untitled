@@ -1,4 +1,8 @@
-use std::{fs, io};
+use std::{
+    fs,
+    fs::{read_to_string, write},
+    io,
+};
 
 use rune::{Env, Key, KeyEvent, Mods, Runtime, WheelEvent};
 use tempfile::tempdir;
@@ -20,7 +24,7 @@ pub(super) fn train() -> io::Result<()> {
         for index in 1..=count {
             text.push_str(&format!("# 第{index}章\n\n{section}\n"));
         }
-        fs::write(&path, text)?;
+        write(&path, text)?;
         session.add(Some(path))?;
     }
     let mut rt = app(session, dir.path().join("session.sqlite"), None)
@@ -39,7 +43,7 @@ pub(super) fn train() -> io::Result<()> {
             scroll(&mut rt);
         }
     }
-    let saved = fs::read_to_string(dir.path().join("draft.md"))?;
+    let saved = read_to_string(dir.path().join("draft.md"))?;
     assert!(saved.contains("古い案内図"));
     assert!(saved.contains("東京"));
 

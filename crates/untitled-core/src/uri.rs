@@ -13,8 +13,9 @@ use blake3::hash;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd};
 use unicode_segmentation::UnicodeSegmentation;
+use untitled_store::revision_id;
 use url::Url;
-use uuid::Uuid;
+use uuid::{Uuid, Variant};
 
 /// Label a whole tab or a location on a one-based line, before Markdown escaping.
 pub fn document_label(file_name: Option<&str>, text: &str, line: Option<usize>) -> String {
@@ -111,7 +112,7 @@ impl RevisionRef {
     pub fn resolve(self, db: &Path, document: &str) -> io::Result<i64> {
         match self {
             Self::Local(id) => Ok(id),
-            Self::Uuid(uuid) => untitled_store::revision_id(db, document, uuid),
+            Self::Uuid(uuid) => revision_id(db, document, uuid),
         }
     }
 }
@@ -220,8 +221,7 @@ impl FromStr for Uri {
                         None => None,
                         Some((_, n)) if n.contains('-') => {
                             let uuid = Uuid::parse_str(n).map_err(|_| invalid())?;
-                            if uuid.get_version_num() != 7
-                                || uuid.get_variant() != uuid::Variant::RFC4122
+                            if uuid.get_version_num() != 7 || uuid.get_variant() != Variant::RFC4122
                             {
                                 return Err(invalid());
                             }

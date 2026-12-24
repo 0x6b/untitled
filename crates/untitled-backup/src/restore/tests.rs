@@ -142,7 +142,8 @@ fn recovery_preserves_unmarked_directories_and_removes_partial_plaintext() -> Re
     let (_temp, roots) = setup()?;
     let plan = Plan::new(&roots)?;
     let mut data = contents();
-    data.files.insert("config/ed/skills/book/assets/image.png".into(), vec![1, 2, 3]);
+    data.files
+        .insert("config/ed/skills/book/assets/image.png".into(), vec![1, 2, 3]);
     for stage in plan.stage(&data.files)? {
         let _ = stage.keep();
     }

@@ -4,7 +4,7 @@
 use std::fs::Permissions;
 use std::{
     collections::BTreeMap,
-    fs::{File, Metadata, create_dir_all, remove_file, symlink_metadata},
+    fs::{File, Metadata, create_dir_all, read_dir, remove_dir, remove_file, symlink_metadata},
     io::{Error, ErrorKind, Result, Write},
     path::{Component, Path, PathBuf},
 };
@@ -15,7 +15,10 @@ use serde_json::{from_reader, to_writer};
 use tempfile::{Builder, NamedTempFile, TempDir};
 use uuid::Uuid;
 
-use super::{archive::Contents, command::Roots};
+use super::{
+    archive::{Contents, allowed},
+    command::Roots,
+};
 
 const JOURNAL: &str = ".untitled-restore.json";
 const ROLES: [&str; 3] = ["state", "data", "config"];
@@ -278,14 +281,14 @@ impl Plan {
             // Leave the ownership marker until last so interrupted cleanup can resume.
             self.clean_stage(&root, &stage, &marker, "")?;
             remove_file(marker)?;
-            std::fs::remove_dir(stage)?;
+            remove_dir(stage)?;
             sync_parent(&root)?;
         }
         remove_file(self.journal())
     }
 
     fn clean_stage(&self, root: &Path, dir: &Path, marker: &Path, prefix: &str) -> Result<()> {
-        for entry in std::fs::read_dir(dir)? {
+        for entry in read_dir(dir)? {
             let entry = entry?;
             let path = entry.path();
             if path == marker {
@@ -302,11 +305,13 @@ impl Plan {
                 && directory(&path)?
             {
                 self.clean_stage(root, &path, marker, &format!("{relative}/"))?;
-                std::fs::remove_dir(path)?;
+                remove_dir(path)?;
             } else if kind.is_file()
-                && self.roots.iter().zip(ROLES).any(|(base, role)| {
-                    base == root && super::archive::allowed(&format!("{role}/{relative}"))
-                })
+                && self
+                    .roots
+                    .iter()
+                    .zip(ROLES)
+                    .any(|(base, role)| base == root && allowed(&format!("{role}/{relative}")))
             {
                 remove_file(path)?;
             } else {

@@ -11,9 +11,9 @@ use gix::{
     Commit, ObjectId, Repository,
     actor::SignatureRef,
     bstr::ByteSlice,
-    discover_opts,
+    discover_opts, index,
     index::entry::Flags,
-    objs,
+    lock, objs,
     open::Options,
     path::{into_bstr, to_unix_separators_on_windows},
     refs::{log::Line, store::WriteReflog},
@@ -352,7 +352,7 @@ impl Proposal {
         use gix::{
             actor::Signature,
             date::Time,
-            lock::{File, acquire::Fail},
+            lock::acquire::Fail,
             refs::transaction::{PreviousValue, RefEdit},
         };
         if unsaved {
@@ -381,7 +381,7 @@ impl Proposal {
         }
 
         let lock = |resource| {
-            File::acquire(
+            lock::File::acquire(
                 self.git_dir.join(resource),
                 Fail::Immediately,
                 None,
@@ -481,7 +481,7 @@ fn requirements(
     repo: &Repository,
     root: &Path,
     path: &Path,
-    index: &gix::index::File,
+    index: &index::File,
     identities: [&Identity; 2],
 ) -> Result<Vec<Requirement>, Error> {
     let mut preview_only = Vec::new();
