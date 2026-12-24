@@ -27,6 +27,7 @@ use untitled_assistant::definitions::Definitions;
 use untitled_core::{
     editor::{
         DocumentId, Pending,
+        remote::SessionIdentity,
         session::{LastTab, Session, WorkspaceId},
     },
     watch::sync,
@@ -383,7 +384,7 @@ pub(super) fn app(
             },
             last_focus: (session.active().buffer.document_id().clone(), false),
             session: RefCell::new(session),
-            network: Network::resume(&file),
+            network: Network::resume(&SessionIdentity(&file)),
             file,
             font,
             handle,

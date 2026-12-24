@@ -10294,9 +10294,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tailscale",
- "tempfile",
  "tokio",
- "untitled-store",
  "untitled-sync",
  "untitled-workspace",
 ]

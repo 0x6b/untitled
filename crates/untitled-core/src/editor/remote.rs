@@ -47,6 +47,18 @@ type Assistant =
     fn(&Path, &Path, &Path, &str, untitled_workspace::Request) -> Result<AssistantReply>;
 static ASSISTANT: OnceLock<Assistant> = OnceLock::new();
 
+pub struct SessionIdentity<'a>(pub &'a Path);
+
+impl untitled_network::IdentityStore for SessionIdentity<'_> {
+    fn load(&self) -> Result<Option<Vec<u8>>> {
+        untitled_store::device_identity(self.0)
+    }
+
+    fn save(&self, identity: Option<Vec<u8>>) -> Result<()> {
+        untitled_store::save_device_identity(self.0, identity)
+    }
+}
+
 pub fn register_assistant(handler: Assistant) {
     let _ = ASSISTANT.set(handler);
 }
@@ -433,7 +445,7 @@ impl Session {
     }
 
     pub fn confirm_network_login(&mut self, network: &mut Network, db: &Path) {
-        self.active().msg = network.login(db);
+        self.active().msg = network.login(&SessionIdentity(db));
         self.enable_sharing();
     }
 
@@ -446,7 +458,7 @@ impl Session {
     pub fn logout_network(&mut self, network: &mut Network, db: &Path) {
         self.network = State::default();
         self.detach_identity();
-        self.active().msg = network.logout(db);
+        self.active().msg = network.logout(&SessionIdentity(db));
         if let Err(err) = self.persist(db) {
             write!(self.active().msg, " Could not checkpoint logout: {err}").unwrap();
         }

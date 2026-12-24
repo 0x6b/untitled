@@ -11,9 +11,10 @@ use std::{
     pin::Pin,
     sync::{Arc, Mutex, Weak},
     task::{Context, Wake, Waker},
-    thread,
+    thread::Builder,
 };
 
+pub use login::IdentityStore;
 pub use readers::{ImageReader, ProjectReader};
 use tokio::{
     sync::{Semaphore, mpsc, oneshot, oneshot::error::TryRecvError, watch},
@@ -168,7 +169,7 @@ impl Network {
         work: impl FnOnce() -> Result<Response> + Send + 'static,
     ) -> Result<u64> {
         self.submit(|response| {
-            thread::Builder::new().spawn(move || {
+            Builder::new().spawn(move || {
                 if !response.is_closed() {
                     let _ = response.send(work());
                 }

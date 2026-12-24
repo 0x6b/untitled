@@ -1,12 +1,13 @@
+#[cfg(test)]
+use std::thread::current;
 use std::{
+    cell::RefCell,
     io::{Error, ErrorKind, Result},
     sync::{Arc, Mutex, mpsc::Receiver},
-    thread,
     time::Duration,
 };
 
 use serde_json::{Value, json};
-use tempfile::tempdir;
 use tokio::{
     pin,
     runtime::Builder,
@@ -14,11 +15,10 @@ use tokio::{
     task::yield_now,
     time::timeout,
 };
-use untitled_store::{device_identity, load, save_device_identity};
 use untitled_workspace as rpc;
 
 use super::{
-    Connection, Network,
+    Connection, IdentityStore, Network,
     login::{config, retry},
 };
 use crate::{
@@ -26,6 +26,26 @@ use crate::{
     exchange::Destination,
     session::{CAPACITY, Session, Worker},
 };
+
+#[derive(Default)]
+struct Identity {
+    bytes: RefCell<Option<Vec<u8>>>,
+    read_only: bool,
+}
+
+impl IdentityStore for Identity {
+    fn load(&self) -> Result<Option<Vec<u8>>> {
+        Ok(self.bytes.borrow().clone())
+    }
+
+    fn save(&self, identity: Option<Vec<u8>>) -> Result<()> {
+        if self.read_only {
+            return Err(ErrorKind::PermissionDenied.into());
+        }
+        self.bytes.replace(identity);
+        Ok(())
+    }
+}
 
 fn wakes(network: &mut Network) -> Receiver<()> {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -203,8 +223,8 @@ fn reply_runs_outside_the_runtime_context_and_skips_closed_requests() -> Result<
     let network = Network::disconnected();
     let (tx, rx) = oneshot::channel();
     let reply = rt.block_on(async { Reply::new(tx, &network.waiting) });
-    let caller = thread::current().id();
-    reply.run_json(move || Ok(thread::current().id() != caller));
+    let caller = current().id();
+    reply.run_json(move || Ok(current().id() != caller));
     assert!(matches!(rt.block_on(rx).unwrap()?, rpc::Output::Json(text) if text == "true"));
 
     let (tx, rx) = oneshot::channel();
@@ -247,9 +267,7 @@ async fn editors_queue_independently_while_sharing_workers() -> Result<()> {
 
 #[test]
 fn calls_are_bounded_correlated_and_reset_on_logout() -> Result<()> {
-    let dir = tempdir()?;
-    let db = dir.path().join("session.sqlite");
-    load::<(), ()>(&db, |_| vec![], |_, _, _| unreachable!())?;
+    let db = Identity::default();
     let mut network = Network::disconnected();
     let (calls, mut rx) = mpsc::channel(CAPACITY);
     let (session, sessions) = watch::channel(Session::default());
@@ -302,21 +320,27 @@ fn calls_are_bounded_correlated_and_reset_on_logout() -> Result<()> {
 
 #[test]
 fn identity_is_opt_in_reusable_and_never_silently_replaced() -> Result<()> {
-    let dir = tempdir()?;
-    let db = dir.path().join("session.sqlite");
-    load::<(), ()>(&db, |_| vec![], |_, _, _| unreachable!())?;
+    let db = Identity::default();
     let mut network = Network::resume(&db);
     assert!(network.status().starts_with("Network off"));
-    assert!(device_identity(&db)?.is_none());
+    assert!(db.load()?.is_none());
     let first = config(&db, true)?.unwrap();
     let again = config(&db, false)?.unwrap();
     assert!(!again.ephemeral);
     assert!(again.requested_hostname.unwrap().starts_with("untitled-"));
     assert!(serde_json::to_vec(&first.key_state)? == serde_json::to_vec(&again.key_state)?);
-    save_device_identity(&db, Some(vec![1]))?;
+    db.save(Some(vec![1]))?;
     assert!(config(&db, true).is_err());
-    assert_eq!(device_identity(&db)?, Some(vec![1]));
+    assert_eq!(db.load()?, Some(vec![1]));
     network.logout(&db);
     assert!(config(&db, false)?.is_none());
     Ok(())
+}
+
+#[test]
+fn failed_identity_writes_prevent_start_and_are_visible_on_logout() {
+    let db = Identity { read_only: true, ..Identity::default() };
+    let mut network = Network::terminal_login(&db);
+    assert_eq!(network.status(), Error::from(ErrorKind::PermissionDenied).to_string());
+    assert!(network.logout(&db).contains("could not remove"));
 }

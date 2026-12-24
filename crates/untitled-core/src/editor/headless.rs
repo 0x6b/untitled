@@ -13,6 +13,7 @@ use tempfile::tempdir;
 use untitled_network::{Connection, Network};
 
 use super::{
+    remote::SessionIdentity,
     revision_sqlite,
     session::{Session, session_path},
 };
@@ -152,7 +153,7 @@ pub fn run(headless: Option<Option<PathBuf>>, login: bool, debug: fn(&'static st
     }
     install_shutdown_handler()?;
     let mut network = if login {
-        let network = Network::terminal_login(&file);
+        let network = Network::terminal_login(&SessionIdentity(&file));
         let start = Instant::now();
         loop {
             session.publish_status(&network);
@@ -180,7 +181,7 @@ pub fn run(headless: Option<Option<PathBuf>>, login: bool, debug: fn(&'static st
         }
         network
     } else {
-        Network::resume(&file)
+        Network::resume(&SessionIdentity(&file))
     };
     while !STOP.load(Ordering::Relaxed) {
         if network.connection() == Connection::Off {

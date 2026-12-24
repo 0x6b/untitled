@@ -7,5 +7,5 @@ mod network;
 mod session;
 
 pub use events::{Event, Reply, Response};
-pub use network::{Connection, ImageReader, Network, ProjectReader};
+pub use network::{Connection, IdentityStore, ImageReader, Network, ProjectReader};
 pub use untitled_workspace::ProjectText;

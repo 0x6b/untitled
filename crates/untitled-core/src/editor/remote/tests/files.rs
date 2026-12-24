@@ -341,7 +341,7 @@ fn offline_peer_picker_reopens_closed_and_parked_drafts_after_restart() -> Resul
     assert_eq!(a.active().persistent_document_id(), Some(id.as_str()));
     assert_eq!(a.active().buffer.text(), "draft one\n");
     assert!(a.active().buffer.dirty);
-    let offline = Network::resume(&db);
+    let offline = Network::resume(&SessionIdentity(&db));
     let rows = a.explorer_files(&offline, true).unwrap();
     assert!(rows.iter().any(|p| p == "notes/empty/"));
     assert!(!rows.iter().any(|p| p == "notes/unread.md"));

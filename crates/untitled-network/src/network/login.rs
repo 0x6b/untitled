@@ -1,7 +1,6 @@
 use std::{
     io::{Error, Result},
     mem::take,
-    path::Path,
     thread,
     time::Duration,
 };
@@ -14,16 +13,21 @@ use tailscale::{AuthState, Config, Device, keys::PersistState};
 use tokio::{
     runtime::Builder,
     select,
-    sync::watch,
+    sync::watch::{Sender, channel},
     time::{sleep, timeout},
 };
-use untitled_store::{device_identity, save_device_identity};
 
 use super::Network;
 use crate::{
     discovery::listen,
     session::{Session, Worker},
 };
+
+/// Accessed synchronously before the network worker starts and after it detaches.
+pub trait IdentityStore {
+    fn load(&self) -> Result<Option<Vec<u8>>>;
+    fn save(&self, identity: Option<Vec<u8>>) -> Result<()>;
+}
 
 #[derive(Default)]
 enum Login {
@@ -34,15 +38,15 @@ enum Login {
 }
 
 impl Network {
-    pub fn resume(db: &Path) -> Self {
+    pub fn resume(db: &impl IdentityStore) -> Self {
         Self::connect(db, Login::Resume)
     }
 
-    pub fn terminal_login(db: &Path) -> Self {
+    pub fn terminal_login(db: &impl IdentityStore) -> Self {
         Self::connect(db, Login::Terminal)
     }
 
-    fn connect(db: &Path, login: Login) -> Self {
+    fn connect(db: &impl IdentityStore, login: Login) -> Self {
         // Both the editor's HTTP client and Tailscale use rustls with different providers.
         let _ = default_provider().install_default();
         let mut network = Self::disconnected();
@@ -50,26 +54,26 @@ impl Network {
         network
     }
 
-    pub fn login(&mut self, db: &Path) -> String {
+    pub fn login(&mut self, db: &impl IdentityStore) -> String {
         if self.status.has_changed().is_err() {
             self.start(db, Login::Browser);
         }
         self.status()
     }
 
-    pub fn logout(&mut self, db: &Path) -> String {
+    pub fn logout(&mut self, db: &impl IdentityStore) -> String {
         let callback = self.callback.lock().unwrap().take();
         *self = Self::disconnected();
         *self.callback.lock().unwrap() = callback;
         self.wake.wake_by_ref();
-        match save_device_identity(db, None) {
+        match db.save(None) {
             Ok(()) => "Network off. Remove the device separately in Tailscale.".into(),
             Err(e) => format!("Stopped but could not remove the local device identity: {e}"),
         }
     }
 
-    fn start(&mut self, db: &Path, login: Login) {
-        let (tx, rx) = watch::channel("Connecting to Tailscale…".into());
+    fn start(&mut self, db: &impl IdentityStore, login: Login) {
+        let (tx, rx) = channel("Connecting to Tailscale…".into());
         self.status = rx;
         let config = match config(db, !matches!(login, Login::Resume)) {
             Ok(Some(config)) => config,
@@ -82,7 +86,7 @@ impl Network {
                 return;
             }
         };
-        let (session, sessions) = watch::channel(Session::default());
+        let (session, sessions) = channel(Session::default());
         self.session = sessions;
         let worker = Worker { session, requests: self.request_channel() };
         let status = tx;
@@ -103,12 +107,12 @@ impl Network {
             worker.requests.wake.wake_by_ref();
         });
         if let Err(e) = launch {
-            self.status = watch::channel(e.to_string()).1;
+            self.status = channel(e.to_string()).1;
         }
     }
 }
 
-pub(super) async fn retry(status: &watch::Sender<String>, worker: &Worker, seconds: u64) -> bool {
+pub(super) async fn retry(status: &Sender<String>, worker: &Worker, seconds: u64) -> bool {
     status.send_replace(format!("Connection interrupted. Retrying in {seconds}s…"));
     worker.requests.wake.wake_by_ref();
     select! {
@@ -117,7 +121,7 @@ pub(super) async fn retry(status: &watch::Sender<String>, worker: &Worker, secon
     }
 }
 
-async fn run(config: &Config, mut login: Login, status: &watch::Sender<String>, worker: &Worker) {
+async fn run(config: &Config, mut login: Login, status: &Sender<String>, worker: &Worker) {
     let mut seconds = 1;
     loop {
         status.send_replace("Connecting to Tailscale…".into());
@@ -151,7 +155,7 @@ async fn run(config: &Config, mut login: Login, status: &watch::Sender<String>, 
 async fn authorize(
     device: &Device,
     login: &mut Login,
-    status: &watch::Sender<String>,
+    status: &Sender<String>,
     worker: &Worker,
 ) -> Result<()> {
     let auth = timeout(Duration::from_secs(30), device.is_authorized())
@@ -186,14 +190,14 @@ async fn authorize(
     listen(device, node, status, worker).await
 }
 
-pub(super) fn config(db: &Path, interactive: bool) -> Result<Option<Config>> {
-    let key_state = match device_identity(db)? {
+pub(super) fn config(db: &impl IdentityStore, interactive: bool) -> Result<Option<Config>> {
+    let key_state = match db.load()? {
         Some(bytes) => from_slice(&bytes)
             .map_err(|_| Error::other("Cannot read the saved Tailscale identity"))?,
         None if !interactive => return Ok(None),
         None => {
             let keys = PersistState::default();
-            save_device_identity(db, Some(to_vec(&keys)?))?;
+            db.save(Some(to_vec(&keys)?))?;
             keys
         }
     };

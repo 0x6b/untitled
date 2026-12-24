@@ -16,6 +16,7 @@ use crossterm::{
 use untitled_core::{
     editor::{
         named::Outcome,
+        remote::SessionIdentity,
         session::{LastTab, Session},
     },
     watch::{refresh, save_on_leave, sync},
@@ -38,7 +39,7 @@ use crate::{
 pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
     let (mut session, file, _lock) =
         Session::open(paths, debug).inspect_err(|err| failure("session.open_failed", err))?;
-    let mut network = Network::resume(&file);
+    let mut network = Network::resume(&SessionIdentity(&file));
     let system_dark = matches!(
         terminal_colorsaurus::theme_mode(Default::default()),
         Ok(terminal_colorsaurus::ThemeMode::Dark)

@@ -424,7 +424,7 @@ fn commit_review_resumes_on_a_new_stream_only_after_the_writer_answers() -> Resu
     let db = dir.path().join("local.sqlite");
     let file = dir.path().join("book/03.md");
     let mut local = Session::open_locked(&db, vec![file.clone()], |_| {})?;
-    net.0 = Network::resume(&db);
+    net.0 = Network::resume(&SessionIdentity(&db));
     for (input, answer) in [("review 原稿", "commit"), ("ask 季節を変えて", "accept")] {
         local.active().cmd = input.into();
         local.submit_command(&mut vec![], |_| unreachable!());
