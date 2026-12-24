@@ -8753,13 +8753,18 @@ dependencies = [
 name = "untitled-ime"
 version = "0.14.0"
 dependencies = [
+ "blake3",
  "crossterm",
+ "dirs",
  "flate2",
  "jiff 1.1.1",
+ "serde",
+ "serde_json",
  "tempfile",
  "unicode-normalization",
  "unicode-segmentation",
  "untitled-store",
+ "uuid",
 ]
 
 [[package]]

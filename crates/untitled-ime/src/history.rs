@@ -1,7 +1,8 @@
 use std::{
     cell::RefCell,
     collections::{BTreeMap, VecDeque},
-    path::Path,
+    io::Result,
+    path::{Path, PathBuf},
 };
 
 use jiff::Timestamp;
@@ -16,6 +17,8 @@ thread_local! {
 
 #[derive(Default)]
 pub(crate) struct History {
+    pub(crate) session: PathBuf,
+    pub(crate) generation: u64,
     store: Option<Store>,
     rows: Rows,
     pending: Rows,
@@ -23,11 +26,27 @@ pub(crate) struct History {
 
 /// Load the local learning store on the thread that handles composition.
 pub fn load_history(session: &Path) {
-    let history = match Store::open(session) {
-        Ok((store, rows)) => History { store: Some(store), rows, pending: Rows::default() },
-        Err(_) => History::default(),
-    };
+    let mut history = History { session: session.into(), ..History::default() };
+    if let Ok((store, rows)) = Store::open(session) {
+        history.store = Some(store);
+        history.rows = rows;
+    }
     HISTORY.with_borrow_mut(|slot| *slot = Some(history));
+}
+
+pub(crate) fn refresh() -> Result<()> {
+    HISTORY.with_borrow_mut(|slot| {
+        if let Some(history) = slot
+            && history.pending.candidates.is_empty()
+            && history.pending.boundaries.is_empty()
+            && history.pending.phrases.is_empty()
+        {
+            let (store, rows) = Store::open(&history.session)?;
+            history.store = Some(store);
+            history.rows = rows;
+        }
+        Ok(())
+    })
 }
 
 pub fn predictions(prefix: &str) -> Vec<(String, String)> {
@@ -80,6 +99,7 @@ pub(crate) fn learn(f: impl FnOnce(&mut History) -> bool) {
             && let Some(store) = &mut history.store
             && store.save(&history.pending).is_ok()
         {
+            history.generation += 1;
             history.pending = Rows::default();
         }
     });

@@ -4,6 +4,7 @@
 mod composition;
 mod history;
 mod shizuku;
+pub mod sync;
 
 pub use composition::{
     CandidateRow, Commit, JapaneseInput, KeyOutcome, RegistrationDraft, USER_DICTIONARY_TEMPLATE,
