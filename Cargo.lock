@@ -10422,6 +10422,7 @@ dependencies = [
  "terminal-colorsaurus",
  "unicode-segmentation",
  "unicode-width 0.2.3",
+ "untitled-assistant",
  "untitled-backup",
  "untitled-core",
  "untitled-host",

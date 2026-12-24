@@ -27,6 +27,7 @@ fn main() -> Result<()> {
     if args.backup.requested() {
         return args.backup.run();
     }
+    untitled_core::editor::remote::register_assistant(untitled_assistant::remote::handle);
     let _guard = lock_editor()?;
     args.log.run("ut.started", || run(args.paths))
 }

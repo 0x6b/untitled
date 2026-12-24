@@ -18,6 +18,7 @@ crossterm = { workspace = true, default-features = true, features = ["osc52"] }
 terminal-colorsaurus.workspace = true
 unicode-segmentation.workspace = true
 unicode-width.workspace = true
+untitled-assistant.workspace = true
 untitled-backup.workspace = true
 untitled-core.workspace = true
 untitled-host.workspace = true

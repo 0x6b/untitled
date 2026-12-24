@@ -43,11 +43,13 @@ use cli::startup;
 use context::Menu;
 use crossterm::event::{KeyCode as K, KeyModifiers as Mods};
 use ipc::{Endpoint, forward};
+use untitled_assistant::{ed::worker, remote::handle};
 use untitled_backup::lock_editor;
 use untitled_core::{
     editor::{
         DocumentId, Mode,
         named::GuiCommand,
+        remote::register_assistant,
         session::{Session, WorkspaceId, session_path},
     },
     watch::sync,
@@ -56,9 +58,10 @@ use untitled_host::runtime_log::{debug, failure};
 use workspace::{OS_IME, Panel, SidebarFocus, Workspace, app};
 
 fn main() -> Result<()> {
-    if untitled_assistant::ed::worker()? {
+    if worker()? {
         return Ok(());
     }
+    register_assistant(handle);
     let Some((log, paths)) = startup()? else {
         return Ok(());
     };
