@@ -1,4 +1,6 @@
-use untitled_core::editor::{CursorStatus, Editor, MenuRow, Mode};
+use untitled_core::editor::{
+    CursorStatus, Editor, MenuRow, Mode, remote::RemoteStatus, session::Session,
+};
 
 pub fn menu_label(row: MenuRow) -> String {
     match row {
@@ -14,7 +16,7 @@ pub fn menu_label(row: MenuRow) -> String {
     }
 }
 
-pub fn tab_title(ed: &Editor) -> String {
+pub fn tab_title(session: &Session, ed: &Editor) -> String {
     let mut title = ed.title().replace(char::is_control, "◆");
     if ed.buffer.is_dirty() {
         title.push_str(" •");
@@ -22,6 +24,13 @@ pub fn tab_title(ed: &Editor) -> String {
     if ed.disk_conflict {
         title.push_str(" [disk!]");
     }
+    title.push_str(match session.remote_status(ed) {
+        Some(RemoteStatus::Saving) => " ↑",
+        Some(RemoteStatus::Unconfirmed) => " ?",
+        Some(RemoteStatus::Offline) => " ○",
+        Some(RemoteStatus::NeedsCheck) => " !",
+        None => "",
+    });
     title
 }
 

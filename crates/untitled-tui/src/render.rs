@@ -34,7 +34,7 @@ use untitled_core::{
     },
     theme::{HighlightCache, Theme},
 };
-use untitled_host::startup;
+use untitled_host::startup::clock;
 use untitled_layout::{candidate_panel, whitespace_mark};
 use untitled_presentation::{
     HighlightRequest, TabOrder, cursor_details, menu_label, mode_badge, picker_message,
@@ -109,7 +109,7 @@ fn tab_bar(session: &Session, order: &TabOrder, width: usize, theme: &Theme) -> 
         .unwrap_or_default();
     let labels: Vec<_> = tabs
         .iter()
-        .map(|&i| format!(" {} ", tab_title(&session.tabs[i])))
+        .map(|&i| format!(" {} ", tab_title(session, &session.tabs[i])))
         .collect();
     let mut start = active;
     let mut spare =
@@ -533,7 +533,7 @@ fn draw(
     if display.is_none()
         && let Some(row) = startup_clock_row(ed, w - margin, menu_top)
     {
-        let (clock, next) = startup::clock();
+        let (clock, next) = clock();
         clock_deadline = Some(Instant::now() + next);
         for (row, line) in [(row, Some(clock.as_str())), (row + 1, weather)] {
             if let Some(line) = line.filter(|line| line.width() <= w - margin) {
