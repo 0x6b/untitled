@@ -4,6 +4,10 @@ For a key-by-key comparison with Helix, see [Helix keymap support](KEYMAP.md).
 
 - [Editor commands](#editor-commands)
 - [Workspaces](#workspaces)
+- [Personal editor network](#personal-editor-network)
+  - [Project drafts and independent Scratch](#project-drafts-and-independent-scratch)
+  - [Working with remote files](#working-with-remote-files)
+  - [Reviewing commits and managing the network](#reviewing-commits-and-managing-the-network)
 - [Pickers and project search](#pickers-and-project-search)
 - [Tabs](#tabs)
 - [Mouse controls](#mouse-controls)
@@ -88,15 +92,79 @@ Before adding UUIDs to existing revisions, untitled saves `session.pre-uuid.sqli
 
 Older versions cannot open the upgraded databases. To roll back, quit both editors, move the upgraded databases and their `-wal` and `-shm` files aside, then copy each snapshot back under its original name (`session.sqlite` or `chat.sqlite`). **Snapshots do not include changes made after the upgrade.**
 
+## Personal editor network
+
+Networking is experimental and off by default. Use it only on devices you trust. **Signing in lets your other editors read and change manuscripts in Open and Recent projects and sync Scratch drafts. They also sync IME learning history (including whole sentences) and user dictionary entries automatically.** Closing a folder leaves it available in Recent. No separate Tailscale installation is needed.
+
+1. Click the network icon to the right of the workspace selector and click **Log in**. Alternatively, run `:login-network` twice on each device. Authorize it in a browser with the same Tailscale account. This registers a persistent node named after the device. Use a personal tailnet. Tagged and shared nodes are excluded.
+2. Run `:show-network` or click the network icon between the workspace selector and Explorer on desktop. The panel lists this editor, connected devices, their Open and Recent projects, and pending confirmations. **Last checked** is the last successful pull from that device, not confirmation it received your latest edits. Press Escape to return. In the terminal, run the command again to refresh.
+3. A crossed-out icon means networking is off. A clock means connecting. The network icon turns green when another editor is connected. After a temporary failure, the editor retries automatically, with up to a minute between attempts. If authorization expires, log in again. Only an explicit login can open the browser.
+
+In a local desktop chat, ask Ed “When did Scratch last sync?” or “Are any saves pending?” Ed sees a read-only summary from the start of the turn. It omits device names, paths and credentials. For individual files, use `:show-network`.
+
+Use editors with the same workspace protocol. Version 7 rejects version 6 before transferring project names or tool arguments. When an incompatible peer reports its version, the panel identifies which editor to update. If it closes the connection without reporting a version, check both builds, including any headless editor.
+
+Press `Space W` to choose a project on another device, then choose a file. Use `Space f` to browse again or `:global-search QUERY` to search. The project stays on its device. Running `:close-folder` here moves this view to Recent without closing the project on the other device.
+
+Edits can reach the project's revision history before you save. Switching documents, focusing Ed or leaving the window saves changes to the project device. You can also run `:w`. Wait for **Saved on owner** or check that the tab's unsaved and pending indicators have cleared before closing. If the file changed underneath you, keep your local draft and compare it with the original.
+
+For a remote file, `:w new.md` saves under a new name and leaves the original file in place. Choose an unused path. `:wq` waits for the project device to confirm the save before closing the tab. If you type more while waiting, the tab stays open with your newer edits unsaved.
+
+### Project drafts and independent Scratch
+
+In a remote project, `Space N` creates an unnamed project draft even offline. It survives a restart and reaches the project device when you reconnect. **Other devices can list, search, read and edit the draft once it reaches the project device**, even when the project is in Recent. The draft stays in the project session until you give it a filename with `:w chapter.md`.
+
+Use `Space n` for an independent Scratch draft. An untouched empty tab stays local. When you start writing, the next sync adds the draft to Scratch on your other devices without changing their current workspace. Closing a tab only closes it here. Even drafts closed before the first sync can appear elsewhere. Changes from another device update closed drafts without reopening them. Use `:reopen-closed-tab` to bring one back. Project drafts and GhostText buffers do not join this sync.
+
+Scratch can travel through a third device even if the first and last devices are never online together. If you edit the same draft independently on two devices, each keeps its own text and both versions stay in revision history. Sync does not merge the text or choose a version by timestamp. Compare the drafts on the two devices before combining them yourself.
+
+From Scratch, run `:w @/chapter.md` and choose a remote project. Once the project device confirms the save, the unchanged draft leaves Scratch here and on other devices as they sync. Edits made while you waited or independently on another device survive. Later edits to the file do not sync back to Scratch. If the save is unconfirmed, keep the draft and check the destination before retrying.
+
+### Working with remote files
+
+The same commands work on local projects without signing in. Each command uses the device holding the active project. If that device goes offline, the editor keeps your draft and reports the error instead of running the command elsewhere.
+
+With a project file open, use `:new-file`, `:rename-file` or `:move-file` with a project-relative Markdown path. Moving a file leaves your unsaved edits in the buffer. Use `Space /` and press Enter to [search a remote project](#pickers-and-project-search). Relative Markdown links and images resolve on the project device. Shared images must be visible PNG, JPEG, GIF or WebP files within the project, up to 8 MiB each.
+
+In an empty remote project, use `:new-file chapter.md` to create the first manuscript. If the project device goes offline, `Space f` lists cached manuscripts, including closed drafts. You can keep editing and use History, but you need the project device to confirm a save.
+
+The desktop Explorer shows shared Markdown files and visible folders, including empty ones. Offline, it keeps the last folder tree and lists only cached files. Preview shows the current text of an open tab, including unsaved edits. Tabs show `•` for unsaved edits, `↑` for a write in progress, `?` while checking a lost reply, `○` when the project is offline and `!` when a failed or conflicting write needs your attention. A tab can show both `•` and a network indicator.
+
+Right-click a folder to create a file, or a file to rename, move or copy a link. Rename and Move open the selected file and wait for Enter. **Copy Absolute Path** uses the project device's folder path when available. **Reveal in File Manager** is local only.
+
+If you move the selection while a PNG uploads, the editor leaves your text alone. Paste the same image again in that tab to reuse the uploaded file if its bytes still match.
+
+After a lost save, create or move reply, the editor checks the destination when the project reconnects, even after a restart. It never repeats the write. If the owner cannot confirm the result, the editor keeps your draft. Check the destination before retrying. Use `:compare-owner` on a remote manuscript to compare it with the saved copy. Press Escape to keep your draft or Ctrl+R to load the displayed copy into the editor. You can undo that change. Neither option writes to disk.
+
+### Reviewing commits and managing the network
+
+Save first, then use `:review MESSAGE` to preview a Git or jj commit. Escape closes the preview without answering. Within ten minutes, use `:commit` to authorize the reviewed commit once, `:decline` to refuse it or `:cancel` to stop the review. Git records the active manuscript. A jj commit covers the entire reviewed change, so check every path. If the reply is lost, the editor asks the project device for confirmation without repeating the commit. If it remains unconfirmed, check the repository on the project device before trying again. F12 opens a shell on the device you're typing on.
+
+To serve a project without a window, quit the editor and run `ut --login --headless [folder]` on the device holding the files. Confirm sharing in the terminal, then open the Tailscale URL in a browser on any device. The folder opens in the existing session; it does not limit sharing to that folder.
+
+Use `ut --login` alone to sign in and exit. On subsequent starts, `ut --headless [folder]` uses the saved identity without prompting. The desktop binary `untitled` accepts the same options. Stop the headless process before opening that session interactively.
+
+Run `ut --status` or `untitled --status` in another terminal to check the running editor's connection, peer count, remote projects and pending writes and reviews. This works with the desktop, terminal and headless editors. The command does not start a connection. If no editor is reporting, it cannot tell whether you have a saved login.
+
+For a pending save or move, **Open draft** returns to the original tab if it is still open, even in another workspace. It does not retry the write. In the terminal, select the row and press Enter.
+
+**Log out** or `:logout-network` stops sharing and removes the local identity. Unlike a temporary disconnect, logout ends automatic verification. `:show-network` keeps the last 64 **At logout** notices locally. Check any listed files and commits on the project device before retrying. **Dismiss** (Enter in the terminal) removes only that reminder. It never confirms or resends a write or review decision.
+
+To log out from a terminal, stop the editor (including `--headless`) and run `ut --logout` or `untitled --logout`. This works offline and keeps your drafts and revision history.
+
+Logout does not erase copies already transferred. Remove the registration separately in the Tailscale admin console. The unencrypted `session.sqlite` holds private keys, so keep it local. Portable backups omit the keys. Sign in again after restoring one.
+
 ## Pickers and project search
 
 <kbd>Space</kbd> <kbd>b</kbd> shows the first nonblank line of each buffer, including unsaved drafts. It shows only enough parent directories to distinguish open files. Filtering searches the full path without changing the displayed name.
 
-<kbd>Space</kbd> <kbd>f</kbd> and <kbd>Space</kbd> <kbd>F</kbd> list files that look like UTF-8 text in the first 512 bytes, regardless of extension. They look for the preview line in the first 8 KiB. Use `:open` to bypass the filter.
+For local files, <kbd>Space</kbd> <kbd>f</kbd> and <kbd>Space</kbd> <kbd>F</kbd> list files that look like UTF-8 text in the first 512 bytes, regardless of extension. They look for the preview line in the first 8 KiB. Use `:open` to bypass this local filter. On a remote project, `:open` cannot bypass the project device's sharing rules.
 
 In either file picker, <kbd>Ctrl</kbd>+<kbd>s</kbd> opens the selection below the current pane and <kbd>Ctrl</kbd>+<kbd>v</kbd> opens it to the right. <kbd>Ctrl</kbd>+<kbd>t</kbd> toggles the preview in both frontends. The desktop editor also accepts <kbd>Ctrl</kbd>+<kbd>p</kbd>. Plain <kbd>p</kbd> filters the file list.
 
-<kbd>Space</kbd> <kbd>/</kbd> (`:global-search`) searches files from the same root as <kbd>Space</kbd> <kbd>f</kbd>, plus drafts, closed scratch tabs, saved revisions and Ed conversations in the current workspace. File discovery respects ignore files. Search uses unsaved tab text and excludes GhostText. Matches are literal, with smart case for documents and exact case for conversations. Ed's `search` tool only searches sources Ed already has permission to read.
+Press <kbd>Space</kbd> <kbd>/</kbd> or use `:global-search QUERY`. For a project on another device, press Enter to search its shared Markdown files and [unnamed project drafts](#project-drafts-and-independent-scratch). Independent Scratch drafts, revision history and conversations stay out of those results.
+
+Local search updates as you type. It searches files from the same root as <kbd>Space</kbd> <kbd>f</kbd>, plus drafts, closed scratch tabs, saved revisions and Ed conversations in the current workspace. File discovery respects ignore files. Search uses unsaved tab text and excludes GhostText. Matches are literal, with smart case for documents and exact case for conversations. Ed's `search` tool only searches sources Ed already has permission to read.
 
 Use <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> to change sources without retyping. **All scratch** includes other workspaces. Results arrive independently. An ellipsis marks a running source, and `+` means moving near the end asks for another page.
 
@@ -273,7 +341,7 @@ Press <kbd>Enter</kbd> with just `/`, `/ed` or `$` in the draft to list commands
 
 Ed uses Jujutsu (jj) when `.jj` and `.git` share a folder. It never falls back to Git in a jj workspace.
 
-To review a tracked manuscript and write your own commit message **without sending the diff to OpenAI**, run `/commit` in Ed.
+To review a tracked manuscript **without sending the diff to OpenAI**, run `/commit MESSAGE` in Ed or `:review MESSAGE` in the editor. Both prepare a preview for `:commit`. With no message, `/commit` opens the local commit card for a local manuscript or prompts for the message in `:review` for a manuscript on another device. The chat examples below apply to local projects.
 
 Ask in your own words. For example, `Git の差分を見せて` or `Show the Git diff` asks for a summary. `今日はこのへんで。コミットしておいて。` or `Commit this file` asks for a commit proposal.
 
@@ -502,6 +570,8 @@ On desktop, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> or run `:toggle-
 
 History lists editing sessions and Git or jj commits across the project. Press `f` or click the filter beside the eye to show only the active document. Press `r` to refresh after an external commit or rebase. Project scratch drafts and untracked files have local history only.
 
+For a remote project, History shows editing revisions cached on this device, even while offline. When connected, you can also preview Git or jj revisions of shared Markdown files and compare them with the parent or current draft. The repository stays on the project device.
+
 Days appear as **Today**, **Yesterday** and **2 days ago** through **6 days ago**, then `MM-DD` or `YYYY-MM-DD` outside the current year. A gap of 10 minutes or more, midnight, a commit or an Undo branch separates sessions. Saving or switching files does not. Expand a session or commit to choose a file. A single file appears directly on the timeline.
 
 Use `j` / `k` or the arrow keys to move. Expand a group with `l` or → and collapse it with `h` or ←. A preview follows the selection. Press Esc once to dismiss it and again to close History.
@@ -514,6 +584,7 @@ Use `j` / `k` or the arrow keys to move. Expand a group with `l` or → and coll
 | `Shift+D` | What changed between the selection and your current draft, including unsaved edits. |
 | `m` | Pin the selected version as the starting point for `d` on the same file. Press `m` on the pinned version to unpin it. |
 | Enter | Open a past version or the file at the end of a session as a new project draft. On a day or a multi-file group, toggle expansion. |
+| Shift+Enter | Restore an editing revision of the active manuscript as one undoable edit. Save separately to update the file. |
 
 Git and jj share a commit icon. Hover over a committed file to see its commit ID and, when the content matches a local revision, the revision number. The counts on the right show lines added and removed in this file.
 
@@ -564,6 +635,8 @@ Copy formatted text from a browser or chat app and press <kbd>Space</kbd> <kbd>p
 Select plain text on one line in Normal or Select mode and paste a single HTTP, HTTPS or local untitled URI to turn the selection into a link. This works in Markdown files and unnamed drafts. Code, existing links and images keep ordinary paste behavior. Use <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> on desktop or your terminal's paste shortcut.
 
 On desktop, paste a screenshot with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> in a saved Markdown file. The editor creates `images` beside the document and inserts a link such as `![](./images/2026-12-13_14-32-05.png)`. The name uses local time at paste. If it already exists, the editor adds `-2`, `-3`, and so on. Undo removes the link and leaves the PNG on disk.
+
+For remote files, the project device creates the PNG (up to 8 MiB). When you finish the label, it makes a named copy and keeps the original so earlier links still work. If you edit the text or move the selection before confirmation, the editor leaves the image on disk without changing the document. On Windows the project must be on a local drive without reparse points.
 
 With a single cursor, paste starts Insert mode inside `[]`. Type alt text and press <kbd>Enter</kbd> or <kbd>Tab</kbd> to move past the link, or <kbd>Esc</kbd> to return to Normal mode. Leaving the brackets also finishes the label. The editor appends the initial label to the filename, for example `2026-12-13_14-32-05-港の灯台.png`. It uses up to 64 characters, replacing spaces and punctuation other than <kbd>-</kbd> and `_` with hyphens. Leave the label empty to keep the timestamp alone. Later edits to the alt text never rename the file.
 
@@ -627,6 +700,7 @@ Each tab keeps its own review, including your place and whether the card is visi
 | `:lint` | GUI | Check the current Markdown buffer locally. |
 | `:lint-project` | GUI | Check Markdown in the open folder. Explorer marks files with pending findings. Use Alt+N and Alt+P to move between findings across files. |
 | `:stop-lint` | GUI | Stop all lint checks in the current workspace and clear lint findings from tabs and Explorer. Accepted edits and Ed proposals stay in place. |
+| `:cancel-review` | GUI | End the current Ed or lint review, even when hidden. For a project review this includes all files in that batch. Keep accepted edits and leave the remaining suggestions undecided. If the tab has no review, stop a running project check. |
 | Move the primary cursor onto a review marker | GUI, review visible | Show the finding and any suggested fix. |
 | <kbd>Alt</kbd>+<kbd>n</kbd> / `:goto-next-finding`, <kbd>Alt</kbd>+<kbd>p</kbd> / `:goto-previous-finding` | GUI, Normal, Select or preview | Jump to the next / previous pending finding and show its reason and diff. |
 | <kbd>Alt</kbd>+<kbd>a</kbd> / <kbd>Alt</kbd>+<kbd>d</kbd> | GUI, review open | Accept (one <kbd>u</kbd> step) or decline. In Normal or Select mode, move the primary cursor onto a pending marker first. In preview, the shortcuts act on the selected finding even when its card is offscreen. |
@@ -644,7 +718,7 @@ Editing the buffer while linting discards the result. Afterward, edits, includin
 |---|---|---|
 | `:toggle-suggestions` | GUI | Toggle [next edit suggestions](#next-edit-suggestions), including automatic requests and local logging. |
 | `:toggle-input-origins` | GUI | Show or hide input origins in every mode: orange–violet for pastes, blue–teal for accepted review fixes and next edit suggestions. |
-| <kbd>F12</kbd> / `:toggle-terminal` | GUI | Show or hide the terminal panel without ending the shell. If the shell has exited, start a new one. The shortcut also works inside the terminal. |
+| <kbd>F12</kbd> / `:toggle-terminal` | GUI | Show or hide the terminal panel without ending the shell. If the shell has exited, start a new one. The shortcut also works inside the terminal. **The shell runs on this device**, even in a remote project. Check Git or jj settings and unconfirmed commits on the device holding the repository. |
 | Drag the line above Terminal | GUI, terminal open | Resize the terminal. The editor restores its height after restarting. |
 
 **Input origins.** `T67%` means the display is on and 67% of the non-whitespace characters of known origin in the current session were typed directly or committed via IME. Marks follow edits and Undo/Redo but are not saved.
