@@ -7,6 +7,7 @@ For a key-by-key comparison with Helix, see [Helix keymap support](KEYMAP.md).
 - [Personal editor network](#personal-editor-network)
   - [Project drafts and independent Scratch](#project-drafts-and-independent-scratch)
   - [Working with remote files](#working-with-remote-files)
+  - [Asking Ed about a manuscript](#asking-ed-about-a-manuscript)
   - [Reviewing commits and managing the network](#reviewing-commits-and-managing-the-network)
 - [Pickers and project search](#pickers-and-project-search)
 - [Tabs](#tabs)
@@ -53,6 +54,7 @@ Some actions have no separate `:` command. Use the pointer to resize panels, enl
 | `:toggle-ligatures` | GUI | Turn JetBrains Mono editor ligatures on or off (default: on). The setting persists even when you switch back to Warpnine Mono. |
 | `:theme dark` / `:theme light` / `:theme system` | GUI or terminal | Set the appearance for the shared session. System (default) follows the desktop appearance in the GUI and uses the terminal's colors at startup (light if unavailable). |
 | `:show-version` | GUI or terminal | Show the editor version. |
+| `:ask PROMPT` | GUI or terminal | [Ask Ed about the active manuscript](#asking-ed-about-a-manuscript). The request includes unsaved text and selections. |
 | `:goto N` / `:N` | GUI or terminal | Go to the start of logical line N (one-based), or the last content line if N is larger. |
 | `:w [PATH]` / `:fmt` or `:format` | GUI or terminal | Save / format without saving. Markdown is formatted on save; `.json` and `.jsonc` only format on explicit request. |
 | <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> / <kbd>→</kbd> | File or folder path argument | Complete the last path component. Prefix matches appear first, followed by other fuzzy matches. Cycle forward / backward, or accept with <kbd>→</kbd>. |
@@ -67,7 +69,7 @@ Some actions have no separate `:` command. Use the pointer to resize panels, enl
 
 A workspace groups the tabs and split panes you see together in one window. Switch workspaces with `Space W` (`:switch-workspace`) in either editor or use the desktop status bar. The previous workspace keeps its tabs and layout. Use `Space b`, `gn` or `gp` to switch tabs within the current workspace.
 
-| Workspace | What belongs here | Ed on desktop |
+| Workspace | What belongs here | Ed in the local desktop sidebar |
 |---|---|---|
 | Scratch | Independent drafts without a file. This workspace is always available. | Each draft has its own conversation. Ed cannot read the neighboring drafts. |
 | Files | Individual files outside open projects, even if they share a folder. | Each file has its own conversation. Opening one file does not give Ed access to its folder. |
@@ -135,6 +137,42 @@ Right-click a folder to create a file, or a file to rename, move or copy a link.
 If you move the selection while a PNG uploads, the editor leaves your text alone. Paste the same image again in that tab to reuse the uploaded file if its bytes still match.
 
 After a lost save, create or move reply, the editor checks the destination when the project reconnects, even after a restart. It never repeats the write. If the owner cannot confirm the result, the editor keeps your draft. Check the destination before retrying. Use `:compare-owner` on a remote manuscript to compare it with the saved copy. Press Escape to keep your draft or Ctrl+R to load the displayed copy into the editor. You can undo that change. Neither option writes to disk.
+
+### Asking Ed about a manuscript
+
+In either editor, run `:ask PROMPT` from the manuscript. For a local document you don't need to sign in to the network. On a remote project, the desktop Ed sidebar uses the same manuscript conversation as `:ask`.
+
+To start a request on a remote project, open a shared Markdown file saved on the project device (up to 2 MiB). For an unnamed project draft, first run `:w chapter.md` with an unused name and wait for confirmation. You can ask about subsequent edits before saving them. **Even a help question in manuscript chat sends the current text, including unsaved changes, and selections to the device running Ed.** Ed can send these and project excerpts to OpenAI.
+
+| Where you ask | Where to set `OPENAI_API_KEY` and manage skills | Where Ed saves the conversation | Review across files |
+|---|---|---|---|
+| Desktop sidebar, local project | This device | Here, shared across project tabs | Review each change set separately. |
+| Desktop sidebar, remote project | Project device | On the project device, per manuscript | One decision per file. |
+| `:ask` in either editor | This device for local documents, otherwise the project device | On the device running Ed, per manuscript, separate from local sidebar chat | One decision per file. |
+
+Set the key before starting the editor that runs Ed. That editor also supplies the manuals for `$help` and runs `/web` searches. In the remote sidebar, `/ed skills` lists the project device's skills. Use a local desktop chat on that device to edit or restore them. `/handoff` is available only in local desktop chat.
+
+In manuscript chat, Ed sees unsaved text only for the active manuscript. From a saved project file, Ed can also search and read other project files **from disk**, even if you have those files open with unsaved changes. This includes UTF-8 text files up to 2 MiB, excluding hidden and ignored paths, symbolic links and binary files. **Ed can send excerpts from `notes.txt` to OpenAI.** Only saved Markdown files qualify for multi-file edit proposals in this chat.
+
+Ed cannot use Code Mode, search your editing history or past chats with tools, inspect network status, create a Scratch tab, propose file operations or read a Git or jj diff here. You can still browse conversations and review commits yourself.
+
+The remote sidebar streams the answer and shows up to 15 previous exchanges (256 KiB total). Use `/history` to find older conversations or `/new` to start a new one. In the editor, use `:cancel` to stop generation.
+
+If the connection drops, the editor tries to continue reading the same reply without starting another model request. Before sending your question again, check `:ask /history` and use `:ask /resume` to retrieve the latest completed answer. If you see **Ed busy**, wait for the current request to finish. The device running Ed handles one manuscript request at a time per manuscript and up to four across manuscripts.
+
+After an answer, use `:ask /btw QUESTION` for a side conversation. Ed sees a snapshot of the conversation without a new copy of the manuscript or access to tools. Follow-up questions stay in that conversation until `:ask /back` returns to the main answer.
+
+Use `:ask /history` to browse completed exchanges for this manuscript or `:ask /search QUERY` to find a phrase in a prompt or answer. Results show 20 exchanges per page. Use `:ask /history 2` or `:ask /history 2 QUERY` for the next page.
+
+In the remote sidebar, `/history` opens the conversation list and `/search QUERY` searches this manuscript's chats. Use Page Down and Page Up to change pages. Sidebar `/history` takes no arguments. Type `/btw QUESTION`, `/back` and `/resume` directly in the sidebar.
+
+In Ed history on desktop, press `r` to rename a conversation or `R` to ask Ed on the project device for a title. Edit the suggestion, then press Enter to save on that device or Escape to cancel. For remote projects, history stays within the current manuscript.
+
+Use `:ask /resume` for the latest answer or `:ask /resume 4:1` with an ID from the results. Your next question continues that conversation. Browsing, searching and resuming do not start a model request. Even on another device, unanswered proposals reopen if the draft matches the original with exactly the accepted edits applied. Otherwise you can still read the answer.
+
+Review each suggestion with `:accept` or `:decline`, or use `:accept all` for the remaining manuscript suggestions. In the terminal, press Escape to close the preview before each command. `:cancel` drops unanswered suggestions and keeps accepted edits. **Accepting an edit changes the buffer.** Use `:w` to save immediately. Switching documents or leaving the desktop window can also save the file automatically. Session checkpoints retain offline decisions for delivery after reconnecting. On desktop, `:lint-project` checks shared Markdown files with this device's textlint and skips stale results. Use `:cancel-review` to end that review.
+
+For edits across files in manuscript chat, clear the selection before asking from a saved project file. Ed can propose up to 100 edits per request across saved Markdown files. Open each listed file to review it. Each decision covers one file. Even `:accept all` applies only to the active manuscript. If its text has changed, ask Ed for a new proposal.
 
 ### Reviewing commits and managing the network
 
@@ -323,6 +361,8 @@ GROUP BY model, outcome;
 
 ## Desktop chat
 
+The following instructions describe the **local desktop sidebar**. For a project on another device or for `:ask`, see [Asking Ed about a manuscript](#asking-ed-about-a-manuscript).
+
 From the manuscript, `:new-chat`, `:list-chats`, `:search-chat`, `:search-all-chats` and `:read-chat` open Ed at a new conversation, the conversation list, either search scope or the latest message. `:copy-chat` copies the conversation as Markdown. `:copy-chat-message` copies the message in the reader or the latest message. **`:send-chat` sends the current draft or retries a pending request** with the same access to open documents as pressing Enter in Ed. `:stop-chat` stops the reply.
 
 Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> or run `:ed` (also `:chat`) to show or hide Ed on the right. Set `OPENAI_API_KEY` before launching the GUI. Ed defaults to `gpt-6.1-terra` with `low` reasoning effort. Set `OPENAI_CHAT_MODEL` to choose another model that supports function calling. Other models use their own default reasoning effort.
@@ -430,7 +470,7 @@ In `/ed skills`, click a skill or use ↑, ↓ and Enter to edit its `SKILL.md` 
 
 Each main chat request tells Ed which workspace and document were active when you sent it. For projects, Ed receives the folder name and a project-relative path or draft title. For Files and Scratch, it receives the filename or draft title. GhostText identifies the document as `GhostText` without the site or page URL. This context omits absolute paths and is not added to side chats or the saved transcript.
 
-**In a project, Ed can send unsaved text from its tabs and text from unopened project files to OpenAI.** Open tabs reflect the moment you send. Ed can search and read unopened UTF-8 files up to 2 MiB on demand, skipping hidden and ignored paths, symbolic links and binary files. Outside a project, Ed can read only the current document, its history and its chats.
+**In the local desktop sidebar, Ed can send unsaved text from project tabs and text from unopened project files to OpenAI.** Open tabs reflect the moment you send. Ed can search and read unopened UTF-8 files up to 2 MiB on demand, skipping hidden and ignored paths, symbolic links and binary files. Outside a project, Ed can read only the current document, its history and its chats. [Manuscript chat](#asking-ed-about-a-manuscript) does not include unsaved changes from other tabs.
 
 Try “List the headings and find every mention of ‘river’ in this draft.” Ed can read by line number or follow a match into the surrounding paragraphs. The sidebar shows what Ed read for the latest request.
 
@@ -460,7 +500,7 @@ In a project, Ed can search project conversations, revisions of open drafts and 
 
 Ed sends the results it retrieves to OpenAI without asking again, including document titles, saved versions, differences, and matching messages. It does not upload the entire archive on each send. The archive includes closed drafts and undo branches.
 
-For independent checks, try “Have two agents compare the dates and character names across these chapters.” Ed can run two read-only agents in parallel using the configured chat model. They can read draft snapshots and conversation history and can receive the conversation for context. Only Ed can propose edits. **Delegation makes additional API requests.** Stopping the reply cancels further work, but requests in progress may still incur charges.
+For independent checks, try “Have two agents compare the dates and character names across these chapters.” Ed can run up to five read-only agents in parallel per turn using the configured chat model. They can read draft snapshots and conversation history and can receive the conversation for context. Only Ed can propose edits. **Delegation makes additional API requests.** Stopping the reply cancels further work, but requests in progress may still incur charges.
 
 Open **Research** under your request to see each agent’s task, time, sources and report without contacting OpenAI. Web sources are citations, not a browsing history. The search time is separate from publication dates. A completed report says **Delivered to Ed** only if Ed received it, whether or not Ed used it. Web reports arrive automatically. Other agents must wait for Ed to collect their reports. Retrying keeps earlier attempts. Restarting marks unfinished work as interrupted and never reruns it.
 
