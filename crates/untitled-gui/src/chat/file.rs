@@ -73,7 +73,7 @@ impl FileProposal {
             .px(8.)
             .py(4.)
             .scroll(ScrollSpec { stick_bottom: false })
-            .child(label(self.action().into()).font(TextStyle { weight: 600., ..kit.ty.ui }));
+            .child(label(self.action().into()).font(TextStyle { weight: 700., ..kit.ty.ui }));
         if let WorkspaceId::Project(root) = &self.workspace {
             body = body.child(
                 label(root.display().to_string())

@@ -123,7 +123,7 @@ impl MarkdownView {
             .muted(muted)
             .link(link)
             .link_underline(link)
-            .strong_weight(600.)
+            .strong_weight(700.)
             .paragraph_margin(0., gap)
             .image_margin(0., gap)
             .list_margin(0., gap)
@@ -135,7 +135,7 @@ impl MarkdownView {
             .table_font(body)
             .table_column_rules(Some(border))
             .table_header_text(ink)
-            .table_header_weight(600.)
+            .table_header_weight(700.)
             .table_cell_padding(cell_x, cell_y)
             .table_radius(0.)
             .table_margin(0., gap)
@@ -165,7 +165,7 @@ impl MarkdownView {
                     TextStyle {
                         size,
                         line_height: size * 1.25,
-                        weight: 600.,
+                        weight: 700.,
                         ..body
                     },
                 )
@@ -187,7 +187,7 @@ impl MarkdownView {
 
     fn comparison(&self, choices: &[(String, String)]) -> El {
         let body = self.style.body_text_style();
-        let heading = TextStyle { weight: 600., ..body };
+        let heading = TextStyle { weight: 700., ..body };
         let column = (self.width - 16.) / 2.;
         // Budget one line for the heading and two for the body at half width.
         let fits = |s: &str| s.width() as f32 * body.size / 2.;
@@ -213,7 +213,7 @@ impl MarkdownView {
                     .fill(self.accent.alpha(0.09))
                     .child(
                         text(letter.to_string())
-                            .font(TextStyle::new(body.size * 0.85, 600.))
+                            .font(TextStyle::new(body.size * 0.85, 700.))
                             .color(self.accent),
                     );
                 let header = row().w_full().items_center().gap(7.).child(badge).child(
@@ -267,7 +267,7 @@ impl MarkdownView {
                     if let Some(label) = label {
                         inner = inner.child(
                             text(label.clone())
-                                .font(TextStyle { weight: 600., ..body })
+                                .font(TextStyle { weight: 700., ..body })
                                 .color(self.accent)
                                 .wrap_anywhere()
                                 .selectable(true),
@@ -341,7 +341,6 @@ impl MarkdownView {
                         .h(body.size)
                         .child(icon(glyph, body.size).color(fg))
                         .child(text(alert_title(*kind)).color(fg).font(TextStyle {
-                            weight: 500.,
                             line_height: body.size,
                             ..body
                         }));

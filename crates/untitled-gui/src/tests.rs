@@ -1065,14 +1065,15 @@ fn embedded_preview_tracks_editor_zoom() {
         }
         rt.frame(0.2);
         let elements = rt.elements();
-        for (text, expected, family) in [
-            ("本文", size, "Warpnine Mono"),
-            ("Heading", size * 2., "Warpnine Sans"),
-            ("code", size * 13. / 16., "Warpnine Mono"),
+        for (text, expected, family, weight) in [
+            ("本文", size, "Warpnine Mono", 400.),
+            ("Heading", size * 2., "Warpnine Sans", 700.),
+            ("code", size * 13. / 16., "Warpnine Mono", 400.),
         ] {
             let el = elements.iter().find(|e| e.text.as_deref() == Some(text)).unwrap();
             let style = el.text_style.as_ref().unwrap();
             assert_eq!(style.size, expected);
+            assert_eq!(style.weight, weight, "{text}");
             assert_eq!(style.family.as_deref(), Some(family), "{text}");
         }
     }

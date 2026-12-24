@@ -1220,7 +1220,7 @@ fn styled(
             Span::new(r.start.max(range.start) - range.start, r.end.min(end) - range.start);
         span.color = style.fg.map(Color::srgb);
         if style.bold {
-            span = span.bold();
+            span = span.weight(700.);
         }
         spans.push(span);
     }
@@ -1563,7 +1563,7 @@ impl Workspace {
         let label = |s: String| text(s).font(body_font).color(ink);
         let title = |s: String| {
             label(s)
-                .font(TextStyle { weight: 600., ..body_font })
+                .font(TextStyle { weight: 700., ..body_font })
                 .w_full()
                 .h(line)
         };

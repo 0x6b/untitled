@@ -474,6 +474,12 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let selector_width = (name.width() as f32 * selector_cell + 12.).ceil().min(width * 0.25);
     m.status_width = (m.status_width - selector_width).max(0.);
     let mut kit = Kit::neutral(dark);
+    // Both bundled mono families use Regular for Rune's Medium styles.
+    kit.ty.ui_medium = kit.ty.ui;
+    kit.ty.small_medium = kit.ty.small;
+    kit.ty.body_medium = kit.ty.body;
+    kit.ty.text_small_medium = kit.ty.text_small;
+    kit.ty.text_xsmall_medium = kit.ty.text_xsmall;
     kit.glyph.chevron_down = &CHEVRON_DOWN;
     kit.glyph.triangle_right = &CHEVRON_RIGHT;
     kit.glyph.close = &CLOSE;

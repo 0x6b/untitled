@@ -1117,7 +1117,7 @@ impl Workspace {
                         Color::srgb(theme[scope].fg.unwrap()),
                         None,
                     )
-                    .font(TextStyle { weight: 600., ..m.ui() })
+                    .font(TextStyle { weight: 700., ..m.ui() })
                     .build(kit)
                     .h(line - 2.),
             );
