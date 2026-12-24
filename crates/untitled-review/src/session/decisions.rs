@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use untitled_core::editor::Editor;
+use untitled_core::editor::DocumentId;
 
 use super::Review;
 
@@ -28,15 +28,22 @@ impl<T, B> Review<T, B> {
         Some(i)
     }
 
-    pub fn step(&mut self, editor: &mut Editor, forward: bool) {
+    pub fn step(&mut self, forward: bool, mut select: impl FnMut(Range<usize>)) {
         self.visible = true;
-        if !self.step_within(editor, forward, false) && !self.step_within(editor, forward, true) {
+        if !self.step_within(forward, false, &mut select)
+            && !self.step_within(forward, true, select)
+        {
             self.active = None;
         }
     }
 
     /// Stop at the document boundary so a project review can try the next file before wrapping.
-    pub fn step_within(&mut self, editor: &mut Editor, forward: bool, from_edge: bool) -> bool {
+    pub fn step_within(
+        &mut self,
+        forward: bool,
+        from_edge: bool,
+        select: impl FnOnce(Range<usize>),
+    ) -> bool {
         let ranges = self.ranges.borrow();
         let len = self.items.len();
         let active = self.active.filter(|_| !from_edge);
@@ -49,7 +56,8 @@ impl<T, B> Review<T, B> {
         self.visible = true;
         self.active = Some(i);
         let at = ranges[self.items[i].markers.start].as_ref().unwrap().start;
-        editor.set_external_selection(at..at);
+        drop(ranges);
+        select(at..at);
         true
     }
 
@@ -78,11 +86,18 @@ impl<T, B> Review<T, B> {
             .collect()
     }
 
-    pub fn decide(&mut self, editor: &mut Editor, accept: bool) -> Option<Decision> {
-        if !self.visible || !self.owns(&editor.buffer) {
+    /// Record acceptance only if the caller validates and applies all replacements together.
+    pub fn decide(
+        &mut self,
+        document: &DocumentId,
+        head: usize,
+        accept: bool,
+        apply: impl FnOnce(&[(Range<usize>, &str, &str)]) -> bool,
+    ) -> Option<Decision> {
+        if !self.visible || &self.document != document {
             return None;
         }
-        let i = self.follow_cursor(editor.buffer.head())?;
+        let i = self.follow_cursor(head)?;
         if accept {
             if self.items[i].fixes.is_empty() {
                 return None;
@@ -96,7 +111,7 @@ impl<T, B> Review<T, B> {
                 })
                 .collect();
             drop(ranges);
-            if !editor.apply_review_edits(&edits) {
+            if !apply(&edits) {
                 return None;
             }
         }

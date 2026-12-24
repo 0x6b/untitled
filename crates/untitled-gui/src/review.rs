@@ -20,6 +20,7 @@ use rune_kit::{Kit, ScrollBar, SidebarHeader};
 #[cfg(feature = "textlint")]
 use tokio::runtime::Builder;
 use unicode_segmentation::UnicodeSegmentation;
+use untitled_assistant::ed::decide_review;
 pub(crate) use untitled_assistant::ed::{Review, ReviewForm};
 use untitled_core::editor::{Editor, named::GuiCommand};
 use untitled_review::{ChangeSet, Fix, Status, changes};
@@ -89,7 +90,7 @@ impl Workspace {
             .collect();
         let mut review = Review::indexed_proposal(&mut ed.buffer, items, None);
         review.batch = Some(ReviewForm { batch, manuscript: Some(approval) });
-        review.step(ed, true);
+        review.step(true, |range| ed.set_external_selection(range));
         reviews.insert(id, review);
     }
 
@@ -141,7 +142,7 @@ impl Workspace {
         }
         ed.set_mode(Mode::Normal);
         ed.set_external_selection(marker.start..marker.start);
-        let Some(decision) = review.decide(ed, accept) else {
+        let Some(decision) = decide_review(review, ed, accept) else {
             review.batch = None;
             ed.msg = "Change no longer applies. Check the document.".into();
             return;
@@ -168,7 +169,7 @@ impl Workspace {
         {
             project.step(session, self.reviews.get_mut(), true);
         } else if review.visible && review.active_marker().is_none() {
-            review.step(session.active(), true);
+            review.step(true, |range| session.active().set_external_selection(range));
         }
     }
 
@@ -240,7 +241,8 @@ impl Workspace {
                         project.check_active(session, review);
                         project.step(session, reviews, forward);
                     } else {
-                        review.step(session.active(), forward);
+                        review
+                            .step(forward, |range| session.active().set_external_selection(range));
                     }
                     if terminal {
                         self.toggle_terminal();
@@ -296,7 +298,7 @@ impl Workspace {
                         && s.preedit.is_empty()
                         && !editor.has_japanese_preedit()
                     {
-                        review.step(editor, true);
+                        review.step(true, |range| editor.set_external_selection(range));
                     }
                     s.changed(tx);
                 }

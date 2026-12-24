@@ -189,7 +189,7 @@ mod tests {
         assert!(Handoff::prepare(&thread, Some(&review)).is_err());
         let other = Thread { id: 8, ..source() };
         assert!(Handoff::prepare(&other, Some(&review)).is_ok());
-        review.decide(editor, false);
+        ed::decide_review(&mut review, editor, false);
         thread.messages[1].review = ed::review_snapshot(&review);
         let content = Handoff::prepare(&thread, Some(&review))
             .unwrap()

@@ -110,7 +110,7 @@ impl File {
         reviews
             .get_mut(ed.buffer.document_id())
             .unwrap()
-            .step_within(ed, forward, true)
+            .step_within(forward, true, |range| ed.set_external_selection(range))
     }
 }
 
@@ -422,7 +422,7 @@ impl ProjectReview {
             self.files[i].state = State::Stale;
             reviews.remove(ed.buffer.document_id());
             ed.msg = "File changed. Project review skipped.".into();
-        } else if review.step_within(ed, forward, false) {
+        } else if review.step_within(forward, false, |range| ed.set_external_selection(range)) {
             return;
         }
         let len = self.files.len();
@@ -560,7 +560,7 @@ impl Workspace {
                     && let Some(review) = reviews.get_mut(ed.buffer.document_id())
                     && project.owns(review)
                 {
-                    review.step(ed, true);
+                    review.step(true, |range| ed.set_external_selection(range));
                 }
                 ed.msg = if count == 0 {
                     "No project lint findings".into()
@@ -970,7 +970,7 @@ mod tests {
         assert_eq!(position(s), ("a.txt".into(), 1));
         let ed = s.session.get_mut().active();
         let review = s.reviews.get_mut().get_mut(ed.buffer.document_id()).unwrap();
-        let decision = review.decide(ed, false).unwrap();
+        let decision = untitled_assistant::ed::decide_review(review, ed, false).unwrap();
         assert_eq!((review.context, decision.item), (Some((12, 3)), 2));
         s.review_command(GuiCommand::NextReview);
         assert_eq!(position(s), ("a.txt".into(), 6));

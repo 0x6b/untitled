@@ -105,11 +105,11 @@ impl RemoteLint {
                     session.panes.select(index);
                     file.attach(ed, reviews);
                     ed.set_mode(Mode::Normal);
-                    if reviews
-                        .get_mut(ed.buffer.document_id())
-                        .unwrap()
-                        .step_within(ed, forward, true)
-                    {
+                    if reviews.get_mut(ed.buffer.document_id()).unwrap().step_within(
+                        forward,
+                        true,
+                        |range| ed.set_external_selection(range),
+                    ) {
                         return;
                     }
                 }

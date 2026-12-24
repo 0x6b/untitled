@@ -130,6 +130,7 @@ fn resolve(text: &str, messages: Vec<LintMessage>) -> Vec<Finding> {
 #[cfg(test)]
 mod tests {
     use crossterm::event::KeyCode;
+    use untitled_assistant::ed::decide_review;
     use untitled_core::editor::Editor;
 
     use super::*;
@@ -176,13 +177,13 @@ mod tests {
         editor.replace(0, 0, text);
         let mut review = Review::start(&mut editor.buffer);
         review.finish(&mut editor.buffer, text, Ok(findings));
-        review.step(&mut editor, true);
+        review.step(true, |range| editor.set_external_selection(range));
         assert_eq!(&editor.buffer.text()[review.marks()[0].0.clone()], "😀");
-        review.decide(&mut editor, false);
-        review.step(&mut editor, true);
+        decide_review(&mut review, &mut editor, false);
+        review.step(true, |range| editor.set_external_selection(range));
         assert_eq!(editor.buffer.head(), 5);
         assert_eq!(&editor.buffer.text()[review.marks()[0].0.clone()], "三");
-        review.decide(&mut editor, true);
+        decide_review(&mut review, &mut editor, true);
         assert_eq!(editor.buffer.text(), "😀 3回試します。\n\n次に四回試します。");
         assert_eq!(&editor.buffer.text()[review.marks()[0].0.clone()], "四");
         editor.key_with_register(KeyCode::Char('u'), &mut Vec::new());

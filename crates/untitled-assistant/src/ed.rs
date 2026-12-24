@@ -16,13 +16,14 @@ use serde_json::{
     value::{RawValue, to_raw_value},
 };
 use untitled_core::editor::{
-    DocumentId, archive::describe, remote::manuscripts::Approval, session::Session,
+    DocumentId, Editor, archive::describe, remote::manuscripts::Approval, session::Session,
 };
 use untitled_markdown::link_destinations;
 pub use untitled_openai::Message;
 use untitled_openai::{
     Role, ToolDefinition, ToolDefinition::Function, chat as stream, chat_instructions, strict,
 };
+use untitled_review::Decision;
 use untitled_store::{chat, chat::Thread};
 pub use untitled_tools::{
     Action, Document, Receipt, Target, ToolResult, project_markdown, valid_project_file, worker,
@@ -46,6 +47,11 @@ pub struct ReviewForm {
 }
 
 pub type Review = untitled_review::Review<(i64, usize), ReviewForm>;
+
+pub fn decide_review(review: &mut Review, editor: &mut Editor, accept: bool) -> Option<Decision> {
+    let document = editor.buffer.document_id().clone();
+    review.decide(&document, editor.buffer.head(), accept, |edits| editor.apply_review_edits(edits))
+}
 
 pub fn review_snapshot(review: &Review) -> Vec<chat::ReviewItem> {
     review
@@ -789,11 +795,11 @@ mod tests {
         assert_eq!(editor.buffer.text(), "雨と雨");
         let review = reviews.get_mut(editor.buffer.document_id()).unwrap();
         assert_eq!(review.marks(), [(6..6, true), (9..9, false)]);
-        review.step(editor, true);
-        review.decide(editor, true);
+        review.step(true, |range| editor.set_external_selection(range));
+        decide_review(review, editor, true);
         assert_eq!(editor.buffer.text(), "雨と雨。");
-        review.step(editor, true);
-        review.decide(editor, true);
+        review.step(true, |range| editor.set_external_selection(range));
+        decide_review(review, editor, true);
         assert_eq!(editor.buffer.text(), "雨と春の雨。");
         editor.key_with_register(KeyCode::Char('u'), &mut Vec::new());
         assert_eq!(editor.buffer.text(), "雨と雨。");
@@ -820,10 +826,10 @@ mod tests {
         assert_eq!(editor.buffer.text(), "雨と雨");
         let review = reviews.get_mut(editor.buffer.document_id()).unwrap();
         assert_eq!(review.marks(), [(0..3, true), (6..9, false)]);
-        review.step(editor, true);
-        review.decide(editor, true);
-        review.step(editor, true);
-        review.decide(editor, false);
+        review.step(true, |range| editor.set_external_selection(range));
+        decide_review(review, editor, true);
+        review.step(true, |range| editor.set_external_selection(range));
+        decide_review(review, editor, false);
         assert_eq!(editor.buffer.text(), "雨と霧");
         let items = review_snapshot(review);
         assert_eq!(items[0].edits[0].replacement, "雪");
@@ -855,10 +861,10 @@ mod tests {
         let review = reviews.get_mut(editor.buffer.document_id()).unwrap();
         assert_eq!(review.marks(), [(0..14, true), (14..26, true), (37..40, false)]);
         editor.set_external_selection(14..14);
-        review.decide(editor, true);
+        decide_review(review, editor, true);
         assert_eq!(editor.buffer.text(), "朝は雨、夜は雪が降った。\n\n明日は晴。");
-        review.step(editor, true);
-        review.decide(editor, false);
+        review.step(true, |range| editor.set_external_selection(range));
+        decide_review(review, editor, false);
         let changes = review_snapshot(review);
         assert_eq!(changes[0].edits.len(), 2);
         assert_eq!(changes[0].accepted, Some(true));
@@ -890,8 +896,8 @@ mod tests {
         editor.replace(8, 11, "晩");
         assert_eq!(editor.buffer.text(), "朝\n昼\n晩");
         assert_eq!(review.marks(), [(4..7, false)]);
-        review.step(&mut editor, true);
-        review.decide(&mut editor, true);
+        review.step(true, |range| editor.set_external_selection(range));
+        decide_review(&mut review, &mut editor, true);
         assert_eq!(editor.buffer.text(), "朝\n正午\n晩");
         assert!(!review.busy());
         let items = review_snapshot(&review);
@@ -948,16 +954,16 @@ mod tests {
             .unwrap();
         assert_eq!(editor.buffer.text(), "春の雨と雨");
         let review = reviews.get_mut(&id).unwrap();
-        review.step(editor, true);
-        let decision = review.decide(editor, true).unwrap();
+        review.step(true, |range| editor.set_external_selection(range));
+        let decision = decide_review(review, editor, true).unwrap();
         assert_eq!(editor.buffer.text(), "春の雨と雪");
         assert_eq!((review.context.unwrap().0, decision.accepted), (1, true));
         editor.key_with_register(KeyCode::Char('u'), &mut Vec::new());
         assert_eq!(editor.buffer.text(), "春の雨と雨");
         let other = reviews.get_mut(&other_id).unwrap();
         assert!(!other.visible && other.busy());
-        other.step(session.active(), true);
-        let decision = other.decide(session.active(), false).unwrap();
+        other.step(true, |range| session.active().set_external_selection(range));
+        let decision = decide_review(other, session.active(), false).unwrap();
         assert_eq!((other.context.unwrap().0, decision.accepted), (2, false));
         assert_eq!(session.active().buffer.text(), "海");
     }
