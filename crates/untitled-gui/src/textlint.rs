@@ -1,5 +1,4 @@
 use std::{
-    collections::HashMap,
     path::PathBuf,
     result,
     sync::{
@@ -13,7 +12,6 @@ use std::{
 use async_channel::{Sender, bounded};
 use textlint_v8::{LintMessage, Textlint};
 use tokio::runtime::Builder;
-use untitled_assistant::ed::project_markdown;
 use untitled_review::{Finding, Graphemes, ProjectEdits};
 
 type Result = result::Result<Vec<Finding>, String>;
@@ -68,14 +66,13 @@ pub async fn lint(text: String) -> (String, Result) {
 }
 
 pub fn lint_project(
-    root: PathBuf,
-    open: HashMap<PathBuf, Arc<String>>,
+    files: impl Iterator<Item = (PathBuf, Option<Arc<String>>)>,
     run: &Weak<()>,
 ) -> (Vec<ProjectEdits<Finding>>, usize) {
     let runtime = Builder::new_current_thread().build().unwrap();
     let mut results = Vec::new();
     let mut skipped = 0;
-    for (path, text) in project_markdown(root, open) {
+    for (path, text) in files {
         if run.strong_count() == 0 {
             break;
         }
@@ -132,11 +129,11 @@ fn resolve(text: &str, messages: Vec<LintMessage>) -> Vec<Finding> {
 
 #[cfg(test)]
 mod tests {
-    use crate::review::Review;
     use crossterm::event::KeyCode;
     use untitled_core::editor::Editor;
 
     use super::*;
+    use crate::review::Review;
 
     #[test]
     fn partial_graphemes_are_highlighted_but_not_replaced() {

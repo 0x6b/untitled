@@ -1,3 +1,5 @@
+mod remote;
+
 #[cfg(feature = "textlint")]
 use std::thread::spawn;
 use std::{
@@ -10,11 +12,13 @@ use std::{
 #[cfg(feature = "textlint")]
 use std::{collections::HashSet, fmt::Write as _};
 
-use super::Review;
+#[cfg(feature = "textlint")]
+use untitled_assistant::ed::project_markdown;
 use untitled_assistant::ed::valid_project_file;
 use untitled_core::editor::{DocumentId, Editor, Mode, session::Session};
 use untitled_review::{ProjectEdits, Proposal};
 
+use super::{Review, cancel_form, open_form};
 #[cfg(feature = "textlint")]
 use crate::textlint::lint_project;
 use crate::{Workspace, failure, sync};
@@ -24,6 +28,7 @@ type Reviews = HashMap<DocumentId, Review>;
 
 pub struct ProjectReview {
     root: PathBuf,
+    remote: Option<remote::RemoteLint>,
     files: Vec<File>,
     origin: Option<(DocumentId, usize)>,
 }
@@ -74,7 +79,7 @@ impl File {
         let State::Queued(_, pending) = &mut self.state else { return };
         let mut review =
             Review::indexed_proposal(&mut ed.buffer, take(&mut pending.changes), pending.message);
-        if let Err(err) = super::open_form(&mut review) {
+        if let Err(err) = open_form(&mut review) {
             ed.msg = format!("Cannot open review: {err}");
         }
         let id = ed.buffer.document_id().clone();
@@ -141,6 +146,12 @@ fn save_before_leaving(ed: &mut Editor, root: &Path) -> bool {
 }
 
 impl ProjectReview {
+    pub(crate) fn cancel_navigation(&mut self) {
+        if let Some(remote) = &mut self.remote {
+            remote.visit = None;
+        }
+    }
+
     pub(super) fn for_review<'a>(
         review: &Review,
         projects: &'a mut HashMap<Message, Self>,
@@ -164,16 +175,27 @@ impl ProjectReview {
             if let State::Open(id, token) = file.state
                 && reviews.get(&id).is_some_and(|r| token.ptr_eq(&r.token()))
             {
-                super::cancel_form(&mut reviews.remove(&id).unwrap());
+                cancel_form(&mut reviews.remove(&id).unwrap());
             }
         }
     }
 
     pub(crate) fn attach_lint(&mut self, ed: &mut Editor, reviews: &mut Reviews) {
-        let Ok(i) = self.files.binary_search_by(|f| f.path.cmp(&ed.path)) else { return };
+        let path = match &self.remote {
+            Some(remote) => {
+                let Some((name, _)) = remote.reader.binding(ed) else { return };
+                Path::new(name)
+            }
+            None => &ed.path,
+        };
+        let Ok(i) = self.files.binary_search_by(|f| f.path.as_path().cmp(path)) else { return };
         let file = &mut self.files[i];
         if matches!(file.state, State::Queued(..)) {
-            if file.matches(ed, reviews) && disk_matches(ed) {
+            let current = match &self.remote {
+                Some(remote) => remote.matches(file, ed),
+                None => disk_matches(ed),
+            };
+            if current && file.matches(ed, reviews) {
                 file.attach(ed, reviews);
             } else {
                 file.state = State::Stale;
@@ -206,7 +228,12 @@ impl ProjectReview {
     }
 
     pub fn new(root: PathBuf) -> Self {
-        Self { root, files: Vec::new(), origin: None }
+        Self {
+            root,
+            remote: None,
+            files: Vec::new(),
+            origin: None,
+        }
     }
 
     pub fn append(
@@ -256,6 +283,9 @@ impl ProjectReview {
     // A move preserves the document and its tracked ranges. A save-as creates a
     // new document and must never inherit proposals for the original.
     fn follow_moves(&mut self, session: &Session) {
+        if self.remote.is_some() {
+            return;
+        }
         let mut changed = false;
         for file in &mut self.files {
             if let State::Open(id, _) = &file.state
@@ -274,6 +304,12 @@ impl ProjectReview {
     }
 
     pub(super) fn check_active(&mut self, session: &mut Session, review: &Review) -> bool {
+        if let Some(remote) = &self.remote {
+            let Some(file) = self.files.iter_mut().find(|file| {
+                matches!(&file.state, State::Open(_, token) if token.ptr_eq(&review.token()))
+            }) else { return false };
+            return remote.reader.active(session) && remote.matches(file, session.active());
+        }
         self.follow_moves(session);
         let ed = session.active();
         let Some(file) = self.files.iter_mut().find(|file| file.path == ed.path) else {
@@ -298,6 +334,10 @@ impl ProjectReview {
         count: usize,
         forward: bool,
     ) {
+        if let Some(remote) = &mut self.remote {
+            remote.navigate(&mut self.files, session, reviews, start, count, forward);
+            return;
+        }
         if session.project_root() != Some(&self.root) {
             return;
         }
@@ -362,12 +402,24 @@ impl ProjectReview {
     }
 
     pub(super) fn step(&mut self, session: &mut Session, reviews: &mut Reviews, forward: bool) {
+        self.cancel_navigation();
         let ed = session.active();
-        let Some(i) = self.files.iter().position(|file| file.path == ed.path) else { return };
+        let Some(i) = self.files.iter().position(|file| {
+            if self.remote.is_some() {
+                matches!(&file.state, State::Open(id, _) if id == ed.buffer.document_id())
+            } else {
+                file.path == ed.path
+            }
+        }) else {
+            return;
+        };
         let review = reviews.get_mut(ed.buffer.document_id()).unwrap();
         if !review.busy() {
             self.files[i].state = State::Done;
-        } else if matches!(self.files[i].state, State::Stale) {
+        } else if matches!(self.files[i].state, State::Stale)
+            || self.remote.as_ref().is_some_and(|r| !r.matches(&self.files[i], ed))
+        {
+            self.files[i].state = State::Stale;
             reviews.remove(ed.buffer.document_id());
             ed.msg = "File changed. Project review skipped.".into();
         } else if review.step_within(ed, forward, false) {
@@ -389,12 +441,19 @@ impl Workspace {
                 editor.msg = "Project check cancelled".into();
                 return;
             }
+            if let Some(project) = self.project_lint.take_if(|p| p.remote.is_some()) {
+                project.cancel(reviews);
+                editor.msg = "Project review cancelled".into();
+                return;
+            }
             editor.msg = "No review for this document".into();
             return;
         };
-        super::cancel_form(&mut review);
+        cancel_form(&mut review);
         let project = match review.context {
-            Some(message) if self.project_reviews.get(&message).is_some_and(|p| p.owns(&review)) => {
+            Some(message)
+                if self.project_reviews.get(&message).is_some_and(|p| p.owns(&review)) =>
+            {
                 self.project_reviews.remove(&message)
             }
             None => self.project_lint.take_if(|p| p.owns(&review)),
@@ -410,12 +469,23 @@ impl Workspace {
 
     #[cfg(feature = "textlint")]
     pub(super) fn start_project_lint(&mut self) {
-        use untitled_core::editor::is_markdown;
+        use untitled_core::editor::{is_markdown, session::WorkspaceId};
 
         let session = self.session.get_mut();
-        let Some(root) = session.project_root().map(Path::to_owned) else {
-            session.active().msg = "Open a project folder before running :lint-project".into();
-            return;
+        let workspace = session.workspace_id().clone();
+        let (root, remote) = match &workspace {
+            WorkspaceId::Project(root) => (root.clone(), None),
+            WorkspaceId::Remote { .. } => {
+                let Some(reader) = session.remote_manuscripts(&self.network) else {
+                    session.active().msg = "Project offline; cannot check owner files".into();
+                    return;
+                };
+                (PathBuf::new(), Some(remote::Scan::new(reader, session)))
+            }
+            _ => {
+                session.active().msg = "Open a project folder before running :lint-project".into();
+                return;
+            }
         };
         let open = session
             .tabs
@@ -423,24 +493,45 @@ impl Workspace {
             .filter(|ed| is_markdown(&ed.path))
             .map(|ed| (ed.path.clone(), ed.buffer.snapshot()))
             .collect();
-        let origin = session.active().path.clone();
+        let origin = session.active().persistent_document_id().map(str::to_owned);
         let selection = session.active().external_selection();
         session.active().msg = "Checking project Markdown…".into();
         let run = Arc::downgrade(self.lint_run.insert(Arc::new(())));
         let handle = self.handle.clone();
         spawn(move || {
-            let (mut results, mut skipped) = lint_project(root.clone(), open, &run);
+            let result = if let Some(scan) = remote {
+                scan.run(&run)
+            } else {
+                let files = project_markdown(root.clone(), open);
+                Ok((lint_project(files, &run), None))
+            };
             handle.update(move |s, tx| {
                 let session = s.session.get_mut();
-                if run.strong_count() == 0 || session.project_root() != Some(&root) {
+                if run.strong_count() == 0 || session.workspace_id() != &workspace {
                     return;
                 }
                 s.lint_run = None;
+                let mut project = ProjectReview::new(root);
+                let ((mut results, mut skipped), remote) = match result {
+                    Ok(result) => result,
+                    Err(err) => {
+                        session.active().msg = format!("Cannot check owner files: {err}");
+                        s.changed(tx);
+                        return;
+                    }
+                };
+                if let Some((reader, bases)) = remote {
+                    if session.remote_manuscripts(&s.network).as_ref() != Some(&reader) {
+                        session.active().msg = "Project disconnected; check cancelled".into();
+                        s.changed(tx);
+                        return;
+                    }
+                    project.remote = Some(remote::RemoteLint::new(reader, bases, s.handle.clone()));
+                }
                 let reviews = s.reviews.get_mut();
                 if let Some(previous) = s.project_lint.take() {
                     previous.cancel(reviews);
                 }
-                let mut project = ProjectReview::new(root);
                 let reserved: HashSet<_> = s
                     .project_reviews
                     .values()
@@ -461,7 +552,7 @@ impl Workspace {
                     }
                 }
                 let ed = session.active();
-                if ed.path == origin
+                if ed.persistent_document_id() == origin.as_deref()
                     && ed.external_selection() == selection
                     && ed.mode() == Mode::Normal
                     && s.preedit.is_empty()
@@ -525,15 +616,102 @@ mod tests {
     #[cfg(all(feature = "textlint", test))]
     use std::time;
 
+    #[cfg(all(feature = "textlint", test))]
+    use crossterm::event;
     use rune::Env;
+    #[cfg(test)]
+    use untitled_core::editor::named;
     use untitled_core::{editor::named::GuiCommand, test_support::temp_project};
     use untitled_review::ChangeSet;
+    #[cfg(test)]
+    use untitled_workspace::ReviewBatch;
 
     use super::*;
     #[cfg(test)]
     use crate::app;
     #[cfg(all(feature = "textlint", test))]
     use crate::tests::editor;
+
+    #[test]
+    #[cfg(feature = "textlint")]
+    fn remote_project_lint_uses_live_manuscripts_skips_stale_and_never_saves() {
+        use untitled_network::Network;
+
+        let dir = temp_project().unwrap();
+        let root = dir.path().join("Book");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("a.md"), "# Draft\n").unwrap();
+        fs::write(root.join("b.md"), "三回試します。\n").unwrap();
+        fs::write(root.join("c.md"), "").unwrap();
+        fs::write(root.join("d.txt"), "三回試します。\n").unwrap();
+        let db = dir.path().join("client.sqlite");
+        let mut client = Session::open_locked(&db, vec![], |_| {}).unwrap();
+        let mut owner =
+            Session::open_locked(&dir.path().join("owner.sqlite"), vec![root.clone()], |_| {})
+                .unwrap();
+        owner.add(Some(root.join("c.md"))).unwrap();
+        owner.active().replace(0, 0, "四回試します。\n");
+        let (mut net, mut peer) = Network::pair();
+        client.enable_test_peer();
+        owner.enable_test_peer();
+        let deadline = time::Instant::now() + time::Duration::from_secs(20);
+        let mut wait = |client: &mut Session, ready: fn(&mut Session) -> bool| {
+            while !ready(client) {
+                assert!(time::Instant::now() < deadline, "{}", client.active().msg);
+                owner.poll_network(&mut peer);
+                client.poll_network(&mut net);
+                sleep(time::Duration::from_millis(2));
+            }
+        };
+        wait(&mut client, |s| s.workspace_choices().len() > 1);
+        client.select_workspace(1).unwrap();
+        wait(&mut client, |s| s.active().select_picker_row(0));
+        client.workspace_key(event::KeyCode::Enter, event::KeyModifiers::NONE);
+        wait(&mut client, |s| s.active().buffer.text() == "# Draft\n");
+        let mut rt = app(client, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
+        rt.state.network = net;
+        rt.frame(0.);
+        let ed = rt.state.session.get_mut().active();
+        ed.replace(0, 0, "三回試します。\n\n");
+        ed.set_mode(Mode::Normal);
+        let id = ed.buffer.document_id().clone();
+        rt.state.review_command(GuiCommand::LintProject);
+        rt.state.review_command(GuiCommand::StopLint);
+        rt.state.review_command(GuiCommand::LintProject);
+        while rt.state.lint_run.is_some() {
+            assert!(time::Instant::now() < deadline);
+            owner.poll_network(&mut peer);
+            rt.drain_headless_handle_updates();
+            sleep(time::Duration::from_millis(2));
+        }
+        let s = &mut rt.state;
+        assert_eq!(s.session.get_mut().tabs.len(), 1);
+        assert_eq!(
+            s.project_lint.as_ref().unwrap().queued_paths().collect::<Vec<_>>(),
+            [Path::new("b.md"), Path::new("c.md")]
+        );
+        assert!(s.reviews.get_mut()[&id].batch.is_some());
+        fs::write(root.join("b.md"), "updated\n").unwrap();
+        s.review_command(GuiCommand::NextReview);
+        while rt.state.session.get_mut().tabs.len() == 1 {
+            assert!(time::Instant::now() < deadline, "{}", rt.state.session.get_mut().active().msg);
+            owner.poll_network(&mut peer);
+            rt.drain_headless_handle_updates();
+            sleep(time::Duration::from_millis(2));
+        }
+        let s = &mut rt.state;
+        assert_eq!(s.session.get_mut().active().buffer.text(), "四回試します。\n");
+        s.review_command(GuiCommand::PreviousReview);
+        assert!(s.session.get_mut().active().buffer.document_id() == &id);
+        s.decide_review(true);
+        assert!(s.session.get_mut().tabs[0].buffer.text().contains('3'));
+        assert_eq!(s.session.get_mut().active().buffer.text(), "四回試します。\n");
+        s.review_command(GuiCommand::CancelReview);
+        assert!(s.project_lint.is_none());
+        assert_eq!(fs::read_to_string(root.join("a.md")).unwrap(), "# Draft\n");
+        assert_eq!(fs::read_to_string(root.join("b.md")).unwrap(), "updated\n");
+        assert_eq!(fs::read_to_string(root.join("c.md")).unwrap(), "");
+    }
 
     fn proposal(root: &Path, name: &str, at: usize) -> ProjectEdits {
         ProjectEdits {
@@ -714,7 +892,11 @@ mod tests {
             let mut project = ProjectReview::new(root.into());
             project.append(
                 message,
-                vec![proposal(root, "a.md", 0), proposal(root, "a.md", 5), proposal(root, "b.md", 0)],
+                vec![
+                    proposal(root, "a.md", 0),
+                    proposal(root, "a.md", 5),
+                    proposal(root, "b.md", 0),
+                ],
                 0,
             );
             project.visit(s.session.get_mut(), s.reviews.get_mut(), None, true);
@@ -726,7 +908,8 @@ mod tests {
             // A mismatched form cannot authorize an edit, even on the original tab.
             let review = s.reviews.get_mut().get_mut(&id).unwrap();
             assert!(review.batch.is_some());
-            review.batch.as_mut().unwrap().batch = untitled_workspace::ReviewBatch::open([(99, true)].into_iter()).unwrap();
+            review.batch.as_mut().unwrap().batch =
+                ReviewBatch::open([(99, true)].into_iter()).unwrap();
             s.decide_review(true);
             assert_eq!(s.session.get_mut().active().buffer.text(), "abcdefgh\n");
             assert_eq!(s.reviews.get_mut()[&id].pending_count(), 2);
@@ -807,8 +990,6 @@ mod tests {
 
     #[test]
     fn review_follows_a_renamed_document_across_tabs() {
-        use untitled_core::editor::named::Builtin;
-
         let dir = temp_project().unwrap();
         let root = dir.path();
         let db = root.join("session.sqlite");
@@ -822,14 +1003,14 @@ mod tests {
         let s = &mut rt.state;
         s.project_lint = Some(project);
         s.review_command(GuiCommand::NextReview);
-        s.session.get_mut().builtin(Builtin::RenameFile, "z.md");
+        s.session.get_mut().builtin(named::Builtin::RenameFile, "z.md");
         assert_eq!(s.session.get_mut().active().path, root.join("z.md"));
         fs::write(root.join("a.md"), "unrelated\n").unwrap();
         s.review_command(GuiCommand::NextReview);
         assert_eq!(s.session.get_mut().active().path, root.join("b.md"));
         s.decide_review(false);
         assert_eq!(s.session.get_mut().active().path, root.join("z.md"));
-        s.session.get_mut().builtin(Builtin::RenameFile, "c.md");
+        s.session.get_mut().builtin(named::Builtin::RenameFile, "c.md");
         s.decide_review(true);
         assert_eq!(s.session.get_mut().active().buffer.text(), "aXcdefgh\n");
         assert_eq!(fs::read_to_string(root.join("a.md")).unwrap(), "unrelated\n");

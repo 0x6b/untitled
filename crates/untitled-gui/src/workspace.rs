@@ -259,6 +259,9 @@ impl Workspace {
             self.terminal.get_mut().blur();
             #[cfg(feature = "textlint")]
             self.lint_run.take();
+            if let Some(project) = &mut self.project_lint {
+                project.cancel_navigation();
+            }
             self.inactive.insert(
                 previous,
                 InactiveView {
