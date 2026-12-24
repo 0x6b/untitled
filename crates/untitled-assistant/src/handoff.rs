@@ -1,6 +1,7 @@
 //! Build a new conversation's first Ed message without changing the source thread.
-use serde::Deserialize;
-use serde_json::{Value, from_str, json};
+use schemars::{JsonSchema, Schema, SchemaGenerator};
+use serde::{Deserialize, Serialize};
+use serde_json::from_str;
 use untitled_markdown::last_comparison;
 use untitled_openai::{Message, Role, structured_chat};
 use untitled_store::chat::Thread;
@@ -15,6 +16,22 @@ pub struct Handoff {
 pub struct EditorialBrief {
     pub parent_title: String,
     pub content: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Brief {
+    parent_title: String,
+    title: String,
+    brief: String,
+}
+
+#[derive(Serialize)]
+struct BriefFormat {
+    r#type: &'static str,
+    name: &'static str,
+    strict: bool,
+    schema: Schema,
 }
 
 impl Handoff {
@@ -37,19 +54,17 @@ impl Handoff {
     fn run(
         self,
         cancelled: impl Fn() -> bool,
-        chat: impl FnOnce(&[Message], &str, Value) -> Result<String, String>,
+        chat: impl FnOnce(&[Message], &str, BriefFormat) -> Result<String, String>,
     ) -> Result<EditorialBrief, String> {
         if cancelled() {
             return Err("Stopped".into());
         }
-        let format = json!({
-            "type": "json_schema", "name": "editorial_brief", "strict": true,
-            "schema": {
-                "type": "object", "additionalProperties": false,
-                "properties": {"parent_title": {"type": "string"}, "title": {"type": "string"}, "brief": {"type": "string"}},
-                "required": ["parent_title", "title", "brief"]
-            }
-        });
+        let format = BriefFormat {
+            r#type: "json_schema",
+            name: "editorial_brief",
+            strict: true,
+            schema: Brief::json_schema(&mut SchemaGenerator::default()),
+        };
         let result = chat(&self.messages, include_str!("handoff.md"), format);
         if cancelled() {
             return Err("Stopped".into());
@@ -67,13 +82,6 @@ impl Handoff {
 
 fn render(text: &str, comparison: Option<&str>) -> Result<EditorialBrief, String> {
     const INVALID: &str = "OpenAI returned an invalid editorial brief.";
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Brief {
-        parent_title: String,
-        title: String,
-        brief: String,
-    }
     let Brief { parent_title, title, brief } = from_str(text).map_err(|_| INVALID)?;
     let parent_title = parent_title.trim();
     let title = title.trim();
@@ -192,7 +200,21 @@ mod tests {
                     assert_eq!(messages.len(), 2);
                     assert!(messages[1].content.contains(r#""decision":"declined""#));
                     assert!(!messages[1].content.contains("原稿の続き"));
-                    assert_eq!(format["strict"], true);
+                    assert_eq!(
+                        serde_json::to_value(format).unwrap(),
+                        serde_json::json!({
+                            "type": "json_schema", "name": "editorial_brief", "strict": true,
+                            "schema": {
+                                "type": "object", "additionalProperties": false,
+                                "properties": {
+                                    "parent_title": {"type": "string"},
+                                    "title": {"type": "string"},
+                                    "brief": {"type": "string"}
+                                },
+                                "required": ["parent_title", "title", "brief"]
+                            }
+                        })
+                    );
                     Ok(RESPONSE.into())
                 },
             )

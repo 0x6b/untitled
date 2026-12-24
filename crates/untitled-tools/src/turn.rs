@@ -12,14 +12,14 @@ use std::{
 
 use dunce::simplified;
 use serde::Serialize;
-use serde_json::Value;
 #[cfg(test)]
-use serde_json::json;
+use serde_json::{Value, json};
 use unicode_segmentation::GraphemeCursor;
 use untitled_core::{
     editor::{
         DocumentId, Editor, TrackedRanges,
         archive::{Kind, describe},
+        remote::NetworkReport,
         session::{FileOperation, Session},
     },
     uri::Uri,
@@ -32,16 +32,16 @@ use super::{
     project::{Project, ProjectFile},
     tools::{
         self, CreateScratch, Cursor, Find, GetOutline, Page, ProposeEdits, ReadConversation,
-        ReadDocument, ReadProjectFile, ReadUri, Scope, Search, SearchConversations,
-        SearchHistory, SearchProject, SearchSource, Tool,
+        ReadDocument, ReadProjectFile, ReadUri, Scope, Search, SearchConversations, SearchHistory,
+        SearchProject, SearchSource, Tool,
     },
 };
 
 pub type ToolResult<T> = Result<T, &'static str>;
 
 #[derive(Serialize)]
-struct Failure<'a> {
-    error: &'a str,
+pub(super) struct Failure<'a> {
+    pub error: &'a str,
 }
 
 #[derive(Serialize)]
@@ -89,6 +89,21 @@ pub(super) struct SearchResults<'a> {
     conversations: Option<SearchPage<ConversationHit>>,
 }
 
+impl SearchResults<'_> {
+    pub(super) fn source(&self) -> Option<&'static str> {
+        if self.tabs.is_some() {
+            return Some(if self.history.is_some() { "search" } else { "tab search" });
+        }
+        if matches!(self.project, Some(SearchPage::Hits(_))) {
+            return Some("project search");
+        }
+        if matches!(self.history, Some(SearchPage::Hits(_))) {
+            return Some("history");
+        }
+        matches!(self.conversations, Some(SearchPage::Hits(_))).then_some("past chats")
+    }
+}
+
 #[derive(serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Receipt {
@@ -130,7 +145,7 @@ pub(super) struct Tab {
 #[derive(Clone)]
 pub struct Document {
     active: Tab,
-    pub(super) network: Option<untitled_core::editor::remote::NetworkReport>,
+    pub(super) network: Option<NetworkReport>,
     manuscript_only: bool,
     path: PathBuf,
     pub(super) tabs: BTreeMap<String, Tab>,
@@ -253,7 +268,7 @@ impl Document {
         self.current.as_deref()
     }
 
-    pub fn with_network_report(mut self, report: untitled_core::editor::remote::NetworkReport) -> Self {
+    pub fn with_network_report(mut self, report: NetworkReport) -> Self {
         self.network = Some(report);
         self
     }
@@ -329,16 +344,6 @@ impl Document {
                 acted: false,
             },
         )
-    }
-
-    pub fn invoke(
-        &mut self,
-        name: &str,
-        args: &Value,
-        apply: impl FnOnce(Action) -> ToolResult<Receipt>,
-    ) -> Value {
-        self.dispatch(name, args, apply)
-            .unwrap_or_else(|error| serde_json::to_value(Failure { error }).unwrap())
     }
 
     pub(super) fn read_selection(&self, args: &Cursor) -> ToolResult<SelectionPage> {
@@ -705,6 +710,8 @@ mod tests {
     use untitled_core::editor::Mode;
     #[cfg(test)]
     use untitled_store::chat::path;
+    #[cfg(test)]
+    use untitled_store::revision_uuid;
 
     use super::*;
 
@@ -881,7 +888,7 @@ mod tests {
         let current = &first["tabs"]["results"][0]["uri"];
         assert_eq!(doc.call("read_uri", &json!({"uri":current}))["text"], "雨の今");
         let revision = &first["history"]["results"][0];
-        let uuid = untitled_store::revision_uuid(&doc.history, &id, 1).unwrap();
+        let uuid = revision_uuid(&doc.history, &id, 1).unwrap();
         assert_eq!(revision["uri"], format!("untitled://doc/{id}/rev/{uuid}#L1"));
         assert_eq!(doc.call("read_uri", &json!({"uri":revision["uri"]}))["text"], "雨\n");
         let old = format!("untitled://doc/{id}/rev/1#L1");
@@ -1258,7 +1265,7 @@ mod tests {
         };
         store.save(&mut foreign).unwrap();
         session.persist(&db).unwrap();
-        let uuid = untitled_store::revision_uuid(&db, &outside, 1).unwrap();
+        let uuid = revision_uuid(&db, &outside, 1).unwrap();
         let root = dir.path().join("project");
         create_dir(&root).unwrap();
         for project in [false, true] {

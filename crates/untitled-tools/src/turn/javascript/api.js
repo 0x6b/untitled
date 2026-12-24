@@ -101,5 +101,5 @@
     globals[name] = Object.freeze(Object.fromEntries(keys.map(k => [k,k])));
   const result = Function(...Object.keys(globals), '"use strict";\n' + code)(...Object.values(globals));
   if (result instanceof Promise) throw TypeError('Use synchronous code');
-  return JSON.stringify({result: result ?? null, edits});
+  return JSON.stringify({finished: {result: result ?? null, edits}});
 })(input, exchange, markdown)

@@ -10053,7 +10053,9 @@ checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
 name = "untitled-assistant"
 version = "0.14.0"
 dependencies = [
+ "blake3",
  "crossterm",
+ "dirs",
  "rmcp",
  "schemars 1.2.3",
  "serde",
@@ -10063,11 +10065,14 @@ dependencies = [
  "unicode-segmentation",
  "untitled-core",
  "untitled-markdown",
+ "untitled-network",
  "untitled-openai",
  "untitled-review",
  "untitled-store",
  "untitled-tools",
+ "untitled-vcs",
  "untitled-workspace",
+ "uuid",
 ]
 
 [[package]]
@@ -10204,6 +10209,7 @@ dependencies = [
  "untitled-presentation",
  "untitled-review",
  "untitled-store",
+ "untitled-tools",
  "untitled-vcs",
  "untitled-workspace",
  "uuid",

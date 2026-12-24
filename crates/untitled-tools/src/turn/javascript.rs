@@ -5,25 +5,30 @@ mod tests;
 
 use std::{
     collections::BTreeMap,
+    iter::once,
     ops::Range,
-    path::PathBuf,
+    path::{MAIN_SEPARATOR, Path, PathBuf},
+    slice::from_ref,
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use globset::{GlobBuilder, GlobMatcher};
 use imara_diff::{Algorithm, Diff, InternedInput};
+use markdown::{Types, reference, types};
+use process::execute;
+pub use process::worker;
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 #[cfg(test)]
 use serde_json::json;
-use serde_json::{Value, to_string, to_value};
+use serde_json::{to_string, value::RawValue};
 use unicode_segmentation::GraphemeCursor;
 
 use super::{
-    Action, Document, Failure, ProjectEdits, ProposedEdit, Receipt, ToolResult, collect_changes,
+    Action, Document, ProjectEdits, ProposedEdit, Receipt, ToolResult, collect_changes,
+    tools::encode,
 };
-pub use process::worker;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 const READ_LIMIT: usize = 16 * 1024 * 1024;
@@ -33,7 +38,8 @@ const OUTPUT_LIMIT: usize = 32 * 1024;
 #[serde(deny_unknown_fields)]
 pub(crate) struct Javascript {
     code: String,
-    /// null for analysis, [] for edits in the current tab or its selections, or relative globs for explicitly requested Project edits only.
+    /// null for analysis, [] for edits in the current tab or its selections, or relative globs for
+    /// explicitly requested Project edits only.
     targets: Option<Vec<String>>,
 }
 
@@ -59,7 +65,7 @@ pub(crate) struct ApiReference {
     #[serde(skip_serializing_if = "Option::is_none")]
     ranges: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    types: Option<markdown::Types>,
+    types: Option<Types>,
     #[serde(skip_serializing_if = "Option::is_none")]
     markdown: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -75,8 +81,8 @@ impl Reference {
             match topic {
                 Topic::Ranges => result.ranges = Some(include_str!("javascript/ranges.d.ts")),
                 Topic::Markdown => {
-                    result.types = Some(markdown::types());
-                    result.markdown = Some(markdown::reference());
+                    result.types = Some(types());
+                    result.markdown = Some(reference());
                 }
                 Topic::Project => result.project = Some(include_str!("javascript/project.d.ts")),
                 Topic::Review => result.review = Some(include_str!("javascript/review.d.ts")),
@@ -101,20 +107,20 @@ struct Input<'a> {
     code: String,
     path: Option<&'a str>,
     selections: Vec<[usize; 2]>,
-    types: markdown::Types,
+    types: Types,
     project: bool,
 }
 
 #[derive(Deserialize)]
 struct Output {
-    result: Value,
+    result: Box<RawValue>,
     edits: Vec<Edit>,
 }
 
 #[derive(Serialize)]
 struct ScriptResult<'a> {
-    result: Value,
-    read: Vec<&'a str>,
+    result: Box<RawValue>,
+    read: &'a [&'a str],
     proposed: ProposalCounts,
 }
 
@@ -168,16 +174,20 @@ impl Sources<'_> {
                     .find(|p| relative(&project.root, p).as_deref() == Some(name))
                     .ok_or("Project file unavailable")?;
                 let text = project.text(&path).ok_or("Project text unavailable")?;
-                self.remaining =
-                    self.remaining.checked_sub(text.len()).ok_or("Read limit exceeded (16 MiB)")?;
+                self.remaining = self
+                    .remaining
+                    .checked_sub(text.len())
+                    .ok_or("Read limit exceeded (16 MiB)")?;
                 project.open.insert(path.clone(), text.clone());
                 self.files.insert(name.into(), path);
                 text
             }
         } else {
             let text = self.doc.active.text.clone();
-            self.remaining =
-                self.remaining.checked_sub(text.len()).ok_or("Read limit exceeded (16 MiB)")?;
+            self.remaining = self
+                .remaining
+                .checked_sub(text.len())
+                .ok_or("Read limit exceeded (16 MiB)")?;
             text
         };
         self.read.insert(key, text.clone());
@@ -216,27 +226,18 @@ impl Sources<'_> {
     }
 }
 
-fn relative(root: &std::path::Path, path: &std::path::Path) -> Option<String> {
-    Some(path.strip_prefix(root).ok()?.to_str()?.replace(std::path::MAIN_SEPARATOR, "/"))
+fn relative(root: &Path, path: &Path) -> Option<String> {
+    Some(path.strip_prefix(root).ok()?.to_str()?.replace(MAIN_SEPARATOR, "/"))
 }
 
 impl Document {
-    pub fn javascript(
+    pub(crate) fn script<'de>(
         &mut self,
-        args: &Value,
+        args: impl Deserializer<'de>,
         running: impl Fn() -> bool,
+        notify: impl Fn(&str),
         apply: impl FnOnce(Action) -> ToolResult<Receipt>,
-    ) -> Value {
-        self.script(args, running, apply)
-            .unwrap_or_else(|error| to_value(Failure { error: &error }).unwrap())
-    }
-
-    fn script(
-        &mut self,
-        args: &Value,
-        running: impl Fn() -> bool,
-        apply: impl FnOnce(Action) -> ToolResult<Receipt>,
-    ) -> Result<Value, String> {
+    ) -> Result<Box<RawValue>, String> {
         let deadline = Instant::now() + TIMEOUT;
         let Javascript { code, targets } =
             Javascript::deserialize(args).map_err(|_| "Invalid JavaScript arguments")?;
@@ -261,7 +262,7 @@ impl Document {
             code,
             path: path.as_deref(),
             selections,
-            types: markdown::types(),
+            types: types(),
             project: self.project.is_some(),
         };
         let mut sources = Sources {
@@ -270,7 +271,7 @@ impl Document {
             read: BTreeMap::new(),
             remaining: READ_LIMIT,
         };
-        let Output { result, edits } = process::execute(input, &mut sources, deadline, &running)?;
+        let Output { result, edits } = execute(input, &mut sources, deadline, &running)?;
         let read = sources
             .read
             .keys()
@@ -299,8 +300,7 @@ impl Document {
         for (key, items) in by_file {
             let text = sources.read.get(&key).ok_or("Unread target")?;
             let whole = 0..text.len();
-            let scopes =
-                if key.is_none() { &*sources.doc.scopes } else { std::slice::from_ref(&whole) };
+            let scopes = if key.is_none() { &*sources.doc.scopes } else { from_ref(&whole) };
             let (edits, reasons) = prepare(text, scopes, items)?;
             count += edits.len();
             if count > 100 {
@@ -322,17 +322,16 @@ impl Document {
                 }
             }
         }
-        let response = to_value(ScriptResult {
+        let response = encode(ScriptResult {
             result,
-            read,
+            read: &read,
             proposed: ProposalCounts {
                 files: batch.len() + usize::from(local.is_some()),
                 edits: count,
                 change_sets: sets,
             },
-        })
-        .unwrap();
-        if response.to_string().len() > OUTPUT_LIMIT {
+        })?;
+        if response.get().len() > OUTPUT_LIMIT {
             return Err("Output exceeds 32 KiB; return a smaller summary".into());
         }
         if !running() || Instant::now() >= deadline {
@@ -347,6 +346,9 @@ impl Document {
         } else if !batch.is_empty() {
             self.submit_project(batch, apply)?;
         }
+        for path in read {
+            notify(path);
+        }
         Ok(response)
     }
 }
@@ -360,7 +362,10 @@ fn prepare(
     let mut reasons = Vec::new();
     let mut groups = BTreeMap::new();
     items.sort_by_key(|e| e.start);
-    if items.windows(2).any(|p| p[0].end > p[1].start || p[0].start == p[1].start) {
+    if items
+        .windows(2)
+        .any(|p| p[0].end > p[1].start || p[0].start == p[1].start)
+    {
         return Err("Overlapping changes");
     }
     let (mut at, mut units) = (0, 0);
@@ -414,7 +419,7 @@ fn prepare(
             input.update_before(original.split_inclusive('\n'));
             input.update_after(item.text.split_inclusive('\n'));
             let starts = |s: &str| {
-                std::iter::once(0)
+                once(0)
                     .chain(s.match_indices('\n').map(|(i, _)| i + 1))
                     .chain([s.len()])
                     .collect::<Vec<_>>()

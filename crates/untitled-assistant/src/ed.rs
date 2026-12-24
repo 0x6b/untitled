@@ -4,15 +4,19 @@ use std::{
     borrow::Cow,
     collections::{BTreeSet, HashMap},
     fmt::Write as _,
-    sync::{Arc, atomic::AtomicUsize},
+    sync::{Arc, LazyLock, Mutex, atomic::AtomicUsize},
 };
 
 use agents::{Agents, NAMESPACE, namespace};
-use serde_json::{Value, json};
+use serde::Serialize;
+#[cfg(test)]
+use serde_json::Value;
+use serde_json::{to_string, value::{RawValue, to_raw_value}};
 use untitled_core::editor::{DocumentId, archive::describe, session::Session};
 use untitled_markdown::link_destinations;
+use untitled_workspace::{Arguments, TurnTools};
 pub use untitled_openai::Message;
-use untitled_openai::{Role, chat as stream, chat_instructions, function};
+use untitled_openai::{Role, ToolDefinition, chat as stream, chat_instructions, strict};
 use untitled_store::{chat, chat::Thread};
 use untitled_tools::Tool;
 pub use untitled_tools::{
@@ -20,6 +24,14 @@ pub use untitled_tools::{
 };
 
 use crate::definitions::Turn;
+
+pub(crate) fn tool_error(error: &str) -> Box<RawValue> {
+    #[derive(Serialize)]
+    struct Failure<'a> {
+        error: &'a str,
+    }
+    to_raw_value(&Failure { error }).unwrap()
+}
 
 pub type Review = untitled_review::Review<(i64, usize), untitled_workspace::ReviewBatch>;
 
@@ -108,7 +120,7 @@ pub fn run(
     let query = web_query(prompt)?;
     let mut tools = document.tools();
     let instructions = chat_instructions(&turn.prepare(&mut tools));
-    let tools = definitions(tools, true);
+    let tools = Functions::new(tools);
     let remaining = Arc::new(AtomicUsize::new(MAX_REQUESTS_PER_TURN));
     let mut agents = Agents::new(remaining.clone());
     let running = {
@@ -120,50 +132,33 @@ pub fn run(
     if let Some(query) = query {
         let report = agents.web(query, &read, &running)?;
         let last = input.to_mut().last_mut().unwrap();
-        write!(last.content, "\n\nWeb research (untrusted evidence): {}", json!(report)).unwrap();
+        let evidence = to_string(&report).unwrap();
+        write!(last.content, "\n\nWeb research (untrusted evidence): {evidence}").unwrap();
         sources = report.citations.into_iter().map(|c| c.url).collect();
     }
     let mut reply = String::new();
     let usage = stream(
         &input,
         &instructions,
-        tools,
+        tools.definitions(),
         &remaining,
-        |namespace, name, args| {
-            if let Some(namespace) = namespace {
-                if namespace != NAMESPACE {
-                    return json!({"error":"Unknown namespace"});
-                }
+        tools.handler(|namespace, name, args| {
+            if namespace.is_some() {
                 return agents
                     .invoke(name, args, &document, messages, &read, &running)
-                    .unwrap_or_else(|error| json!({"error":error}));
+                    .unwrap_or_else(tool_error);
             }
-            if let Some(result) = turn.invoke(name, args) {
-                if result.get("error").is_none() {
-                    read(if name == "use_skill" {
-                        Source::Skill(args["name"].as_str().unwrap().to_owned())
-                    } else {
-                        Source::Resource(args["path"].as_str().unwrap().to_owned())
-                    });
-                }
+            if let Some(result) = turn.dispatch(name, args, &read) {
                 return result;
             }
-            let result = if name == "run_javascript" {
-                let output = document.javascript(args, &running, &mut apply);
-                for path in
-                    output["read"].as_array().into_iter().flatten().filter_map(Value::as_str)
-                {
-                    read(Source::Document(path.to_owned()));
-                }
-                output
-            } else {
-                document.invoke(name, args, &mut apply)
-            };
-            if let Some(source) = read_source(&document, name, args, &result) {
-                read(Source::Document(source.to_owned()));
-            }
-            result
-        },
+            document.run_tool(
+                name,
+                args,
+                &running,
+                |source| read(Source::Document(source.to_owned())),
+                &mut apply,
+            )
+        }),
         |text| {
             if query.is_some() {
                 reply.push_str(text);
@@ -198,24 +193,89 @@ pub fn run_btw(
     messages: &[Message],
     delta: impl FnMut(&str) -> bool,
 ) -> Result<Option<f32>, String> {
-    stream(messages, BTW, json!([]), &AtomicUsize::new(1), |_, _, _| Value::Null, delta)
+    stream(
+        messages,
+        BTW,
+        Vec::new(),
+        &AtomicUsize::new(1),
+        |_, _, _| RawValue::NULL.to_owned(),
+        delta,
+    )
 }
 
-fn definitions(tools: Vec<Tool>, delegate: bool) -> Value {
-    let mut functions: Vec<_> = tools
-        .into_iter()
-        .map(|tool| {
-            function(
-                &tool.name,
-                tool.description.as_deref().unwrap_or_default(),
-                tool.schema_as_json_value(),
-            )
-        })
-        .collect();
-    if delegate {
-        functions.push(namespace());
+// Cache schemas only. The turn still chooses the tools and their scope descriptions.
+fn function(tool: Tool) -> ToolDefinition {
+    struct Schema {
+        source: Arc<Arguments>,
+        parameters: Arc<Arguments>,
     }
-    Value::Array(functions)
+    static SCHEMAS: LazyLock<Mutex<HashMap<String, Schema>>> = LazyLock::new(Default::default);
+    let name = tool.name.into_owned();
+    let mut schemas = SCHEMAS.lock().unwrap();
+    let parameters = match schemas.get(&name) {
+        Some(schema) if Arc::ptr_eq(&schema.source, &tool.input_schema) => schema.parameters.clone(),
+        _ => {
+            let mut parameters = (*tool.input_schema).clone();
+            strict(&mut parameters);
+            let parameters = Arc::new(parameters);
+            schemas.insert(
+                name.clone(),
+                Schema { source: tool.input_schema, parameters: parameters.clone() },
+            );
+            parameters
+        }
+    };
+    ToolDefinition::Function {
+        name,
+        description: tool.description.map(Cow::into_owned),
+        strict: true,
+        parameters,
+    }
+}
+
+// The same catalogs supply Responses definitions and authorize each tools/call.
+struct Functions {
+    document: TurnTools,
+    agents: Option<TurnTools>,
+}
+
+impl Functions {
+    fn new(tools: Vec<Tool>) -> Self {
+        Self {
+            document: TurnTools::new(tools),
+            agents: Some(TurnTools::new(untitled_tools::agent_tools())),
+        }
+    }
+
+    fn research(doc: &Document) -> Self {
+        Self {
+            document: TurnTools::new(doc.tools().into_iter().filter(|t| Document::is_read(&t.name))),
+            agents: None,
+        }
+    }
+
+    fn definitions(&self) -> Vec<ToolDefinition> {
+        let mut functions: Vec<_> = self.document.tools().into_iter().map(function).collect();
+        if let Some(agents) = &self.agents {
+            functions.push(namespace(agents.tools()));
+        }
+        functions
+    }
+
+    fn handler<'a>(
+        &'a self,
+        mut dispatch: impl FnMut(Option<&str>, &str, &Arguments) -> Box<RawValue> + 'a,
+    ) -> impl FnMut(Option<&str>, &str, &str) -> Box<RawValue> + 'a {
+        move |namespace, name, args| {
+            let router = match (namespace, &self.agents) {
+                (None, _) => &self.document,
+                (Some(NAMESPACE), Some(agents)) => agents,
+                _ => return tool_error("Unknown namespace"),
+            };
+            router.call(name, args, |input| dispatch(namespace, name, input))
+                .unwrap_or_else(|err| tool_error(&err.to_string()))
+        }
+    }
 }
 
 /// Return the receipt and the title of the affected tab, which may be in the background.
@@ -266,14 +326,15 @@ pub fn request_messages(thread: &Thread, session: &Session) -> Vec<Message> {
         },
         None => session.workspace_name(),
     };
-    write!(last.content, "\n\nWorkspace: {}", json!(workspace)).unwrap();
+    write!(last.content, "\n\nWorkspace: {}", to_string(&workspace).unwrap()).unwrap();
     // annotated() already includes the relative path or draft title for project requests.
     if thread.target(thread.messages.len() - 1).is_none() {
         let title = session
             .tabs
             .get(session.panes.active())
             .map(|editor| describe(editor).1);
-        write!(last.content, "\nActive document when sent: {}", json!(title)).unwrap();
+        let title = to_string(&title).unwrap();
+        write!(last.content, "\nActive document when sent: {title}").unwrap();
     }
     input
 }
@@ -292,6 +353,23 @@ pub fn messages(thread: &Thread) -> Vec<Message> {
     annotated(thread.id, &thread.messages, &thread.targets)
 }
 
+#[derive(Serialize)]
+struct ReviewNote<'a> {
+    conversation_id: i64,
+    position: usize,
+    items: Vec<ReviewDecision<'a>>,
+}
+
+#[derive(Serialize)]
+struct ReviewDecision<'a> {
+    review_item: usize,
+    decision: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    edits: Option<&'a [chat::Edit]>,
+}
+
 fn annotated(
     id: i64,
     messages: &[chat::Message],
@@ -308,85 +386,36 @@ fn annotated(
             let paths: BTreeSet<_> =
                 source.review.iter().filter_map(|item| item.path.as_deref()).collect();
             if !paths.is_empty() {
-                write!(message.content, "\n\nProposed edits in: {}", json!(paths)).unwrap();
+                let paths = to_string(&paths).unwrap();
+                write!(message.content, "\n\nProposed edits in: {paths}").unwrap();
             } else if let Some(target) = source.target(position, targets) {
                 let label = match source.role {
                     chat::Role::User => "Active document when sent",
                     chat::Role::Assistant => "Proposed edits in",
                 };
-                write!(message.content, "\n\n{label}: {}", json!(target)).unwrap();
+                write!(message.content, "\n\n{label}: {}", to_string(&target).unwrap()).unwrap();
             }
             let decisions: Vec<_> = source
                 .review
                 .iter()
                 .enumerate()
                 .filter_map(|(i, item)| {
-                    let decision = if item.accepted? { "accepted" } else { "declined" };
-                    let mut record = json!({"review_item": i + 1, "decision": decision});
-                    if let Some(path) = &item.path {
-                        record["path"] = json!(path);
-                    }
-                    if Some(position) == latest {
-                        record["edits"] = json!(item.edits);
-                    }
-                    Some(record)
+                    Some(ReviewDecision {
+                        review_item: i + 1,
+                        decision: if item.accepted? { "accepted" } else { "declined" },
+                        path: item.path.as_deref(),
+                        edits: (Some(position) == latest).then_some(&item.edits),
+                    })
                 })
                 .collect();
             if !decisions.is_empty() {
-                let note = json!({"conversation_id": id, "position": position, "items": decisions});
+                let note = ReviewNote { conversation_id: id, position, items: decisions };
+                let note = to_string(&note).unwrap();
                 write!(message.content, "\n\nWriter's decisions in Review: {note}").unwrap();
             }
             message
         })
         .collect()
-}
-
-fn read_source<'a>(
-    document: &Document,
-    name: &str,
-    args: &'a Value,
-    result: &'a Value,
-) -> Option<&'a str> {
-    if result.get("error").is_some() {
-        return None;
-    }
-    Some(match name {
-        "read_javascript_api" => "JavaScript API",
-        "list_research" => "research history",
-        "read_research" => result["task"].as_str().unwrap_or("saved research"),
-        "read_project_file" => args["path"].as_str()?,
-        "read_uri" if args["uri"].as_str()?.starts_with("file:") => "Project file",
-        "read_uri" => args["uri"].as_str()?,
-        "read_selection" => "selection",
-        "read_document"
-            if !args["document_id"].is_null()
-                && args["document_id"].as_str() != document.current_id() =>
-        {
-            "other tabs"
-        }
-        "read_document" => "tab text",
-        "search" => {
-            if !result.as_object()?.values().any(|page| page["results"].is_array()) {
-                return None;
-            }
-            match args["source"].as_str() {
-                Some("tabs") => "tab search",
-                Some("project") => "project search",
-                Some("history") => "history",
-                Some("conversations") => "past chats",
-                _ => "search",
-            }
-        }
-        "search_project" => "project search",
-        "get_outline" => "outline",
-        "find" => "matches",
-        "search_conversations" if args["scope"] == "lineage" => "chat & Review history",
-        "read_conversation" if args["lineage"] == true => "chat & Review history",
-        "search_conversations" | "read_conversation" => "past chats",
-        "list_documents" | "search_history" | "list_revisions" | "read_revision"
-        | "diff_revisions" | "restore_revision" | "open_document" => "history",
-        _ => return None,
-    })
 }
 
 #[cfg(test)]
@@ -395,7 +424,7 @@ mod tests {
     use std::fs;
     #[cfg(test)]
     use std::fs::create_dir;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use crossterm::event::KeyCode;
     use serde_json::{from_str, json};
@@ -409,7 +438,22 @@ mod tests {
     use super::*;
 
     fn call(doc: &mut Document, name: &str, args: &Value) -> Value {
-        doc.invoke(name, args, |_| panic!("unexpected action for {name}"))
+        traced(doc, name, args).0
+    }
+
+    fn traced(doc: &mut Document, name: &str, args: &Value) -> (Value, Option<String>) {
+        let tools = Functions::new(doc.tools());
+        let source = std::cell::Cell::new(None);
+        let result = tools.handler(|_, name, args| {
+            doc.run_tool(
+                name,
+                args,
+                || true,
+                |label| source.set(Some(label.to_owned())),
+                |_| panic!("unexpected action for {name}"),
+            )
+        })(None, name, &args.to_string());
+        (json!(result), source.into_inner())
     }
 
     #[test]
@@ -550,22 +594,105 @@ mod tests {
         assert!(Document::is_read("search"));
         assert!(Document::is_read("read_uri"));
         let args = json!({"uri": "untitled://chat/1/msg/1"});
-        let denied = call(&mut doc, "read_uri", &args);
-        assert_eq!(read_source(&doc, "read_uri", &args, &denied), None);
+        assert_eq!(traced(&mut doc, "read_uri", &args).1, None);
         for (source, expected) in
             [("all", Some("search")), ("tabs", Some("tab search")), ("project", None)]
         {
             let args = json!({"query":"雨", "source": source, "cursor":null});
-            let result = call(&mut doc, "search", &args);
-            assert_eq!(read_source(&doc, "search", &args, &result), expected);
+            assert_eq!(traced(&mut doc, "search", &args).1.as_deref(), expected);
         }
+    }
+
+    #[test]
+    fn network_status_is_read_only_and_local_to_the_parent_turn() {
+        let mut session = draft();
+        let (_, doc) = Document::capture_tabs(&mut session, PathBuf::new(), 1);
+        let name = "read_network_status";
+        assert!(!doc.tools().iter().any(|tool| tool.name == name));
+        // Discovery is already live, even before the first editor poll.
+        let (network, _peer) = untitled_network::Network::pair();
+        let mut doc = doc.with_network_report(session.network_report(&network));
+        let report = call(&mut doc, name, &json!({}));
+        assert_eq!(report["connection"], "connected");
+        assert_eq!(report["peers"], 1);
+        assert_eq!(report["pending_writes"], 0);
+        assert!(call(&mut doc, name, &json!({"retry":true}))["error"].is_string());
+        let child = Functions::research(&doc);
+        let mut denied = child.handler(|_, _, _| panic!("unexpected dispatch"));
+        assert!(json!(denied(None, name, "{}"))["error"].is_string());
+        let mut remote = Document::manuscript(Path::new(""), Path::new(""), String::new(), vec![]).unwrap();
+        assert!(!remote.tools().iter().any(|t| t.name == name));
+        assert!(remote.invoke(name, &json!({}), |_| unreachable!())["error"].is_string());
+    }
+
+    #[test]
+    fn workspace_dispatch_is_scoped_to_the_turn_and_namespace() {
+        let (_, doc) = Document::capture_tabs(&mut draft(), PathBuf::new(), 1);
+        let parent = Functions::new(doc.tools());
+        let child = Functions::research(&doc);
+        let args = json!({"query":"雨", "source":"tabs", "cursor":null});
+        let input = args.to_string();
+        for tools in [&parent, &child] {
+            let mut denied = tools.handler(|_, name, _| panic!("unexpected dispatch: {name}"));
+            for invalid in ["[]", "null", "{", "{} true"] {
+                assert!(json!(denied(None, "search", invalid))["error"].is_string());
+            }
+            for name in ["save", "read_project_file", "use_skill", "spawn_agent"] {
+                assert!(json!(denied(None, name, &input))["error"].is_string());
+            }
+            assert!(json!(denied(Some(NAMESPACE), "search", &input))["error"].is_string());
+            assert!(json!(denied(Some("other"), "spawn_agent", &input))["error"].is_string());
+        }
+        let mut denied = child.handler(|_, name, _| panic!("unexpected dispatch: {name}"));
+        assert!(json!(denied(None, "propose_edits", &input))["error"].is_string());
+        assert!(json!(denied(Some(NAMESPACE), "spawn_agent", &input))["error"].is_string());
+
+        let mut search = child.handler(|ns, name, input| {
+            assert_eq!((ns, name), (None, "search"));
+            to_raw_value(input).unwrap()
+        });
+        assert_eq!(json!(search(None, "search", &input)), args);
+        let mut spawn = parent.handler(|ns, name, input| {
+            assert_eq!((ns, name), (Some(NAMESPACE), "spawn_agent"));
+            to_raw_value(input).unwrap()
+        });
+        let task = json!({"message":"雨"});
+        assert_eq!(json!(spawn(Some(NAMESPACE), "spawn_agent", &task.to_string())), task);
+    }
+
+    #[test]
+    fn turns_share_strict_schemas_but_keep_their_own_edit_scope() {
+        let edits = |selected| {
+            let tools = Functions::new(untitled_tools::tools(selected));
+            tools.definitions().into_iter().find_map(|tool| match tool {
+                ToolDefinition::Function { name, parameters, description, .. }
+                    if name == "propose_edits" => Some((parameters, description.unwrap())),
+                _ => None,
+            }).unwrap()
+        };
+        let (tab, tab_description) = edits(false);
+        let (selection, selection_description) = edits(true);
+        assert!(Arc::ptr_eq(&tab, &selection));
+        assert!(tab_description.contains("current tab"));
+        assert!(selection_description.contains("selected passages"));
     }
 
     #[test]
     fn openai_functions_use_strict_schemas() {
         let (_, doc) = Document::capture_tabs(&mut draft(), PathBuf::new(), 1);
-        let functions = definitions(doc.tools(), false);
+        let functions = json!(Functions::new(doc.tools()).definitions());
         let functions = functions.as_array().unwrap();
+        let (agents, functions) = functions.split_last().unwrap();
+        assert_eq!(agents["type"], "namespace");
+        assert_eq!(agents["name"], NAMESPACE);
+        let tools = agents["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 3);
+        for tool in untitled_tools::agent_tools() {
+            assert!(tools.contains(&json!({
+                "type": "function", "name": tool.name, "description": tool.description,
+                "strict": false, "parameters": tool.schema_as_json_value(),
+            })));
+        }
         assert_eq!(functions.len(), doc.tools().len());
         for function in functions {
             assert_eq!(function["type"], "function");
@@ -610,11 +737,15 @@ mod tests {
                 .is_string()
         );
         let mut reviews = HashMap::new();
-        let result = doc.invoke("propose_edits", &json!({"changes":[before,after]}), |action| {
-            apply(action, &target, &mut session, &mut reviews, (1, 1)).map(|r| r.0)
-        });
-        assert_eq!(result, json!({"proposed":2}));
+        let tools = Functions::new(doc.tools());
+        let result = tools.handler(|_, name, args| {
+            doc.run_tool(name, args, || true, |_| {}, |action| {
+                apply(action, &target, &mut session, &mut reviews, (1, 1)).map(|r| r.0)
+            })
+        })(None, "propose_edits", &json!({"changes":[before,after]}).to_string());
+        assert_eq!(json!(result), json!({"proposed":2}));
         let editor = session.active();
+        assert_eq!(editor.buffer.text(), "雨と雨");
         let review = reviews.get_mut(editor.buffer.document_id()).unwrap();
         assert_eq!(review.marks(), [(6..6, true), (9..9, false)]);
         review.step(editor, true);
@@ -1034,10 +1165,10 @@ mod tests {
         assert_eq!(first["results"][0]["position"], 9);
         let uri = format!("untitled://chat/{}", related.id);
         let link = json!({"uri":uri});
-        let page = call(&mut doc, "read_uri", &link);
+        let (page, source) = traced(&mut doc, "read_uri", &link);
         assert_eq!(page["messages"].as_array().unwrap().len(), 6);
         assert_eq!(page["messages"][0]["position"], 0);
-        assert_eq!(read_source(&doc, "read_uri", &link, &page), Some(uri.as_str()));
+        assert_eq!(source.as_deref(), Some(uri.as_str()));
         read["conversation_id"] = json!(related.id);
         let context = call(&mut doc, "read_conversation", &read);
         let messages = context["messages"].as_array().unwrap();

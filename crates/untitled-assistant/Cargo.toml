@@ -5,10 +5,12 @@ edition = "2024"
 license.workspace = true
 
 [dependencies]
+blake3.workspace = true
+dirs.workspace = true
 rmcp = { workspace = true, features = ["macros"] }
 schemars.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 serde_yaml_ng.workspace = true
 tempfile.workspace = true
 unicode-segmentation.workspace = true
@@ -19,7 +21,11 @@ untitled-openai.workspace = true
 untitled-review.workspace = true
 untitled-store.workspace = true
 untitled-tools.workspace = true
+untitled-vcs.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 crossterm.workspace = true
 untitled-core = { workspace = true, features = ["ime", "test-support"] }
+untitled-network = { workspace = true, features = ["test-support"] }
+untitled-tools = { workspace = true, features = ["test-support"] }

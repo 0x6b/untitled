@@ -10,6 +10,15 @@ fn draft(text: &str) -> Document {
 }
 
 #[test]
+fn worker_forwards_nested_results_without_reformatting_numbers() {
+    let mut doc = draft("test");
+    let args = json!({"code":"return {items:[1e-7, null, '雨']}"});
+    let reply =
+        doc.run_tool("run_javascript", args.as_object().unwrap(), || true, |_| {}, |_| panic!());
+    assert!(reply.get().contains(r#""result":{"items":[1e-7,null,"雨"]}"#), "{reply}");
+}
+
+#[test]
 fn javascript_reference_examples_run_as_published() {
     let dir = tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
@@ -93,7 +102,12 @@ fn javascript_reads_markdown_and_preserves_source_positions() {
         &json!({"topics":["ranges","project","markdown","review"]}),
         |_| panic!(),
     );
-    assert!(api["types"]["SpanType"].as_array().unwrap().contains(&json!("FootnoteReference")));
+    assert!(
+        api["types"]["SpanType"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("FootnoteReference"))
+    );
 }
 
 #[test]
@@ -181,11 +195,15 @@ fn javascript_rejects_entire_invalid_batches_and_stops_busy_workers() {
     );
     assert_eq!(out["error"], "Read-only invocation");
     let start = Instant::now();
-    let out = doc.javascript(
-        &json!({"targets":[],"code":"current.propose('x',{reason:'変更'}); while(true){}"}),
+    let out = doc.run_tool(
+        "run_javascript",
+        json!({"targets":[],"code":"current.propose('x',{reason:'変更'}); while(true){}"})
+            .as_object()
+            .unwrap(),
         || start.elapsed() < Duration::from_millis(100),
         |_| panic!(),
+        |_| panic!(),
     );
-    assert_eq!(out["error"], "Stopped or timed out");
+    assert_eq!(out.get(), r#"{"error":"Stopped or timed out"}"#);
     assert!(start.elapsed() < Duration::from_secs(5));
 }

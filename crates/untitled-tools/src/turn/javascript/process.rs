@@ -22,7 +22,7 @@ const PIPE_LIMIT: u64 = 20 * 1024 * 1024;
 enum WorkerMessage {
     Request(String),
     Error(String),
-    #[serde(untagged, skip_serializing)]
+    #[serde(skip_serializing)]
     Finished(Output),
 }
 

@@ -59,6 +59,7 @@ futures.workspace = true
 jj-lib.workspace = true
 untitled-core = { workspace = true, features = ["test-support"] }
 untitled-network = { workspace = true, features = ["test-support"] }
+untitled-tools = { workspace = true, features = ["test-support"] }
 
 [build-dependencies]
 ttf-parser.workspace = true

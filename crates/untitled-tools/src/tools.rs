@@ -2,18 +2,25 @@ use rmcp::handler::server::tool::schema_for_input;
 pub use rmcp::model::Tool;
 use schemars::{JsonSchema, Schema, SchemaGenerator, generate::SchemaSettings};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, to_value};
+#[cfg(any(any(test, feature = "test-support"), test))]
+use serde_json::from_str;
 #[cfg(test)]
 use serde_json::json;
-use untitled_core::editor::archive::Kind;
-use untitled_core::editor::remote::NetworkReport;
+use serde_json::{
+    Value, to_value,
+    value::{RawValue, to_raw_value},
+};
+use untitled_core::editor::{archive::Kind, remote::NetworkReport};
 
 use super::{
     Action, Document, Receipt, ToolResult,
     history::*,
     lines::*,
     project::{ProjectFile, ProjectPage},
-    turn::javascript::{Javascript, Reference},
+    turn::{
+        Failure,
+        javascript::{Javascript, Reference},
+    },
 };
 
 const DOCUMENT: &str = "Document UUID from list_documents, or null for the current tab.";
@@ -34,7 +41,9 @@ struct CommitMessage {
 
 impl Document {
     fn read_network_status(&self, _: &NoArgs) -> ToolResult<NetworkReport> {
-        self.network.clone().ok_or("Network status requires a local editor session")
+        self.network
+            .clone()
+            .ok_or("Network status requires a local editor session")
     }
 
     fn propose_commit(&self, args: CommitMessage) -> ToolResult<Action> {
@@ -430,16 +439,20 @@ pub struct CloseAgent {
 // not register a handler on the peer router or grant a child agent access.
 macro_rules! definition {
     ($name:ident($input:ty) $(-> $output:ty)?, $selected:expr) => {{
-        let scope = if $selected { "selected passages" } else { "current tab" };
-        let description = include_str!(concat!("tools/", stringify!($name), ".md"))
-            .trim()
-            .replace("{scope}", scope);
-        let tool = Tool::new(
-            stringify!($name),
-            description,
-            schema_for_input::<$input>().expect("object tool input"),
-        );
-        $(let tool = with_output::<$output>(tool);)?
+        static TEMPLATE: std::sync::LazyLock<Tool> = std::sync::LazyLock::new(|| {
+            let tool = Tool::new(
+                stringify!($name),
+                include_str!(concat!("tools/", stringify!($name), ".md")).trim(),
+                schema_for_input::<$input>().expect("object tool input"),
+            );
+            $(let tool = with_output::<$output>(tool);)?
+            tool
+        });
+        let mut tool = TEMPLATE.clone();
+        if let Some(description) = &mut tool.description && description.contains("{scope}") {
+            let scope = if $selected { "selected passages" } else { "current tab" };
+            *description = description.replace("{scope}", scope).into();
+        }
         tool
     }};
 }
@@ -449,7 +462,9 @@ fn with_output<T: JsonSchema>(mut tool: Tool) -> Tool {
     if let Some(description) = &mut tool.description {
         *description = description.replace("{output}", &shape(&schema)).into();
     }
-    if schema["type"] == "object" && let Value::Object(fields) = schema {
+    if schema["type"] == "object"
+        && let Value::Object(fields) = schema
+    {
         tool.output_schema = Some(fields.into());
     }
     tool
@@ -463,19 +478,64 @@ pub fn agent_tools() -> [Tool; 3] {
     ]
 }
 
-fn response(output: impl Serialize) -> ToolResult<Value> {
-    to_value(output).map_err(|_| "Invalid tool response")
+pub(super) fn encode(output: impl Serialize) -> ToolResult<Box<RawValue>> {
+    to_raw_value(&output).map_err(|_| "Invalid tool response")
+}
+
+impl Document {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn invoke(
+        &mut self,
+        name: &str,
+        args: &Value,
+        apply: impl FnOnce(Action) -> ToolResult<Receipt>,
+    ) -> Value {
+        let Some(args) = args.as_object() else {
+            return serde_json::json!({"error":"Expected a JSON object"});
+        };
+        from_str(self.run_tool(name, args, || true, |_| {}, apply).get()).unwrap()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn dispatch(
+        &mut self,
+        name: &str,
+        args: &Value,
+        apply: impl FnOnce(Action) -> ToolResult<Receipt>,
+    ) -> ToolResult<Value> {
+        self.execute(
+            name,
+            args.as_object().ok_or("Expected a JSON object")?,
+            || true,
+            |_| {},
+            apply,
+        )
+        .map(|reply| from_str(reply.get()).unwrap())
+    }
+
+    pub fn run_tool(
+        &mut self,
+        name: &str,
+        args: &rmcp::model::JsonObject,
+        running: impl Fn() -> bool,
+        read: impl Fn(&str),
+        apply: impl FnOnce(Action) -> ToolResult<Receipt>,
+    ) -> Box<RawValue> {
+        self.execute(name, args, running, read, apply)
+            .unwrap_or_else(|error| to_raw_value(&Failure { error }).unwrap())
+    }
 }
 
 macro_rules! tools {
-    (reads { $( $read:ident($input:ty) $(-> $output:ty)?, )* }
-     actions { $( $action:ident($args:ty), )* }) => {
+    (reads($doc:ident, $request:ident, $page:ident) { $( $read:ident($input:ty) $(-> $output:ty)? $(=> $source:expr)?, )* }
+     actions { $( $action:ident($args:ty) $(=> $label:literal)?, )* }) => {
         pub fn tools(selected: bool) -> Vec<Tool> {
             let mut tools = vec![
                 definition!(read_vcs_diff(NoArgs), selected),
                 definition!(propose_multi_file_edits(ProposeMultiFileEdits), false),
                 definition!(run_javascript(Javascript), selected),
                 definition!(read_javascript_api(Reference), selected),
+                definition!(search(Search), selected),
                 $(definition!($read($input) $(-> $output)?, selected),)*
                 $(definition!($action($args), selected),)*
             ];
@@ -488,45 +548,67 @@ macro_rules! tools {
         impl Document {
             pub fn is_read(name: &str) -> bool {
                 // This allowlist controls both child tool discovery and execution.
-                !matches!(name, "list_research" | "read_research" | "read_network_status") && matches!(name, $(stringify!($read))|*)
+                !matches!(name, "list_research" | "read_research" | "read_network_status") && matches!(name, "search" | $(stringify!($read))|*)
             }
 
-            pub fn dispatch(&mut self, name: &str, args: &Value, apply: impl FnOnce(Action) -> ToolResult<Receipt>) -> ToolResult<Value> {
-                if !args.is_object() { return Err("Expected a JSON object"); }
+            fn execute(
+                &mut self,
+                name: &str,
+                args: &rmcp::model::JsonObject,
+                running: impl Fn() -> bool,
+                read: impl Fn(&str),
+                apply: impl FnOnce(Action) -> ToolResult<Receipt>,
+            ) -> ToolResult<Box<RawValue>> {
                 let invalid = |_| "Invalid arguments. Check the tool's field names, types and allowed values.";
+                let $doc = self;
                 match name {
-                    "read_javascript_api" => response(Reference::deserialize(args).map_err(invalid)?.read()),
-                    "run_javascript" => Ok(self.javascript(args, || true, apply)),
+                    "read_javascript_api" => {
+                        let response = encode(Reference::deserialize(args).map_err(invalid)?.read())?;
+                        read("JavaScript API");
+                        Ok(response)
+                    },
+                    "run_javascript" => $doc.script(args, running, read, apply).or_else(|error| encode(Failure { error: &error })),
                     "propose_multi_file_edits" => {
                         let batch = ProposeMultiFileEdits::deserialize(args).map_err(invalid)?;
-                        response(self.propose_multi_file_edits(batch, apply)?)
+                        encode($doc.propose_multi_file_edits(batch, apply)?)
                     },
-                    "search" if args["source"] == "panel" => {
+                    "search" => {
                         let search = Search::deserialize(args).map_err(invalid)?;
+                        if search.source != SearchSource::Panel {
+                            let results = $doc.search(&search)?;
+                            let response = encode(&results)?;
+                            if let Some(source) = results.source() { read(source); }
+                            return Ok(response);
+                        }
                         check_search_query(&search.query)?;
                         if search.cursor.is_some() || search.query.chars().any(char::is_control) {
                             return Err("Use a single-line query and null cursor for the Search panel");
                         }
-                        if self.acted { return Err("An action already completed this turn"); }
+                        if $doc.acted { return Err("An action already completed this turn"); }
                         let receipt = apply(Action::ShowSearch(search.query))?;
-                        self.acted = true;
-                        response(receipt)
+                        $doc.acted = true;
+                        encode(receipt)
                     },
                     "read_vcs_diff" => {
                         NoArgs::deserialize(args).map_err(invalid)?;
-                        if self.acted { return Err("An action already completed this turn"); }
-                        response(apply(Action::VcsDiff)?)
+                        if $doc.acted { return Err("An action already completed this turn"); }
+                        encode(apply(Action::VcsDiff)?)
                     },
                     $(stringify!($read) => {
-                        let output $(: $output)? = self.$read(&<$input>::deserialize(args).map_err(invalid)?)?;
-                        response(output)
+                        let $request = <$input>::deserialize(args).map_err(invalid)?;
+                        let $page $(: $output)? = $doc.$read(&$request)?;
+                        let response = encode(&$page)?;
+                        $(read($source);)?
+                        Ok(response)
                     },)*
                     $(stringify!($action) => {
-                        if self.acted { return Err("One action already completed this turn"); }
-                        let action = self.$action(<$args>::deserialize(args).map_err(invalid)?)?;
+                        if $doc.acted { return Err("One action already completed this turn"); }
+                        let action = $doc.$action(<$args>::deserialize(args).map_err(invalid)?)?;
                         let receipt = apply(action)?;
-                        self.acted = true;
-                        response(receipt)
+                        $doc.acted = true;
+                        let response = encode(receipt)?;
+                        $(read($label);)?
+                        Ok(response)
                     },)*
                     _ => Err("Unknown tool"),
                 }
@@ -536,38 +618,52 @@ macro_rules! tools {
 }
 
 tools! {
-    reads {
+    reads(doc, args, page) {
         read_network_status(NoArgs) -> NetworkReport,
-        read_document(ReadDocument) -> TextPage,
-        read_uri(ReadUri),
-        search(Search),
-        search_project(SearchProject) -> Page<ProjectFile>,
-        read_project_file(ReadProjectFile) -> ProjectPage,
-        read_selection(Cursor) -> SelectionPage,
-        get_outline(GetOutline) -> Outline,
-        find(Find) -> Matches,
-        list_documents(Cursor) -> Page<DocumentInfo>,
-        search_history(SearchHistory) -> Page<HistoryHit>,
-        list_revisions(ListRevisions) -> Page<RevisionInfo>,
-        read_revision(ReadRevision) -> TextPage,
-        diff_revisions(DiffRevisions) -> RevisionDiff,
-        search_conversations(SearchConversations) -> Page<ConversationHit>,
-        read_conversation(ReadConversation) -> ConversationPage,
-        list_research(Cursor) -> Page<ResearchInfo>,
-        read_research(ReadResearch) -> ResearchReport,
+        read_document(ReadDocument) -> TextPage => {
+            if args.document_id.is_some() && args.document_id.as_deref() != doc.current_id() {
+                "other tabs"
+            } else {
+                "tab text"
+            }
+        },
+        read_uri(ReadUri) => {
+            if args.uri.starts_with("file:") { "Project file" } else { args.uri.as_str() }
+        },
+        search_project(SearchProject) -> Page<ProjectFile> => "project search",
+        read_project_file(ReadProjectFile) -> ProjectPage => args.path.as_str(),
+        read_selection(Cursor) -> SelectionPage => "selection",
+        get_outline(GetOutline) -> Outline => "outline",
+        find(Find) -> Matches => "matches",
+        list_documents(Cursor) -> Page<DocumentInfo> => "history",
+        search_history(SearchHistory) -> Page<HistoryHit> => "history",
+        list_revisions(ListRevisions) -> Page<RevisionInfo> => "history",
+        read_revision(ReadRevision) -> TextPage => "history",
+        diff_revisions(DiffRevisions) -> RevisionDiff => "history",
+        search_conversations(SearchConversations) -> Page<ConversationHit> => {
+            if matches!(args.scope, Scope::Lineage) { "chat & Review history" } else { "past chats" }
+        },
+        read_conversation(ReadConversation) -> ConversationPage => {
+            if args.lineage == Some(true) { "chat & Review history" } else { "past chats" }
+        },
+        list_research(Cursor) -> Page<ResearchInfo> => "research history",
+        read_research(ReadResearch) -> ResearchReport => page.task.as_str(),
     }
     actions {
         propose_commit(CommitMessage),
         propose_file_operations(ProposeFileOperations),
         propose_edits(ProposeEdits),
         create_scratch(CreateScratch),
-        restore_revision(RestoreRevision),
-        open_document(OpenDocument),
+        restore_revision(RestoreRevision) => "history",
+        open_document(OpenDocument) => "history",
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[cfg(test)]
+    use std::fs::read_dir;
+
     use super::*;
 
     #[test]
@@ -583,7 +679,7 @@ mod tests {
             );
             names.push(tool.name.clone());
         }
-        let mut files: Vec<_> = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/tools"))
+        let mut files: Vec<_> = read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/tools"))
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
             .filter_map(|name| name.strip_suffix(".md").map(str::to_owned))
@@ -591,14 +687,18 @@ mod tests {
         names.sort_unstable();
         files.sort_unstable();
         assert_eq!(names, files);
-        assert!(all.iter().any(|t| {
-            t.description.as_deref().unwrap().contains("in the selected passages")
-        }));
+        assert!(
+            all.iter().any(|t| {
+                t.description.as_deref().unwrap().contains("in the selected passages")
+            })
+        );
         let unselected = tools(false);
         assert!(
-            unselected
-                .iter()
-                .any(|t| t.description.as_deref().unwrap().contains("in the current tab"))
+            unselected.iter().any(|t| t
+                .description
+                .as_deref()
+                .unwrap()
+                .contains("in the current tab"))
         );
         assert!(!unselected.iter().any(|t| t.name == "read_selection"));
     }

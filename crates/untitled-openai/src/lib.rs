@@ -8,5 +8,7 @@ pub mod web;
 
 pub use decisions::choose_phrase;
 pub use nes::{Suggestion, suggest, suggestion_request};
-pub use responses::{Message, Role, chat, chat_instructions, function, structured_chat};
+pub use responses::{
+    Message, Role, ToolDefinition, chat, chat_instructions, strict, structured_chat,
+};
 pub use title::suggest_title;

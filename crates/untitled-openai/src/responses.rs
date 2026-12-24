@@ -4,7 +4,7 @@ use std::{
     io,
     io::{BufRead, BufReader},
     sync::{
-        LazyLock,
+        Arc, LazyLock,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
@@ -16,7 +16,7 @@ use reqwest::{
     redirect::Policy,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, from_str, to_value};
+use serde_json::{Map, Value, from_str, value::RawValue};
 use tiktoken::pricing::{Provider, get_model};
 
 pub(super) const RESPONSES: &str = "https://api.openai.com/v1/responses";
@@ -96,7 +96,10 @@ pub(super) fn output_text(response: &Reply) -> Result<String, &'static str> {
 }
 
 pub(super) fn model(variable: &str, default: &str) -> String {
-    var(variable).ok().filter(|model| !model.trim().is_empty()).unwrap_or_else(|| default.into())
+    var(variable)
+        .ok()
+        .filter(|model| !model.trim().is_empty())
+        .unwrap_or_else(|| default.into())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -112,35 +115,37 @@ pub struct Message {
     pub content: String,
 }
 
-pub fn function(name: &str, description: &str, mut parameters: Value) -> Value {
-    #[derive(Serialize)]
-    struct Function<'a> {
-        r#type: &'static str,
-        name: &'a str,
-        description: &'a str,
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ToolDefinition {
+    Function {
+        name: String,
+        description: Option<String>,
         strict: bool,
-        parameters: Value,
-    }
-    strict(&mut parameters);
-    to_value(Function { r#type: "function", name, description, strict: true, parameters }).unwrap()
+        parameters: Arc<Map<String, Value>>,
+    },
+    Namespace {
+        name: String,
+        description: String,
+        tools: Vec<ToolDefinition>,
+    },
 }
 
 // Strict function calls require even nullable properties, including nested edits.
-fn strict(schema: &mut Value) {
-    if let Some(items) = schema.get_mut("items") {
+pub fn strict(object: &mut Map<String, Value>) {
+    if let Some(Value::Object(items)) = object.get_mut("items") {
         strict(items);
     }
-    let Some(object) = schema.as_object_mut() else {
-        return;
-    };
     object.remove("format");
     object.remove("title");
     // Schemars omits properties for tools without arguments.
     if object.get("type").and_then(Value::as_str) == Some("object") {
-        object.entry("properties").or_insert_with(|| Value::Object(Default::default()));
+        object
+            .entry("properties")
+            .or_insert_with(|| Value::Object(Default::default()));
     }
     if let Some(properties) = object.get_mut("properties").and_then(Value::as_object_mut) {
-        for child in properties.values_mut() {
+        for child in properties.values_mut().filter_map(Value::as_object_mut) {
             strict(child);
         }
         let required = Value::Array(properties.keys().cloned().map(Value::String).collect());
@@ -154,15 +159,18 @@ fn strict(schema: &mut Value) {
 pub fn chat(
     messages: &[Message],
     instructions: &str,
-    tools: Value,
+    tools: Vec<ToolDefinition>,
     remaining: &AtomicUsize,
-    mut call: impl FnMut(Option<&str>, &str, &Value) -> Value,
+    mut call: impl FnMut(Option<&str>, &str, &str) -> Box<RawValue>,
     mut delta: impl FnMut(&str) -> bool,
 ) -> Result<Option<f32>, String> {
     let key = api_key("Ed")?;
     let model = chat_model();
     let mut request = chat_request(&model, messages, instructions, tools);
-    while remaining.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok() {
+    while remaining
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+        .is_ok()
+    {
         if !delta("") {
             return Err("Stopped".into());
         }
@@ -187,26 +195,35 @@ fn context_fraction(id: &str, total: u64) -> Option<f32> {
 }
 
 #[derive(Deserialize)]
-struct FunctionCall<'a> {
-    call_id: &'a str,
-    name: &'a str,
-    namespace: Option<&'a str>,
-    arguments: &'a str,
+struct FunctionCall {
+    call_id: String,
+    name: String,
+    namespace: Option<String>,
+    arguments: String,
+}
+
+fn is_call(item: &RawValue) -> bool {
+    #[derive(Deserialize)]
+    struct Header<'a> {
+        #[serde(borrow)]
+        r#type: Cow<'a, str>,
+    }
+    from_str::<Header>(item.get()).is_ok_and(|header| header.r#type == "function_call")
 }
 
 fn continue_chat(
     request: &mut ChatRequest<'_, Streaming>,
-    output: Vec<Value>,
-    call: &mut impl FnMut(Option<&str>, &str, &Value) -> Value,
+    output: Vec<Box<RawValue>>,
+    call: &mut impl FnMut(Option<&str>, &str, &str) -> Box<RawValue>,
 ) -> Result<bool, String> {
     let mut results = Vec::new();
-    for item in output.iter().filter(|item| item["type"] == "function_call") {
-        let tool = FunctionCall::deserialize(item).map_err(|_| "Invalid tool call.")?;
-        let args = from_str(tool.arguments).map_err(|_| "Invalid tool arguments.")?;
+    for item in output.iter().filter(|item| is_call(item)) {
+        let tool: FunctionCall = from_str(item.get()).map_err(|_| "Invalid tool call.")?;
+        let reply = call(tool.namespace.as_deref(), &tool.name, &tool.arguments);
         results.push(Input::Result {
             r#type: "function_call_output",
-            call_id: tool.call_id.into(),
-            output: call(tool.namespace, tool.name, &args).to_string(),
+            call_id: tool.call_id,
+            output: Box::<str>::from(reply).into_string(),
         });
     }
     if results.is_empty() {
@@ -222,7 +239,7 @@ fn continue_chat(
 enum Input<'a> {
     Message(&'a Message),
     // Replay all server fields verbatim, including encrypted reasoning and unknown items.
-    Replay(Value),
+    Replay(Box<RawValue>),
     Result { r#type: &'static str, call_id: String, output: String },
 }
 
@@ -253,12 +270,12 @@ struct Streaming {
     stream: bool,
     include: [&'static str; 1],
     parallel_tool_calls: bool,
-    tools: Value,
+    tools: Vec<ToolDefinition>,
 }
 
 #[derive(Serialize)]
-struct Structured {
-    text: Text<Value>,
+struct Structured<F> {
+    text: Text<F>,
 }
 
 fn chat_body<'a, T>(
@@ -285,7 +302,7 @@ fn chat_request<'a>(
     model: &str,
     messages: &'a [Message],
     instructions: &'a str,
-    tools: Value,
+    tools: Vec<ToolDefinition>,
 ) -> ChatRequest<'a, Streaming> {
     chat_body(
         model.into(),
@@ -300,11 +317,11 @@ fn chat_request<'a>(
     )
 }
 
-fn structured_request<'a>(
+fn structured_request<'a, F>(
     messages: &'a [Message],
     instructions: &'a str,
-    format: Value,
-) -> ChatRequest<'a, Structured> {
+    format: F,
+) -> ChatRequest<'a, Structured<F>> {
     chat_body(chat_model(), messages, instructions, Structured { text: Text { format } })
 }
 
@@ -312,7 +329,7 @@ fn structured_request<'a>(
 pub fn structured_chat(
     messages: &[Message],
     instructions: &str,
-    format: Value,
+    format: impl Serialize,
 ) -> Result<String, String> {
     let key = api_key("Ed")?;
     let body = structured_request(messages, instructions, format);
@@ -324,7 +341,7 @@ pub fn structured_chat(
 #[derive(Default, Deserialize)]
 struct Completion {
     #[serde(default)]
-    output: Vec<Value>,
+    output: Vec<Box<RawValue>>,
     usage: Option<Usage>,
 }
 
@@ -333,27 +350,16 @@ struct Usage {
     total_tokens: Option<u64>,
 }
 
+// Internally tagged enums buffer their contents before decoding the variant,
+// losing the original JSON needed to replay unknown provider fields.
 #[derive(Deserialize)]
-#[serde(tag = "type")]
-enum ChatEvent<'a> {
-    #[serde(rename = "response.output_text.delta")]
-    Text {
-        #[serde(borrow)]
-        delta: Cow<'a, str>,
-    },
-    #[serde(rename = "response.completed")]
-    Completed {
-        #[serde(default)]
-        response: Completion,
-    },
-    #[serde(rename = "response.incomplete")]
-    Incomplete,
-    #[serde(rename = "response.failed", alias = "error")]
-    Failed,
-    #[serde(rename = "response.refusal.delta", alias = "response.refusal.done")]
-    Refused,
-    #[serde(other)]
-    Unknown,
+struct ChatEvent<'a> {
+    #[serde(borrow)]
+    r#type: Cow<'a, str>,
+    #[serde(borrow)]
+    delta: Option<&'a RawValue>,
+    #[serde(borrow)]
+    response: Option<&'a RawValue>,
 }
 
 fn read_event(reader: &mut impl BufRead, line: &mut String, data: &mut String) -> io::Result<bool> {
@@ -363,7 +369,10 @@ fn read_event(reader: &mut impl BufRead, line: &mut String, data: &mut String) -
         if reader.read_line(line)? == 0 {
             return Ok(false);
         }
-        let line = line.strip_suffix("\r\n").or_else(|| line.strip_suffix('\n')).unwrap_or(line);
+        let line = line
+            .strip_suffix("\r\n")
+            .or_else(|| line.strip_suffix('\n'))
+            .unwrap_or(line);
         // SSE joins the data fields of an event with newlines, ignoring other fields.
         if let Some(value) = line.strip_prefix("data:") {
             data.push_str(value);
@@ -377,7 +386,7 @@ fn read_event(reader: &mut impl BufRead, line: &mut String, data: &mut String) -
 fn read_chat(
     mut reader: impl BufRead,
     mut delta: impl FnMut(&str) -> bool,
-) -> Result<(Vec<Value>, Option<u64>), String> {
+) -> Result<(Vec<Box<RawValue>>, Option<u64>), String> {
     const INVALID: &str = "OpenAI returned an invalid chat response.";
     const INCOMPLETE: &str = "OpenAI did not complete the reply.";
     let mut line = String::new();
@@ -389,23 +398,34 @@ fn read_chat(
         if data.trim() == "[DONE]" {
             return Err(INCOMPLETE.into());
         }
-        match from_str(&data).map_err(|_| INVALID)? {
-            ChatEvent::Text { delta: text } => {
+        let event: ChatEvent = from_str(&data).map_err(|_| INVALID)?;
+        match event.r#type.as_ref() {
+            "response.output_text.delta" => {
+                #[derive(Deserialize)]
+                struct Delta<'a>(#[serde(borrow)] Cow<'a, str>);
+                let Delta(text) =
+                    from_str(event.delta.ok_or(INVALID)?.get()).map_err(|_| INVALID)?;
                 received_text |= !text.is_empty();
                 if !delta(&text) {
                     return Ok((Vec::new(), None));
                 }
             }
-            ChatEvent::Completed { response: Completion { output, usage } } => {
-                if !received_text && !output.iter().any(|item| item["type"] == "function_call") {
+            "response.completed" => {
+                let Completion { output, usage } = match event.response {
+                    Some(raw) => from_str(raw.get()).map_err(|_| INVALID)?,
+                    None => Completion::default(),
+                };
+                if !received_text && !output.iter().any(|item| is_call(item)) {
                     return Err("OpenAI returned no text.".into());
                 }
                 return Ok((output, usage.and_then(|usage| usage.total_tokens)));
             }
-            ChatEvent::Incomplete => return Err(INCOMPLETE.into()),
-            ChatEvent::Failed => return Err("OpenAI could not generate a reply.".into()),
-            ChatEvent::Refused => return Err("OpenAI declined to answer.".into()),
-            ChatEvent::Unknown => (),
+            "response.incomplete" => return Err(INCOMPLETE.into()),
+            "response.failed" | "error" => return Err("OpenAI could not generate a reply.".into()),
+            "response.refusal.delta" | "response.refusal.done" => {
+                return Err("OpenAI declined to answer.".into());
+            }
+            _ => (),
         }
     }
     Err(INCOMPLETE.into())
@@ -449,8 +469,9 @@ pub(super) fn post(
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{from_value, json, to_value};
+
     use super::*;
-    use serde_json::{from_value, json};
 
     #[test]
     fn structured_chat_uses_only_the_supplied_instructions_without_tools_or_storage() {
@@ -468,7 +489,7 @@ mod tests {
     #[test]
     fn only_terra_uses_low_reasoning_for_chat() {
         for model in ["gpt-6.1-terra", "other-model"] {
-            let body = to_value(chat_request(model, &[], "", json!([]))).unwrap();
+            let body = to_value(chat_request(model, &[], "", vec![])).unwrap();
             assert_eq!(body["model"], model);
             if model == "gpt-6.1-terra" {
                 assert_eq!(body["reasoning"]["effort"], "low");
@@ -489,7 +510,7 @@ mod tests {
             "test-model",
             &messages,
             &chat_instructions("local preference"),
-            json!([]),
+            vec![],
         ))
         .unwrap();
         let instructions = body["instructions"].as_str().unwrap();
@@ -508,6 +529,26 @@ mod tests {
     }
 
     #[test]
+    fn replay_preserves_unknown_json_and_decodes_escaped_tool_arguments() {
+        let unknown = r#"{"type":"future", "data":[1.200e+3,"\u96e8"]}"#;
+        let tool = r#"{"type":"function_call","call_id":"1","name":"search","arguments":"{\"query\":\"雨\"}"}"#;
+        let stream = format!(
+            "data: {{\"response\":{{\"output\":[{unknown},{tool}]}},\"type\":\"response.completed\"}}\n\n"
+        );
+        let (items, _) = read_chat(stream.as_bytes(), |_| panic!()).unwrap();
+        let mut request = chat_request("test", &[], "", vec![]);
+        assert!(
+            continue_chat(&mut request, items, &mut |_, name, args| {
+                assert_eq!(name, "search");
+                assert_eq!(args, r#"{"query":"雨"}"#);
+                RawValue::NULL.to_owned()
+            })
+            .unwrap()
+        );
+        assert!(serde_json::to_string(&request).unwrap().contains(unknown));
+    }
+
+    #[test]
     fn tool_only_turn_replays_reasoning_and_matches_call_id() {
         let output = json!([{"type":"reasoning","encrypted_content":"opaque"},
             {"type":"function_call","name":"read_selection","call_id":"c1","arguments":"{}"}]);
@@ -515,12 +556,12 @@ mod tests {
         let stream = format!("data: {event}\n\n");
         let (items, usage) = read_chat(stream.as_bytes(), |_| panic!()).unwrap();
         assert_eq!(usage, None);
-        let mut request = chat_request("test", &[], "", json!([]));
+        let mut request = chat_request("test", &[], "", vec![]);
         assert!(
             continue_chat(&mut request, items, &mut |namespace, name, _| {
                 assert_eq!(namespace, None);
                 assert_eq!(name, "read_selection");
-                json!("雨")
+                serde_json::value::to_raw_value("雨").unwrap()
             })
             .unwrap()
         );

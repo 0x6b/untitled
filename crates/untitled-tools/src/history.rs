@@ -31,7 +31,7 @@ pub(super) struct ResearchInfo {
 
 #[derive(Serialize, JsonSchema)]
 pub(super) struct ResearchReport {
-    task: String,
+    pub task: String,
     report: String,
     sources: Vec<String>,
     citations: Vec<Citation>,
