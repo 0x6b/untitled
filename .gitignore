@@ -1,1 +1,3 @@
 /target
+# Zig's C++ compiler probe when cross-compiling for macOS.
+/vendor/simdutf/a.o
