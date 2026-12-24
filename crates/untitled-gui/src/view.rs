@@ -454,7 +454,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             && s.lightbox.is_none()
             && session.active().pending() != Pending::Reload,
     );
-    if session.tabs.is_empty() && session.project_root().is_none() {
+    if session.tabs.is_empty() && !session.in_project() {
         return el();
     }
     let (width, height) = cx.window_size();
@@ -467,7 +467,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let line = (font * (26. / 19.) * scale).round() / scale;
     let cell = font * (9. / 16.);
     let name = session.workspace_name();
-    let project = session.project_root().is_some();
+    let project = session.in_project();
     let buttons = if project { PANEL_BUTTONS } else { PANEL_BUTTONS - 22. };
     let mut m = Metrics { font, line, cell, theme, status_width: width - buttons };
     let selector_cell = m.compact().ui().size * 0.6;
@@ -490,7 +490,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let tabs = m.tabs(&session, s, cx, &kit);
     let h = (height - TITLE_HEIGHT - line).max(0.);
     let paper = Color::srgb(theme["ui.background"].bg.unwrap());
-    let files = s.panels.files && session.project_root().is_some();
+    let files = s.panels.files && project;
     let outline = s.panels.outline
         && (!s.browser.headings(session.active()).is_empty()
             || matches!(s.sidebar_focus, Some(SidebarFocus::Outline(_))));

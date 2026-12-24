@@ -154,7 +154,7 @@ impl Workspace {
                 self.chat_command(command, tx);
             }
             SortFiles | FilePreview | FilterFiles | OpenFolder => {
-                if session.project_root().is_none() {
+                if !session.in_project() {
                     session.active().msg = "Open a folder to use Explorer".into();
                     return;
                 }

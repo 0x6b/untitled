@@ -211,7 +211,7 @@ impl Workspace {
             self.session.get_mut().poll_network(&mut self.network);
         }
         let session = self.session.get_mut();
-        if session.tabs.is_empty() && session.project_root().is_none() {
+        if session.tabs.is_empty() && !session.in_project() {
             return;
         }
         self.save_on_focus_change();
@@ -248,7 +248,7 @@ impl Workspace {
         if &self.current != session.workspace_id() {
             let previous = replace(&mut self.current, session.workspace_id().clone());
             let next = self.inactive.remove(&self.current).unwrap_or_else(|| InactiveView {
-                explorer: session.project_root().is_some(),
+                explorer: session.in_project(),
                 ..Default::default()
             });
             self.browser.blur();
@@ -273,7 +273,7 @@ impl Workspace {
             sync(&mut session.tabs, false, failure);
         }
         let files_focused = self.sidebar_focus == Some(SidebarFocus::Files);
-        self.browser.update(session, self.panels.files, files_focused, tx);
+        self.browser.update(session, &self.network, self.panels.files, files_focused, tx);
         self.sync_history();
     }
 
@@ -365,7 +365,7 @@ pub(super) fn app(
             inactive: Default::default(),
             panels: {
                 let mut panels = Panels::default();
-                panels.files = session.project_root().is_some();
+                panels.files = session.in_project();
                 panels
             },
             last_focus: (session.active().buffer.document_id().clone(), false),

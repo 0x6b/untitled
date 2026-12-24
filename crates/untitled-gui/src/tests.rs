@@ -2007,7 +2007,7 @@ fn system_ime_cannot_replace_the_selection_when_disabled_or_cancelled() {
 }
 
 #[cfg(test)]
-fn right_click(rt: &mut Runtime<Workspace>, x: f32, y: f32) {
+pub(crate) fn right_click(rt: &mut Runtime<Workspace>, x: f32, y: f32) {
     rt.button_down(x, y, PointerButton::Secondary);
     rt.frame(0.02);
     rt.button_up(x, y, PointerButton::Secondary);
@@ -2015,7 +2015,7 @@ fn right_click(rt: &mut Runtime<Workspace>, x: f32, y: f32) {
 }
 
 #[cfg(test)]
-fn choose(rt: &mut Runtime<Workspace>, key: &str) {
+pub(crate) fn choose(rt: &mut Runtime<Workspace>, key: &str) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
     rt.pointer_down(x, y);
     rt.frame(0.02);

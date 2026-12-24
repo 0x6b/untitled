@@ -8,6 +8,10 @@ use std::fs::remove_file;
 use std::fs::rename;
 #[cfg(test)]
 use std::fs::write;
+#[cfg(test)]
+use std::process;
+#[cfg(test)]
+use std::time::UNIX_EPOCH;
 use std::{
     cell::{Cell, OnceCell, Ref, RefCell},
     cmp::Reverse,
@@ -19,8 +23,11 @@ use std::{
     ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::Arc,
 };
 
+#[cfg(test)]
+use rune::Env;
 #[cfg(test)]
 use rune::Key;
 #[cfg(test)]
@@ -39,6 +46,7 @@ use rune_kit::{
 use untitled_core::editor::{
     Editor, Heading, Mode, TextVersion, is_markdown,
     named::Builtin,
+    remote::ExplorerMetadata,
     session::{FileOrder, absolute},
     text_file_prefix,
 };
@@ -46,7 +54,10 @@ use untitled_core::editor::{
 use untitled_core::test_support::tempdir;
 use untitled_host::open_external;
 use untitled_markdown::front_matter_table;
+use untitled_network::Network;
 
+#[cfg(test)]
+use crate::app;
 #[cfg(test)]
 use crate::tests::editor;
 #[cfg(test)]
@@ -57,11 +68,10 @@ use crate::tests::panel_key;
 use crate::tests::repeat_key;
 use crate::{
     GuiCommand, K, Menu, Mods, Panel, Session, SidebarFocus, Workspace,
-    git_marks::blue,
-    icons::{self, CLOSE, EYE},
+    git_marks::file_color,
+    icons::{CLOSE, EYE, explorer},
     markdown::MarkdownView,
     palette::prompt_field,
-    review::change_colors,
     view::{Metrics, solid_background},
 };
 
@@ -74,6 +84,7 @@ fn file_path(editor: &Editor) -> Option<&Path> {
 
 struct BrowserEntry {
     path: PathBuf,
+    metadata: ExplorerMetadata,
     directory: bool,
     open: bool,
     text: OnceCell<bool>,
@@ -84,6 +95,7 @@ impl BrowserEntry {
     fn new(path: PathBuf, directory: bool) -> Self {
         Self {
             path,
+            metadata: ExplorerMetadata::default(),
             directory,
             open: false,
             text: OnceCell::new(),
@@ -119,6 +131,8 @@ impl BrowserEntry {
 #[derive(Default)]
 pub struct Browser {
     dir: PathBuf,
+    remote: Option<Arc<[String]>>,
+    remote_preview: Option<Arc<str>>,
     active: Option<PathBuf>,
     entries: Vec<BrowserEntry>,
     rendered_files: RefCell<HashSet<usize>>,
@@ -162,7 +176,11 @@ impl FilePreview {
             Some([]) => "Empty file".into(),
             Some(bytes) => String::from_utf8_lossy(bytes),
         };
-        let mut file = Self::new(path, &text);
+        Self::excerpt(path, &text)
+    }
+
+    fn excerpt(path: PathBuf, text: &str) -> Self {
+        let mut file = Self::new(path, text);
         if is_markdown(&file.path)
             && let Some((mut table, end)) = front_matter_table(&file.text)
         {
@@ -236,6 +254,9 @@ fn files_preview_renders_only_markdown() {
 
 impl Browser {
     pub fn git_paths(&self) -> Vec<PathBuf> {
+        if self.remote.is_some() {
+            return Vec::new();
+        }
         self.rendered_files
             .borrow()
             .iter()
@@ -263,6 +284,14 @@ impl Browser {
     fn toggle_folder(&mut self, dir: &Path) {
         self.error = None;
         let mut folder = self.entries.iter_mut().find(|entry| entry.path == dir);
+        if self.remote.is_some() {
+            if let Some(entry) = folder {
+                entry.open = !entry.open;
+                let open = entry.open;
+                self.tree.set_expanded(&self.id(dir), open);
+            }
+            return;
+        }
         if let Some(entry) = folder.as_mut()
             && entry.open
         {
@@ -303,7 +332,7 @@ impl Browser {
             self.entries
                 .iter()
                 .take_while(|e| e.directory)
-                .filter(|e| e.open)
+                .filter(|e| self.remote.is_none() && e.open)
                 .map(|e| e.path.as_path()),
         )
     }
@@ -343,9 +372,34 @@ impl Browser {
         changed
     }
 
-    pub fn update(&mut self, session: &Session, visible: bool, focused: bool, tx: &mut Tx) {
+    pub fn update(
+        &mut self,
+        session: &mut Session,
+        network: &Network,
+        visible: bool,
+        focused: bool,
+        tx: &mut Tx,
+    ) {
+        if let Some(rows) = session.explorer_files(network, visible) {
+            self.focused = focused;
+            self.follow_remote(rows, session);
+            self.sync(tx);
+            let path = self.selected().and_then(|(dir, path)| {
+                if !dir && self.expanded && focused { path.to_str() } else { None }
+            });
+            let source = session.explorer_preview(network, path);
+            if source
+                .as_ref()
+                .zip(self.remote_preview.as_ref())
+                .is_none_or(|(a, b)| !Arc::ptr_eq(a, b))
+            {
+                *self.preview.get_mut() = None;
+            }
+            self.remote_preview = source;
+            return;
+        }
         let Some(root) = session.project_root().filter(|_| visible) else {
-            if !self.dir.as_os_str().is_empty() {
+            if self.remote.is_some() || !self.dir.as_os_str().is_empty() {
                 *self = Self { split: self.split, ..Self::default() };
             }
             return;
@@ -353,6 +407,59 @@ impl Browser {
         let path = session.tabs.get(session.panes.active()).and_then(file_path);
         self.follow(root, path, session.display.file_browser_order, focused);
         self.sync(tx);
+    }
+
+    // Remote entries use Path only for lexical tree operations. The owner supplies
+    // all file names at once, so expanding a folder never needs a disk read.
+    fn follow_remote(&mut self, rows: Arc<[String]>, session: &Session) {
+        let path = session.explorer_active_path().map(Path::new);
+        let changed = self.active.as_deref() != path;
+        if self.remote.as_ref().is_none_or(|old| !Arc::ptr_eq(old, &rows)) {
+            let open: HashSet<_> =
+                self.entries.drain(..).filter(|e| e.open).map(|e| e.path).collect();
+            let mut folders = HashSet::new();
+            for name in rows.iter() {
+                if let Some(folder) = name.strip_suffix('/') {
+                    folders.insert(Path::new(folder));
+                    continue;
+                }
+                let file = Path::new(name);
+                folders.extend(file.ancestors().skip(1).filter(|p| !p.as_os_str().is_empty()));
+                let mut entry = BrowserEntry::new(file.to_owned(), false);
+                entry.metadata = session.explorer_metadata(name);
+                self.entries.push(entry);
+            }
+            for folder in folders {
+                let mut entry = BrowserEntry::new(folder.to_owned(), true);
+                entry.open = open.contains(folder);
+                self.entries.push(entry);
+            }
+            self.remote = Some(rows);
+            let cursor = self.tree.cursor().map(str::to_owned);
+            self.sort(session.display.file_browser_order);
+            if !changed && let Some(id) = cursor.filter(|id| self.tree.visible_row(id).is_some()) {
+                self.tree.select(&id);
+                return;
+            }
+        } else if !changed {
+            return;
+        }
+        self.active = path.map(Path::to_owned);
+        self.editing_filter = None;
+        self.filter.clear();
+        for entry in &mut self.entries {
+            if entry.directory && path.is_some_and(|p| p.starts_with(&entry.path)) {
+                entry.open = true;
+            }
+        }
+        self.apply_filter();
+        if let Some(path) = path {
+            let id = self.id(path);
+            if self.tree.visible_row(&id).is_some() {
+                self.tree.select(&id);
+                self.reveal = true;
+            }
+        }
     }
 
     fn follow(&mut self, root: &Path, path: Option<&Path>, order: FileOrder, focused: bool) {
@@ -411,6 +518,13 @@ impl Browser {
             // Keep directories and equal or unavailable timestamps in name order.
             let first_file = entries.partition_point(|entry| entry.directory);
             entries[first_file..].sort_by_cached_key(|entry| {
+                if self.remote.is_some() {
+                    return Reverse(match order {
+                        FileOrder::Modified => entry.metadata.modified,
+                        FileOrder::Created => entry.metadata.created,
+                        FileOrder::Name => None,
+                    });
+                }
                 Reverse(metadata(&entry.path).ok().and_then(|metadata| match order {
                     FileOrder::Modified => metadata.modified().ok(),
                     FileOrder::Created => metadata.created().ok(),
@@ -500,7 +614,7 @@ impl Browser {
     }
 
     fn readable(&self, node: &FileNode<usize>) -> bool {
-        node.data.is_none_or(|i| self.entries[i].readable())
+        self.remote.is_some() || node.data.is_none_or(|i| self.entries[i].readable())
     }
 
     fn selected(&self) -> Option<(bool, &Path)> {
@@ -530,6 +644,175 @@ impl Browser {
         }
         self.reveal = true;
     }
+}
+
+#[test]
+fn remote_explorer_opens_nested_owner_files_without_local_paths() {
+    use std::{
+        thread::sleep,
+        time::{Duration, Instant},
+    };
+
+    use untitled_core::test_support::temp_project;
+    use untitled_network::Network;
+
+    let dir = temp_project().unwrap();
+    let root = dir.path().join("Field Notes");
+    create_dir_all(root.join("Journal/Autumn")).unwrap();
+    create_dir_all(root.join("Outlines")).unwrap();
+    create_dir_all(root.join(".private")).unwrap();
+    write(root.join("Contents.md"), "# Contents\n").unwrap();
+    write(root.join("Journal/Autumn/Harbor.md"), "# Old title\n").unwrap();
+    for args in [["init", "--template="], ["add", "."]] {
+        let result = process::Command::new("git")
+            .current_dir(&root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    }
+    write(
+        root.join("Journal/Autumn/Harbor.md"),
+        "# The harbor\n\nThe tide was turning when we reached the pier.\n",
+    )
+    .unwrap();
+    write(root.join("Journal/Autumn/Island.md"), "# The island\n").unwrap();
+    File::options()
+        .write(true)
+        .open(root.join("Journal/Autumn/Harbor.md"))
+        .unwrap()
+        .set_modified(UNIX_EPOCH + Duration::from_secs(1_000_000_000))
+        .unwrap();
+    let db = dir.path().join("client.sqlite");
+    let mut client = Session::open_locked(&db, vec![], |_| {}).unwrap();
+    let mut owner =
+        Session::open_locked(&dir.path().join("owner.sqlite"), vec![root], |_| {}).unwrap();
+    let (mut net, mut peer) = Network::pair();
+    client.enable_test_peer();
+    owner.enable_test_peer();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut wait = |client: &mut Session, ready: fn(&mut Session) -> bool| {
+        while !ready(client) {
+            assert!(Instant::now() < deadline, "{}", client.active().msg);
+            owner.poll_network(&mut peer);
+            client.poll_network(&mut net);
+            sleep(Duration::from_millis(2));
+        }
+    };
+    wait(&mut client, |s| s.workspace_choices().len() > 1);
+    client.select_workspace(1).unwrap();
+    wait(&mut client, |s| s.active().select_picker_row(0));
+    client.workspace_key(K::Enter, Mods::NONE);
+    wait(&mut client, |s| s.explorer_active_path() == Some("Contents.md"));
+    let mut rt = app(client, db, None).headless_runtime((980., 520.), Env::new(false, 1.));
+    rt.state.network = net;
+    let mut poll = |rt: &mut Runtime<Workspace>| {
+        assert!(Instant::now() < deadline, "{}", rt.state.session.get_mut().active().msg);
+        owner.poll_network(&mut peer);
+        rt.update(|s, tx| s.changed(tx));
+        rt.frame(0.05);
+        sleep(Duration::from_millis(2));
+    };
+    poll(&mut rt);
+    while rt.find("\"Journal\"").is_none() {
+        poll(&mut rt);
+    }
+    assert!(rt.find("files-tree").is_some());
+    assert!(rt.find("file-sort").is_some());
+    assert!(rt.find("\"Outlines\"").is_some());
+    assert!(rt.find("\".private\"").is_none());
+    let session = rt.state.session.get_mut();
+    assert!(session.explorer_metadata("Contents.md").staged);
+    assert!(session.explorer_metadata("Journal/Autumn/Harbor.md").changed);
+    assert!(!session.explorer_metadata("Journal/Autumn/Island.md").changed);
+    let press = |rt: &mut Runtime<Workspace>, key| {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.05);
+    };
+    for name in ["Journal", "Journal/Autumn", "Journal/Autumn/Harbor.md"] {
+        if name.ends_with(".md") {
+            press(&mut rt, Key::Text("s".into()));
+            assert_eq!(rt.state.browser.order, FileOrder::Modified);
+            let entries = &rt.state.browser.entries;
+            let index = |file: &str| entries.iter().position(|e| e.path.ends_with(file)).unwrap();
+            assert!(index("Island.md") < index("Harbor.md"));
+            press(&mut rt, Key::Text("p".into()));
+        }
+        let id = rt.state.browser.id(Path::new(name));
+        let (x, y) = rt.find(&id).unwrap_or_else(|| panic!("missing {name}"));
+        rt.pointer_down(x, y);
+        rt.frame(0.02);
+        rt.pointer_up(x, y);
+        rt.frame(0.2);
+    }
+    while !rt
+        .state
+        .browser
+        .preview
+        .borrow()
+        .as_ref()
+        .is_some_and(|p| p.text.starts_with("# The harbor"))
+    {
+        poll(&mut rt);
+    }
+    assert_eq!(rt.state.session.get_mut().tabs.len(), 1);
+    assert_eq!(rt.state.session.get_mut().explorer_active_path(), Some("Contents.md"));
+    press(&mut rt, Key::Enter);
+    while rt.state.session.get_mut().explorer_active_path() != Some("Journal/Autumn/Harbor.md") {
+        poll(&mut rt);
+    }
+    rt.frame(0.1);
+    let session = rt.state.session.get_mut();
+    assert!(session.active().buffer.text().starts_with("# The harbor"));
+    assert!(session.active().path.as_os_str().is_empty());
+    assert!(rt.state.browser.folders().next().is_none());
+    assert!(rt.state.browser.git_paths().is_empty());
+    assert_eq!(rt.state.browser.selected(), Some((false, Path::new("Journal/Autumn/Harbor.md"))));
+    assert!(session.open_explorer_file("../Contents.md").is_err());
+
+    use crate::tests::{choose, right_click};
+    let (x, y) = rt.find("t-0").unwrap();
+    right_click(&mut rt, x, y);
+    assert!(rt.find("Save Scratch As…").is_none());
+    assert!(rt.find("Reveal in File Manager").is_none());
+    choose(&mut rt, "Move…");
+    assert_eq!(rt.state.session.get_mut().active().cmd, "move-file Contents.md");
+    rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
+    rt.frame(0.2);
+    let (_, y) = rt.find("\"Outlines\"").unwrap();
+    right_click(&mut rt, 88., y);
+    assert!(rt.find("Rename…").is_none());
+    choose(&mut rt, "New File…");
+    assert_eq!(rt.state.session.get_mut().active().cmd, "new-file Outlines/");
+    rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
+    rt.frame(0.2);
+    let id = rt.state.browser.id(Path::new("Journal/Autumn/Island.md"));
+    let (x, y) = rt.find(&id).unwrap();
+    right_click(&mut rt, x, y);
+    for label in ["New File…", "Move…", "Copy Link", "Copy Relative Path", "Copy Absolute Path"]
+    {
+        assert!(rt.find(label).is_some(), "{label}");
+    }
+    assert!(rt.find("Reveal in File Manager").is_none());
+    choose(&mut rt, "Rename…");
+    while rt.state.session.get_mut().active().cmd != "rename-file Journal/Autumn/Island.md" {
+        poll(&mut rt);
+    }
+    let folder = dir.path().join("Field Notes/Journal/Autumn");
+    assert!(folder.join("Island.md").exists());
+    for key in [Key::Text("s".into()), Key::Enter] {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.2);
+    }
+    while rt.state.session.get_mut().explorer_active_path() != Some("Journal/Autumn/Islands.md") {
+        poll(&mut rt);
+    }
+    assert!(!folder.join("Island.md").exists());
+    assert_eq!(std::fs::read_to_string(folder.join("Islands.md")).unwrap(), "# The island\n");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("Field Notes/Contents.md")).unwrap(),
+        "# Contents\n"
+    );
 }
 
 #[test]
@@ -724,7 +1007,7 @@ fn browser_filters_names_before_inspecting_files() {
 
 impl Workspace {
     pub(super) fn toggle_explorer(&mut self, tx: &mut Tx) {
-        if self.session.get_mut().project_root().is_none() {
+        if !self.session.get_mut().in_project() {
             self.focus_editor(tx);
             self.session.get_mut().active().reading = false;
             self.session.get_mut().prompt_open_folder();
@@ -808,7 +1091,12 @@ impl Workspace {
                 b.tree.select(&id);
             }
         } else {
-            match session.add(Some(path.to_owned())) {
+            let result = if self.browser.remote.is_some() {
+                session.open_explorer_file(path.to_str().unwrap())
+            } else {
+                session.add(Some(path.to_owned()))
+            };
+            match result {
                 Ok(()) => {
                     self.sidebar_focus = None;
                     self.browser.blur();
@@ -820,10 +1108,12 @@ impl Workspace {
 
     pub(super) fn copy_browser_file(&mut self, path: &Path, permanent: bool) {
         let session = self.session.get_mut();
-        let result = absolute(path).and_then(|absolute| {
-            let text = session.link_file(&absolute, permanent)?;
-            self.clipboard.copy_text(&text)
-        });
+        let result = if self.browser.remote.is_some() {
+            session.link_file(path, permanent)
+        } else {
+            absolute(path).and_then(|path| session.link_file(&path, permanent))
+        }
+        .and_then(|text| self.clipboard.copy_text(&text));
         if let Err(err) = result {
             session.active().msg = format!("Explorer: {err}");
         }
@@ -874,6 +1164,7 @@ impl Workspace {
                     }
                     return true;
                 }
+                K::Char('x') if b.remote.is_some() => return true,
                 K::Char(c @ ('y' | 'Y')) if !repeat => {
                     if let Some((false, path)) = b.selected() {
                         let path = path.to_owned();
@@ -916,6 +1207,9 @@ impl Workspace {
 
     pub(super) fn file_command(&mut self, command: GuiCommand) {
         let b = &mut self.browser;
+        if b.remote.is_some() && command == GuiCommand::OpenFolder {
+            return;
+        }
         match command {
             GuiCommand::OpenFolder => {
                 if let Some(folder) = b.selected_folder()
@@ -1188,7 +1482,9 @@ impl Browser {
         let root_menu = move |s: &mut Workspace, point, tx: &mut Tx| {
             if !s.composing() {
                 focus(s, tx);
-                s.editor_menu = Some(Menu::Explorer(point, s.browser.dir.clone(), true));
+                let root =
+                    if s.browser.remote.is_some() { PathBuf::new() } else { s.browser.dir.clone() };
+                s.editor_menu = Some(Menu::Explorer(point, root, true));
                 s.changed(tx);
             }
         };
@@ -1211,6 +1507,7 @@ impl Browser {
             .on_press(move |s: &mut Workspace, tx: &mut Tx| {
                 focus(s, tx);
                 s.file_command(GuiCommand::FilePreview);
+                s.changed(tx);
             })
             .build(kit);
         let sort = Button::new(format!("{:?}", self.order))
@@ -1227,8 +1524,8 @@ impl Browser {
             .key("file-sort")
             .help("Sort by (s)");
         let actions = rune::row().items_center().child(sort).child(eye);
-        let header =
-            metrics.panel_header(kit, Panel::Files, SidebarHeader::new("Explorer").action(actions));
+        let header = SidebarHeader::new("Explorer").action(actions);
+        let header = metrics.panel_header(kit, Panel::Files, header);
         if let Some(prompt) = self.editing_filter.as_ref().filter(|_| self.focused) {
             let field = prompt_field(prompt, "", width, kit, metrics, true);
             panel = panel.child(field.w(width).key("file-filter"));
@@ -1241,20 +1538,25 @@ impl Browser {
         let indent = style.indent;
         let icon = kit.text_size(16.);
         let icon_left = style.padding + icon + 4.;
-        let git_colors: HashMap<_, _> = state
-            .git
-            .files
-            .iter()
-            .filter(|(path, _)| path.starts_with(&self.dir))
-            .filter_map(|(path, status)| {
-                let color = match (status.changed, status.staged) {
-                    (true, _) => blue(kit),
-                    (false, true) => change_colors(kit).1,
-                    (false, false) => return None,
-                };
-                Some((self.id(path), color))
-            })
-            .collect();
+        let git_colors: HashMap<_, _> = if self.remote.is_some() {
+            self.entries
+                .iter()
+                .filter_map(|e| {
+                    let color = file_color(kit, e.metadata.changed, e.metadata.staged)?;
+                    Some((self.id(&e.path), color))
+                })
+                .collect()
+        } else {
+            state
+                .git
+                .files
+                .iter()
+                .filter(|(path, _)| path.starts_with(&self.dir))
+                .filter_map(|(path, status)| {
+                    Some((self.id(path), file_color(kit, status.changed, status.staged)?))
+                })
+                .collect()
+        };
         let amber = Color::srgb(if kit.dark { 0xffbd45 } else { 0xb45a00 });
         let active = self.active.as_deref().map(|path| self.id(path));
         let highlight = Color::srgb(theme["ui.cursorline"].bg.unwrap());
@@ -1268,7 +1570,7 @@ impl Browser {
         .style(style)
         .scroll_bar(true)
         .row(move |node, info| {
-            let icon = icons::explorer(node.icon(info.expanded == Some(true)));
+            let icon = explorer(node.icon(info.expanded == Some(true)));
             let item = TreeItem::new(node.name.clone()).icon(icon);
             match git_colors.get(info.id) {
                 Some(&color) => item.label_color(color),
@@ -1361,7 +1663,12 @@ impl Browser {
             .selected()
             .and_then(|(directory, path)| (!directory).then(|| path.to_owned()));
         if preview.as_ref().map(|p| &p.path) != path.as_ref() {
-            *preview = path.map(FilePreview::read);
+            *preview = if self.remote.is_some() {
+                path.zip(self.remote_preview.as_deref())
+                    .map(|(path, text)| FilePreview::excerpt(path, text))
+            } else {
+                path.map(FilePreview::read)
+            };
         }
         let key = format!("file-preview-{}", self.tree.cursor().unwrap_or_default());
         Some(FilePreview::overlay(preview.as_ref(), key, width, height, metrics, kit, |s| {

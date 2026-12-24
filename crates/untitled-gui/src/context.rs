@@ -17,7 +17,9 @@ use untitled_core::editor::{
 #[cfg(not(any(target_os = "macos", windows)))]
 use untitled_host::open_external;
 
-use crate::{DocumentId, GuiCommand, K, Mode, Mods, Panel, Session, Workspace, WorkspaceId, input};
+use crate::{
+    DocumentId, GuiCommand, K, Mode, Mods, Panel, Session, Workspace, WorkspaceId, input::copy,
+};
 
 const LINKS: [(&str, &str, bool); 2] = [("Copy Link", "y", false), ("Copy Permalink", "Y", true)];
 
@@ -202,7 +204,7 @@ impl Menu {
                 if let Some(hash) = hash.clone() {
                     menu.item(item("Copy Commit Hash", "y", move |s, tx| {
                         s.focus_history(tx);
-                        input::copy(&mut s.clipboard, hash.clone(), tx);
+                        copy(&mut s.clipboard, hash.clone(), tx);
                     }))
                 } else {
                     menu
@@ -243,20 +245,30 @@ impl Menu {
 
     fn path_items(
         mut menu: rune_kit::Menu,
+        session: &Session,
         path: &Path,
         relative: Option<&Path>,
         shortcut: &str,
     ) -> rune_kit::Menu {
-        let path = path.to_owned();
-        menu = menu.item(item("Copy Absolute Path", "", {
-            let path = path.clone();
-            move |_, tx| tx.copy(path.display().to_string())
-        }));
-        if let Some(relative) = relative.filter(|p| !p.as_os_str().is_empty()) {
-            let relative = relative.display().to_string();
+        let remote = matches!(session.workspace_id(), WorkspaceId::Remote { .. });
+        let (absolute, relative) = if remote {
+            let relative = path.to_string_lossy().replace(MAIN_SEPARATOR, "/");
+            (session.owner_path_label(&relative), Some(relative))
+        } else {
+            (Some(path.display().to_string()), relative.map(|p| p.display().to_string()))
+        };
+        if let Some(absolute) = absolute {
+            menu =
+                menu.item(item("Copy Absolute Path", "", move |_, tx| tx.copy(absolute.clone())));
+        }
+        if let Some(relative) = relative.filter(|p| !p.is_empty()) {
             menu =
                 menu.item(item("Copy Relative Path", "", move |_, tx| tx.copy(relative.clone())));
         }
+        if remote {
+            return menu;
+        }
+        let path = path.to_owned();
         menu.separator()
             .item(item("Reveal in File Manager", shortcut, move |s, _| {
                 s.reveal_path(&path);
@@ -276,18 +288,26 @@ impl Menu {
         let mut menu = context_menu("explorer-file", el(), Some(point))
             .label(if dir { "Folder" } else { "File" })
             .item(prompt("New File…", Builtin::NewFile));
-        if session
-            .tabs
-            .get(session.panes.active())
-            .is_some_and(|e| e.path.as_os_str().is_empty())
+        let remote = matches!(session.workspace_id(), WorkspaceId::Remote { .. });
+        if !remote
+            && session
+                .tabs
+                .get(session.panes.active())
+                .is_some_and(|e| e.path.as_os_str().is_empty())
         {
             menu = menu.item(prompt("Save Scratch As…", Builtin::Write));
         }
         if !dir {
             menu = Self::move_items(menu.separator(), path, true).separator();
-            let can_permalink = absolute(path).is_ok_and(|path| {
-                session.all_tabs().any(|ed| ed.path == path && ed.can_permalink())
-            });
+            let can_permalink = if remote {
+                session.tabs.iter().any(|ed| {
+                    ed.remote_file_path().map(Path::new) == Some(path) && ed.can_permalink()
+                })
+            } else {
+                absolute(path).is_ok_and(|path| {
+                    session.all_tabs().any(|ed| ed.path == path && ed.can_permalink())
+                })
+            };
             for (label, shortcut, permanent) in LINKS {
                 if permanent && !can_permalink {
                     continue;
@@ -303,7 +323,7 @@ impl Menu {
             }
         }
         let relative = session.project_root().and_then(|root| path.strip_prefix(root).ok());
-        Self::path_items(menu.separator(), path, relative, "x")
+        Self::path_items(menu.separator(), session, path, relative, "x")
     }
 
     fn link_items(
@@ -328,10 +348,14 @@ impl Menu {
     fn tab_menu(session: &Session, point: PointerPress, i: usize) -> rune_kit::Menu {
         let mut menu = context_menu("tab-context", el(), Some(point)).label("Tab");
         let ed = &session.tabs[i];
-        let project_file = session.project_root().is_some_and(|root| ed.path.starts_with(root));
-        if project_file {
-            menu = Self::move_items(menu, &ed.path, false).separator();
-        } else if ed.path.as_os_str().is_empty() {
+        let path = ed.remote_file_path().map_or(ed.path.as_path(), Path::new);
+        if ed.remote_file_path().is_some()
+            || session.project_root().is_some_and(|root| path.starts_with(root))
+        {
+            menu = Self::move_items(menu, path, false).separator();
+        } else if path.as_os_str().is_empty()
+            && !matches!(session.workspace_id(), WorkspaceId::Remote { .. })
+        {
             menu = menu
                 .item(item("Save Scratch As…", "", move |s, _| {
                     let session = s.session.get_mut();
@@ -343,8 +367,9 @@ impl Menu {
         if ed.document_uri().is_some() {
             menu = Self::link_items(menu, session, i, false).separator();
         }
-        if ed.path.parent().is_some() {
-            menu = Self::path_items(menu, &ed.path, ed.project_relative_path(), "").separator();
+        if path.parent().is_some() {
+            menu =
+                Self::path_items(menu, session, path, ed.project_relative_path(), "").separator();
         }
         for (label, cmd) in
             [("Split Right", WorkspaceCommand::Vsplit), ("Split Down", WorkspaceCommand::Hsplit)]
@@ -420,7 +445,7 @@ impl Menu {
     ) -> rune_kit::Menu {
         let copy = |s: &mut Workspace, tx: &mut Tx| {
             s.session.get_mut().active().copy_selections(|text| {
-                input::copy(&mut s.clipboard, text, tx);
+                copy(&mut s.clipboard, text, tx);
                 Ok(())
             });
         };
@@ -478,15 +503,25 @@ impl Menu {
 impl Workspace {
     pub(super) fn prompt_project_file(&mut self, command: Builtin, path: &Path, dir: bool) {
         let session = self.session.get_mut();
-        let Some(root) = session.project_root() else { return };
         let moving = matches!(command, Builtin::RenameFile | Builtin::MoveFile);
         let target = if moving || dir { path } else { path.parent().unwrap() };
-        let Some(relative) = target.strip_prefix(root).ok().and_then(Path::to_str) else {
+        let relative = match session.workspace_id() {
+            WorkspaceId::Remote { .. } => target.to_str(),
+            WorkspaceId::Project(root) => target.strip_prefix(root).ok().and_then(Path::to_str),
+            _ => return,
+        };
+        let Some(relative) = relative else {
             session.active().msg = "Expected a UTF-8 Project path".into();
             return;
         };
         let mut relative = relative.replace(MAIN_SEPARATOR, "/");
         if moving {
+            if matches!(session.workspace_id(), WorkspaceId::Remote { .. }) {
+                if let Err(err) = session.prompt_remote_move(command, &relative) {
+                    session.active().msg = err.to_string();
+                }
+                return;
+            }
             if !path.is_file() || !path.canonicalize().is_ok_and(|p| p == path) {
                 session.active().msg = "Project file unavailable".into();
                 return;
@@ -499,13 +534,6 @@ impl Workspace {
             relative.push('/');
         }
         session.prompt_file_command(command, &relative);
-        if moving {
-            let ed = session.active();
-            let name = path.file_name().unwrap().len();
-            let offset =
-                if command == Builtin::RenameFile { path.file_stem().unwrap().len() } else { 0 };
-            ed.prompt_cursor = Some(ed.cmd.len() - name + offset);
-        }
     }
 
     pub(super) fn reveal_file(&mut self, i: usize) {

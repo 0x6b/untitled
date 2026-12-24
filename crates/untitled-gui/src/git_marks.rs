@@ -155,6 +155,14 @@ pub fn blue(kit: &Kit) -> Color {
     Color::srgb(if kit.dark { 0x70baff } else { 0x0969da })
 }
 
+pub fn file_color(kit: &Kit, changed: bool, staged: bool) -> Option<Color> {
+    match (changed, staged) {
+        (true, _) => Some(blue(kit)),
+        (false, true) => Some(change_colors(kit).1),
+        (false, false) => None,
+    }
+}
+
 impl Git {
     pub fn hovered(&self, p: usize) -> Option<usize> {
         self.panes[p].borrow().hovered
