@@ -14,11 +14,15 @@ use std::{
 use globset::{GlobBuilder, GlobMatcher};
 use imara_diff::{Algorithm, Diff, InternedInput};
 use schemars::JsonSchema;
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+#[cfg(test)]
+use serde_json::json;
+use serde_json::{Value, to_string, to_value};
 use unicode_segmentation::GraphemeCursor;
 
-use super::{Action, Document, ProjectEdits, ProposedEdit, Receipt, ToolResult, collect_changes};
+use super::{
+    Action, Document, Failure, ProjectEdits, ProposedEdit, Receipt, ToolResult, collect_changes,
+};
 pub use process::worker;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -50,18 +54,32 @@ pub(crate) struct Reference {
     topics: Vec<Topic>,
 }
 
+#[derive(Default, Serialize)]
+pub(crate) struct ApiReference {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ranges: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    types: Option<markdown::Types>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    markdown: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    review: Option<&'static str>,
+}
+
 impl Reference {
-    pub(crate) fn read(self) -> Value {
-        let mut result = json!({});
+    pub(crate) fn read(self) -> ApiReference {
+        let mut result = ApiReference::default();
         for topic in self.topics {
             match topic {
-                Topic::Ranges => result["ranges"] = include_str!("javascript/ranges.d.ts").into(),
+                Topic::Ranges => result.ranges = Some(include_str!("javascript/ranges.d.ts")),
                 Topic::Markdown => {
-                    result["types"] = markdown::types();
-                    result["markdown"] = markdown::reference().into();
+                    result.types = Some(markdown::types());
+                    result.markdown = Some(markdown::reference());
                 }
-                Topic::Project => result["project"] = include_str!("javascript/project.d.ts").into(),
-                Topic::Review => result["review"] = include_str!("javascript/review.d.ts").into(),
+                Topic::Project => result.project = Some(include_str!("javascript/project.d.ts")),
+                Topic::Review => result.review = Some(include_str!("javascript/review.d.ts")),
             }
         }
         result
@@ -78,10 +96,40 @@ struct Edit {
     group: Option<u32>,
 }
 
+#[derive(Serialize)]
+struct Input<'a> {
+    code: String,
+    path: Option<&'a str>,
+    selections: Vec<[usize; 2]>,
+    types: markdown::Types,
+    project: bool,
+}
+
 #[derive(Deserialize)]
 struct Output {
     result: Value,
     edits: Vec<Edit>,
+}
+
+#[derive(Serialize)]
+struct ScriptResult<'a> {
+    result: Value,
+    read: Vec<&'a str>,
+    proposed: ProposalCounts,
+}
+
+#[derive(Serialize)]
+struct ProposalCounts {
+    files: usize,
+    edits: usize,
+    change_sets: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Request {
+    Glob(String),
+    Read(Option<String>),
 }
 
 fn glob(pattern: &str) -> ToolResult<GlobMatcher> {
@@ -105,45 +153,12 @@ struct Sources<'a> {
 }
 
 impl Sources<'_> {
-    fn request(&mut self, args: Value, deadline: Instant) -> ToolResult<Value> {
-        if let Some(pattern) = args["glob"].as_str() {
-            let matcher = glob(pattern)?;
-            let project = self.doc.project.as_mut().ok_or("No active Project")?;
-            let mut paths = Vec::new();
-            let mut snapshots = Vec::new();
-            for file in project.files() {
-                if Instant::now() >= deadline {
-                    return Err("JavaScript timed out");
-                }
-                let key = relative(&project.root, &file).unwrap();
-                if matcher.is_match(&key)
-                    && let Some(text) = project.text(&file)
-                {
-                    if paths.len() >= 4096 {
-                        return Err("Too many Project files; narrow the glob");
-                    }
-                    if !self.files.contains_key(&key) {
-                        self.remaining = self
-                            .remaining
-                            .checked_sub(text.len())
-                            .ok_or("Read limit exceeded (16 MiB); narrow the glob")?;
-                        snapshots.push((file.clone(), text));
-                    }
-                    self.files.insert(key.clone(), file);
-                    paths.push(key);
-                }
-            }
-            project.open.extend(snapshots);
-            return Ok(json!(paths));
-        }
-        let key = args.get("read").ok_or("Invalid read")?;
-        let text = if key.is_null() {
-            let text = self.doc.active.text.clone();
-            self.remaining =
-                self.remaining.checked_sub(text.len()).ok_or("Read limit exceeded (16 MiB)")?;
-            text
-        } else {
-            let name = key.as_str().ok_or("Invalid file name")?;
+    fn request(&mut self, args: Request, deadline: Instant) -> ToolResult<String> {
+        let key = match args {
+            Request::Read(key) => key,
+            Request::Glob(pattern) => return self.glob_paths(&pattern, deadline),
+        };
+        let text = if let Some(name) = key.as_deref() {
             let project = self.doc.project.as_mut().ok_or("No active Project")?;
             if let Some(path) = self.files.get(name) {
                 project.open[path].clone()
@@ -159,9 +174,45 @@ impl Sources<'_> {
                 self.files.insert(name.into(), path);
                 text
             }
+        } else {
+            let text = self.doc.active.text.clone();
+            self.remaining =
+                self.remaining.checked_sub(text.len()).ok_or("Read limit exceeded (16 MiB)")?;
+            text
         };
-        self.read.insert(key.as_str().map(str::to_owned), text.clone());
-        Ok(json!(text.as_str()))
+        self.read.insert(key, text.clone());
+        Ok(to_string(text.as_str()).unwrap())
+    }
+
+    fn glob_paths(&mut self, pattern: &str, deadline: Instant) -> ToolResult<String> {
+        let matcher = glob(pattern)?;
+        let project = self.doc.project.as_mut().ok_or("No active Project")?;
+        let mut paths = Vec::new();
+        let mut snapshots = Vec::new();
+        for file in project.files() {
+            if Instant::now() >= deadline {
+                return Err("JavaScript timed out");
+            }
+            let key = relative(&project.root, &file).unwrap();
+            if matcher.is_match(&key)
+                && let Some(text) = project.text(&file)
+            {
+                if paths.len() >= 4096 {
+                    return Err("Too many Project files; narrow the glob");
+                }
+                if !self.files.contains_key(&key) {
+                    self.remaining = self
+                        .remaining
+                        .checked_sub(text.len())
+                        .ok_or("Read limit exceeded (16 MiB); narrow the glob")?;
+                    snapshots.push((file.clone(), text));
+                }
+                self.files.insert(key.clone(), file);
+                paths.push(key);
+            }
+        }
+        project.open.extend(snapshots);
+        Ok(to_string(&paths).unwrap())
     }
 }
 
@@ -176,7 +227,8 @@ impl Document {
         running: impl Fn() -> bool,
         apply: impl FnOnce(Action) -> ToolResult<Receipt>,
     ) -> Value {
-        self.script(args, running, apply).unwrap_or_else(|e| json!({"error":e}))
+        self.script(args, running, apply)
+            .unwrap_or_else(|error| to_value(Failure { error: &error }).unwrap())
     }
 
     fn script(
@@ -205,10 +257,13 @@ impl Document {
                 byte = r.end;
             }
         }
-        let input = json!({
-            "code": code, "path": path, "selections": selections,
-            "types": markdown::types(), "project": self.project.is_some()
-        });
+        let input = Input {
+            code,
+            path: path.as_deref(),
+            selections,
+            types: markdown::types(),
+            project: self.project.is_some(),
+        };
         let mut sources = Sources {
             doc: self,
             files: BTreeMap::new(),
@@ -267,10 +322,16 @@ impl Document {
                 }
             }
         }
-        let response = json!({
-            "result": result, "read": read,
-            "proposed": {"files": batch.len() + usize::from(local.is_some()), "edits": count, "change_sets": sets}
-        });
+        let response = to_value(ScriptResult {
+            result,
+            read,
+            proposed: ProposalCounts {
+                files: batch.len() + usize::from(local.is_some()),
+                edits: count,
+                change_sets: sets,
+            },
+        })
+        .unwrap();
         if response.to_string().len() > OUTPUT_LIMIT {
             return Err("Output exceeds 32 KiB; return a smaller summary".into());
         }

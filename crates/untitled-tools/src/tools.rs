@@ -2,8 +2,11 @@ use rmcp::handler::server::tool::schema_for_input;
 pub use rmcp::model::Tool;
 use schemars::{JsonSchema, Schema, SchemaGenerator, generate::SchemaSettings};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Value, to_value};
+#[cfg(test)]
+use serde_json::json;
 use untitled_core::editor::archive::Kind;
+use untitled_core::editor::remote::NetworkReport;
 
 use super::{
     Action, Document, Receipt, ToolResult,
@@ -21,7 +24,7 @@ const KINDS: &str = "Use null for saved files and scratch drafts. List specific 
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct VcsDiff {}
+struct NoArgs {}
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -30,6 +33,10 @@ struct CommitMessage {
 }
 
 impl Document {
+    fn read_network_status(&self, _: &NoArgs) -> ToolResult<NetworkReport> {
+        self.network.clone().ok_or("Network status requires a local editor session")
+    }
+
     fn propose_commit(&self, args: CommitMessage) -> ToolResult<Action> {
         if args.message.trim().is_empty() || args.message.chars().any(char::is_control) {
             return Err("Expected a one-line subject");
@@ -269,7 +276,7 @@ pub(super) struct DiffRevisions {
 fn kinds_schema(generator: &mut SchemaGenerator) -> Schema {
     let mut schema = generator.subschema_for::<Option<Vec<String>>>();
     schema.as_object_mut().unwrap()["items"]["enum"] =
-        json!([Kind::Saved, Kind::Scratch, Kind::GhostText]);
+        to_value([Kind::Saved, Kind::Scratch, Kind::GhostText]).unwrap();
     schema
 }
 
@@ -456,16 +463,20 @@ pub fn agent_tools() -> [Tool; 3] {
     ]
 }
 
+fn response(output: impl Serialize) -> ToolResult<Value> {
+    to_value(output).map_err(|_| "Invalid tool response")
+}
+
 macro_rules! tools {
-    (reads { $( $read:ident($input:ty) -> $output:ty, )* }
+    (reads { $( $read:ident($input:ty) $(-> $output:ty)?, )* }
      actions { $( $action:ident($args:ty), )* }) => {
         pub fn tools(selected: bool) -> Vec<Tool> {
             let mut tools = vec![
-                definition!(read_vcs_diff(VcsDiff), selected),
+                definition!(read_vcs_diff(NoArgs), selected),
                 definition!(propose_multi_file_edits(ProposeMultiFileEdits), false),
                 definition!(run_javascript(Javascript), selected),
                 definition!(read_javascript_api(Reference), selected),
-                $(definition!($read($input) -> $output, selected),)*
+                $(definition!($read($input) $(-> $output)?, selected),)*
                 $(definition!($action($args), selected),)*
             ];
             if !selected {
@@ -477,18 +488,18 @@ macro_rules! tools {
         impl Document {
             pub fn is_read(name: &str) -> bool {
                 // This allowlist controls both child tool discovery and execution.
-                !matches!(name, "list_research" | "read_research") && matches!(name, $(stringify!($read))|*)
+                !matches!(name, "list_research" | "read_research" | "read_network_status") && matches!(name, $(stringify!($read))|*)
             }
 
             pub fn dispatch(&mut self, name: &str, args: &Value, apply: impl FnOnce(Action) -> ToolResult<Receipt>) -> ToolResult<Value> {
                 if !args.is_object() { return Err("Expected a JSON object"); }
                 let invalid = |_| "Invalid arguments. Check the tool's field names, types and allowed values.";
                 match name {
-                    "read_javascript_api" => Ok(Reference::deserialize(args).map_err(invalid)?.read()),
+                    "read_javascript_api" => response(Reference::deserialize(args).map_err(invalid)?.read()),
                     "run_javascript" => Ok(self.javascript(args, || true, apply)),
                     "propose_multi_file_edits" => {
                         let batch = ProposeMultiFileEdits::deserialize(args).map_err(invalid)?;
-                        Ok(json!(self.propose_multi_file_edits(batch, apply)?))
+                        response(self.propose_multi_file_edits(batch, apply)?)
                     },
                     "search" if args["source"] == "panel" => {
                         let search = Search::deserialize(args).map_err(invalid)?;
@@ -499,23 +510,23 @@ macro_rules! tools {
                         if self.acted { return Err("An action already completed this turn"); }
                         let receipt = apply(Action::ShowSearch(search.query))?;
                         self.acted = true;
-                        Ok(json!(receipt))
+                        response(receipt)
                     },
                     "read_vcs_diff" => {
-                        VcsDiff::deserialize(args).map_err(invalid)?;
+                        NoArgs::deserialize(args).map_err(invalid)?;
                         if self.acted { return Err("An action already completed this turn"); }
-                        Ok(json!(apply(Action::VcsDiff)?))
+                        response(apply(Action::VcsDiff)?)
                     },
                     $(stringify!($read) => {
-                        let output: $output = self.$read(&<$input>::deserialize(args).map_err(invalid)?)?;
-                        Ok(json!(output))
+                        let output $(: $output)? = self.$read(&<$input>::deserialize(args).map_err(invalid)?)?;
+                        response(output)
                     },)*
                     $(stringify!($action) => {
                         if self.acted { return Err("One action already completed this turn"); }
                         let action = self.$action(<$args>::deserialize(args).map_err(invalid)?)?;
                         let receipt = apply(action)?;
                         self.acted = true;
-                        Ok(json!(receipt))
+                        response(receipt)
                     },)*
                     _ => Err("Unknown tool"),
                 }
@@ -526,9 +537,10 @@ macro_rules! tools {
 
 tools! {
     reads {
+        read_network_status(NoArgs) -> NetworkReport,
         read_document(ReadDocument) -> TextPage,
-        read_uri(ReadUri) -> Value,
-        search(Search) -> Value,
+        read_uri(ReadUri),
+        search(Search),
         search_project(SearchProject) -> Page<ProjectFile>,
         read_project_file(ReadProjectFile) -> ProjectPage,
         read_selection(Cursor) -> SelectionPage,

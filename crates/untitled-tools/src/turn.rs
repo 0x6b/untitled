@@ -12,7 +12,9 @@ use std::{
 
 use dunce::simplified;
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 use unicode_segmentation::GraphemeCursor;
 use untitled_core::{
     editor::{
@@ -25,8 +27,9 @@ use untitled_core::{
 use untitled_review::{ChangeSet, ProjectEdits};
 
 use super::{
+    history::{ConversationHit, ConversationPage, HistoryHit},
     lines::{Lines, Matches, Outline, SelectionPage, TextPage, excerpt},
-    project::Project,
+    project::{Project, ProjectFile},
     tools::{
         self, CreateScratch, Cursor, Find, GetOutline, Page, ProposeEdits, ReadConversation,
         ReadDocument, ReadProjectFile, ReadUri, Scope, Search, SearchConversations,
@@ -35,6 +38,56 @@ use super::{
 };
 
 pub type ToolResult<T> = Result<T, &'static str>;
+
+#[derive(Serialize)]
+struct Failure<'a> {
+    error: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(super) enum UriPage {
+    Text(TextPage),
+    Conversation(ConversationPage),
+}
+
+#[derive(Serialize)]
+struct TabHit<'a> {
+    uri: Option<String>,
+    document_id: Option<&'a str>,
+    title: &'a str,
+    kind: Kind,
+    line: usize,
+    excerpt: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum SearchPage<T> {
+    Hits(Page<T>),
+    Failed(Failure<'static>),
+}
+
+impl<T> From<ToolResult<Page<T>>> for SearchPage<T> {
+    fn from(result: ToolResult<Page<T>>) -> Self {
+        match result {
+            Ok(page) => Self::Hits(page),
+            Err(error) => Self::Failed(Failure { error }),
+        }
+    }
+}
+
+#[derive(Default, Serialize)]
+pub(super) struct SearchResults<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tabs: Option<Page<TabHit<'a>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project: Option<SearchPage<ProjectFile>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    history: Option<SearchPage<HistoryHit>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    conversations: Option<SearchPage<ConversationHit>>,
+}
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -77,6 +130,8 @@ pub(super) struct Tab {
 #[derive(Clone)]
 pub struct Document {
     active: Tab,
+    pub(super) network: Option<untitled_core::editor::remote::NetworkReport>,
+    manuscript_only: bool,
     path: PathBuf,
     pub(super) tabs: BTreeMap<String, Tab>,
     pub(super) project: Option<Project>,
@@ -109,8 +164,77 @@ pub enum Action {
 }
 
 impl Document {
+    /// A workspace request can read the supplied manuscript and its project,
+    /// never the owner's other tabs, private history or local automation tools.
+    pub fn manuscript(
+        root: &Path,
+        path: &Path,
+        text: String,
+        mut scopes: Vec<Range<usize>>,
+    ) -> ToolResult<Self> {
+        let selected = !scopes.is_empty();
+        if !selected {
+            scopes.push(0..text.len());
+        } else if scopes.iter().any(|r| r.is_empty() || text.get(r.clone()).is_none())
+            || scopes.array_windows().any(|[a, b]| a.end > b.start)
+        {
+            return Err("Invalid manuscript selection");
+        }
+        let text = Arc::new(text);
+        let saved = path.is_absolute() && root.is_absolute() && path.starts_with(root);
+        Ok(Self {
+            manuscript_only: true,
+            network: None,
+            active: Tab {
+                title: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+                kind: if saved { Kind::Saved } else { Kind::Scratch },
+                text: text.clone(),
+            },
+            path: path.into(),
+            project: saved.then(|| Project {
+                root: root.into(),
+                open: [(path.to_owned(), text)].into(),
+                review: Default::default(),
+            }),
+            tabs: Default::default(),
+            chat_scope: None,
+            legacy_chat: false,
+            scopes: scopes.into(),
+            selected,
+            current: None,
+            history: PathBuf::new(),
+            thread: 0,
+            acted: false,
+        })
+    }
+
+    pub fn manuscript_changes(&self, action: Action) -> ToolResult<Vec<ChangeSet>> {
+        let Action::Edits { edits, reasons } = action else {
+            return Err("Only changes to this manuscript can be proposed");
+        };
+        let scopes: Vec<_> = self.scopes.iter().cloned().map(Some).collect();
+        collect_changes(&self.active.text, &scopes, edits, reasons)
+    }
+
     pub fn tools(&self) -> Vec<Tool> {
         let mut tools = tools::tools(self.selected);
+        if self.network.is_none() {
+            tools.retain(|tool| tool.name != "read_network_status");
+        }
+        if self.manuscript_only {
+            tools.retain(|tool| {
+                matches!(
+                    tool.name.as_ref(),
+                    "read_document"
+                        | "read_selection"
+                        | "get_outline"
+                        | "find"
+                        | "search_project"
+                        | "read_project_file"
+                        | "propose_edits"
+                ) || (!self.selected && tool.name == "propose_multi_file_edits")
+            });
+        }
         if self.project.is_none() {
             tools.retain(|tool| {
                 !matches!(
@@ -127,6 +251,11 @@ impl Document {
 
     pub fn current_id(&self) -> Option<&str> {
         self.current.as_deref()
+    }
+
+    pub fn with_network_report(mut self, report: untitled_core::editor::remote::NetworkReport) -> Self {
+        self.network = Some(report);
+        self
     }
 
     pub fn capture_tabs(session: &mut Session, history: PathBuf, thread: i64) -> (Target, Self) {
@@ -184,6 +313,8 @@ impl Document {
         (
             target,
             Self {
+                manuscript_only: false,
+                network: None,
                 active: Tab { kind, title, text },
                 path: editor.path.clone(),
                 tabs: Default::default(),
@@ -207,7 +338,7 @@ impl Document {
         apply: impl FnOnce(Action) -> ToolResult<Receipt>,
     ) -> Value {
         self.dispatch(name, args, apply)
-            .unwrap_or_else(|error| json!({"error":error}))
+            .unwrap_or_else(|error| serde_json::to_value(Failure { error }).unwrap())
     }
 
     pub(super) fn read_selection(&self, args: &Cursor) -> ToolResult<SelectionPage> {
@@ -231,7 +362,7 @@ impl Document {
         Lines::new(text).read(args.start_line, args.end_line)
     }
 
-    pub(super) fn read_uri(&self, args: &ReadUri) -> ToolResult<Value> {
+    pub(super) fn read_uri(&self, args: &ReadUri) -> ToolResult<UriPage> {
         let uri = args.uri.parse::<Uri>().map_err(|_| "Invalid source URI")?;
         let (source, start_line, end_line) = match uri {
             Uri::Lines(base, first, last) => (*base, Some(first), Some(last)),
@@ -271,11 +402,11 @@ impl Document {
                     review_item: None,
                     cursor: None,
                 })?;
-                return Ok(json!(page));
+                return Ok(UriPage::Conversation(page));
             }
             Uri::Lines(..) => return Err("Invalid source URI"),
         };
-        Ok(json!(page))
+        Ok(UriPage::Text(page))
     }
 
     pub(super) fn get_outline(&self, args: &GetOutline) -> ToolResult<Outline> {
@@ -286,17 +417,7 @@ impl Document {
         Lines::new(&self.active.text).find(args)
     }
 
-    fn search_tabs(&self, query: &str, cursor: Option<usize>) -> Page<impl Serialize> {
-        #[derive(serde::Serialize)]
-        struct TabHit<'a> {
-            uri: Option<String>,
-            document_id: Option<&'a str>,
-            title: &'a str,
-            kind: Kind,
-            line: usize,
-            excerpt: &'a str,
-        }
-
+    fn search_tabs(&self, query: &str, cursor: Option<usize>) -> Page<TabHit<'_>> {
         // The active snapshot is readable even without a persistent document ID.
         let others = self.tabs.iter().filter_map(|(id, tab)| {
             (Some(id) != self.current.as_ref()).then_some((Some(id.as_str()), tab))
@@ -323,14 +444,7 @@ impl Document {
         Page::from_rows(rows, cursor)
     }
 
-    pub(super) fn search(&self, args: &Search) -> ToolResult<Value> {
-        fn page<T: Serialize>(result: ToolResult<Page<T>>) -> Value {
-            match result {
-                Ok(page) => json!(page),
-                Err(error) => json!({"error": error}),
-            }
-        }
-
+    pub(super) fn search(&self, args: &Search) -> ToolResult<SearchResults<'_>> {
         let query = &args.query;
         tools::check_search_query(query)?;
         let cursor = args.cursor;
@@ -338,31 +452,33 @@ impl Document {
         if all && cursor.is_some() {
             return Err("Select one source to continue with its next_cursor");
         }
-        let mut groups = json!({});
+        let mut groups = SearchResults::default();
         if all || args.source == SearchSource::Tabs {
-            groups["tabs"] = json!(self.search_tabs(query, cursor));
+            groups.tabs = Some(self.search_tabs(query, cursor));
         }
         if (all && self.project.is_some()) || args.source == SearchSource::Project {
-            groups["project"] =
-                page(self.search_project(&SearchProject { query: Some(query.clone()), cursor }));
+            let request = SearchProject { query: Some(query.clone()), cursor };
+            groups.project = Some(self.search_project(&request).into());
         }
         if all || args.source == SearchSource::History {
-            groups["history"] = page(self.search_history(&SearchHistory {
+            let request = SearchHistory {
                 query: query.clone(),
                 kinds: None,
                 document_id: None,
                 since: None,
                 until: None,
                 cursor,
-            }));
+            };
+            groups.history = Some(self.search_history(&request).into());
         }
         if all || args.source == SearchSource::Conversations {
-            groups["conversations"] = page(self.search_conversations(&SearchConversations {
+            let request = SearchConversations {
                 query: query.clone(),
                 scope: Scope::All,
                 kinds: None,
                 cursor: cursor.map(i64::try_from).transpose().map_err(|_| "Invalid cursor")?,
-            }));
+            };
+            groups.conversations = Some(self.search_conversations(&request).into());
         }
         Ok(groups)
     }

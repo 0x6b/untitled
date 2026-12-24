@@ -39,6 +39,7 @@ use untitled_assistant::{
     ed::{self, Action, Document, Receipt, Source, Target, ToolResult},
 };
 use untitled_core::editor::{DocumentId, session::Session};
+use untitled_network::Network;
 use untitled_store::chat::{Edit, Message, ReviewItem, Role, SkillUse, Store};
 
 #[cfg(test)]
@@ -52,7 +53,7 @@ use crate::{Panel, app};
 use crate::{
     Workspace,
     chat::{agents::Research, file::FileProposal, git::Commit},
-    review::{ProjectReview, Review},
+    review::{ProjectReview, Review, open_form},
 };
 
 enum Update {
@@ -185,6 +186,7 @@ pub fn start(
     chat: &mut Conversation,
     turn: Option<Turn>,
     session: &mut Session,
+    network: &Network,
     db: &Path,
     handle: AppHandle<Workspace>,
 ) {
@@ -201,6 +203,7 @@ pub fn start(
     let (target, tools) = turn
         .map(|turn| {
             let (target, doc) = Document::capture_tabs(session, db.to_owned(), id);
+            let doc = doc.with_network_report(session.network_report(network));
             (target, (doc, turn))
         })
         .unzip();
@@ -463,10 +466,11 @@ fn receive(
                     }
                     if proposal {
                         let review = reviews.get_mut(&request.document).unwrap();
-                        if let Err(err) = crate::review::open_form(review) {
+                        if let Err(err) = open_form(review) {
                             session.active().msg = format!("Cannot open review: {err}");
                         }
-                        chat.thread.messages[request.message.1].review = ed::review_snapshot(review);
+                        chat.thread.messages[request.message.1].review =
+                            ed::review_snapshot(review);
                         changed = true;
                     }
                     chat.notice = notice;

@@ -1,5 +1,6 @@
 use pulldown_cmark::{Event, Options, Parser, Tag};
-use serde_json::{Value, json};
+use serde::Serialize;
+use serde_json::to_string;
 use untitled_markdown::{front_matter_end, markdown_options};
 
 macro_rules! kinds {
@@ -50,8 +51,18 @@ kinds!(SpanType {
     Other
 });
 
-pub(super) fn types() -> Value {
-    json!({"BlockType": BlockType::NAMES, "SpanType": SpanType::NAMES})
+#[derive(Serialize)]
+#[serde(rename_all = "PascalCase")]
+pub(super) struct Types {
+    block_type: &'static [&'static str],
+    span_type: &'static [&'static str],
+}
+
+pub(super) fn types() -> Types {
+    Types {
+        block_type: BlockType::NAMES,
+        span_type: SpanType::NAMES,
+    }
 }
 
 pub(super) fn reference() -> String {
@@ -59,16 +70,23 @@ pub(super) fn reference() -> String {
 }
 
 // Emit a flat stream so nesting never recurses through the Rust or JSON stack.
-pub(super) fn parse(text: String) -> String {
-    use {BlockType as B, SpanType as S};
-    let block = |kind: B| (true, json!(kind));
-    let span = |kind: S| (false, json!(kind));
-    let base = front_matter_end(&text).unwrap_or(0);
+pub(super) fn parse(text: &str) -> String {
+    use BlockType as B;
+    use SpanType as S;
+    #[derive(Serialize)]
+    #[serde(untagged)]
+    enum Kind {
+        Block(B),
+        Span(S),
+    }
+    let block = Kind::Block;
+    let span = Kind::Span;
+    let base = front_matter_end(text).unwrap_or(0);
     let mut rows = Vec::new();
     let mut offsets = Vec::new();
     if base > 0 {
-        rows.push(json!([0, true, B::FrontMatter, 0, 0, 0]));
-        offsets.extend([(0, 0, 3), (base, 0, 4)]);
+        rows.push((0, true, block(B::FrontMatter), 0, 0, 0));
+        offsets.extend([(0, 0, false), (base, 0, true)]);
     }
     let mut depth = 0;
     let parser = Parser::new_ext(&text[base..], markdown_options() | Options::ENABLE_FOOTNOTES);
@@ -78,7 +96,7 @@ pub(super) fn parse(text: String) -> String {
         }
         let mut level = 0;
         let start = matches!(event, Event::Start(_));
-        let (is_block, name) = match event {
+        let kind = match event {
             Event::End(_) => {
                 depth -= 1;
                 continue;
@@ -117,18 +135,22 @@ pub(super) fn parse(text: String) -> String {
             _ => span(S::Other),
         };
         let i = rows.len();
-        offsets.extend([(base + range.start, i, 3), (base + range.end, i, 4)]);
-        rows.push(json!([depth, is_block, name, 0, 0, level]));
+        offsets.extend([(base + range.start, i, false), (base + range.end, i, true)]);
+        rows.push((depth, matches!(kind, Kind::Block(_)), kind, 0, 0, level));
         if start {
             depth += 1;
         }
     }
     offsets.sort_unstable();
     let (mut byte, mut units) = (0, 0);
-    for (at, row, col) in offsets {
+    for (at, row, end) in offsets {
         units += text[byte..at].encode_utf16().count();
-        rows[row][col] = json!(units);
+        if end {
+            rows[row].4 = units;
+        } else {
+            rows[row].3 = units;
+        }
         byte = at;
     }
-    Value::Array(rows).to_string()
+    to_string(&rows).unwrap()
 }

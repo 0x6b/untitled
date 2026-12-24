@@ -857,7 +857,14 @@ impl Workspace {
         }
         chat.reveal_input(tx);
         let session = self.session.get_mut();
-        crate::ed::start(&mut chat.chats.active, turn, session, &self.file, self.handle.clone());
+        crate::ed::start(
+            &mut chat.chats.active,
+            turn,
+            session,
+            &self.network,
+            &self.file,
+            self.handle.clone(),
+        );
     }
 
     fn copy_chat(&mut self, id: i64, position: Option<usize>, tx: &mut Tx) {
