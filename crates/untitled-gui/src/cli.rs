@@ -5,8 +5,9 @@ use std::env::var_os;
 use std::{io::Result, path::PathBuf};
 
 use clap::Parser;
-use untitled_backup::Options;
-use untitled_host::runtime_log::LogOptions;
+use untitled_backup::{Options, lock_editor};
+use untitled_core::editor::headless;
+use untitled_host::runtime_log::{LogOptions, debug};
 
 use crate::ipc::open;
 #[cfg(untitled_pgo_train)]
@@ -29,6 +30,12 @@ struct Args {
     /// Open a tab from the integrated terminal.
     #[arg(long, value_name = "PATH", group = "utility", conflicts_with = "paths")]
     open_tab: Option<PathBuf>,
+    /// Sign in to Tailscale from the terminal and exit unless --headless is set.
+    #[arg(long, conflicts_with_all = ["utility", "paths"])]
+    login: bool,
+    /// Serve the session without a UI. Use --login for initial setup.
+    #[arg(long, value_name = "FOLDER", conflicts_with_all = ["utility", "paths"])]
+    headless: Option<Option<PathBuf>>,
     #[arg(value_name = "PATH")]
     paths: Vec<PathBuf>,
 }
@@ -85,6 +92,13 @@ pub(super) fn startup() -> Result<Option<(LogOptions, Vec<PathBuf>)>> {
         #[cfg(windows)]
         attach_console();
         args.log.run("untitled.open_tab", || open(&path))?;
+        return Ok(None);
+    }
+    if args.login || args.headless.is_some() {
+        #[cfg(windows)]
+        attach_console();
+        let _guard = lock_editor()?;
+        args.log.run("untitled.headless", || headless::run(args.headless, args.login, debug))?;
         return Ok(None);
     }
     Ok(Some((args.log, args.paths)))

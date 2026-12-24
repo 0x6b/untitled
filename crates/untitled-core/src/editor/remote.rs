@@ -410,22 +410,28 @@ impl Session {
         self.sharing.is_some() && self.sharing == self.device_fingerprint()
     }
 
+    pub(super) const SHARING_SCOPE: &'static str = if cfg!(feature = "ime") {
+        "Open + Recent projects, Scratch, IME learned sentences and dictionary entries"
+    } else {
+        "Open + Recent projects and Scratch"
+    };
+
     pub fn login_network(&mut self, network: &mut Network, db: &Path) {
         if !self.sharing_enabled() && !self.network.confirm_login {
             self.network.confirm_login = true;
-            self.active().msg = if cfg!(feature = "ime") {
-                "Repeat :login-network to share Open + Recent projects, Scratch, IME learned sentences and dictionary entries"
-            } else {
-                "Repeat :login-network to share Open + Recent projects and Scratch"
-            }.into();
+            self.active().msg = format!("Repeat :login-network to share {}", Self::SHARING_SCOPE);
             return;
         }
         self.confirm_network_login(network, db);
     }
 
     pub fn confirm_network_login(&mut self, network: &mut Network, db: &Path) {
-        self.network.confirm_login = false;
         self.active().msg = network.login(db);
+        self.enable_sharing();
+    }
+
+    pub(super) fn enable_sharing(&mut self) {
+        self.network.confirm_login = false;
         self.sharing = self.device_fingerprint();
         self.network.enabled = Some(self.sharing.is_some());
     }

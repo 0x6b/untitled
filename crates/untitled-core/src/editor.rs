@@ -4,6 +4,7 @@ mod buffer;
 mod commands;
 mod completion;
 pub mod context;
+pub mod headless;
 mod japanese;
 mod link;
 pub mod markdown;
@@ -47,7 +48,7 @@ pub use buffer::TrackedRanges;
 use commands::{MatchKey, image::PastedImage, newline::Markdown};
 use completion::Completion;
 use crossterm::event::{KeyCode as K, KeyModifiers};
-use helix_core::Rope;
+use helix_core::{Rope, movement, textobject};
 #[cfg(feature = "ime")]
 use japanese::PreviousCommit;
 use named::{Builtin, PrefixCommand};
@@ -55,6 +56,7 @@ use picker::Picker;
 pub use picker::{Heading, PickerPage, PickerRow, PickerStatus, text_file_prefix};
 pub use project_search::{SearchFilter, SearchProgress, SearchSource};
 use regex_cursor::engines::meta::Regex;
+use remote::image::{Label, Paste};
 use revision_sqlite::Journal;
 use serde::{Deserialize, Serialize, Serializer};
 use unicode_segmentation::UnicodeSegmentation;
@@ -63,6 +65,7 @@ use untitled_history::{HistoryDirection, Origins, Revision, Spans};
 #[cfg(feature = "ime")]
 use untitled_ime::JapaneseInput;
 use untitled_layout::{Cell, Layout, RowIndex};
+use untitled_network::ImageReader;
 use uuid::Uuid;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -142,20 +145,25 @@ pub struct KeyHint {
 
 impl Pending {
     pub fn key_help(self) -> Option<KeyHelp> {
-        use helix_core::{movement::Direction, textobject::TextObject};
         let (prefix, title): (&[&str], _) = match self {
             Self::Space => (&["Space"], "Commands"),
             Self::Window => (&["Ctrl-w"], "Window"),
             Self::Goto => (&["g"], "Go to"),
             Self::View => (&["z"], "View"),
             Self::Match(MatchKey::Menu) => (&["m"], "Match"),
-            Self::Match(MatchKey::Object(TextObject::Inside)) => (&["m", "i"], "Select inside"),
-            Self::Match(MatchKey::Object(TextObject::Around)) => (&["m", "a"], "Select around"),
+            Self::Match(MatchKey::Object(textobject::TextObject::Inside)) => {
+                (&["m", "i"], "Select inside")
+            }
+            Self::Match(MatchKey::Object(textobject::TextObject::Around)) => {
+                (&["m", "a"], "Select around")
+            }
             Self::Match(MatchKey::Add) => (&["m", "s"], "Add surround"),
             Self::Match(MatchKey::Delete) => (&["m", "d"], "Delete surround"),
             Self::Match(MatchKey::Replace | MatchKey::With(_)) => (&["m", "r"], "Replace surround"),
-            Self::Match(MatchKey::Paragraph(Direction::Forward)) => (&["]"], "Paragraph"),
-            Self::Match(MatchKey::Paragraph(Direction::Backward)) => (&["["], "Paragraph"),
+            Self::Match(MatchKey::Paragraph(movement::Direction::Forward)) => (&["]"], "Paragraph"),
+            Self::Match(MatchKey::Paragraph(movement::Direction::Backward)) => {
+                (&["["], "Paragraph")
+            }
             _ => return None,
         };
         Some(KeyHelp { prefix, title, pending: self })
@@ -165,7 +173,6 @@ impl Pending {
 impl KeyHelp {
     pub fn hints(self) -> Vec<KeyHint> {
         use action::Action::*;
-        use helix_core::movement::Direction;
 
         let instruction = |description| {
             vec![KeyHint {
@@ -198,10 +205,10 @@ impl KeyHelp {
                 (SurroundDelete, "Delete surround"),
                 (SurroundReplace, "Replace surround"),
             ],
-            Pending::Match(MatchKey::Paragraph(Direction::Forward)) => {
+            Pending::Match(MatchKey::Paragraph(movement::Direction::Forward)) => {
                 &[(GotoNextParagraph, "Paragraph")]
             }
-            Pending::Match(MatchKey::Paragraph(Direction::Backward)) => {
+            Pending::Match(MatchKey::Paragraph(movement::Direction::Backward)) => {
                 &[(GotoPrevParagraph, "Paragraph")]
             }
             Pending::Match(MatchKey::Object(_)) => {
@@ -238,9 +245,12 @@ impl KeyHelp {
                     (Pending::Goto, Binding::Goto(k))
                     | (Pending::View, Binding::View(k))
                     | (Pending::Match(MatchKey::Menu), Binding::Match(k))
-                    | (Pending::Match(MatchKey::Paragraph(Direction::Forward)), Binding::Next(k))
                     | (
-                        Pending::Match(MatchKey::Paragraph(Direction::Backward)),
+                        Pending::Match(MatchKey::Paragraph(movement::Direction::Forward)),
+                        Binding::Next(k),
+                    )
+                    | (
+                        Pending::Match(MatchKey::Paragraph(movement::Direction::Backward)),
                         Binding::Prev(k),
                     ) => Some(k.to_string()),
                     _ => None,
@@ -407,9 +417,9 @@ pub struct Editor {
     #[serde(skip)]
     pasted_image: Option<PastedImage>,
     #[serde(skip)]
-    pending_image: Option<Box<remote::image::Paste>>,
+    pending_image: Option<Box<Paste>>,
     #[serde(skip)]
-    image_label: Option<Box<remote::image::Label>>,
+    image_label: Option<Box<Label>>,
     #[serde(skip)]
     unlinked_image: Option<String>,
     #[serde(rename = "mode")]
@@ -424,7 +434,7 @@ pub struct Editor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     remote: Option<remote::Binding>,
     #[serde(skip)]
-    image_reader: Option<untitled_network::ImageReader>,
+    image_reader: Option<ImageReader>,
     #[serde(skip)]
     workspace_root: Option<PathBuf>,
     #[serde(skip)]
