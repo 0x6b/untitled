@@ -23,8 +23,7 @@ use axum::{
 };
 use jiff::Timestamp;
 use open::that_detached_with_timeout;
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 use tokio::{
     net::TcpListener,
@@ -127,6 +126,33 @@ fn save(mut output: NamedTempFile, name: &str, size: usize) -> Result<PathBuf> {
     }
 }
 
+#[derive(Serialize)]
+struct Info<'a> {
+    mode: &'static str,
+    name: &'a str,
+    size: usize,
+    app: &'static str,
+    filekey: &'static str,
+}
+
+#[derive(Serialize)]
+struct RestorePreview<'a> {
+    app: &'a str,
+    filekey: &'a str,
+    created: &'a str,
+    paths: Vec<(PathBuf, Option<PathBuf>)>,
+}
+
+#[derive(Serialize)]
+struct Prepared {
+    size: usize,
+}
+
+#[derive(Serialize)]
+struct Finished {
+    message: String,
+}
+
 impl Session {
     fn complete(&mut self, result: Result<String>) {
         if let Some(done) = self.done.take() {
@@ -139,14 +165,24 @@ impl Session {
         let result = match (path, &mut self.operation) {
             ("/cancel", _) => {
                 self.complete(Err(Error::other("Cancelled")));
-                Value::Null
+                Json(()).into_response()
             }
-            ("/info", Backup { name }) => {
-                json!({"mode":"backup", "name":name, "size":0, "app":APP, "filekey":FILEKEY})
-            }
-            ("/info", Decrypt { path, size, .. }) => {
-                json!({"mode":"restore", "name":path.file_name().unwrap().to_string_lossy(), "size":size, "app":APP, "filekey":FILEKEY})
-            }
+            ("/info", Backup { name }) => Json(Info {
+                mode: "backup",
+                name,
+                size: 0,
+                app: APP,
+                filekey: FILEKEY,
+            })
+            .into_response(),
+            ("/info", Decrypt { path, size, .. }) => Json(Info {
+                mode: "restore",
+                name: &path.file_name().unwrap().to_string_lossy(),
+                size: *size,
+                app: APP,
+                filekey: FILEKEY,
+            })
+            .into_response(),
             ("/prepare", Backup { name }) => {
                 let zip = create(&self.roots)?;
                 let size = zip.len();
@@ -155,7 +191,7 @@ impl Session {
                     zip,
                     output: NamedTempFile::new_in(current_dir()?)?,
                 };
-                json!({"size":size})
+                Json(Prepared { size }).into_response()
             }
             ("/read", op) => {
                 let Range { start, end } = range;
@@ -172,21 +208,21 @@ impl Session {
                     }
                     _ => return Err(Error::other("Range outside input")),
                 };
-                return Ok(bytes.into_response());
+                bytes.into_response()
             }
             ("/chunk", Encrypt { output, .. }) => {
                 if output.stream_position()? + body.len() as u64 > SEALED_LIMIT as u64 {
                     return Err(Error::other("Encrypted output too large"));
                 }
                 output.write_all(body)?;
-                Value::Null
+                Json(()).into_response()
             }
             ("/chunk", Decrypt { zip, .. }) => {
                 if zip.len() + body.len() > LIMIT {
                     return Err(Error::other("Backup exceeds 512 MiB"));
                 }
                 zip.extend_from_slice(body);
-                Value::Null
+                Json(()).into_response()
             }
             ("/finish", Encrypt { .. }) => {
                 let Encrypt { name, zip, output } = replace(&mut self.operation, Closed) else {
@@ -195,12 +231,18 @@ impl Session {
                 let file = save(output, &name, zip.len())?;
                 let message = format!("Created {}", file.display());
                 self.complete(Ok(message.clone()));
-                json!({"message":message})
+                Json(Finished { message }).into_response()
             }
             ("/finish", Decrypt { zip, .. }) => {
                 let contents = inspect(zip)?;
                 let plan = Plan::new(&self.roots)?;
-                let info = json!({"app":contents.app, "filekey":contents.filekey, "created":contents.created, "paths":plan.paths()});
+                let info = Json(RestorePreview {
+                    app: &contents.app,
+                    filekey: &contents.filekey,
+                    created: &contents.created,
+                    paths: plan.paths(),
+                })
+                .into_response();
                 self.operation = Confirm { plan, contents };
                 info
             }
@@ -217,11 +259,11 @@ impl Session {
                 drop(self.legacy.take());
                 plan.apply(&contents)?;
                 self.complete(Ok(message.clone()));
-                json!({"message":message})
+                Json(Finished { message }).into_response()
             }
             _ => return Err(Error::other("Unexpected backup request")),
         };
-        Ok(Json(result).into_response())
+        Ok(result)
     }
 }
 
