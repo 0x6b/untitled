@@ -109,6 +109,17 @@ impl NetworkAction {
 }
 
 impl Session {
+    pub(in crate::editor) fn publish_status(&mut self, network: &Network) {
+        if let Some(status) = &mut self.live_status {
+            status.update(
+                network,
+                self.network.projects.len(),
+                self.operations.pending.len(),
+                self.operations.feedback.len(),
+            );
+        }
+    }
+
     fn draft_location(&self, document: &str) -> Option<(WorkspaceId, usize)> {
         once((self.workspace_id(), &self.tabs))
             .chain(self.parked.iter().map(|w| (&w.id, &w.tabs)))

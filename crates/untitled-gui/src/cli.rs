@@ -30,6 +30,9 @@ struct Args {
     /// Open a tab from the integrated terminal.
     #[arg(long, value_name = "PATH", group = "utility", conflicts_with = "paths")]
     open_tab: Option<PathBuf>,
+    /// Print the running editor's network status and exit.
+    #[arg(long, group = "utility", conflicts_with = "paths")]
+    status: bool,
     /// Sign in to Tailscale from the terminal and exit unless --headless is set.
     #[arg(long, conflicts_with_all = ["utility", "paths"])]
     login: bool,
@@ -64,6 +67,12 @@ pub(super) fn startup() -> Result<Option<(LogOptions, Vec<PathBuf>)>> {
         attach_console();
         err.exit()
     });
+    if args.status {
+        #[cfg(windows)]
+        attach_console();
+        headless::status()?;
+        return Ok(None);
+    }
     if args.backup.requested() {
         #[cfg(windows)]
         attach_console();

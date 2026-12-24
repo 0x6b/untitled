@@ -483,6 +483,7 @@ impl Session {
             changed |= self.refresh_network(network, &invalidated);
         }
         changed |= self.dispatch_calls(network);
+        self.publish_status(network);
         self.present_manuscript() || changed
     }
 

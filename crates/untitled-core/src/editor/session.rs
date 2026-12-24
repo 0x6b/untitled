@@ -43,19 +43,30 @@ mod checkpoint;
 mod files;
 mod save;
 mod workspaces;
+#[cfg(all(all(test, unix), test))]
+use std::ffi;
 #[cfg(test)]
 use std::time;
-use std::{cell::Cell, collections::HashMap, sync::Mutex};
+use std::{
+    cell::Cell,
+    collections::{BTreeMap, HashMap},
+    sync::Mutex,
+};
 
 pub use checkpoint::CheckpointSchedule;
+use files::recover_move;
 pub use files::{FileOperation, PendingFileOperation};
 use named::{Builtin, SpaceCommand, TabCommand, WorkspaceCommand};
+use owner::project_id;
 use project_search::Previous;
+use remote::{Binding, Operations, State};
+use untitled_workspace::{File, Request, Save, local_document};
 use workspaces::Parked;
 pub use workspaces::WorkspaceId;
 
 use super::{
     archive::check_editor,
+    headless::LiveStatus,
     revision_sqlite::{
         Journal, decode_editor, document_id, is_database, load_session, prepare_session,
         recover_document, reopen_file, save_session,
@@ -74,16 +85,16 @@ fn disk(path: &Path) -> Result<Option<Arc<String>>> {
 
 // Bind the native path to this one call. Never reconstruct a filesystem path
 // from the display name (which may not round-trip through UTF-8).
-fn local_file(path: &Path) -> untitled_workspace::File {
+fn local_file(path: &Path) -> File {
     let parent = path.parent().unwrap_or(path);
-    untitled_workspace::File {
-        project: untitled_workspace::Project { project: owner::project_id(parent) },
+    File {
+        project: untitled_workspace::Project { project: project_id(parent) },
         path: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
     }
 }
 
 fn read_document(path: &Path) -> Result<String> {
-    untitled_workspace::local_document("read", local_file(path), |_| fs::read_to_string(path))
+    local_document("read", local_file(path), |_| fs::read_to_string(path))
 }
 
 pub fn absolute(path: &Path) -> Result<PathBuf> {
@@ -134,13 +145,17 @@ fn save_document<T>(
     finish: impl FnOnce(NamedTempFile) -> Result<T>,
 ) -> Result<T> {
     let base = expected.map(|original| hash(original.as_bytes()).to_string());
-    let args = untitled_workspace::Save {
-        file: local_file(path), base: base.clone(), text: text.into(),
-        history: None, draft: None, receipt: None,
+    let args = Save {
+        file: local_file(path),
+        base: base.clone(),
+        text: text.into(),
+        history: None,
+        draft: None,
+        receipt: None,
     };
     let mut result = None;
-    untitled_workspace::local_document("save", args, |input| {
-        let untitled_workspace::Request::Save(input) = input else {
+    local_document("save", args, |input| {
+        let Request::Save(input) = input else {
             return Err(ErrorKind::InvalidData.into());
         };
         if input.base != base {
@@ -261,7 +276,10 @@ fn document_commit_latency() -> Result<()> {
             samples.push(start.elapsed());
         }
         samples.sort();
-        eprintln!("{kib} KiB final check + replace: median={:?} p95={:?}", samples[50], samples[95]);
+        eprintln!(
+            "{kib} KiB final check + replace: median={:?} p95={:?}",
+            samples[50], samples[95]
+        );
     }
     Ok(())
 }
@@ -364,7 +382,9 @@ impl Editor {
         }
     }
     pub fn title(&self) -> String {
-        if let Some(binding) = &self.remote && !binding.is_draft() {
+        if let Some(binding) = &self.remote
+            && !binding.is_draft()
+        {
             return binding.path.clone();
         }
         if let Some(source) = &self.ghosttext_source {
@@ -530,13 +550,15 @@ pub struct DisplaySettings {
 #[derive(Default, Serialize, Deserialize)]
 pub struct Session<T = Editor> {
     #[serde(skip)]
-    pub(super) network: remote::State,
+    pub(super) network: State,
+    #[serde(skip)]
+    pub(super) live_status: Option<LiveStatus>,
     #[serde(default)]
-    pub(super) operations: remote::Operations,
+    pub(super) operations: Operations,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) sharing: Option<String>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub(super) retired: std::collections::BTreeMap<String, Vec<Uuid>>,
+    pub(super) retired: BTreeMap<String, Vec<Uuid>>,
     #[serde(default)]
     pub last_scratch_number: usize,
     #[serde(default)]
@@ -611,7 +633,7 @@ impl TabPosition {
 #[derive(Default, PartialEq, Serialize)]
 pub(super) struct CheckpointView {
     #[serde(skip_serializing_if = "Option::is_none")]
-    remote: Option<remote::Binding>,
+    remote: Option<Binding>,
     mode: Mode,
     path: PathBuf,
     scratch_number: usize,
@@ -700,6 +722,7 @@ impl Session {
             ))
         })?;
         debug("session.restore_complete");
+        session.live_status = Some(LiveStatus::new(file));
         session.enable_workspaces();
         for path in paths {
             session.open_argument(path)?;
@@ -756,6 +779,7 @@ impl<T> Session<T> {
         let mut tail = tabs.split_off(self.tabs.len()).into_iter();
         Session {
             network: Default::default(),
+            live_status: None,
             operations: self.operations.clone(),
             sharing: self.sharing.clone(),
             retired: self.retired.clone(),
@@ -958,7 +982,7 @@ impl Session {
         let mut s = if cfg!(test) && !is_database(path) {
             load(path)?.unwrap_or_default()
         } else {
-            files::recover_move(path)?;
+            recover_move(path)?;
             load_session(path)?
         };
         if !s.all_tabs_mut().all(Editor::validate_history)
@@ -1718,8 +1742,12 @@ fn command_completion_ranks_prefix_then_substring_then_fuzzy() {
     assert_eq!(
         &names[..6],
         &[
-            "review", "cancel-review", "open-preview", "toggle-file-preview",
-            "toggle-preview", "toggle-review",
+            "review",
+            "cancel-review",
+            "open-preview",
+            "toggle-file-preview",
+            "toggle-preview",
+            "toggle-review",
         ]
     );
     assert_eq!(selected, None);
@@ -1976,10 +2004,10 @@ fn explicit_table_commands_are_unsaved_and_reversible() -> Result<()> {
 #[cfg(all(test, unix))]
 #[test]
 fn local_document_calls_keep_distinct_paths_with_the_same_display_name() -> Result<()> {
-    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    use std::os::unix::ffi::OsStrExt;
 
     let dir = tempdir()?;
-    let path = dir.path().join(OsStr::from_bytes(b"\xff.md"));
+    let path = dir.path().join(ffi::OsStr::from_bytes(b"\xff.md"));
     let other = dir.path().join("�.md");
     assert_eq!(path.to_string_lossy(), other.to_string_lossy());
     write(&path, "春\n")?;

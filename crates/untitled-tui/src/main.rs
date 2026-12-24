@@ -19,6 +19,9 @@ struct Args {
     log: LogOptions,
     #[command(flatten)]
     backup: Options,
+    /// Print the running editor's network status and exit.
+    #[arg(long, group = "utility", conflicts_with = "paths")]
+    status: bool,
     /// Sign in to Tailscale from the terminal and exit unless --headless is set.
     #[arg(long, conflicts_with_all = ["utility", "paths"])]
     login: bool,
@@ -31,6 +34,9 @@ struct Args {
 
 fn main() -> Result<()> {
     let args = Args::parse();
+    if args.status {
+        return headless::status();
+    }
     if args.backup.requested() {
         return args.backup.run();
     }
@@ -40,6 +46,14 @@ fn main() -> Result<()> {
         return args.log.run("ut.headless", || headless::run(args.headless, args.login, debug));
     }
     args.log.run("ut.started", || run(args.paths))
+}
+
+#[test]
+fn status_is_a_standalone_query() {
+    assert!(Args::try_parse_from(["ut", "--status"]).unwrap().status);
+    for other in ["--login", "--headless", "--backup", "draft.md"] {
+        assert!(Args::try_parse_from(["ut", "--status", other]).is_err());
+    }
 }
 
 #[test]

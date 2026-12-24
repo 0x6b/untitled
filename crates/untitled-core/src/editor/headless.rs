@@ -1,6 +1,7 @@
 use std::{
-    io::{Error, ErrorKind, Result, stdin},
-    path::PathBuf,
+    fs::{File, TryLockError, read_to_string},
+    io::{Error, ErrorKind, Result, Write, stdin},
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     thread::sleep,
     time::{Duration, Instant},
@@ -8,9 +9,103 @@ use std::{
 
 use untitled_network::{Connection, Network};
 
-use super::session::Session;
+use super::session::{Session, session_path};
 
 static STOP: AtomicBool = AtomicBool::new(false);
+
+// The editor holds this separate lock only while a complete snapshot is available.
+// A query never competes for session.lock, even during startup or after a crash.
+pub(super) struct LiveStatus {
+    path: PathBuf,
+    lock: Option<File>,
+    last: Option<(Connection, usize, usize, usize, usize)>,
+}
+
+impl LiveStatus {
+    pub(super) fn new(db: &Path) -> Self {
+        Self { path: db.with_extension("status"), lock: None, last: None }
+    }
+
+    pub(super) fn update(
+        &mut self,
+        network: &Network,
+        projects: usize,
+        writes: usize,
+        reviews: usize,
+    ) {
+        let (connection, peers) = network.connection_summary();
+        let summary = (connection, peers, projects, writes, reviews);
+        if self.last == Some(summary) {
+            return;
+        }
+        self.last = Some(summary);
+        let label = match connection {
+            Connection::Off => "Off",
+            Connection::Connecting => "Connecting",
+            Connection::LookingForPeers => "Looking for peers",
+            Connection::Connected => "Connected",
+        };
+        let text = format!(
+            "Network: {label}\nPeers: {peers}\nRemote projects: {projects}\n\
+             Pending writes: {writes}\nPending reviews: {reviews}\n"
+        );
+        if self.publish(&text).is_err() {
+            // Don't keep advertising the old state if the update failed.
+            self.lock = None;
+        }
+    }
+
+    fn publish(&mut self, text: &str) -> Result<()> {
+        let dir = self.path.parent().unwrap();
+        let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+        temp.write_all(text.as_bytes())?;
+        temp.persist(&self.path)?;
+        if self.lock.is_none() {
+            let lock = tempfile::NamedTempFile::new_in(dir)?;
+            lock.as_file().try_lock()?;
+            self.lock = Some(lock.persist(self.path.with_extension("status.lock"))?);
+        }
+        Ok(())
+    }
+}
+
+fn read_status(db: &Path) -> Result<Option<String>> {
+    let lock = match File::open(db.with_extension("status.lock")) {
+        Ok(file) => file,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    match lock.try_lock_shared() {
+        Ok(()) => Ok(None),
+        Err(TryLockError::WouldBlock) => read_to_string(db.with_extension("status")).map(Some),
+        Err(TryLockError::Error(e)) => Err(e),
+    }
+}
+
+pub fn status() -> Result<()> {
+    match read_status(&session_path()?)? {
+        Some(text) => print!("{text}"),
+        None => println!("No live editor status available"),
+    }
+    Ok(())
+}
+
+#[test]
+fn status_only_reports_the_live_session() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("session.sqlite");
+    assert_eq!(read_status(&db)?, None);
+    let mut session = Session::open_locked(&db, vec![], |_| {})?;
+    let (mut network, _peer) = Network::pair();
+    session.poll_network(&mut network);
+    assert!(read_status(&db)?.unwrap().starts_with("Network: Connected\nPeers: 1\n"));
+    session.logout_network(&mut network, &db);
+    session.poll_network(&mut network);
+    assert!(read_status(&db)?.unwrap().starts_with("Network: Off\nPeers: 0\n"));
+    drop(session);
+    assert_eq!(read_status(&db)?, None);
+    Ok(())
+}
 
 /// Run instead of the UI, with the caller holding the editor/backup lock.
 pub fn run(headless: Option<Option<PathBuf>>, login: bool, debug: fn(&'static str)) -> Result<()> {
@@ -38,6 +133,7 @@ pub fn run(headless: Option<Option<PathBuf>>, login: bool, debug: fn(&'static st
         let network = Network::terminal_login(&file);
         let start = Instant::now();
         loop {
+            session.publish_status(&network);
             if STOP.load(Ordering::Relaxed) {
                 return Err(Error::new(ErrorKind::Interrupted, "Login cancelled"));
             }
