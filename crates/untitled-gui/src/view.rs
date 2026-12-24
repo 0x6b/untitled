@@ -881,7 +881,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                     && let Some(image) = content.image()
                 {
                     s.before_suggestion_input();
-                    paste_png(s.session.get_mut().active(), image.png());
+                    paste_png(s.session.get_mut(), image.png());
                     s.changed(tx);
                 }
                 return;

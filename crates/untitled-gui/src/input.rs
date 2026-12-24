@@ -235,7 +235,7 @@ impl Workspace {
             ZoomReset => self.session.get_mut().zoom_steps = 0,
             ClipboardPaste => {
                 self.before_suggestion_input();
-                paste(self.session.get_mut().active());
+                paste(self.session.get_mut());
             }
             Lint | LintProject | StopLint | ToggleReview | CancelReview | NextReview | PreviousReview => {
                 self.review_command(command);

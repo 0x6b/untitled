@@ -47,7 +47,7 @@ use tokio::{
     time::sleep,
 };
 use tokio_stream::{StreamExt, wrappers::WatchStream};
-use untitled_core::editor::{DocumentId, Editor, Pending, TextVersion};
+use untitled_core::editor::{DocumentId, Editor, Pending, TextVersion, remote::ProjectImages};
 use untitled_markdown::{HtmlTarget, LocatedSection, PREVIEW_CSS, Section};
 use uuid::Uuid;
 
@@ -65,6 +65,7 @@ use crate::{
 
 struct Page {
     document: PathBuf,
+    project: Option<ProjectImages>,
     html: Receiver<Arc<String>>,
 }
 
@@ -115,11 +116,34 @@ fn local_image(document: &std::path::Path, name: &str) -> Option<(&'static str, 
 }
 
 async fn image(State(pages): State<Pages>, Path((id, name)): Path<(String, String)>) -> Response {
-    let Some(document) = pages.lock().unwrap().get(&id).map(|page| page.document.clone()) else {
+    let Some((document, project)) = pages
+        .lock()
+        .unwrap()
+        .get(&id)
+        .map(|page| (page.document.clone(), page.project.clone()))
+    else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let Ok(Some((mime, bytes))) = spawn_blocking(move || local_image(&document, &name)).await
-    else {
+    let result = if let Some(project) = project {
+        let Ok(
+            format @ (ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Gif),
+        ) = ImageFormat::from_path(&name)
+        else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        project
+            .read(&name)
+            .await
+            .ok()
+            .filter(|bytes| guess_format(bytes).ok() == Some(format))
+            .map(|bytes| (format.to_mime_type(), bytes))
+    } else {
+        spawn_blocking(move || local_image(&document, &name))
+            .await
+            .ok()
+            .flatten()
+    };
+    let Some((mime, bytes)) = result else {
         return StatusCode::NOT_FOUND.into_response();
     };
     (
@@ -588,11 +612,14 @@ impl Previews {
         let url = format!("http://127.0.0.1:{}/{id}/", server.port);
         let (source, mut text) = channel(editor.buffer.snapshot());
         let (output, rx) = channel(Arc::default());
-        server
-            .pages
-            .lock()
-            .unwrap()
-            .insert(id.clone(), Page { document: editor.path.clone(), html: rx });
+        server.pages.lock().unwrap().insert(
+            id.clone(),
+            Page {
+                document: editor.path.clone(),
+                project: editor.project_images(),
+                html: rx,
+            },
+        );
         server.runtime.spawn(async move {
             loop {
                 let snapshot = text.borrow_and_update().clone();
@@ -625,7 +652,12 @@ impl Previews {
             preview.seen = true;
             let mut pages = server.pages.lock().unwrap();
             let page = pages.get_mut(&preview.id).unwrap();
-            if &preview.version != editor.buffer.text_version() || page.document != editor.path {
+            let project = editor.project_images();
+            if &preview.version != editor.buffer.text_version()
+                || page.document != editor.path
+                || page.project != project
+            {
+                page.project = project;
                 page.document.clone_from(&editor.path);
                 preview.version = editor.buffer.text_version().clone();
                 preview.source.send_replace(editor.buffer.snapshot());

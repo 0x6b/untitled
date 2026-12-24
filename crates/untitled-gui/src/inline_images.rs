@@ -14,17 +14,21 @@ use rune::{
 pub use shared::*;
 use shared::{IMAGE_RUNTIME, decode_clipboard, image_source, paste_image};
 use tokio::sync::Semaphore;
-use untitled_core::{editor::Editor, theme::Theme};
+use untitled_core::{
+    editor::{Editor, session::Session},
+    theme::Theme,
+};
 
 use crate::{DocumentId, Workspace, view::solid_background};
 
 impl Workspace {
     pub fn preview_images(&self, editor: &Editor) -> impl Fn(&str) -> Option<Image> + use<> {
         let dir = editor.path.parent().unwrap_or(Path::new("")).to_owned();
+        let project = editor.project_images();
         let images = self.images.clone();
         let handle = self.handle.clone();
         move |address| {
-            let source = image_source(&dir, address)?;
+            let source = image_source(&dir, project.as_ref(), address)?;
             images.borrow_mut().preview(source, &handle)
         }
     }
@@ -32,7 +36,7 @@ impl Workspace {
     pub fn copy_image(&mut self, address: &str) {
         let ed = self.session.get_mut().active();
         let dir = ed.path.parent().unwrap_or(Path::new(""));
-        let Some(source) = image_source(dir, address) else {
+        let Some(source) = image_source(dir, ed.project_images().as_ref(), address) else {
             ed.msg = "Copy image: expected a relative PNG path or HTTPS URL".into();
             return;
         };
@@ -90,11 +94,12 @@ impl Workspace {
     }
 }
 
-pub fn paste_png(editor: &mut Editor, bytes: &[u8]) {
-    paste_image(editor, || decode_clipboard(bytes));
+pub fn paste_png(session: &mut Session, bytes: &[u8]) {
+    paste_image(session, || decode_clipboard(bytes));
 }
 
-pub fn paste(editor: &mut Editor) {
+pub fn paste(session: &mut Session) {
+    let editor = session.active();
     let mut clipboard = match Clipboard::new() {
         Ok(clipboard) => clipboard,
         Err(err) => {
@@ -106,7 +111,7 @@ pub fn paste(editor: &mut Editor) {
         editor.clipboard_paste(text);
         return;
     }
-    paste_image(editor, || {
+    paste_image(session, || {
         let formats = clipboard_available_formats();
         for mime in ["image/png", "image/jpeg", "image/webp"] {
             if formats.iter().any(|f| f == mime)

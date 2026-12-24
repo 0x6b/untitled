@@ -20,7 +20,11 @@ use tokio::{
     runtime::{Builder, Runtime},
     sync::Semaphore,
 };
-use untitled_core::editor::{Editor, is_markdown};
+use untitled_core::editor::{
+    Editor, is_markdown,
+    remote::ProjectImages,
+    session::{Session, WorkspaceId},
+};
 
 use super::ReadyImage;
 
@@ -35,8 +39,16 @@ pub(super) fn decode_clipboard(bytes: &[u8]) -> io::Result<DynamicImage> {
     reader.decode().map_err(io::Error::other)
 }
 
-pub(super) fn paste_image(editor: &mut Editor, read: impl FnOnce() -> io::Result<DynamicImage>) {
+pub(super) fn paste_image(session: &mut Session, read: impl FnOnce() -> io::Result<DynamicImage>) {
+    let remote = matches!(session.workspace_id(), WorkspaceId::Remote { .. });
+    let editor = session.active();
     if !editor.mode().is_editing() || editor.japanese_active_clause().is_some() {
+        return;
+    }
+    if remote {
+        if let Err(err) = read().and_then(|image| session.paste_remote_image(image)) {
+            session.active().msg = format!("Paste image: {err}");
+        }
         return;
     }
     if !editor.path.is_absolute() || !is_markdown(&editor.path) {
@@ -126,6 +138,7 @@ fn local_thumbnails_bound_both_file_and_decoded_size() -> io::Result<()> {
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub enum ImageSource {
     Local(PathBuf),
+    Project(ProjectImages, String),
     Remote(Url),
 }
 
@@ -135,11 +148,18 @@ pub struct ImageLinks {
 }
 
 impl ImageLinks {
-    pub fn add(&mut self, text: &str, range: Range<usize>, dir: &Path, url: &str) {
+    pub fn add(
+        &mut self,
+        text: &str,
+        range: Range<usize>,
+        dir: &Path,
+        project: Option<&ProjectImages>,
+        url: &str,
+    ) {
         if !text[range.clone()].contains('\n')
             && text[..range.start].rsplit('\n').next().unwrap().trim().is_empty()
             && text[range.end..].split('\n').next().unwrap().trim().is_empty()
-            && let Some(source) = image_source(dir, url)
+            && let Some(source) = image_source(dir, project, url)
         {
             self.links.push((range.start, source));
         }
@@ -156,7 +176,11 @@ impl ImageLinks {
     }
 }
 
-pub(super) fn image_source(dir: &Path, dest: &str) -> Option<ImageSource> {
+pub(super) fn image_source(
+    dir: &Path,
+    project: Option<&ProjectImages>,
+    dest: &str,
+) -> Option<ImageSource> {
     if let Ok(mut url) = Url::parse(dest)
         && remote_allowed(&url)
     {
@@ -165,6 +189,11 @@ pub(super) fn image_source(dir: &Path, dest: &str) -> Option<ImageSource> {
     }
     let url = percent_decode_str(dest).decode_utf8().ok()?;
     let path = Path::new(url.as_ref());
+    if let Some(project) = project {
+        let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+        return matches!(ext.as_str(), "png" | "jpeg" | "jpg" | "webp" | "gif")
+            .then(|| ImageSource::Project(project.clone(), url.into_owned()));
+    }
     // Reject URL schemes, drive prefixes and UNC paths on every platform.
     if !dir.is_absolute()
         || url.contains([':', '\\', '#', '?', '\0'])
@@ -249,6 +278,14 @@ impl ImageSource {
     async fn read(self) -> Result<(DynamicImage, Vec<u8>), ThumbnailError> {
         let (bytes, format) = match self {
             ImageSource::Local(path) => (read_local(path)?, image::ImageFormat::Png),
+            ImageSource::Project(project, path) => {
+                let bytes = project.read(&path).await.map_err(|_| Code("EIO"))?;
+                let format = image::ImageFormat::from_path(path).map_err(|_| Code("EINVAL"))?;
+                if guess_format(&bytes).ok() != Some(format) {
+                    return Err(Code("EINVAL"));
+                }
+                (bytes, format)
+            }
             ImageSource::Remote(url) => {
                 let bytes = IMAGE_RUNTIME
                     .as_ref()
