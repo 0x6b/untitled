@@ -18,7 +18,10 @@ use untitled_host::{clipboard::RichClipboard, open_external};
 
 #[cfg(all(target_os = "macos", feature = "ime"))]
 use crate::macos_ime::install;
-use crate::{GuiCommand, K, Mode, Mods, Panel, SidebarFocus, Workspace, inline_images::paste};
+use crate::{
+    GuiCommand, K, Mode, Mods, Panel, SidebarFocus, Workspace, inline_images::paste,
+    review::manuscript,
+};
 
 #[derive(Default, PartialEq)]
 pub(super) enum ShiftTap {
@@ -237,7 +240,8 @@ impl Workspace {
                 self.before_suggestion_input();
                 paste(self.session.get_mut());
             }
-            Lint | LintProject | StopLint | ToggleReview | CancelReview | NextReview | PreviousReview => {
+            Lint | LintProject | StopLint | ToggleReview | CancelReview | NextReview
+            | PreviousReview => {
                 self.review_command(command);
             }
         }
@@ -394,7 +398,11 @@ impl Workspace {
         if self.shift_tap == ShiftTap::Armed {
             self.shift_tap = ShiftTap::Cancelled;
         }
-        if self.editor_menu.is_some() || self.panels.workspace_menu || self.composing() {
+        if self.editor_menu.is_some()
+            || self.panels.workspace_menu
+            || self.panels.network_menu
+            || self.composing()
+        {
             return false;
         }
         if self.session.get_mut().active().pending() == Pending::Reload {
@@ -764,7 +772,7 @@ impl Workspace {
                     .reviews
                     .get_mut()
                     .get(ed.buffer.document_id())
-                    .is_some_and(crate::review::manuscript)
+                    .is_some_and(manuscript)
             {
                 ed.finish_command();
                 return self.accept_manuscript_batch();
@@ -774,7 +782,7 @@ impl Workspace {
                     .reviews
                     .get_mut()
                     .get(ed.buffer.document_id())
-                    .is_some_and(crate::review::manuscript)
+                    .is_some_and(manuscript)
                 && let Some(cmd @ (Builtin::Accept | Builtin::Decline | Builtin::Cancel)) =
                     Builtin::lookup(ed.cmd.trim())
             {
@@ -801,9 +809,9 @@ impl Workspace {
                 Ok(String::new())
             }
             ClipboardRequest::ReadMarkdown => self.clipboard.markdown(),
-            ClipboardRequest::ReadText => Clipboard::new()
-                .and_then(|mut c| c.get_text())
-                .map_err(Error::other),
+            ClipboardRequest::ReadText => {
+                Clipboard::new().and_then(|mut c| c.get_text()).map_err(Error::other)
+            }
         };
         if let Some(outcome) = session.editor_key(key, mods, &mut self.register, clipboard) {
             return self.finish(outcome, tx);
@@ -840,16 +848,12 @@ impl Workspace {
                 let index = self.session.get_mut().panes.active();
                 self.close(index, LastTab::NewScratch, tx);
             }
-            Outcome::ShowNetwork => self.session.get_mut().show_network(&self.network),
+            Outcome::ShowNetwork => self.panels.network_menu = true,
             Outcome::LoginNetwork => {
-                self.session
-                    .get_mut()
-                    .login_network(&mut self.network, &self.file);
+                self.session.get_mut().login_network(&mut self.network, &self.file);
             }
             Outcome::LogoutNetwork => {
-                self.session
-                    .get_mut()
-                    .logout_network(&mut self.network, &self.file);
+                self.session.get_mut().logout_network(&mut self.network, &self.file);
             }
             Outcome::CloseFolder => self.close_project(false, tx),
             Outcome::QuitAll => tx.request_quit(),

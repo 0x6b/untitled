@@ -19,6 +19,10 @@ icon!(FILE_CODE, "file_code");
 icon!(FILE_IMAGE, "image");
 icon!(OUTLINE, "list_tree");
 icon!(CLOCK, "clock");
+pub static NETWORK: Icon =
+    Icon::svg("untitled-network", include_str!("../../../assets/icons/network.svg"));
+pub static NETWORK_OFF: Icon =
+    Icon::svg("untitled-network-off", include_str!("../../../assets/icons/network_off.svg"));
 icon!(EYE, "eye");
 icon!(TERMINAL, "tool_terminal");
 icon!(SPARKLE, "sparkle");

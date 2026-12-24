@@ -3,6 +3,8 @@ use std::fs::create_dir;
 #[cfg(test)]
 use std::fs::write;
 #[cfg(test)]
+use std::io::Error;
+#[cfg(test)]
 use std::time::{Duration, SystemTime};
 use std::{
     path::{Path, PathBuf},
@@ -10,7 +12,6 @@ use std::{
     time::Instant,
 };
 
-use crate::review::Review;
 #[cfg(test)]
 use rune::PointerButton;
 #[cfg(test)]
@@ -28,17 +29,111 @@ use untitled_core::editor::panes::Panes::Split;
 #[cfg(test)]
 use untitled_core::test_support::{temp_project, tempdir};
 #[cfg(test)]
+use untitled_network::Network;
+#[cfg(test)]
 use untitled_review::ChangeSet;
+#[cfg(test)]
+use untitled_workspace::RepositoryReply;
 
 #[cfg(test)]
 use crate::markdown::MarkdownView;
 use crate::{
     GuiCommand, Mode, OS_IME, Panel, Session, SidebarFocus, Workspace, WorkspaceId, app, context,
     review,
+    review::Review,
     view::{self, TITLE_HEIGHT},
 };
 #[cfg(feature = "ime")]
 use crate::{K, Mods};
+
+#[test]
+fn network_selector_opens_from_command_even_when_off() {
+    let dir = temp_project().unwrap();
+    let db = dir.path().join("client.sqlite");
+    let client = Session::open_locked(&db, vec![], |_| {}).unwrap();
+    let mut rt = app(client, db, None).headless_runtime((760., 420.), Env::new(false, 2.));
+    rt.frame(0.2);
+    rt.update(|_, tx| tx.focus("workspace", false));
+    rt.frame(0.2);
+    let trigger = "network-selector-trigger";
+    let (x, y) = rt.find(trigger).unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.2);
+    assert!(rt.find("network-login").is_some());
+    assert!(rt.find("network-logout").is_none());
+    rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
+    rt.frame(0.2);
+    assert!(!rt.state.panels.network_menu);
+    assert!(!rt.state.session.get_mut().network_enabled());
+    for key in [Key::Escape, Key::Text(":show-network".into()), Key::Enter] {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.2);
+    }
+    rt.frame(0.2);
+    assert!(rt.find("network-selector-content").unwrap().1 < rt.find(trigger).unwrap().1);
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Off")));
+    rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
+    rt.frame(0.2);
+    assert!(rt.find(trigger).is_some());
+    assert_eq!(rt.presented_focus_key(), Some("workspace"));
+}
+
+#[test]
+fn network_selector_updates_while_open_and_dismisses_on_outside_press() {
+    let dir = temp_project().unwrap();
+    let root = dir.path().join("Field notes");
+    create_dir(&root).unwrap();
+    let mut owner =
+        Session::open_locked(&dir.path().join("owner.sqlite"), vec![root], |_| {}).unwrap();
+    let db = dir.path().join("client.sqlite");
+    let mut client = Session::open_locked(&db, vec![], |_| {}).unwrap();
+    let (net, mut peer) = Network::pair();
+    client.enable_test_peer();
+    owner.enable_test_peer();
+    let mut rt = app(client, db, None).headless_runtime((760., 420.), Env::new(true, 2.));
+    rt.state.network = net;
+    rt.frame(0.);
+    rt.update(|s, tx| {
+        s.changed(tx);
+        tx.focus("workspace", false);
+    });
+    rt.frame(0.2);
+    let click = |rt: &mut Runtime<Workspace>, (x, y)| {
+        rt.pointer_down(x, y);
+        rt.frame(0.02);
+        rt.pointer_up(x, y);
+        rt.frame(0.2);
+    };
+    let trigger = rt.find("network-selector-trigger").unwrap();
+    assert!(rt.find("workspace-switcher-trigger").unwrap().0 < trigger.0);
+    assert!(trigger.0 < rt.find("files").unwrap().0);
+    click(&mut rt, trigger);
+    assert!(rt.find("network-selector-content").is_some());
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Checking…")));
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !["Field notes", "Last checked"].iter().all(|term| {
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref().is_some_and(|t| t.contains(term)))
+    }) {
+        assert!(Instant::now() < deadline);
+        owner.poll_network(&mut peer);
+        rt.update(|s, tx| s.changed(tx));
+        rt.frame(0.05);
+        sleep(Duration::from_millis(2));
+    }
+    click(&mut rt, (40., 80.));
+    assert!(!rt.state.panels.network_menu);
+    assert_eq!(rt.presented_focus_key(), Some("workspace"));
+    click(&mut rt, trigger);
+    assert!(rt.find("network-login").is_none());
+    let logout = rt.find("network-logout").unwrap();
+    click(&mut rt, logout);
+    assert!(!rt.state.panels.network_menu);
+    assert_eq!(rt.state.network.connection(), untitled_network::Connection::Off);
+    assert!(!rt.state.session.get_mut().network_enabled());
+}
 
 #[test]
 fn remote_ed_streams_into_the_sidebar_and_reviews_without_saving() {
@@ -53,14 +148,16 @@ fn remote_ed_streams_into_the_sidebar_and_reviews_without_saving() {
         let reply = match args["operation"].as_str() {
             None if tool == "review" => {
                 assert_eq!(args["message"], "季節");
-                return Ok(AssistantReply::Repository(untitled_workspace::RepositoryReply {
-                    display: "Git · chapter.md\n-春\n+夏".into(), token: Some("review-state".into()),
+                return Ok(AssistantReply::Repository(RepositoryReply {
+                    display: "Git · chapter.md\n-春\n+夏".into(),
+                    token: Some("review-state".into()),
                 }));
             }
             None if tool == "commit" => {
                 assert_eq!(args["decision"], "cancel");
-                return Ok(AssistantReply::Repository(untitled_workspace::RepositoryReply {
-                    display: "Cancelled".into(), token: None,
+                return Ok(AssistantReply::Repository(RepositoryReply {
+                    display: "Cancelled".into(),
+                    token: None,
                 }));
             }
             Some("skills") => EdReply::Skills(vec![("owner-only".into(), "Season".into(), None)]),
@@ -86,27 +183,37 @@ fn remote_ed_streams_into_the_sidebar_and_reviews_without_saving() {
             Some("resume") => {
                 assert_eq!(args["selected"], json!([17, 3]));
                 EdReply::Update(Box::new(EdUpdate {
-                    done: true, thread: Some(17), prompt: Some("春".into()),
-                    delta: "夏".into(), previous: Some(vec![]), ..Default::default()
+                    done: true,
+                    thread: Some(17),
+                    prompt: Some("春".into()),
+                    delta: "夏".into(),
+                    previous: Some(vec![]),
+                    ..Default::default()
                 }))
             }
             Some("start") => EdReply::Update(Box::new(EdUpdate {
-                delta: "季節を".into(), ..Default::default()
+                delta: "季節を".into(),
+                ..Default::default()
             })),
             Some("read") => EdReply::Update(Box::new(EdUpdate {
-                done: true, delta: "そろえます。".into(),
+                done: true,
+                delta: "そろえます。".into(),
                 changes: Some(vec![
                     EdSuggestion {
-                        item: 0, reason: "冒頭の季節を変更".into(), edits: vec![(0..3, "初夏".into())],
+                        item: 0,
+                        reason: "冒頭の季節を変更".into(),
+                        edits: vec![(0..3, "初夏".into())],
                     },
                     EdSuggestion {
-                        item: 0, reason: "結びも同じ季節に".into(), edits: vec![(17..20, "夏".into())],
+                        item: 0,
+                        reason: "結びも同じ季節に".into(),
+                        edits: vec![(17..20, "夏".into())],
                     },
                 ]),
                 ..Default::default()
             })),
             Some("decide") => EdReply::Empty,
-            _ => return Err(std::io::Error::other("Unexpected request")),
+            _ => return Err(Error::other("Unexpected request")),
         };
         Ok(AssistantReply::Ed(reply))
     });
@@ -118,7 +225,8 @@ fn remote_ed_streams_into_the_sidebar_and_reviews_without_saving() {
     write(&file, original).unwrap();
     let db = dir.path().join("client.sqlite");
     let mut client = Session::open_locked(&db, vec![], |_| {}).unwrap();
-    let mut owner = Session::open_locked(&dir.path().join("owner.sqlite"), vec![root], |_| {}).unwrap();
+    let mut owner =
+        Session::open_locked(&dir.path().join("owner.sqlite"), vec![root], |_| {}).unwrap();
     let (mut net, mut peer) = Network::pair();
     client.enable_test_peer();
     owner.enable_test_peer();
@@ -141,11 +249,17 @@ fn remote_ed_streams_into_the_sidebar_and_reviews_without_saving() {
     rt.frame(0.);
     let mut wait_for = |rt: &mut Runtime<Workspace>, key: &str| {
         loop {
-            assert!(Instant::now() < deadline, "{key}: {}", rt.state.session.get_mut().active().msg);
+            assert!(
+                Instant::now() < deadline,
+                "{key}: {}",
+                rt.state.session.get_mut().active().msg
+            );
             owner.poll_network(&mut peer);
             rt.update(|s, tx| s.changed(tx));
             rt.frame(0.05);
-            if rt.find(key).is_some() { break; }
+            if rt.find(key).is_some() {
+                break;
+            }
             sleep(Duration::from_millis(2));
         }
     };
@@ -154,7 +268,9 @@ fn remote_ed_streams_into_the_sidebar_and_reviews_without_saving() {
         s.gui(GuiCommand::ListChats, tx);
     });
     wait_for(&mut rt, "history");
-    rt.update(|s, tx| { s.chat_key(KeyCode::Char('R'), KeyModifiers::SHIFT, tx); });
+    rt.update(|s, tx| {
+        s.chat_key(KeyCode::Char('R'), KeyModifiers::SHIFT, tx);
+    });
     wait_for(&mut rt, "history-edit");
     rt.key(KeyEvent { key: Key::Enter, mods: rune::Mods::NONE });
     loop {
@@ -165,7 +281,9 @@ fn remote_ed_streams_into_the_sidebar_and_reviews_without_saving() {
             break;
         }
     }
-    rt.update(|s, tx| { s.chat_key(KeyCode::Enter, KeyModifiers::NONE, tx); });
+    rt.update(|s, tx| {
+        s.chat_key(KeyCode::Enter, KeyModifiers::NONE, tx);
+    });
     while rt.state.session.get_mut().manuscript_running() {
         wait_for(&mut rt, "prompt");
     }
@@ -175,7 +293,11 @@ fn remote_ed_streams_into_the_sidebar_and_reviews_without_saving() {
         s.chat_paste("春");
     });
     wait_for(&mut rt, "hit-0");
-    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("17:3  春 · 夏")));
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("17:3  春 · 夏"))
+    );
     for command in ["/commit", "/commit 季節"] {
         rt.update(|s, tx| {
             s.chat_key(KeyCode::Esc, KeyModifiers::NONE, tx);
@@ -207,7 +329,10 @@ fn remote_ed_streams_into_the_sidebar_and_reviews_without_saving() {
         rt.frame(0.05);
         sleep(Duration::from_millis(2));
     }
-    assert_eq!(rt.state.session.get_mut().manuscript_messages().last().unwrap().1, "季節をそろえます。");
+    assert_eq!(
+        rt.state.session.get_mut().manuscript_messages().last().unwrap().1,
+        "季節をそろえます。"
+    );
     assert!(rt.find("accept").is_some(), "{}", rt.state.session.get_mut().active().msg);
     rt.state.decide_review(true);
     rt.state.review_command(GuiCommand::CancelReview);
@@ -956,7 +1081,9 @@ fn empty_select_palette_shows_and_reuses_the_last_search() {
 fn ui_and_editor_prefer_bundled_faces() {
     let mut rt = editor("");
     let ui = TextStyle::new(16., 400.);
-    let preview = MarkdownView::preview(&Kit::neutral(false), 640., 16.).style.body_text_style();
+    let preview = MarkdownView::preview(&Kit::neutral(false), 640., 16.)
+        .style
+        .body_text_style();
     let sans: &[u8] = include_bytes!("../../../assets/fonts/WarpnineSans-VF.ttf");
     let mono: &[u8] = include_bytes!("../../../assets/fonts/WarpnineMono-Regular.ttf");
     let jetbrains: &[u8] = include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
@@ -1335,7 +1462,10 @@ fn ctrl_backspace_toggles_history_but_deletes_a_word_in_the_prompt() {
     rt.frame(0.2);
     assert!(rt.find("history-panel").is_none() && rt.state.sidebar_focus.is_none());
 
-    rt.key(KeyEvent { key: Key::Text(":open draft".into()), mods: rune::Mods::NONE });
+    rt.key(KeyEvent {
+        key: Key::Text(":open draft".into()),
+        mods: rune::Mods::NONE,
+    });
     rt.frame(0.2);
     assert_eq!(rt.state.session.get_mut().active().cmd, "open draft");
     rt.key(backspace());
@@ -2296,7 +2426,11 @@ fn tab_titles_ignore_editor_font_and_zoom() {
             assert_eq!(style.size, 11.);
             assert_eq!(style.family.as_deref(), Some("Warpnine Sans"));
         }
-        elements.iter().find(|e| e.key.as_deref() == Some("t-0")).unwrap().rect
+        elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("t-0"))
+            .unwrap()
+            .rect
     };
     let initial = check(&rt);
     rt.key(KeyEvent { key: Key::Command('='), mods: rune::Mods::CTRL });

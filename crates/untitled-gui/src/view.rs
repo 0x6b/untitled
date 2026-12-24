@@ -6,7 +6,8 @@ use rune::{
 };
 use rune_kit::{
     Button, ControlSize, Dialog, IconButton, IconButtonVariant, KeybindMetrics, Kit, MenuItem,
-    Placement, SidebarHeader, Toast, ToastRegion,
+    Placement, Popover, SidebarHeader, Toast, ToastRegion,
+    popover::fit_scroll,
     shell::{
         SplitPane, SplitView, TabItem, TabOrientation, TabOverflow::Scroll, TabStrip,
         WindowTitlebar,
@@ -25,19 +26,22 @@ use crate::{
     Panel, Session, SidebarFocus, Workspace,
     chat::search_preview,
     context::Menu,
+    font::{MONO, SANS},
     icons::{
-        CHEVRON_DOWN, CHEVRON_RIGHT, CLOCK, CLOSE, EYE, FOLDER, OUTLINE, PLUS, SPARKLE, TERMINAL,
+        CHEVRON_DOWN, CHEVRON_RIGHT, CLOCK, CLOSE, EYE, FOLDER, NETWORK, NETWORK_OFF, OUTLINE,
+        PLUS, SPARKLE, TERMINAL,
     },
     inline_images::paste_png,
     palette::build,
     pane::candidates,
+    review::change_colors,
     search::panel,
     sidebar::FilePreview,
 };
 
 const DIVIDER: f32 = 1.;
 static APP_ICON: Icon = Icon::svg("untitled", include_str!("../../../assets/icon/untitled.svg"));
-pub const PANEL_BUTTONS: f32 = 134.;
+pub const PANEL_BUTTONS: f32 = 156.;
 pub const TITLE_HEIGHT: f32 = if cfg!(target_os = "macos") { 34. } else { 28. };
 
 const MIN_ZOOM: i8 = -5;
@@ -149,8 +153,7 @@ impl Metrics {
             if matches!(el.key_ref(), Some("label" | "label-rest"))
                 && let Some(text) = &mut el.text
             {
-                let style =
-                    TextStyle { size: 11., ..text.style }.family(Family::Named(crate::font::SANS));
+                let style = TextStyle { size: 11., ..text.style }.family(Family::Named(SANS));
                 text.set_style(style);
             }
             for child in &mut el.children {
@@ -213,7 +216,7 @@ impl Metrics {
         });
         let active = session.panes.active().to_string();
         let mut tab_kit = kit.clone();
-        tab_kit.ty.ui_compact = kit.ty.ui_compact.family(Family::Named(crate::font::MONO));
+        tab_kit.ty.ui_compact = kit.ty.ui_compact.family(Family::Named(MONO));
         let tabs = TabStrip::new("tabs", TabOrientation::Horizontal)
             .tabs(items)
             .active(Some(&active))
@@ -304,6 +307,111 @@ impl Metrics {
             .variant(IconButtonVariant::Ghost)
     }
 
+    fn network_selector(
+        self,
+        session: &Session,
+        state: &Workspace,
+        kit: &Kit,
+        layer: &mut Vec<El>,
+    ) -> El {
+        use untitled_network::Connection;
+        let open = state.panels.network_menu;
+        let connection = state.network.connection();
+        let (glyph, color, label) = match connection {
+            Connection::Off => (&NETWORK_OFF, self.status_color(), "Network off: log in"),
+            Connection::Connecting => (&CLOCK, self.status_color(), "Network: connecting"),
+            Connection::LookingForPeers => {
+                (&NETWORK, self.status_color(), "Network: looking for editors")
+            }
+            Connection::Connected => (&NETWORK, change_colors(kit).1, "Network: connected"),
+        };
+        let mut button_kit = kit.clone();
+        button_kit.c.text_base = color;
+        let trigger = self
+            .panel_button(&button_kit, glyph)
+            .label(label)
+            .help(label)
+            .pressed(open)
+            .on_press(|s: &mut Workspace, _: &mut Tx| {
+                if !s.composing() {
+                    s.panels.network_menu = !s.panels.network_menu;
+                }
+            })
+            .build(&button_kit);
+        let mut popup = Popover::new("network-selector")
+            .trigger(trigger)
+            .open(open)
+            .label("Network")
+            .placement(Placement::TopEnd)
+            .focus_return_key("workspace")
+            .close_on_escape(true)
+            .width(360.)
+            .padding(12.)
+            .on_close_tx(|s: &mut Workspace, tx| {
+                s.panels.network_menu = false;
+                tx.focus("workspace", false);
+            });
+        if open {
+            let mut rows = col().gap(8.);
+            for (label, detail, action) in session.network_rows(&state.network) {
+                let mut line = row()
+                    .gap(12.)
+                    .child(
+                        text(label)
+                            .font(kit.ty.body_medium)
+                            .color(kit.c.text_base)
+                            .w(88.)
+                            .wrap(),
+                    )
+                    .child(text(detail).font(kit.ty.ui).color(kit.c.text_muted).grow(1.).wrap());
+                if let Some(action) = action {
+                    line = line.child(
+                        Button::new(action.label())
+                            .control_size(ControlSize::Small)
+                            .on_press(move |s: &mut Workspace, tx: &mut Tx| {
+                                if s.session.get_mut().network_action(&action) {
+                                    s.panels.network_menu = false;
+                                    tx.focus("workspace", false);
+                                }
+                                s.changed(tx);
+                            })
+                            .build(kit),
+                    );
+                }
+                rows = rows.child(line);
+            }
+            let mut actions = row().gap(8.);
+            if connection == Connection::Off {
+                actions = actions.child(
+                    Button::new("Log in")
+                        .control_size(ControlSize::Small)
+                        .on_press(|s: &mut Workspace, tx: &mut Tx| {
+                            s.session.get_mut().confirm_network_login(&mut s.network, &s.file);
+                            s.changed(tx);
+                        })
+                        .build(kit)
+                        .key("network-login"),
+                );
+            }
+            if connection != Connection::Off || session.network_enabled() {
+                actions = actions.child(
+                    Button::new("Log out")
+                        .control_size(ControlSize::Small)
+                        .on_press(|s: &mut Workspace, tx: &mut Tx| {
+                            s.session.get_mut().logout_network(&mut s.network, &s.file);
+                            s.panels.network_menu = false;
+                            tx.focus("workspace", false);
+                            s.changed(tx);
+                        })
+                        .build(kit)
+                        .key("network-logout"),
+                );
+            }
+            popup = popup.child(fit_scroll(rows.child(actions)));
+        }
+        popup.build(kit, layer)
+    }
+
     fn workspace_selector(
         self,
         session: &Session,
@@ -378,7 +486,7 @@ impl Metrics {
             menu = menu
                 .separator()
                 .item(item("Open Folder…".into(), WorkspaceAction::Open).key("open-folder"));
-            if session.project_root().is_some() {
+            if session.in_project() {
                 menu = menu
                     .item(item("Close Folder".into(), WorkspaceAction::Close).key("close-folder"));
             }
@@ -390,13 +498,14 @@ impl Metrics {
         self,
         state: &Workspace,
         kit: &Kit,
+        network: El,
         preview: bool,
         files: bool,
         project: bool,
     ) -> El {
         let mut kit = kit.clone();
         kit.c.text_base = self.status_color();
-        let mut bar = row().key("panel-buttons").gap(2.).items_center();
+        let mut bar = row().key("panel-buttons").gap(2.).items_center().child(network);
         for (key, label, panel) in [
             ("files", "Explorer", Panel::Files),
             ("toggle-outline", "Outline", Panel::Outline),
@@ -451,6 +560,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             && s.preedit.is_empty()
             && s.editor_menu.is_none()
             && !s.panels.workspace_menu
+            && !s.panels.network_menu
             && s.lightbox.is_none()
             && session.active().pending() != Pending::Reload,
     );
@@ -468,8 +578,14 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let cell = font * (9. / 16.);
     let name = session.workspace_name();
     let project = session.in_project();
-    let buttons = if project { PANEL_BUTTONS } else { PANEL_BUTTONS - 22. };
-    let mut m = Metrics { font, line, cell, theme, status_width: width - buttons };
+    let buttons = PANEL_BUTTONS - if project { 0. } else { 22. };
+    let mut m = Metrics {
+        font,
+        line,
+        cell,
+        theme,
+        status_width: width - buttons,
+    };
     let selector_cell = m.compact().ui().size * 0.6;
     let selector_width = (name.width() as f32 * selector_cell + 12.).ceil().min(width * 0.25);
     m.status_width = (m.status_width - selector_width).max(0.);
@@ -801,6 +917,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 .build(&kit),
         );
     }
+    let network_selector = m.network_selector(&session, s, &kit, &mut layer);
     let selector = m.compact().workspace_selector(
         &session,
         s.panels.workspace_menu,
@@ -849,7 +966,10 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 .items_center()
                 .child(status.expect("focused pane"))
                 .child(selector)
-                .child(m.panel_buttons(s, &kit, preview, files, project).w(buttons)),
+                .child(
+                    m.panel_buttons(s, &kit, network_selector, preview, files, project)
+                        .w(buttons),
+                ),
         )
         .children(layer)
         .on_wheel(move |s: &mut Workspace, w, tx| {

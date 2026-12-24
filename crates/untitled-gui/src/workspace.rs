@@ -27,13 +27,14 @@ use untitled_assistant::definitions::Definitions;
 use untitled_core::{
     editor::{
         DocumentId, Pending,
-        session::{Session, WorkspaceId},
+        session::{LastTab, Session, WorkspaceId},
     },
     watch::sync,
 };
 use untitled_host::{
     clipboard::RichClipboard, runtime_log::failure, startup::Weather, watch::DiskWatch,
 };
+use untitled_network::Network;
 use untitled_presentation::TabOrder;
 
 use crate::{
@@ -93,7 +94,7 @@ pub(super) struct Workspace {
     pub(super) session: RefCell<Session>,
     last_focus: (DocumentId, bool),
     pub(super) file: PathBuf,
-    pub(super) network: untitled_network::Network,
+    pub(super) network: Network,
     pub(super) font: Font,
     pub(super) handle: AppHandle<Self>,
     pub(super) register: Vec<String>,
@@ -196,10 +197,12 @@ impl Workspace {
         let handle = self.handle.clone();
         self.network.set_waker(move || {
             handle.update_if(|s, tx| {
-                if s.composing() || !s.session.get_mut().poll_network(&mut s.network) {
+                if s.composing() {
                     return false;
                 }
-                s.changed(tx);
+                if s.session.get_mut().poll_network(&mut s.network) {
+                    s.changed(tx);
+                }
                 true
             });
         });
@@ -210,7 +213,7 @@ impl Workspace {
         if !self.composing() {
             self.session.get_mut().poll_network(&mut self.network);
             while let Some(index) = self.session.get_mut().take_saved_tab() {
-                self.close(index, untitled_core::editor::session::LastTab::NewScratch, tx);
+                self.close(index, LastTab::NewScratch, tx);
             }
             self.attach_manuscript_review();
         }
@@ -275,12 +278,14 @@ impl Workspace {
             );
             self.sidebar_focus = None;
             self.panels.workspace_menu = false;
+            self.panels.network_menu = false;
             self.panels.reset();
             self.nes.clear();
             sync(&mut session.tabs, false, failure);
         }
         let files_focused = self.sidebar_focus == Some(SidebarFocus::Files);
-        self.browser.update(session, &self.network, self.panels.files, files_focused, tx);
+        self.browser
+            .update(session, &self.network, self.panels.files, files_focused, tx);
         self.sync_history();
     }
 
@@ -307,6 +312,7 @@ impl Workspace {
         if cfg!(feature = "ime")
             && self.editor_menu.is_none()
             && !self.panels.workspace_menu
+            && !self.panels.network_menu
             && ed.pending() != Pending::Reload
             && !self.chat.renaming()
             && !self.terminal.get_mut().focused()
@@ -377,7 +383,7 @@ pub(super) fn app(
             },
             last_focus: (session.active().buffer.document_id().clone(), false),
             session: RefCell::new(session),
-            network: untitled_network::Network::resume(&file),
+            network: Network::resume(&file),
             file,
             font,
             handle,
