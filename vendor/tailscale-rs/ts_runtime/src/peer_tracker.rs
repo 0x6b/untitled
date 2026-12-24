@@ -96,6 +96,17 @@ mod msg_impl {
 
     #[kameo::messages]
     impl PeerTracker {
+        /// Return a snapshot of peers currently in the map.
+        #[message]
+        pub fn snapshot_peers(&self) -> Vec<Node> {
+            let txn = self.env.kv_store().begin_ro_transaction(KV_OWNER);
+            let mut peers = Vec::new();
+            for (_, peer) in &txn.Peers {
+                peers.push(peer.clone());
+            }
+            peers
+        }
+
         /// Lookup a peer by name.
         ///
         /// Waits until we've received at least one peer update from control.

@@ -332,6 +332,15 @@ impl Device {
             .ok_or(Error::Internal(InternalErrorKind::Actor))
     }
 
+    /// Snapshot of currently visible peers. May be empty during startup.
+    pub async fn peers(&self) -> Result<Vec<NodeInfo>, Error> {
+        self.runtime()?
+            .ask(ts_runtime::peer_tracker::SnapshotPeers)
+            .await
+            .map_err(ts_runtime::Error::from)
+            .map_err(Into::into)
+    }
+
     /// Look up a peer by name.
     pub async fn peer_by_name(&self, name: &str) -> Result<Option<NodeInfo>, Error> {
         self.runtime()?

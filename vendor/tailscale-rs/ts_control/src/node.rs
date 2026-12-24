@@ -148,6 +148,10 @@ pub struct Node {
     pub stable_id: StableId,
     /// The node's hostname.
     pub hostname: String,
+    /// User ID from the control server.
+    pub user: i64,
+    /// User who shared the node, or zero for an unshared node.
+    pub sharer: i64,
 
     /// The node's capability version.
     pub capability_version: CapabilityVersion,
@@ -334,6 +338,8 @@ impl From<&ts_control_serde::Node<'_>> for Node {
             id: value.id,
             stable_id: StableId(value.stable_id.0.to_string()),
             hostname: hostname.to_owned(),
+            user: value.user,
+            sharer: value.sharer,
 
             capability_version: value.cap,
 
