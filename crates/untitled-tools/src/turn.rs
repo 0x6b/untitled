@@ -22,10 +22,11 @@ use untitled_core::{
     },
     uri::Uri,
 };
+use untitled_review::{ChangeSet, ProjectEdits};
 
 use super::{
     lines::{Lines, Matches, Outline, SelectionPage, TextPage, excerpt},
-    project::{Project, ProjectEdits},
+    project::Project,
     tools::{
         self, CreateScratch, Cursor, Find, GetOutline, Page, ProposeEdits, ReadConversation,
         ReadDocument, ReadProjectFile, ReadUri, Scope, Search, SearchConversations,
@@ -94,12 +95,6 @@ pub struct ProposedEdit {
     range: Range<usize>,
     replacement: String,
     set: usize,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct ChangeSet {
-    pub reason: String,
-    pub edits: Vec<(Range<usize>, String)>,
 }
 
 pub enum Action {

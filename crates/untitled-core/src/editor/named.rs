@@ -145,6 +145,7 @@ commands!(GuiCommand {
     LintProject: "lint-project",
     StopLint: "stop-lint",
     ToggleReview: "toggle-review",
+    CancelReview: "cancel-review",
     ToggleSuggestions: "toggle-suggestions",
     ToggleInputOrigins: "toggle-input-origins",
     ToggleImeDecisions: "toggle-ime-decisions",

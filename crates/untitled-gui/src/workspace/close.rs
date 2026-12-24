@@ -1,5 +1,5 @@
+use crate::review::Review;
 use rune::{QuitResponse, Tx};
-use untitled_assistant::review::Review;
 use untitled_core::editor::session::LastTab;
 
 use super::Workspace;

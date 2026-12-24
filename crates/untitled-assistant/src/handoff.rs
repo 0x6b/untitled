@@ -5,7 +5,7 @@ use untitled_markdown::last_comparison;
 use untitled_openai::{Message, Role, structured_chat};
 use untitled_store::chat::Thread;
 
-use crate::{ed, review::Review};
+use crate::ed::{self, Review};
 
 pub struct Handoff {
     messages: Vec<Message>,
@@ -23,7 +23,7 @@ impl Handoff {
         if thread.messages.iter().all(|m| m.content.trim().is_empty()) {
             return Err("There is no conversation to hand off.".into());
         }
-        if review.is_some_and(|r| r.pending_for(thread.id)) {
+        if review.is_some_and(|r| r.context.is_some_and(|(id, _)| id == thread.id) && r.busy()) {
             return Err("Finish Review before handing off this conversation.".into());
         }
         Ok(Self { messages: ed::messages(thread) })
@@ -110,8 +110,8 @@ mod tests {
     use tempfile::tempdir;
     use untitled_core::editor::session::Session;
     use untitled_markdown::{Section, reply_sections};
+    use untitled_review::ChangeSet;
     use untitled_store::chat::{Message, Role};
-    use untitled_tools::ChangeSet;
 
     use super::*;
 
@@ -182,7 +182,7 @@ mod tests {
         let other = Thread { id: 8, ..source() };
         assert!(Handoff::prepare(&other, Some(&review)).is_ok());
         review.decide(editor, false);
-        thread.messages[1].review = review.snapshot();
+        thread.messages[1].review = ed::review_snapshot(&review);
         let content = Handoff::prepare(&thread, Some(&review))
             .unwrap()
             .run(

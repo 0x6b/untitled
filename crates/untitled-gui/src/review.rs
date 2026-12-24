@@ -15,8 +15,9 @@ use rune_kit::{Kit, ScrollBar, SidebarHeader};
 #[cfg(feature = "textlint")]
 use tokio::runtime::Builder;
 use unicode_segmentation::UnicodeSegmentation;
-use untitled_assistant::review::{Fix, Review, Source, Status, changes};
 use untitled_core::editor::{Editor, named::GuiCommand};
+use untitled_review::{Fix, Status, changes};
+use untitled_store::chat::Decision;
 
 #[cfg(feature = "textlint")]
 use crate::textlint::lint;
@@ -25,6 +26,33 @@ use crate::{
     icons::{CHECK, CHEVRON_DOWN, CHEVRON_UP, CLOSE},
     view::Metrics,
 };
+
+pub(crate) use untitled_assistant::ed::Review;
+use untitled_workspace::ReviewBatch;
+
+pub(crate) fn open_form(review: &mut Review) -> std::io::Result<()> {
+    if review.batch.is_none() && review.pending_count() != 0 {
+        let form = ReviewBatch::open(review.pending_items())?;
+        review.batch = Some(form);
+    }
+    Ok(())
+}
+
+fn answer(review: &mut Review, accept: bool) -> std::io::Result<()> {
+    let item = review.active_id().ok_or(std::io::ErrorKind::InvalidInput)?;
+    open_form(review)?;
+    let mut form = review.batch.take().unwrap();
+    form.decide(item, accept, review.pending_items().map(|(id, _)| id))?;
+    review.batch = Some(form);
+    Ok(())
+}
+
+fn cancel_form(review: &mut Review) {
+    if let Some(form) = review.batch.take() {
+        // Closing the private session also discards the request if delivery fails.
+        let _ = form.cancel();
+    }
+}
 
 impl Workspace {
     pub fn decide_review(&mut self, accept: bool) {
@@ -44,16 +72,30 @@ impl Workspace {
             return;
         }
         let ed = session.active();
+        if let Err(err) = answer(review, accept) {
+            ed.msg = format!("Review answer failed: {err}");
+            return;
+        }
         ed.set_mode(Mode::Normal);
         ed.set_external_selection(marker.start..marker.start);
-        let decision = review.decide(ed, accept);
-        if let Some(decision) = decision
-            && !self.chat.record(decision)
+        let Some(decision) = review.decide(ed, accept) else {
+            review.batch = None;
+            ed.msg = "Change no longer applies. Check the document.".into();
+            return;
+        };
+        if let Some((thread, position)) = review.context
+            && !self.chat.record(Decision {
+                thread,
+                position,
+                item: decision.item,
+                accepted: decision.accepted,
+            })
         {
             ed.msg = "Review decision not saved. Check chat.sqlite.".into();
         }
         if review.pending_count() == 0 {
             review.visible = false;
+            review.batch = None;
         }
         if let Some(project) = project
             && review.active_marker().is_none()
@@ -66,6 +108,7 @@ impl Workspace {
 
     pub fn review_command(&mut self, cmd: GuiCommand) {
         match cmd {
+            GuiCommand::CancelReview => self.cancel_review(),
             #[cfg(feature = "textlint")]
             GuiCommand::Lint => self.start_lint(),
             #[cfg(feature = "textlint")]
@@ -74,7 +117,13 @@ impl Workspace {
             GuiCommand::StopLint => {
                 self.lint_run = None;
                 self.project_lint = None;
-                self.reviews.get_mut().retain(|_, review| review.message().is_some());
+                self.reviews.get_mut().retain(|_, review| {
+                    if review.context.is_some() {
+                        return true;
+                    }
+                    cancel_form(review);
+                    false
+                });
                 self.session.get_mut().active().msg = "Lint stopped".into();
             }
             #[cfg(not(feature = "textlint"))]
@@ -138,14 +187,14 @@ impl Workspace {
     fn start_lint(&mut self) {
         let editor = self.session.get_mut().active();
         if let Some(review) = self.reviews.get_mut().get(editor.buffer.document_id())
-            && review.message().is_some()
+            && review.context.is_some()
             && review.busy()
         {
             editor.msg = "Finish reviewing Ed’s proposals before running :lint".into();
             return;
         }
         let text = editor.buffer.text().to_owned();
-        let review = Review::start_lint(&mut editor.buffer);
+        let review = Review::start(&mut editor.buffer);
         let selection = editor.external_selection();
         let token = review.token();
         self.reviews
@@ -168,6 +217,9 @@ impl Workspace {
                         s.session.get_mut().tabs.iter_mut().find(|e| review.owns(&e.buffer))
                 {
                     review.finish(&mut editor.buffer, &text, result);
+                    if let Err(err) = open_form(review) {
+                        editor.msg = format!("Cannot open review: {err}");
+                    }
                     if review.visible
                         && editor.mode() == Mode::Normal
                         && editor.external_selection() == selection
@@ -338,11 +390,7 @@ impl ReviewCard for Review {
         let preview = self.preview();
         let fixes = preview.fixes;
         let pending = self.pending_count();
-        let mut title = match preview.source {
-            Source::Ed => "Review",
-            Source::Textlint => "Lint",
-        }
-        .to_owned();
+        let mut title = if self.context.is_some() { "Review" } else { "Lint" }.to_owned();
         if let Some(i) = preview.active {
             let _ = write!(title, " · {}/{}", i + 1, preview.total);
         }

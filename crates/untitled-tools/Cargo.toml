@@ -18,6 +18,7 @@ serde_json = { workspace = true, features = ["preserve_order"] }
 unicode-segmentation.workspace = true
 untitled-core.workspace = true
 untitled-markdown.workspace = true
+untitled-review.workspace = true
 untitled-store.workspace = true
 
 [dev-dependencies]

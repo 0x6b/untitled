@@ -10,6 +10,7 @@ use std::{
     time::Instant,
 };
 
+use crate::review::Review;
 #[cfg(test)]
 use rune::PointerButton;
 #[cfg(test)]
@@ -19,9 +20,6 @@ use rune::WheelEvent;
 use rune::{Env, Ime, Key, KeyEvent, PhysicalInput, PhysicalKeyCode, Runtime, Tx};
 #[cfg(test)]
 use rune_kit::Kit;
-#[cfg(test)]
-use untitled_assistant::review::ChangeSet;
-use untitled_assistant::review::Review;
 use untitled_core::editor::Pending;
 #[cfg(test)]
 use untitled_core::editor::named::WorkspaceCommand;
@@ -29,6 +27,8 @@ use untitled_core::editor::named::WorkspaceCommand;
 use untitled_core::editor::panes::Panes::Split;
 #[cfg(test)]
 use untitled_core::test_support::{temp_project, tempdir};
+#[cfg(test)]
+use untitled_review::ChangeSet;
 
 #[cfg(test)]
 use crate::markdown::MarkdownView;
@@ -2667,7 +2667,7 @@ fn editor_keeps_proposal_below_wrapped_text_and_maps_clicks_past_the_card() {
 
 #[test]
 fn review_buttons_navigate_and_apply_only_the_selected_edit() {
-    use untitled_assistant::review::{Finding, Graphemes};
+    use untitled_review::{Finding, Graphemes};
     let mut rt = editor("朝は雨、夜は雪");
     let ed = rt.state.session.get_mut().active();
     let src = ed.buffer.text().to_owned();
@@ -2680,7 +2680,7 @@ fn review_buttons_navigate_and_apply_only_the_selected_edit() {
             fix: Some((range, "晴れ".into())),
         }
     });
-    let mut review = Review::start_lint(&mut ed.buffer);
+    let mut review = Review::start(&mut ed.buffer);
     review.finish(&mut ed.buffer, &src, Ok(changes.into()));
     let id = ed.buffer.document_id().clone();
     rt.state.reviews.get_mut().insert(id, review);
@@ -2700,12 +2700,12 @@ fn review_buttons_navigate_and_apply_only_the_selected_edit() {
 
 #[test]
 fn lint_marks_both_paragraphs_but_only_offers_a_fix_for_the_second() {
-    use untitled_assistant::review::{Finding, Graphemes};
+    use untitled_review::{Finding, Graphemes};
     let src = "雪\n\n雨";
     let mut rt = editor(src);
     let ed = rt.state.session.get_mut().active();
     ed.set_mode(Mode::Normal);
-    let mut review = Review::start_lint(&mut ed.buffer);
+    let mut review = Review::start(&mut ed.buffer);
     let boundaries = Graphemes::new(src);
     let findings = [0..3, 5..8].map(|bytes| {
         let range = boundaries.exact(bytes.clone()).unwrap();
@@ -2751,7 +2751,7 @@ fn lint_without_findings_can_be_closed_in_place() {
     {
         let mut rt = editor("雪");
         let ed = rt.state.session.get_mut().active();
-        let mut review = Review::start_lint(&mut ed.buffer);
+        let mut review = Review::start(&mut ed.buffer);
         review.finish(&mut ed.buffer, "雪", result);
         rt.state
             .reviews

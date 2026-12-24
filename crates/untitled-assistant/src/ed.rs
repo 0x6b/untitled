@@ -16,11 +16,29 @@ use untitled_openai::{Role, chat as stream, chat_instructions, function};
 use untitled_store::{chat, chat::Thread};
 use untitled_tools::Tool;
 pub use untitled_tools::{
-    Action, Document, ProjectEdits, Receipt, Target, ToolResult, project_markdown,
-    valid_project_file, worker,
+    Action, Document, Receipt, Target, ToolResult, project_markdown, valid_project_file, worker,
 };
 
-use crate::{definitions::Turn, review::Review};
+use crate::definitions::Turn;
+
+pub type Review = untitled_review::Review<(i64, usize), untitled_workspace::ReviewBatch>;
+
+pub fn review_snapshot(review: &Review) -> Vec<chat::ReviewItem> {
+    review
+        .items()
+        .map(|(fixes, accepted)| chat::ReviewItem {
+            path: None,
+            edits: fixes
+                .iter()
+                .map(|fix| chat::Edit {
+                    original: fix.before.clone(),
+                    replacement: fix.after.clone(),
+                })
+                .collect(),
+            accepted,
+        })
+        .collect()
+}
 
 // Ed and its agents share this budget, including the final reply.
 const MAX_REQUESTS_PER_TURN: usize = 1024;
@@ -628,7 +646,7 @@ mod tests {
         review.step(editor, true);
         review.decide(editor, false);
         assert_eq!(editor.buffer.text(), "雨と霧");
-        let items = review.snapshot();
+        let items = review_snapshot(review);
         assert_eq!(items[0].edits[0].replacement, "雪");
         assert_eq!(items[0].accepted, Some(false));
         assert_eq!(items[1].edits[0].replacement, "霧");
@@ -662,7 +680,7 @@ mod tests {
         assert_eq!(editor.buffer.text(), "朝は雨、夜は雪が降った。\n\n明日は晴。");
         review.step(editor, true);
         review.decide(editor, false);
-        let changes = review.snapshot();
+        let changes = review_snapshot(review);
         assert_eq!(changes[0].edits.len(), 2);
         assert_eq!(changes[0].accepted, Some(true));
         assert_eq!(changes[1].accepted, Some(false));
@@ -677,11 +695,11 @@ mod tests {
         let mut review = Review::proposal(
             &mut editor.buffer,
             vec![
-                untitled_tools::ChangeSet {
+                untitled_review::ChangeSet {
                     reason: "両端".into(),
                     edits: vec![(0..3, "午前".into()), (8..11, "午後".into())],
                 },
-                untitled_tools::ChangeSet {
+                untitled_review::ChangeSet {
                     reason: "中央".into(),
                     edits: vec![(4..7, "正午".into())],
                 },
@@ -697,7 +715,7 @@ mod tests {
         review.decide(&mut editor, true);
         assert_eq!(editor.buffer.text(), "朝\n正午\n晩");
         assert!(!review.busy());
-        let items = review.snapshot();
+        let items = review_snapshot(&review);
         assert_eq!(items[0].accepted, None);
         assert_eq!(items[1].accepted, Some(true));
         let mut reply = chat::Message::new(chat::Role::Assistant, "提案");
@@ -754,14 +772,14 @@ mod tests {
         review.step(editor, true);
         let decision = review.decide(editor, true).unwrap();
         assert_eq!(editor.buffer.text(), "春の雨と雪");
-        assert_eq!((decision.thread, decision.accepted), (1, true));
+        assert_eq!((review.context.unwrap().0, decision.accepted), (1, true));
         editor.key_with_register(KeyCode::Char('u'), &mut Vec::new());
         assert_eq!(editor.buffer.text(), "春の雨と雨");
         let other = reviews.get_mut(&other_id).unwrap();
         assert!(!other.visible && other.busy());
         other.step(session.active(), true);
         let decision = other.decide(session.active(), false).unwrap();
-        assert_eq!((decision.thread, decision.accepted), (2, false));
+        assert_eq!((other.context.unwrap().0, decision.accepted), (2, false));
         assert_eq!(session.active().buffer.text(), "海");
     }
 

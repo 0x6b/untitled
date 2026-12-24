@@ -30,7 +30,8 @@ impl Workspace {
         let session = self.session.get_mut();
         let pending = session.all_tabs().find_map(|editor| {
             let review = reviews.get(editor.buffer.document_id())?;
-            (review.belongs_to(thread.id) && review.busy()).then_some((editor, review))
+            (review.context.is_some_and(|(id, _)| id == thread.id) && review.busy())
+                .then_some((editor, review))
         });
         let request = match Handoff::prepare(thread, pending.map(|(_, review)| review)) {
             Ok(request) => request,

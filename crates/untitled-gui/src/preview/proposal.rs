@@ -4,7 +4,6 @@ use imara_diff::{Algorithm, Diff, InternedInput};
 use rune::{Color, El, Span, col, text};
 use rune_kit::{Kit, markdown::Rendered};
 use unicode_segmentation::UnicodeSegmentation;
-use untitled_assistant::review::Review;
 use untitled_core::editor::Editor;
 use untitled_markdown::{LocatedSection, Section, located_sections, sections};
 
@@ -12,7 +11,7 @@ use super::Previews;
 use crate::{
     Workspace,
     markdown::MarkdownView,
-    review::{change_colors, change_frame},
+    review::{Review, change_colors, change_frame},
 };
 
 pub(super) struct Proposal {

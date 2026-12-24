@@ -23,7 +23,7 @@ use dirs::config_dir;
 use disk::DeferredSync;
 use rune::{App, AppHandle, AppSpec, KeyboardDispatch, Titlebar, Tx, text::set_language};
 use rune_kit::shell::TabDragState;
-use untitled_assistant::{definitions::Definitions, review::Review};
+use untitled_assistant::definitions::Definitions;
 use untitled_core::{
     editor::{
         DocumentId, Pending,
@@ -54,7 +54,7 @@ use crate::{
     prediction::Prediction,
     presentation::MarkdownPresentation,
     preview::Previews,
-    review::ProjectReview,
+    review::{ProjectReview, Review},
     sidebar::Browser,
     terminal::Terminal,
     view::{self, TITLE_HEIGHT},

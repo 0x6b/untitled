@@ -1,0 +1,13 @@
+[package]
+name = "untitled-review"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+
+[dependencies]
+imara-diff.workspace = true
+unicode-segmentation.workspace = true
+untitled-core.workspace = true
+
+[dev-dependencies]
+crossterm.workspace = true

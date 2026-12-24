@@ -10,11 +10,10 @@ use std::{
 #[cfg(feature = "textlint")]
 use std::{collections::HashSet, fmt::Write as _};
 
-use untitled_assistant::{
-    ed::{ProjectEdits, valid_project_file},
-    review::{Proposal, Review},
-};
+use super::Review;
+use untitled_assistant::ed::valid_project_file;
 use untitled_core::editor::{DocumentId, Editor, Mode, session::Session};
+use untitled_review::{ProjectEdits, Proposal};
 
 #[cfg(feature = "textlint")]
 use crate::textlint::lint_project;
@@ -73,8 +72,11 @@ impl File {
 
     fn attach(&mut self, ed: &mut Editor, reviews: &mut Reviews) {
         let State::Queued(_, pending) = &mut self.state else { return };
-        let review =
+        let mut review =
             Review::indexed_proposal(&mut ed.buffer, take(&mut pending.changes), pending.message);
+        if let Err(err) = super::open_form(&mut review) {
+            ed.msg = format!("Cannot open review: {err}");
+        }
         let id = ed.buffer.document_id().clone();
         self.state = State::Open(id.clone(), review.token());
         reviews.insert(id, review);
@@ -144,7 +146,7 @@ impl ProjectReview {
         projects: &'a mut HashMap<Message, Self>,
         lint: &'a mut Option<Self>,
     ) -> Option<&'a mut Self> {
-        if let Some(message) = review.message() {
+        if let Some(message) = review.context {
             return projects.get_mut(&message);
         }
         lint.as_mut().filter(|project| project.owns(review))
@@ -155,6 +157,16 @@ impl ProjectReview {
         self.files
             .iter()
             .any(|file| matches!(&file.state, State::Open(_, token) if token.ptr_eq(&current)))
+    }
+
+    fn cancel(self, reviews: &mut Reviews) {
+        for file in self.files {
+            if let State::Open(id, token) = file.state
+                && reviews.get(&id).is_some_and(|r| token.ptr_eq(&r.token()))
+            {
+                super::cancel_form(&mut reviews.remove(&id).unwrap());
+            }
+        }
     }
 
     pub(crate) fn attach_lint(&mut self, ed: &mut Editor, reviews: &mut Reviews) {
@@ -368,6 +380,34 @@ impl ProjectReview {
 }
 
 impl Workspace {
+    pub(super) fn cancel_review(&mut self) {
+        let editor = self.session.get_mut().active();
+        let reviews = self.reviews.get_mut();
+        let Some(mut review) = reviews.remove(editor.buffer.document_id()) else {
+            #[cfg(feature = "textlint")]
+            if self.lint_run.take().is_some() {
+                editor.msg = "Project check cancelled".into();
+                return;
+            }
+            editor.msg = "No review for this document".into();
+            return;
+        };
+        super::cancel_form(&mut review);
+        let project = match review.context {
+            Some(message) if self.project_reviews.get(&message).is_some_and(|p| p.owns(&review)) => {
+                self.project_reviews.remove(&message)
+            }
+            None => self.project_lint.take_if(|p| p.owns(&review)),
+            _ => None,
+        };
+        if let Some(project) = project {
+            project.cancel(reviews);
+            editor.msg = "Project review cancelled".into();
+        } else {
+            editor.msg = "Review cancelled".into();
+        }
+    }
+
     #[cfg(feature = "textlint")]
     pub(super) fn start_project_lint(&mut self) {
         use untitled_core::editor::is_markdown;
@@ -398,13 +438,7 @@ impl Workspace {
                 s.lint_run = None;
                 let reviews = s.reviews.get_mut();
                 if let Some(previous) = s.project_lint.take() {
-                    for file in previous.files {
-                        if let State::Open(id, token) = file.state
-                            && reviews.get(&id).is_some_and(|r| token.ptr_eq(&r.token()))
-                        {
-                            reviews.remove(&id);
-                        }
-                    }
+                    previous.cancel(reviews);
                 }
                 let mut project = ProjectReview::new(root);
                 let reserved: HashSet<_> = s
@@ -492,8 +526,8 @@ mod tests {
     use std::time;
 
     use rune::Env;
-    use untitled_assistant::review::ChangeSet;
     use untitled_core::{editor::named::GuiCommand, test_support::temp_project};
+    use untitled_review::ChangeSet;
 
     use super::*;
     #[cfg(test)]
@@ -657,6 +691,63 @@ mod tests {
     }
 
     #[test]
+    fn cancel_review_keeps_applied_edits_and_only_drops_the_current_batch() {
+        use rune::{Key, KeyEvent, Mods};
+
+        for message in [Some((12, 3)), None] {
+            let dir = temp_project().unwrap();
+            let root = dir.path();
+            let db = root.join("session.sqlite");
+            for name in ["a.md", "b.md", "c.md"] {
+                fs::write(root.join(name), "abcdefgh\n").unwrap();
+            }
+            let mut session = Session::open_locked(&db, vec![root.into()], |_| {}).unwrap();
+            session.add(Some(root.join("c.md"))).unwrap();
+            let other = session.active().buffer.document_id().clone();
+            let unrelated = Review::start(&mut session.active().buffer);
+            session.add(Some(root.join("a.md"))).unwrap();
+            let id = session.active().buffer.document_id().clone();
+            let mut rt = app(session, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
+            rt.frame(0.);
+            let s = &mut rt.state;
+            s.reviews.get_mut().insert(other.clone(), unrelated);
+            let mut project = ProjectReview::new(root.into());
+            project.append(
+                message,
+                vec![proposal(root, "a.md", 0), proposal(root, "a.md", 5), proposal(root, "b.md", 0)],
+                0,
+            );
+            project.visit(s.session.get_mut(), s.reviews.get_mut(), None, true);
+            if let Some(key) = message {
+                s.project_reviews.insert(key, project);
+            } else {
+                s.project_lint = Some(project);
+            }
+            // A mismatched form cannot authorize an edit, even on the original tab.
+            let review = s.reviews.get_mut().get_mut(&id).unwrap();
+            assert!(review.batch.is_some());
+            review.batch = Some(untitled_workspace::ReviewBatch::open([(99, true)].into_iter()).unwrap());
+            s.decide_review(true);
+            assert_eq!(s.session.get_mut().active().buffer.text(), "abcdefgh\n");
+            assert_eq!(s.reviews.get_mut()[&id].pending_count(), 2);
+            s.decide_review(true);
+            s.review_command(GuiCommand::ToggleReview);
+            assert!(s.reviews.get_mut()[&id].batch.is_some());
+            assert_eq!(s.reviews.get_mut()[&id].pending_count(), 1);
+            for key in [Key::Text(":cancel-review".into()), Key::Enter] {
+                rt.key(KeyEvent { key, mods: Mods::NONE });
+            }
+            rt.frame(0.2);
+            let s = &mut rt.state;
+            assert!(s.project_reviews.is_empty() && s.project_lint.is_none());
+            assert!(!s.reviews.get_mut().contains_key(&id));
+            assert!(s.reviews.get_mut()[&other].busy());
+            assert_eq!(s.session.get_mut().active().buffer.text(), "Xbcdefgh\n");
+            assert_eq!(fs::read_to_string(root.join("a.md")).unwrap(), "abcdefgh\n");
+        }
+    }
+
+    #[test]
     fn project_steps_wrap_in_path_order_and_decisions_keep_tool_order() {
         let dir = temp_project().unwrap();
         let root = dir.path();
@@ -697,7 +788,7 @@ mod tests {
         let ed = s.session.get_mut().active();
         let review = s.reviews.get_mut().get_mut(ed.buffer.document_id()).unwrap();
         let decision = review.decide(ed, false).unwrap();
-        assert_eq!((decision.thread, decision.position, decision.item), (12, 3, 2));
+        assert_eq!((review.context, decision.item), (Some((12, 3)), 2));
         s.review_command(GuiCommand::NextReview);
         assert_eq!(position(s), ("a.txt".into(), 6));
         s.decide_review(true);
@@ -787,7 +878,7 @@ mod tests {
         session.add(Some(root.join("a.txt"))).unwrap();
         let ed = session.active();
         let id = ed.buffer.document_id().clone();
-        let lint = Review::start_lint(&mut ed.buffer);
+        let lint = Review::start(&mut ed.buffer);
         let token = lint.token();
         let mut rt = app(session, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
         let s = &mut rt.state;

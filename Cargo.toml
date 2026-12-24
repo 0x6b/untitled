@@ -9,6 +9,7 @@ members = [
     "crates/untitled-ime",
     "crates/untitled-ghosttext",
     "crates/untitled-assistant",
+    "crates/untitled-review",
     "crates/untitled-openai",
     "crates/untitled-tools",
     "crates/untitled-text",
@@ -52,6 +53,7 @@ untitled-layout = { path = "crates/untitled-layout" }
 untitled-markdown = { path = "crates/untitled-markdown" }
 untitled-openai = { path = "crates/untitled-openai" }
 untitled-presentation = { path = "crates/untitled-presentation" }
+untitled-review = { path = "crates/untitled-review" }
 untitled-search = { path = "crates/untitled-search" }
 untitled-store = { path = "crates/untitled-store" }
 untitled-sync = { path = "crates/untitled-sync" }

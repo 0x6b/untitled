@@ -37,7 +37,6 @@ use untitled_assistant::{
     conversations,
     definitions::Turn,
     ed::{self, Action, Document, Receipt, Source, Target, ToolResult},
-    review::Review,
 };
 use untitled_core::editor::{DocumentId, session::Session};
 use untitled_store::chat::{Edit, Message, ReviewItem, Role, SkillUse, Store};
@@ -53,7 +52,7 @@ use crate::{Panel, app};
 use crate::{
     Workspace,
     chat::{agents::Research, file::FileProposal, git::Commit},
-    review::ProjectReview,
+    review::{ProjectReview, Review},
 };
 
 enum Update {
@@ -463,8 +462,11 @@ fn receive(
                         changed = true;
                     }
                     if proposal {
-                        chat.thread.messages[request.message.1].review =
-                            reviews[&request.document].snapshot();
+                        let review = reviews.get_mut(&request.document).unwrap();
+                        if let Err(err) = crate::review::open_form(review) {
+                            session.active().msg = format!("Cannot open review: {err}");
+                        }
+                        chat.thread.messages[request.message.1].review = ed::review_snapshot(review);
                         changed = true;
                     }
                     chat.notice = notice;

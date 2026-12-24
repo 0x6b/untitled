@@ -17,11 +17,11 @@ use rune_kit::{
 };
 use timing::{caret_remaining, scroll_remaining};
 use unicode_width::UnicodeWidthStr;
-use untitled_assistant::{prediction::Suggestion, review::Review};
+use untitled_assistant::prediction::Suggestion;
 use untitled_core::editor::{Editor, InputOrigin, MenuRow, Pending, TextVersion};
 use untitled_host::{
     open_external,
-    startup::{self, Weather, fetch_weather},
+    startup::{Weather, clock, fetch_weather},
 };
 use untitled_layout::{candidate_panel, whitespace_mark};
 use untitled_presentation::{cursor_details, menu_label, mode_badge, startup_clock_row};
@@ -31,7 +31,7 @@ use crate::{
     context::Menu,
     inline_images::{HEIGHT, ImageRows, InlineImage},
     key_help,
-    review::{DIFF_BORDER, DIFF_PADDING, ReviewCard, SourceDiff, change_colors},
+    review::{DIFF_BORDER, DIFF_PADDING, Review, ReviewCard, SourceDiff, change_colors},
     view::{Metrics, TITLE_HEIGHT, caret_color, preedit_run, solid_background, wheel_steps},
 };
 
@@ -798,7 +798,7 @@ impl Workspace {
         if display.is_none()
             && let Some(row) = startup_clock_row(ed, ed.wrap_cols, rows)
         {
-            let (clock, next) = startup::clock();
+            let (clock, next) = clock();
             cx.wake_at_wall_time(SystemTime::now() + next);
             let mut weather = self.weather.borrow_mut();
             if matches!(*weather, Weather::Idle) {

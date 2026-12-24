@@ -10054,7 +10054,8 @@ name = "untitled-assistant"
 version = "0.14.0"
 dependencies = [
  "crossterm",
- "imara-diff",
+ "rmcp",
+ "schemars 1.2.3",
  "serde",
  "serde_json",
  "serde_yaml_ng",
@@ -10063,8 +10064,10 @@ dependencies = [
  "untitled-core",
  "untitled-markdown",
  "untitled-openai",
+ "untitled-review",
  "untitled-store",
  "untitled-tools",
+ "untitled-workspace",
 ]
 
 [[package]]
@@ -10189,8 +10192,10 @@ dependencies = [
  "untitled-layout",
  "untitled-markdown",
  "untitled-presentation",
+ "untitled-review",
  "untitled-store",
  "untitled-vcs",
+ "untitled-workspace",
  "uuid",
  "widestring",
  "zed-reqwest",
@@ -10298,6 +10303,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "untitled-review"
+version = "0.14.0"
+dependencies = [
+ "crossterm",
+ "imara-diff",
+ "unicode-segmentation",
+ "untitled-core",
+]
+
+[[package]]
 name = "untitled-search"
 version = "0.14.0"
 dependencies = [
@@ -10377,6 +10392,7 @@ dependencies = [
  "unicode-segmentation",
  "untitled-core",
  "untitled-markdown",
+ "untitled-review",
  "untitled-store",
 ]
 

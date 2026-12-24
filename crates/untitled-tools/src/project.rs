@@ -14,9 +14,10 @@ use ignore::{DirEntry, WalkBuilder};
 use schemars::JsonSchema;
 use serde::Serialize;
 use untitled_core::{editor::is_markdown, uri::Uri};
+use untitled_review::ProjectEdits;
 
 use super::{
-    Action, ChangeSet, Document, Receipt, ToolResult,
+    Action, Document, Receipt, ToolResult,
     lines::{Lines, TextPage, excerpt},
     tools::{Page, ProposeEdits, ProposeMultiFileEdits, ReadProjectFile, SearchProject},
 };
@@ -29,13 +30,6 @@ pub(super) struct Project {
     pub root: PathBuf,
     pub open: HashMap<PathBuf, Arc<String>>,
     pub review: Review,
-}
-
-#[derive(Clone)]
-pub struct ProjectEdits<C = ChangeSet> {
-    pub path: PathBuf,
-    pub text: Arc<String>,
-    pub changes: Vec<C>,
 }
 
 #[derive(Clone, Default)]
@@ -211,7 +205,12 @@ impl Document {
         let project = self.project.as_ref().ok_or("No active Project")?;
         let review = &project.review;
         if args.files.is_empty()
-            || args.files.iter().flat_map(|f| &f.changes).map(|c| c.edits.len()).sum::<usize>()
+            || args
+                .files
+                .iter()
+                .flat_map(|f| &f.changes)
+                .map(|c| c.edits.len())
+                .sum::<usize>()
                 > 100
         {
             return Err("Expected 1 to 100 edits across all files");
@@ -240,7 +239,10 @@ impl Document {
             let mut ranges = review.proposed.get(path).cloned().unwrap_or_default();
             ranges.extend(changes.iter().flat_map(|c| c.edits.iter().map(|(r, _)| r.clone())));
             ranges.sort_by_key(|r| r.start);
-            if ranges.array_windows().any(|[a, b]| a.end > b.start || a.start == b.start) {
+            if ranges
+                .array_windows()
+                .any(|[a, b]| a.end > b.start || a.start == b.start)
+            {
                 return Err("Overlapping changes across batches");
             }
             if pending.insert(path.clone(), ranges).is_some() {
