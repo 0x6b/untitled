@@ -1,0 +1,26 @@
+[package]
+name = "untitled-network"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+
+[features]
+test-support = []
+ime = ["dep:untitled-ime"]
+
+[dependencies]
+futures.workspace = true
+gethostname = "1"
+open.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
+serde.workspace = true
+serde_json.workspace = true
+tailscale = "=0.8.1"
+tokio = { workspace = true, features = ["rt", "time", "io-util", "sync", "macros"] }
+untitled-store.workspace = true
+untitled-sync.workspace = true
+untitled-ime = { workspace = true, optional = true }
+untitled-workspace.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -14,6 +14,7 @@ members = [
     "crates/untitled-text",
     "crates/untitled-layout",
     "crates/untitled-markdown",
+    "crates/untitled-network",
     "crates/untitled-workspace",
     "crates/untitled-sync",
     "crates/untitled-search",
@@ -24,11 +25,15 @@ members = [
     "crates/untitled-store",
 ]
 resolver = "3"
-exclude = ["vendor/simdutf"]
+exclude = ["vendor/simdutf", "vendor/tailscale-rs"]
 
 [patch.crates-io]
 # rio-vt and V8 both bundle simdutf. Give rio-vt's copy its own C++ namespace.
 simdutf = { path = "vendor/simdutf" }
+# Read-only peer snapshots and ownership metadata missing from tailscale 0.8.1.
+tailscale = { path = "vendor/tailscale-rs/tailscale" }
+ts_control = { path = "vendor/tailscale-rs/ts_control" }
+ts_runtime = { path = "vendor/tailscale-rs/ts_runtime" }
 
 [workspace.package]
 version = "0.14.0"
@@ -54,6 +59,7 @@ untitled-syntax = { path = "crates/untitled-syntax" }
 untitled-text = { path = "crates/untitled-text" }
 untitled-tools = { path = "crates/untitled-tools" }
 untitled-vcs = { path = "crates/untitled-vcs" }
+untitled-workspace = { path = "crates/untitled-workspace" }
 
 ammonia = "4.2.6"
 arboard = { version = "3.7", default-features = false }
