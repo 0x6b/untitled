@@ -18,9 +18,9 @@ use untitled_workspace::Scratch as ScratchRequest;
 use uuid::{Uuid, Variant};
 
 use super::{
-    Buffer, Editor,
+    Editor,
     HistoryDirection::{Redo, Undo},
-    Journal, Revision,
+    Journal, Revision, Revisions,
     owner::save::snapshot as freeze,
     revision_sqlite::{ClosedTab, decode_editor, recover_document, save_session},
     session::{LastTab, Session, WorkspaceId::Scratch},
@@ -57,7 +57,7 @@ pub(super) struct ScratchGuard {
     generation: u64,
 }
 
-type Frozen = Box<dyn FnOnce() -> Buffer + Send>;
+type Frozen = Box<dyn FnOnce() -> Editor + Send>;
 
 pub(super) struct ScratchPlan {
     additions: Vec<Frozen>,
@@ -67,9 +67,9 @@ pub(super) struct ScratchPlan {
     known: BTreeMap<String, Vec<Uuid>>,
 }
 
-fn journal(e: &Editor) -> Result<&Journal> {
+fn journal(e: &Editor) -> Result<&Revisions> {
     e.buffer
-        .journal
+        .revisions
         .as_ref()
         .ok_or_else(|| Error::other("Missing SQLite history"))
 }
@@ -89,7 +89,7 @@ impl Editor {
         let tip = self.buffer.redo.front().map_or(current, |r| r.ids.0);
         let undo_len = self.buffer.undo.len();
         j.published.set(current);
-        let graph = j.prepare_graph(&self.buffer);
+        let graph = self.journal.as_ref().unwrap().prepare_graph(&self.buffer);
         Ok(move || History::from_graph(graph()?, current, tip, undo_len))
     }
 
@@ -118,7 +118,12 @@ impl Editor {
 
     fn join_history(&self, history: History, submitted: Option<&str>) -> Result<Joined> {
         let j = journal(self)?;
-        history.join(j.prepare_graph(&self.buffer)()?, j.current, &self.buffer.text, submitted)
+        history.join(
+            self.journal.as_ref().unwrap().prepare_graph(&self.buffer)()?,
+            j.current,
+            &self.buffer.text,
+            submitted,
+        )
     }
 
     fn plan_merge(&self, history: History) -> Result<Option<Merge>> {
@@ -160,7 +165,7 @@ impl Editor {
 
     fn apply_merge(&mut self, merge: Merge) {
         let b = &mut self.buffer;
-        b.journal
+        b.revisions
             .as_mut()
             .unwrap()
             .import(merge.last, merge.archived, &merge.redo);
@@ -174,7 +179,7 @@ impl Editor {
             while b.undo.len() > merge.undo_limit {
                 let r = b.undo.pop_front().unwrap();
                 b.history_bytes -= r.bytes();
-                b.journal.as_mut().unwrap().retain(r);
+                b.revisions.as_mut().unwrap().retain(r);
             }
             b.trim_history();
         }
@@ -202,7 +207,7 @@ impl Editor {
             return Ok((false, heads));
         }
         let archived = graph.into_values().filter(|r| r.ids.0 > previous_last).collect();
-        let j = self.buffer.journal.as_mut().unwrap();
+        let j = self.buffer.revisions.as_mut().unwrap();
         j.published.set(j.current);
         j.import(last, archived, &VecDeque::new());
         Ok((true, heads))
@@ -240,7 +245,7 @@ impl Editor {
             graph.remove(&r.ids.0);
         }
         let b = &mut self.buffer;
-        b.journal.as_mut().unwrap().replace_branch(last, graph);
+        b.revisions.as_mut().unwrap().replace_branch(last, graph);
         self.interaction.finish_group();
         local.make_contiguous().reverse();
         b.undo = local;
@@ -481,7 +486,7 @@ impl Session {
                 // Seal the group so further typing cannot reuse this revision.
                 let j = journal(e)?;
                 j.published.set(j.current);
-                live.insert(id.to_owned(), (index, freeze(&e.buffer)));
+                live.insert(id.to_owned(), (index, freeze(e)));
             }
         }
         let occupied: HashSet<_> = self
@@ -499,9 +504,7 @@ impl Session {
             let Drafts { drafts, retired } = snapshot;
             let live: BTreeMap<_, _> = live
                 .into_iter()
-                .map(|(id, (i, buffer))| {
-                    (id, (i, Editor { buffer: buffer(), ..Default::default() }))
-                })
+                .map(|(id, (i, buffer))| (id, (i, buffer())))
                 .collect();
             for (id, seen) in retired {
                 let doc = Uuid::parse_str(&id).map_err(Error::other)?;
@@ -539,14 +542,14 @@ impl Session {
                     let mut e = recover_document(&db, &id)?;
                     if let Some(merge) = e.plan_merge(history)? {
                         e.apply_merge(merge);
-                        closed.push((doc.state, Box::new(freeze(&e.buffer))));
+                        closed.push((doc.state, Box::new(freeze(&e))));
                     }
                 } else if !occupied.contains(&id) && !Document::exists(&db, &id)? {
                     let mut e = Editor::default();
-                    e.buffer.journal = Some(Journal::scratch(&db, uuid));
+                    e.set_journal(Some(Journal::scratch(&db, uuid)));
                     if let Some(merge) = e.plan_merge(history)? {
                         e.apply_merge(merge);
-                        additions.push(Box::new(freeze(&e.buffer)));
+                        additions.push(Box::new(freeze(&e)));
                     }
                 }
             }
@@ -585,7 +588,9 @@ impl Session {
         self.retired = known;
         for (state, buffer) in closed {
             let mut e = decode_editor(&state)?;
-            e.buffer = buffer();
+            let next = buffer();
+            e.buffer = next.buffer;
+            e.journal = next.journal;
             save_session(self, &db, Some(ClosedTab::Archive(&e)))?;
         }
         for (id, merge) in updates {
@@ -601,7 +606,7 @@ impl Session {
                 self.switch_to_workspace(Scratch);
             }
             for buffer in additions {
-                let mut e = Editor { buffer: buffer(), ..Default::default() };
+                let mut e = buffer();
                 self.last_scratch_number += 1;
                 e.context.scratch_number = self.last_scratch_number;
                 self.tabs.push(e);

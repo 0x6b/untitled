@@ -586,7 +586,7 @@ impl Session {
             let Some(id) = editor.persistent_document_id() else { continue };
             let publish = if binding.is_draft() {
                 // Undoing back to empty still publishes a branch and redo path.
-                editor.buffer.journal.as_ref().is_some_and(|j| j.last > 0)
+                editor.buffer.revisions.as_ref().is_some_and(|j| j.last > 0)
                     && (editor.buffer.dirty || editor.buffer.baseline.is_none())
             } else {
                 editor.buffer.dirty && editor.mode() != Mode::Insert

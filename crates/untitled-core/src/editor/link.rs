@@ -181,7 +181,7 @@ impl Editor {
     }
 
     pub fn can_permalink(&self) -> bool {
-        self.buffer.journal.as_ref().is_some_and(|j| j.current > 0) && check_editor(self).is_ok()
+        self.buffer.revisions.as_ref().is_some_and(|j| j.current > 0) && check_editor(self).is_ok()
     }
 
     fn markdown_link(&self, base: Uri, selection: bool) -> String {
@@ -265,7 +265,7 @@ impl Session {
             return Ok(uri);
         }
         let Uri::Doc(id, _) = uri else { return Err(Error::other("No revision history")) };
-        let revision = ed.buffer.journal.as_ref().unwrap().current;
+        let revision = ed.buffer.revisions.as_ref().unwrap().current;
         if revision == 0 {
             return Err(Error::other("No revision to link yet"));
         }

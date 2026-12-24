@@ -156,7 +156,7 @@ impl Editor {
                         InsertState::Grouped
                             if self
                                 .buffer
-                                .journal
+                                .revisions
                                 .as_ref()
                                 .is_some_and(|j| j.published.get() == j.current) =>
                         {

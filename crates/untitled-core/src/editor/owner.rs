@@ -679,8 +679,10 @@ impl Session {
             &mut self.tabs[index]
         } else {
             let id = self.new_draft_id(name, &source.base)?;
-            new.buffer.journal =
-                Some(super::Journal::scratch(self.sqlite_history.as_deref().unwrap(), id));
+            new.set_journal(Some(super::Journal::scratch(
+                self.sqlite_history.as_deref().unwrap(),
+                id,
+            )));
             &mut new
         };
         let heads = editor.adopt_peer_history(history, text)?;
@@ -945,7 +947,7 @@ mod tests {
         assert_eq!(session.active().buffer.text(), "one\n");
         assert_eq!(fs::read_to_string(&path)?, "one\n");
         let mut peer = Editor::default();
-        peer.buffer.journal = Some(Journal::new(&db));
+        peer.set_journal(Some(Journal::new(&db)));
         peer.merge_revisions(first["history"].clone())?;
         peer.apply_format("two\n");
         args["history"] = peer.revision_snapshot()?;

@@ -462,7 +462,7 @@ impl Editor {
         valid
     }
     pub fn cache(&self) -> Result<()> {
-        if self.buffer.journal.is_some() {
+        if self.journal.is_some() {
             return Ok(());
         }
         if !self.buffer.dirty
@@ -480,7 +480,7 @@ impl Editor {
         if self.buffer.dirty {
             return Err(Error::other("Unsaved changes: save with :w before opening another file"));
         }
-        if self.buffer.journal.is_some() {
+        if self.journal.is_some() {
             return Err(Error::other("Use a new tab to keep the SQLite revision history"));
         }
         let next = open_file(path)?;
@@ -1009,7 +1009,8 @@ impl Session {
                     if !e.buffer.dirty
                         && let Ok(Some(text)) = current
                     {
-                        let journal = e.buffer.journal.take();
+                        let journal = e.journal.take();
+                        let revisions = e.buffer.revisions.take();
                         *e = Editor {
                             path: e.path.clone(),
                             buffer: Buffer {
@@ -1020,9 +1021,9 @@ impl Session {
                             ..Default::default()
                         };
                         if let Some(journal) = journal {
-                            e.start_disk_history(journal);
+                            e.start_disk_history(journal, revisions.unwrap());
                         }
-                    } else if e.buffer.journal.is_some() {
+                    } else if e.journal.is_some() {
                         // Keep the path owner unique and let the normal write guard
                         // reject overwriting a changed or removed source file.
                         e.disk_conflict = true;
@@ -1249,12 +1250,13 @@ impl Session {
         } else {
             self.last_scratch_number += 1;
             self.tabs.push(Editor {
+                journal: self.sqlite_history.as_deref().map(Journal::new),
                 context: WorkspaceContext {
                     scratch_number: self.last_scratch_number,
                     ..Default::default()
                 },
                 buffer: Buffer {
-                    journal: self.sqlite_history.as_deref().map(Journal::new),
+                    revisions: self.sqlite_history.as_ref().map(|_| Revisions::default()),
                     ..Default::default()
                 },
                 ..Default::default()

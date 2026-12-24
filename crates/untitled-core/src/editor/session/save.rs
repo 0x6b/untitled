@@ -15,14 +15,14 @@ struct WrittenSave<'a> {
     editor: &'a mut Editor,
     path: PathBuf,
     formatted: Option<String>,
-    fork: Option<Journal>,
+    fork: Option<(Journal, Revisions)>,
     #[cfg(feature = "ime")]
     dictionary: bool,
 }
 
 impl Editor {
     pub(super) fn save_to(&mut self, path: PathBuf, project: bool) -> Result<()> {
-        if let Some(journal) = &self.buffer.journal
+        if let Some(journal) = &self.journal
             && path != self.path
         {
             journal.check_new_path(&path)?;
@@ -77,7 +77,6 @@ impl<'a> CheckedSave<'a> {
         };
         let fork = if path != editor.path && !editor.path.as_os_str().is_empty() {
             editor
-                .buffer
                 .journal
                 .as_ref()
                 .map(|journal| journal.fork(&editor.buffer))
@@ -113,7 +112,7 @@ impl WrittenSave<'_> {
                     ranges.borrow_mut().fill(None);
                 }
             }
-            editor.buffer.journal = Some(fork);
+            (editor.journal, editor.buffer.revisions) = (Some(fork.0), Some(fork.1));
         }
         if let Some(text) = &self.formatted {
             editor.apply_format(text);
@@ -127,7 +126,7 @@ impl WrittenSave<'_> {
         editor.path = self.path;
         editor.buffer.baseline = Some(editor.buffer.text.clone());
         editor.mark_disk_revision();
-        if project && let Some(journal) = &editor.buffer.journal {
+        if project && let Some(journal) = &editor.journal {
             let written = self.formatted.as_deref().unwrap_or(&editor.buffer.text);
             journal.record_write(&editor.path, written.as_bytes());
         }

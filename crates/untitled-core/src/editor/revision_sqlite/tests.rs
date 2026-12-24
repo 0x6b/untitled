@@ -547,7 +547,7 @@ fn file_reopen_keeps_identity_but_starts_at_disk_revision() -> Result<()> {
     assert_eq!(fs::read_to_string(&file)?, "保存原本\n");
     keys(s.active(), "i旧案\x1b");
     assert_eq!(s.active().buffer.text.as_str(), "保旧案存原本\n");
-    let archived = s.active().buffer.journal.as_ref().unwrap().current;
+    let archived = s.active().buffer.revisions.as_ref().unwrap().current;
     close(&mut s, &db)?;
     drop(s);
 
@@ -560,7 +560,7 @@ fn file_reopen_keeps_identity_but_starts_at_disk_revision() -> Result<()> {
     keys(e, "u");
     assert_eq!(e.buffer.text.as_str(), "原本\n");
     keys(e, "Uhi新案\x1b");
-    assert_eq!(e.buffer.journal.as_ref().unwrap().current, archived + 1);
+    assert_eq!(e.buffer.revisions.as_ref().unwrap().current, archived + 1);
     close(&mut s, &db)?;
     assert_eq!(revision_parents(&db, &id)?, [(1, 0), (2, 1), (3, 2), (4, 2)]);
     assert_eq!(recover_revision(&db, &id, archived)?, "保旧案存原本\n");

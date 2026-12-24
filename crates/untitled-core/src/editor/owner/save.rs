@@ -34,7 +34,7 @@ struct Live {
 
 pub(in crate::editor) struct Staged {
     temp: Option<NamedTempFile>,
-    buffer: Box<dyn FnOnce() -> Buffer + Send>,
+    buffer: Box<dyn FnOnce() -> Editor + Send>,
     ranges: Ranges,
     response: ReadResult,
 }
@@ -49,8 +49,10 @@ fn ranges(b: &Buffer) -> Ranges {
 
 // Buffer itself contains UI-local identities, weak references and caches.
 // Reconstitute just the editable state, in either direction.
-pub(in crate::editor) fn snapshot(b: &Buffer) -> impl FnOnce() -> Buffer + Send + 'static + use<> {
-    let journal = b.journal.as_ref().unwrap().save_snapshot();
+pub(in crate::editor) fn snapshot(e: &Editor) -> impl FnOnce() -> Editor + Send + 'static + use<> {
+    let b = &e.buffer;
+    let revisions = b.revisions.as_ref().unwrap().snapshot();
+    let journal = e.journal.as_ref().unwrap().save_snapshot();
     let text = b.snapshot();
     let baseline = b.baseline.clone();
     let undo = b.undo.clone();
@@ -60,18 +62,22 @@ pub(in crate::editor) fn snapshot(b: &Buffer) -> impl FnOnce() -> Buffer + Send 
     let spans = b.spans.clone();
     let head = b.head;
     let dirty = b.dirty;
-    move || Buffer {
+    move || Editor {
+        buffer: Buffer {
+            revisions: Some(revisions),
+            text,
+            baseline,
+            undo,
+            redo,
+            history_bytes,
+            origins,
+            spans,
+            head,
+            dirty,
+            ..Buffer::default()
+        },
         journal: Some(journal()),
-        text,
-        baseline,
-        undo,
-        redo,
-        history_bytes,
-        origins,
-        spans,
-        head,
-        dirty,
-        ..Buffer::default()
+        ..Default::default()
     }
 }
 
@@ -100,18 +106,14 @@ impl Session {
             let e = if let Some(source) = &draft {
                 let Some(index) = s.draft_index(source, history.as_ref().unwrap())? else {
                     let id = s.new_draft_id(&source.path, &source.base)?;
-                    let b = Buffer {
-                        journal: Some(Journal::scratch(&db, id)),
-                        ..Default::default()
-                    };
+                    let mut b = Editor::default();
+                    b.set_journal(Some(Journal::scratch(&db, id)));
                     return Ok((None, snapshot(&b)));
                 };
                 Some(&s.tabs[index])
             } else if create {
-                let b = Buffer {
-                    journal: Some(Journal::new(&db)),
-                    ..Default::default()
-                };
+                let mut b = Editor::default();
+                b.set_journal(Some(Journal::new(&db)));
                 return Ok((None, snapshot(&b)));
             } else if let Some(path) = &path {
                 if !s.tabs.iter().any(|e| e.path == *path) {
@@ -127,7 +129,7 @@ impl Session {
                 return Err(Error::other("Owner has unsaved changes"));
             }
             let j = b
-                .journal
+                .revisions
                 .as_ref()
                 .ok_or_else(|| Error::other("Missing document history"))?;
             let live = Live {
@@ -141,7 +143,7 @@ impl Session {
                 ranges: ranges(b),
                 baseline: b.baseline.clone(),
             };
-            Ok((Some(live), snapshot(b)))
+            Ok((Some(live), snapshot(e)))
         })?;
         let mode = live.as_ref().map_or(Mode::Normal, |l| l.mode);
         let tracked = live.as_ref().map_or_default(|l| l.ranges.clone());
@@ -152,11 +154,7 @@ impl Session {
             live,
         };
         Ok((guard, move || {
-            let mut e = Editor {
-                buffer: buffer(),
-                path: path.clone().unwrap_or_default(),
-                ..Default::default()
-            };
+            let mut e = Editor { path: path.clone().unwrap_or_default(), ..buffer() };
             e.set_mode(mode);
             let _handles = tracked
                 .into_iter()
@@ -201,8 +199,7 @@ impl Session {
                     )?);
                     e.buffer.baseline = Some(e.buffer.snapshot());
                     e.mark_disk_revision();
-                    e.buffer
-                        .journal
+                    e.journal
                         .as_ref()
                         .unwrap()
                         .record_write(&path, e.buffer.text().as_bytes());
@@ -218,7 +215,7 @@ impl Session {
             };
             Ok(Staged {
                 temp,
-                buffer: Box::new(snapshot(&e.buffer)),
+                buffer: Box::new(snapshot(&e)),
                 ranges: ranges(&e.buffer),
                 response,
             })
@@ -263,7 +260,7 @@ impl Guard {
                 || e.mode() != live.mode
                 || b.spans != live.spans
                 || b.head != live.head
-                || b.journal.as_ref().is_none_or(|j| j.last != live.last)
+                || b.revisions.as_ref().is_none_or(|j| j.last != live.last)
                 || ranges(b) != live.ranges
                 || e.disk_conflict
             {
@@ -285,7 +282,9 @@ impl Guard {
             } else if draft_id(e).as_ref() != Some(&name) {
                 return Err(stale());
             }
-            let mut next = buffer();
+            let staged = buffer();
+            e.journal = staged.journal;
+            let mut next = staged.buffer;
             next.document_id = b.document_id.clone();
             next.tracked_ranges = take(&mut e.buffer.tracked_ranges);
             for (handle, ranges) in next.tracked_ranges.iter().filter_map(Weak::upgrade).zip(mapped)
@@ -310,7 +309,9 @@ impl Guard {
                 s.add(None)?;
                 let e = s.active();
                 e.path = path;
-                e.buffer = buffer();
+                let next = buffer();
+                e.buffer = next.buffer;
+                e.journal = next.journal;
                 Ok(())
             })?;
         }

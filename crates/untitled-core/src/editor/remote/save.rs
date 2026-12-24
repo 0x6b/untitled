@@ -270,7 +270,7 @@ mod tests {
                 fs::write(root.join("async.md"), before)?;
                 let mut original = s.serve_project("read", &args)?;
                 let mut peer = Editor::default();
-                peer.buffer.journal = Some(Journal::new(&db));
+                peer.set_journal(Some(Journal::new(&db)));
                 peer.merge_revisions(original["history"].take())?;
                 peer.apply_format(&text);
                 args["history"] = peer.revision_snapshot()?;

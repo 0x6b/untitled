@@ -19,6 +19,8 @@ pub mod remote;
 pub mod replica;
 pub mod repository;
 mod revision_sqlite;
+mod revisions;
+use revisions::Revisions;
 pub mod session;
 #[cfg(test)]
 mod tests;
@@ -399,7 +401,7 @@ pub struct Buffer {
     undo: VecDeque<Revision>,
     redo: VecDeque<Revision>,
     #[serde(skip)]
-    journal: Option<Journal>,
+    revisions: Option<Revisions>,
     #[serde(skip)]
     history_bytes: usize,
     spans: Spans,
@@ -472,6 +474,8 @@ struct WorkspaceContext {
 pub struct Editor {
     #[serde(flatten)]
     pub buffer: Buffer,
+    #[serde(skip)]
+    journal: Option<Journal>,
     #[serde(flatten)]
     interaction: Interaction,
     #[serde(flatten)]

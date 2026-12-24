@@ -138,7 +138,7 @@ impl Editor {
         if self.buffer.undo.is_empty()
             || self
                 .buffer
-                .journal
+                .revisions
                 .as_ref()
                 .is_some_and(|j| j.published.get() == j.current)
             || self.buffer.text.get(at..at + name.len()) != Some(name)

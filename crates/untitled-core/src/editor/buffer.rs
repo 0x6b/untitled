@@ -15,8 +15,7 @@ use untitled_layout::{Cell, Layout};
 use untitled_text::{ByteEdit, ResolvedRange, Utf16Range};
 
 use super::{
-    Buffer, DocumentId, HistoryDirection, InputOrigin, Revision, Spans, TextVersion,
-    revision_sqlite::Journal,
+    Buffer, DocumentId, HistoryDirection, InputOrigin, Revision, Revisions, Spans, TextVersion,
 };
 
 pub type TrackedRanges = RefCell<Vec<Option<ops::Range<usize>>>>;
@@ -162,7 +161,7 @@ impl Buffer {
 
     pub(super) fn finish_undo_group(&mut self) {
         if let Some(revision) = self.undo.back_mut() {
-            if let Some(journal) = &mut self.journal {
+            if let Some(journal) = &mut self.revisions {
                 journal.invalidate_checkpoint();
             }
             self.history_bytes -= revision.next.bytes();
@@ -178,7 +177,7 @@ impl Buffer {
                 if self.undo.len() >= self.redo.len() { &mut self.undo } else { &mut self.redo };
             let entry = stack.pop_front().unwrap();
             self.history_bytes -= entry.bytes();
-            if let Some(journal) = &mut self.journal {
+            if let Some(journal) = &mut self.revisions {
                 journal.retain(entry);
             }
         }
@@ -263,10 +262,10 @@ impl Buffer {
             }
             return;
         }
-        let now = self.journal.as_ref().map(|_| Timestamp::now().as_millisecond());
+        let now = self.revisions.as_ref().map(|_| Timestamp::now().as_millisecond());
         match undo {
             UndoStep::New(before) => self.undo.push_back(Revision::new(
-                self.journal.as_mut().map_or((0, 0), Journal::advance),
+                self.revisions.as_mut().map_or((0, 0), Revisions::advance),
                 now.unwrap_or_default(),
                 before.unwrap_or_else(|| Spans::capture(&doc, &self.selection(&doc))),
                 self.origins.clone(),
@@ -344,7 +343,7 @@ impl Buffer {
         self.history_bytes += revision.bytes();
         for discarded in self.redo.drain(..) {
             self.history_bytes -= discarded.bytes();
-            if let Some(journal) = &mut self.journal {
+            if let Some(journal) = &mut self.revisions {
                 journal.retain(discarded);
             }
         }
@@ -369,7 +368,7 @@ impl Buffer {
             HistoryDirection::Undo => (entry.ids.1, &entry.spans, &entry.origins),
             HistoryDirection::Redo => (entry.ids.0, &entry.next, &entry.next_origins),
         };
-        if let Some(journal) = &mut self.journal {
+        if let Some(journal) = &mut self.revisions {
             journal.current = id;
         }
         let text = Arc::make_mut(&mut self.text);

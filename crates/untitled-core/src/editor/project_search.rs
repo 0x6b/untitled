@@ -277,7 +277,7 @@ impl Entry {
                 };
                 let live = session.all_tabs().position(|ed| {
                     ed.persistent_document_id() == Some(id)
-                        && ed.buffer.journal.as_ref().is_some_and(|j| j.current == rev)
+                        && ed.buffer.revisions.as_ref().is_some_and(|j| j.current == rev)
                 });
                 let uri = match (permanent, live) {
                     (false, _) => Uri::Doc(id.clone(), None),

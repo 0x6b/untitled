@@ -359,7 +359,7 @@ impl Session {
             self.active().install_remote(binding, doc.history, &doc.text)?;
         } else {
             let mut e = Editor::default();
-            e.buffer.journal = self.sqlite_history.as_deref().map(Journal::new);
+            e.set_journal(self.sqlite_history.as_deref().map(Journal::new));
             e.install_remote(binding, doc.history, &doc.text)?;
             self.switch_to_workspace(call.target);
             self.add_recovered_tab(e);

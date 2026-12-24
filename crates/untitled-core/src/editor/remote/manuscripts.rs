@@ -133,7 +133,7 @@ impl Manuscript {
             return Err(Error::other("Project or tab changed"));
         }
         let mut e = Editor::default();
-        e.buffer.journal = session.sqlite_history.as_deref().map(Journal::new);
+        e.set_journal(session.sqlite_history.as_deref().map(Journal::new));
         e.install_remote(self.binding, self.document.history, &self.document.text)?;
         session.add_recovered_tab(e);
         Ok(())
