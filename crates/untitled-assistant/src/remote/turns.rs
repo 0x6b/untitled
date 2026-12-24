@@ -241,7 +241,8 @@ impl Turn {
                 r#"{"changes":[]}"#,
             );
         }
-        let EdRequest::Start { prompt, text, selections, fresh, thread } = args.request else {
+        let EdRequest::Start { client, prompt, text, selections, fresh, thread } = args.request
+        else {
             return Err(Error::other("Expected a new Ed turn"));
         };
         let project = selections.is_empty() && root.is_absolute() && path.starts_with(root);
@@ -279,6 +280,7 @@ impl Turn {
         ed::run(
             doc.clone(),
             &mut turn,
+            ed::Environment { client, remote: self.peer != "local" },
             &messages(&history),
             |_| {},
             |action| {

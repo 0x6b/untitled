@@ -254,6 +254,8 @@ fn commit_review_resumes_on_a_new_stream_only_after_the_writer_answers() -> Resu
             }
             assert_eq!(args["text"], "春\n");
             assert_eq!(args["prompt"], "季節を変えて");
+            assert_eq!(args["client"]["terminal"], peer == "A");
+            assert_eq!(args["client"]["os"], json!(untitled_workspace::EdClient::current(false).os));
             return update(EdUpdate { delta: "提".into(), ..Default::default() });
         }
         assert_eq!(args["message"], "原稿");
@@ -342,6 +344,7 @@ fn commit_review_resumes_on_a_new_stream_only_after_the_writer_answers() -> Resu
     assert_eq!(a.network.queue.back().unwrap().wire()?["item"], 1);
     exchange(&mut a, &mut b, &mut net);
     assert!(a.network.proposal.is_none());
+    a.terminal = true;
     a.builtin(Builtin::Ask, "季節を変えて");
     assert_eq!(a.network.queue.back().unwrap().wire()?["thread"], 4);
     let target = a.workspace_id().clone();

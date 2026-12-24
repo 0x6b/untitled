@@ -21,9 +21,9 @@ pub use ed::{
 };
 pub use local::{TurnTools, local_assistant, local_document, local_ed, local_read};
 pub use requests::{
-    Commit, CommitDecision, CommitStatus, CreateFile, Draft as DraftBase, Ed, EdRequest, File,
-    Files, History, LocalHistory, MoveFile, PasteImage, Project, Read as ReadRequest, Request,
-    Review, Revision, Save, Scratch, Search, Versions,
+    ClientOs, Commit, CommitDecision, CommitStatus, CreateFile, Draft as DraftBase, Ed, EdClient,
+    EdRequest, File, Files, History, LocalHistory, MoveFile, PasteImage, Project,
+    Read as ReadRequest, Request, Review, Revision, Save, Scratch, Search, Versions,
 };
 pub use responses::{
     CommitReceipt, ExplorerMetadata, ExplorerTree, Listing, Moved, ProjectText, RemoteHit,

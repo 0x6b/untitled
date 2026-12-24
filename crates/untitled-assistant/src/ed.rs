@@ -29,7 +29,7 @@ pub use untitled_tools::{
     Action, Document, Receipt, Target, ToolResult, project_markdown, valid_project_file, worker,
 };
 use untitled_tools::{Tool, agent_tools};
-use untitled_workspace::{Arguments, ReviewBatch, TurnTools};
+use untitled_workspace::{Arguments, ClientOs, EdClient, ReviewBatch, TurnTools};
 
 use crate::definitions::Turn;
 
@@ -123,9 +123,39 @@ pub fn web_query(input: &str) -> Result<Option<&str>, &'static str> {
     Ok(Some(query))
 }
 
+pub struct Environment {
+    pub client: Option<EdClient>,
+    pub remote: bool,
+}
+
+impl Environment {
+    fn instructions(&self, guidance: &str) -> String {
+        let mut prompt = chat_instructions(guidance);
+        let location = if self.remote { "remote (Ed runs on the project device)" } else { "local" };
+        write!(prompt, "\n\n## Current editor\nManuscript: {location}.").unwrap();
+        if let Some(client) = self.client {
+            let frontend = if client.terminal {
+                "standalone terminal editor (ut, TUI)"
+            } else {
+                "desktop editor (GUI)"
+            };
+            let os = match client.os {
+                ClientOs::Linux => "Linux",
+                ClientOs::MacOS => "macOS",
+                ClientOs::Windows => "Windows",
+                ClientOs::Other => "unspecified OS",
+            };
+            write!(prompt, " Writer's device: {frontend} on {os}.").unwrap();
+        }
+        prompt.push_str(" For usage questions, answer for this setup unless the writer specifies another. If the documented steps apply only to a different frontend, say so first.");
+        prompt
+    }
+}
+
 pub fn run(
     mut document: Document,
     turn: &mut Turn,
+    environment: Environment,
     messages: &[Message],
     read: impl Fn(Source) + Clone + Send + 'static,
     mut apply: impl FnMut(Action) -> ToolResult<Receipt>,
@@ -137,7 +167,7 @@ pub fn run(
         .map_or("", |m| m.content.as_str());
     let query = web_query(prompt)?;
     let mut tools = document.tools();
-    let instructions = chat_instructions(&turn.prepare(&mut tools));
+    let instructions = environment.instructions(&turn.prepare(&mut tools));
     let tools = Functions::new(tools);
     let remaining = Arc::new(AtomicUsize::new(MAX_REQUESTS_PER_TURN));
     let mut agents = Agents::new(remaining.clone());
@@ -469,6 +499,16 @@ mod tests {
     use untitled_tools::agent_tools;
 
     use super::*;
+
+    #[test]
+    fn remote_help_uses_the_writers_editor_and_os() {
+        let client = EdClient { terminal: true, os: ClientOs::MacOS };
+        let prompt = Environment { client: Some(client), remote: true }.instructions("");
+        assert!(prompt.contains("Manuscript: remote"));
+        assert!(prompt.contains("standalone terminal editor (ut, TUI) on macOS"));
+        let legacy = Environment { client: None, remote: true }.instructions("");
+        assert!(!legacy.contains("Writer's device:"));
+    }
 
     fn call(doc: &mut Document, name: &str, args: &Value) -> Value {
         traced(doc, name, args).0

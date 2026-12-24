@@ -39,6 +39,7 @@ use crate::{
 pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
     let (mut session, file, _lock) =
         Session::open(paths, debug).inspect_err(|err| failure("session.open_failed", err))?;
+    session.terminal = true;
     let mut network = Network::resume(&SessionIdentity(&file));
     let system_dark = matches!(
         terminal_colorsaurus::theme_mode(Default::default()),

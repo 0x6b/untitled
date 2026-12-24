@@ -160,6 +160,34 @@ pub struct Ed {
     pub request: EdRequest,
 }
 
+#[derive(Clone, Copy, Deserialize, Serialize, JsonSchema)]
+pub struct EdClient {
+    pub terminal: bool,
+    pub os: ClientOs,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ClientOs {
+    Linux,
+    MacOS,
+    Windows,
+    #[serde(other)]
+    Other,
+}
+
+impl EdClient {
+    pub fn current(terminal: bool) -> Self {
+        let os = match std::env::consts::OS {
+            "linux" => ClientOs::Linux,
+            "macos" => ClientOs::MacOS,
+            "windows" => ClientOs::Windows,
+            _ => ClientOs::Other,
+        };
+        Self { terminal, os }
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "operation", rename_all = "snake_case")]
 pub enum EdRequest {
@@ -183,6 +211,8 @@ pub enum EdRequest {
         fork: bool,
     },
     Start {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client: Option<EdClient>,
         prompt: String,
         text: String,
         selections: Vec<[usize; 2]>,

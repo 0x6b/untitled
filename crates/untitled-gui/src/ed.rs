@@ -83,6 +83,10 @@ fn run(
     ed::run(
         document,
         &mut turn,
+        ed::Environment {
+            client: Some(untitled_workspace::EdClient::current(false)),
+            remote: false,
+        },
         messages,
         move |source| {
             if let Some(tx) = reads.upgrade() {

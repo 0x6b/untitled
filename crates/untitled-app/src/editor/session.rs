@@ -515,6 +515,8 @@ pub struct DisplaySettings {
 #[derive(Default, Serialize, Deserialize)]
 pub struct Session<T = Editor> {
     #[serde(skip)]
+    pub terminal: bool,
+    #[serde(skip)]
     pub(super) ime: Option<Box<Input>>,
     #[serde(skip)]
     pub(super) network: State,
@@ -740,6 +742,7 @@ impl<T> Session<T> {
     pub(super) fn with_tabs<U>(&self, mut tabs: Vec<U>) -> Session<U> {
         let mut tail = tabs.split_off(self.tabs.len()).into_iter();
         Session {
+            terminal: self.terminal,
             ime: None,
             network: Default::default(),
             live_status: None,
