@@ -5,7 +5,6 @@ mod commands;
 mod completion;
 pub mod context;
 pub mod headless;
-#[cfg(feature = "ime")]
 mod ime;
 mod japanese;
 mod link;
@@ -54,7 +53,6 @@ use commands::{MatchKey, image::PastedImage};
 use completion::Completion;
 use crossterm::event::{KeyCode as K, KeyModifiers};
 use helix_core::{movement, textobject};
-#[cfg(feature = "ime")]
 use japanese::PreviousCommit;
 use named::{Builtin, PrefixCommand};
 use picker::Picker;
@@ -67,12 +65,10 @@ use serde::{Deserialize, Serialize, Serializer};
 use unicode_segmentation::UnicodeSegmentation;
 pub use untitled_history::InputOrigin;
 use untitled_history::{HistoryDirection, Revision, Spans};
-#[cfg(feature = "ime")]
-use untitled_ime::Engine;
-#[cfg(feature = "ime")]
-use untitled_ime::JapaneseInput;
+use untitled_ime::{Engine, JapaneseInput};
 use untitled_layout::{Cell, Layout};
 use untitled_network::ImageReader;
+use untitled_presentation::MenuRow::{Candidate, Registration};
 pub use untitled_presentation::{CursorStatus, MenuRow, Mode};
 use uuid::Uuid;
 
@@ -321,13 +317,10 @@ struct Interaction {
     mouse_anchor: Option<(usize, bool)>, // byte offset, dragged
     #[serde(rename = "mode")]
     input: InputState,
-    #[cfg(feature = "ime")]
     #[serde(skip)]
     japanese: Option<JapaneseInput>,
-    #[cfg(feature = "ime")]
     #[serde(skip)]
     standalone_ime: Option<Box<Engine>>,
-    #[cfg(feature = "ime")]
     #[serde(skip)]
     previous_commit: Option<PreviousCommit>,
     #[serde(skip)]
@@ -347,7 +340,6 @@ impl Interaction {
     }
 
     fn transition(&mut self, next: InputState) {
-        #[cfg(feature = "ime")]
         if next.mode() != Mode::Insert {
             self.japanese = None;
         }
@@ -455,7 +447,7 @@ impl Editor {
         }
     }
     pub fn command_line(&self) -> String {
-        let (mut line, at) = self.prompt_display("");
+        let (mut line, at) = self.prompt_display();
         line.insert(at, '▏');
         if self.japanese_enabled() && self.japanese_prompt() {
             line.insert_str(0, "[あ] ");
@@ -464,7 +456,7 @@ impl Editor {
     }
 
     /// Prompt text and the byte offset of its caret, without mode or cursor glyphs.
-    pub fn prompt_display(&self, marked: &str) -> (String, usize) {
+    pub fn prompt_display(&self) -> (String, usize) {
         let prefix = match &self.interaction.input {
             InputState::Picker(picker) => picker.prefix(),
             InputState::TextPrompt => "Files: ",
@@ -478,8 +470,7 @@ impl Editor {
             _ => ":",
         };
         let (left, right) = self.cmd.split_at(self.prompt_pos());
-        let local = self.japanese_preedit();
-        let preedit = local.as_deref().unwrap_or(marked);
+        let preedit = self.japanese_preedit().unwrap_or_default();
         (format!("{prefix}{left}{preedit}{right}"), prefix.len() + left.len() + preedit.len())
     }
     /// Display-only default for an empty selection regex prompt.
@@ -491,9 +482,6 @@ impl Editor {
         .then_some(self.interaction.last_search.as_str())
     }
     pub fn conversion_rows(&self, rows: usize) -> Vec<MenuRow> {
-        #[cfg(not(feature = "ime"))]
-        let _ = rows;
-        #[cfg(feature = "ime")]
         if let Some(ime) = &self.interaction.japanese
             && ime.active_clause().is_some()
         {
@@ -503,7 +491,7 @@ impl Editor {
             }
             let candidates = ime.menu_rows(rows);
             if let Some(draft) = ime.registration_draft() {
-                lines.push(MenuRow::Registration {
+                lines.push(Registration {
                     reading: draft.reading.to_owned(),
                     text: draft.text.to_owned(),
                     preedit: draft.preedit.unwrap_or_default().into_owned(),
@@ -512,7 +500,7 @@ impl Editor {
                     lines.push(MenuRow::RegistrationHelp);
                 }
             }
-            lines.extend(candidates.into_iter().map(|row| MenuRow::Candidate {
+            lines.extend(candidates.into_iter().map(|row| Candidate {
                 text: row.text,
                 selected: row.selected,
                 digit: row.digit,

@@ -214,7 +214,7 @@ English-looking input keeps ASCII punctuation. Letters, digits, spaces and these
 
 Press <kbd>Space</kbd> after `きょう`, `あした`, `きのう`, a weekday such as `げつよう`, or a valid month/day such as `12/7` to get `m/d(曜)` (one Japanese weekday character) and `yyyy-mm-dd` candidates. Dates use local time: weekdays offer the next occurrence including today, followed by the same day of the previous calendar week (starting Monday). Month/day uses the current year.
 
-The desktop app disables the OS IME throughout the window, even when you switch to direct input. The embedded terminal accepts direct input and pasted text, so paste Japanese text there. Desktop builds compiled without the `ime` feature use the OS IME instead.
+The desktop app disables the OS IME throughout the window, even when you switch to direct input. The embedded terminal accepts direct input and pasted text, so paste Japanese text there.
 
 The Windows GUI treats **Eisuu** (Alphanumeric or IME Off) and **Kana** (Hiragana, Kana or IME On) as F13 and F14. The macOS GUI does the same for JIS **Eisuu** and **Kana** events delivered to the editor, including Karabiner-Elements' `japanese_eisuu` and `japanese_kana`.
 

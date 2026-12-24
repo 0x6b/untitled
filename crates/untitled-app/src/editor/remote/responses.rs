@@ -49,7 +49,6 @@ impl Session {
         if let Some(call) = self.network.pending.remove(&id) {
             return match result {
                 Ok(Response::Scratch(reply)) => self.receive_scratch(network, call, reply),
-                #[cfg(feature = "ime")]
                 Ok(Response::Ime(snapshot)) => {
                     let started = self.ime_exchange(Some(snapshot)).and_then(|job| {
                         network.background_response(move || {

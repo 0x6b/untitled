@@ -39,7 +39,6 @@ use jiff::Timestamp;
 use link::paste_destination;
 use named::ClipboardRequest;
 use regex_cursor::{engines::meta::Regex, regex_automata::util::syntax::Config};
-#[cfg(feature = "ime")]
 use session::user_dictionary_path;
 use untitled_format::markdown;
 
@@ -423,7 +422,6 @@ impl Editor {
         }
     }
     pub fn formatted_markdown(&self, include_tables: bool) -> Result<Option<String>> {
-        #[cfg(feature = "ime")]
         if user_dictionary_path().is_ok_and(|path| path == self.path) {
             return Ok(None);
         }
@@ -643,7 +641,6 @@ impl Editor {
         self.replace_with_origin(at, at, text, Some(InputOrigin::Review));
         self.interaction.input = InputState::Insert(InsertState::Fresh);
     }
-    #[cfg(feature = "ime")]
     pub(super) fn insert_committed_text(&mut self, text: &str) {
         if text.is_empty() {
             return;
@@ -668,7 +665,6 @@ impl Editor {
         if value.is_empty() {
             return;
         }
-        #[cfg(feature = "ime")]
         if let Some(accepted) = self
             .interaction
             .japanese

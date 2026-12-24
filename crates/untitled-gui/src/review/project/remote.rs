@@ -129,7 +129,7 @@ impl RemoteLint {
                         .build()
                         .and_then(|rt| rt.block_on(reader.read(&path)));
                     handle.update(move |s, tx| {
-                        if run.strong_count() == 0 || s.composing() {
+                        if run.strong_count() == 0 {
                             return;
                         }
                         let Some(project) = &mut s.project_lint else {

@@ -45,7 +45,7 @@ license = "GPL-3.0-or-later"
 [workspace.dependencies]
 untitled-assistant = { path = "crates/untitled-assistant" }
 untitled-backup = { path = "crates/untitled-backup" }
-untitled-app = { path = "crates/untitled-app", default-features = false }
+untitled-app = { path = "crates/untitled-app" }
 untitled-core = { path = "crates/untitled-core" }
 untitled-format = { path = "crates/untitled-format" }
 untitled-ghosttext = { path = "crates/untitled-ghosttext" }

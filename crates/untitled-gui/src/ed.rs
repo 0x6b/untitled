@@ -133,10 +133,7 @@ impl Drop for Request {
 
 impl Workspace {
     fn ed_updates(&mut self, id: i64, token: &Arc<()>, updates: Vec<Update>, tx: &mut Tx) {
-        let can_focus = self.panels.ed
-            && self.chat_focused
-            && self.preedit.is_empty()
-            && self.chat.can_leave_prompt(id);
+        let can_focus = self.panels.ed && self.chat_focused && self.chat.can_leave_prompt(id);
         let can_search =
             can_focus && self.chat.prompt().is_some_and(|p| p.buffer.text().is_empty());
         let Some((chat, store)) = self.chat.conversation(id) else {
@@ -1189,8 +1186,6 @@ fn proposals_and_search_respect_the_focused_prompt() {
         "prompt",
         "show search",
         "search during draft",
-        "preedit",
-        #[cfg(feature = "ime")]
         "japanese",
         "reading",
         "other tab",
@@ -1271,7 +1266,6 @@ fn proposals_and_search_respect_the_focused_prompt() {
                 }
                 continue;
             }
-            "preedit" => s.preedit = "入力中".into(),
             "japanese" => {
                 s.chat_key(K::F(2), Mods::NONE, tx);
                 s.chat_key(K::Char('k'), Mods::NONE, tx);

@@ -213,8 +213,7 @@ impl Completion {
                 entry = entry.hover(kit.c.hover);
             }
             menu = menu.child(entry.on_press(move |s: &mut Workspace, tx: &mut Tx| {
-                if !s.composing()
-                    && let Some(side) = &mut s.chat.0
+                if let Some(side) = &mut s.chat.0
                     && side.completion.items.get(i).is_some()
                     && !side.prompt.has_japanese_preedit()
                 {

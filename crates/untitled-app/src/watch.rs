@@ -33,15 +33,11 @@ pub fn sync<'a>(
 
 pub fn sync_on_focus(
     session: &mut Session,
-    composing: Option<usize>,
     save: bool,
     failure: fn(&'static str, &Error),
 ) -> SyncResult {
     let mut result = SyncResult::default();
     for i in 0..session.tabs.len() {
-        if Some(i) == composing {
-            continue;
-        }
         let ed = &mut session.tabs[i];
         let change = if save && ed.path.as_os_str().is_empty() && ed.buffer.is_dirty() {
             let id = ed.buffer.document_id().clone();

@@ -42,7 +42,7 @@ impl Workspace {
                 .link(Link::new(0..label.len(), label))
                 .color(kit.c.border_focus)
                 .on_link(move |s: &mut Workspace, _, tx| {
-                    if s.composing() || s.chat.prompt().is_some_and(Editor::has_japanese_preedit) {
+                    if s.chat.prompt().is_some_and(Editor::has_japanese_preedit) {
                         return;
                     }
                     s.focus_editor(tx);

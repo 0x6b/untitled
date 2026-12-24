@@ -8,10 +8,6 @@ license.workspace = true
 name = "untitled"
 path = "src/main.rs"
 
-[features]
-default = ["ime"]
-ime = ["untitled-app/ime", "dep:block2", "dep:objc2-app-kit"]
-
 [dependencies]
 arboard = { workspace = true, default-features = true }
 async-channel.workspace = true
@@ -64,8 +60,8 @@ ttf-parser.workspace = true
 unicode-width.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-block2 = { workspace = true, optional = true }
-objc2-app-kit = { workspace = true, optional = true }
+block2.workspace = true
+objc2-app-kit.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 widestring.workspace = true

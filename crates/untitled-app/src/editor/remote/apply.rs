@@ -252,7 +252,6 @@ impl Session {
             (Op::Projects, Response::Projects(rows)) => {
                 return Ok(self.receive_projects(&call.peer, rows));
             }
-            #[cfg(feature = "ime")]
             (Op::ImeMerge, Response::ImeMerged(changed)) => {
                 return Ok(changed);
             }

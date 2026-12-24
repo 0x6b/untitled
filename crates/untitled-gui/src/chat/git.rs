@@ -372,9 +372,6 @@ impl Workspace {
     }
 
     fn git_step(&mut self, step: Step, tx: &mut Tx) {
-        if self.composing() {
-            return;
-        }
         let Some(side) = &mut self.chat.0 else { return };
         let chat = &mut side.chats.active;
         let Some(commit) = &mut chat.view.commit else { return };

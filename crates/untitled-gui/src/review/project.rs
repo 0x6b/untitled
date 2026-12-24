@@ -547,7 +547,6 @@ impl Workspace {
                 if ed.persistent_document_id() == origin.as_deref()
                     && ed.external_selection() == selection
                     && ed.mode() == Mode::Normal
-                    && s.preedit.is_empty()
                     && !ed.has_japanese_preedit()
                     && let Some(review) = reviews.get_mut(ed.buffer.document_id())
                     && project.owns(review)

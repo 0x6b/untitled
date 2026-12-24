@@ -260,7 +260,6 @@ fn insert_cursors_expand_only_their_markdown_paragraphs() {
     assert_eq!(view.text, compact);
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn preedit_between_compact_links_maps_back_to_the_document() {
     use crossterm::event::KeyModifiers;

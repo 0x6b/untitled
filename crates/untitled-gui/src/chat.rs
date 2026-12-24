@@ -66,7 +66,7 @@ use untitled_host::open_external;
 use untitled_store::chat::link_title;
 use usage::Meter;
 
-use crate::{OS_IME, Panel};
+use crate::Panel;
 
 #[derive(Default)]
 pub struct Chat(Option<Sidebar>);
@@ -1216,10 +1216,7 @@ impl Workspace {
                 if chat.chats.detached() && !matches!(key, K::Tab | K::Esc) {
                     return true;
                 }
-                if mods.is_empty()
-                    && self.preedit.is_empty()
-                    && chat.completion.key(key, &mut chat.prompt)
-                {
+                if mods.is_empty() && chat.completion.key(key, &mut chat.prompt) {
                     chat.save();
                     return true;
                 }
@@ -1673,7 +1670,6 @@ impl Workspace {
         metrics: Metrics,
         session: &Session,
     ) -> El {
-        let marked = self.preedit.as_str();
         let kit = &metrics.panel_kit(kit);
         let header = |header| metrics.panel_header(kit, Panel::Ed, header);
         let metrics = metrics.compact();
@@ -1726,7 +1722,7 @@ impl Workspace {
                 .unwrap_or_else(|| cursor.saturating_sub(rows / 2))
                 .min(last);
             let body = body.on_wheel(move |s: &mut Workspace, w, tx| {
-                if w.mods.ctrl || w.dy == 0. || s.composing() {
+                if w.mods.ctrl || w.dy == 0. {
                     return false;
                 }
                 let Some(chat) = &mut s.chat.0 else {
@@ -1759,7 +1755,7 @@ impl Workspace {
                 .panel_button(kit, icon)
                 .label(label)
                 .on_press(move |s: &mut Workspace, tx: &mut Tx| {
-                    if s.composing() || s.chat.prompt().is_some_and(Editor::has_japanese_preedit) {
+                    if s.chat.prompt().is_some_and(Editor::has_japanese_preedit) {
                         return;
                     }
                     s.focus_editor(tx);
@@ -1832,9 +1828,6 @@ impl Workspace {
                         .truncate()
                         .key(format!("hit-{i}"))
                         .on_press(move |s: &mut Workspace, tx: &mut Tx| {
-                            if s.composing() {
-                                return;
-                            }
                             if let Some(Sidebar { screen: Screen::Find(search), .. }) =
                                 &mut s.chat.0
                                 && !search.input.has_japanese_preedit()
@@ -2047,21 +2040,20 @@ impl Workspace {
             let navigating = matches!(mode, Mode::Normal | Mode::Select);
             let mut highlight =
                 navigating.then(|| Highlight::Selection(input.buffer.primary_range()));
-            if focused && !navigating {
-                let local = input.japanese_preedit();
-                let preedit = local.as_deref().unwrap_or(marked);
-                if local.is_some() {
-                    highlight = Some(Highlight::Preedit {
-                        range: caret..caret + preedit.len(),
-                        clause: input.japanese_active_clause(),
-                    });
-                }
-                value.insert_str(caret, preedit);
+            if focused
+                && !navigating
+                && let Some(preedit) = input.japanese_preedit()
+            {
+                highlight = Some(Highlight::Preedit {
+                    range: caret..caret + preedit.len(),
+                    clause: input.japanese_active_clause(),
+                });
+                value.insert_str(caret, &preedit);
                 caret += preedit.len();
             }
             let layout = RowIndex::default().layout(&value, cols);
             let cursor = layout.at(caret);
-            // Keep the core prompt's grapheme cursor, conversion menu and IME anchor.
+            // Keep the core prompt's grapheme cursor and conversion menu.
             let mut prompt = col()
                 .key("prompt")
                 .label(if chat.view.commit.is_some() {
@@ -2081,9 +2073,6 @@ impl Workspace {
                 .border(1., if focused { kit.c.border_focus } else { kit.c.border_muted });
             if !paused {
                 prompt = prompt.on_press(|s: &mut Workspace, tx: &mut Tx| {
-                    if s.composing() {
-                        return;
-                    }
                     s.focus_editor(tx);
                     s.chat_focused = true;
                     s.changed(tx);
@@ -2134,10 +2123,7 @@ impl Workspace {
                             bar.size(width, line).fill(color.alpha(0.45)).absolute(x, 0.)
                         }
                         Mode::Select => bar.size(width, 3.).fill(color).absolute(x, line - 3.),
-                        _ => {
-                            let bar = bar.size(2., line).fill(color).absolute(x, 0.);
-                            if OS_IME { bar.ime_cursor() } else { bar }
-                        }
+                        _ => bar.size(2., line).fill(color).absolute(x, 0.),
                     });
                 }
                 prompt = prompt.child(line_view);
@@ -2158,7 +2144,6 @@ impl Workspace {
             } else {
                 let mut field = field.pb(inset).gap(4.);
                 if side.focused
-                    && marked.is_empty()
                     && !input.has_japanese_preedit()
                     && let Some(menu) = side.completion.panel(kit, line, rows, width)
                 {
@@ -2201,8 +2186,6 @@ mod tests {
     #[cfg(test)]
     use rune::Env;
     #[cfg(test)]
-    use rune::Ime;
-    #[cfg(test)]
     use rune::Key;
     #[cfg(test)]
     use rune::KeyEvent;
@@ -2217,8 +2200,6 @@ mod tests {
     use untitled_presentation::mode_badge;
 
     use super::*;
-    #[cfg(test)]
-    use crate::OS_IME;
     #[cfg(test)]
     use crate::Panel;
     #[cfg(test)]
@@ -2315,7 +2296,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "ime")]
     #[test]
     fn prompt_paints_wrapped_preedit_and_tracks_clause_focus() {
         let dir = tempdir().unwrap();
@@ -2401,27 +2381,17 @@ mod tests {
             mods: rune::Mods::NONE,
         });
         check(&mut rt, "日本語でもできるEd42");
-        if OS_IME {
-            rt.ime(Ime::Preedit("確認".into(), Some((0, 6)), Default::default()));
-        } else {
-            rt.ime(Ime::Commit("ignored".into()));
-            rt.key(KeyEvent { key: Key::Function(14), mods: rune::Mods::NONE });
-            rt.key(KeyEvent {
-                key: Key::Text("kakunin".into()),
-                mods: rune::Mods::NONE,
-            });
-        }
+        rt.key(KeyEvent { key: Key::Function(14), mods: rune::Mods::NONE });
+        rt.key(KeyEvent {
+            key: Key::Text("kakunin".into()),
+            mods: rune::Mods::NONE,
+        });
         check(&mut rt, "日本語でもできるEd42確認");
-        if OS_IME {
-            rt.ime(Ime::Commit("確認".into()));
-        } else {
-            rt.key(KeyEvent { key: Key::Enter, mods: rune::Mods::NONE });
-        }
+        rt.key(KeyEvent { key: Key::Enter, mods: rune::Mods::NONE });
         check(&mut rt, "日本語でもできるEd42確認");
         assert_eq!(rt.state.chat.prompt().unwrap().buffer.text(), "日本語でもできるEd42確認？");
     }
 
-    #[cfg(feature = "ime")]
     #[test]
     fn enter_confirms_japanese_before_submitting_the_draft() {
         let dir = tempdir().unwrap();

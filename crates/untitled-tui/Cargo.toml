@@ -8,10 +8,6 @@ license.workspace = true
 name = "ut"
 path = "src/main.rs"
 
-[features]
-default = ["ime"]
-ime = ["untitled-app/ime"]
-
 [dependencies]
 clap.workspace = true
 crossterm = { workspace = true, default-features = true, features = ["osc52"] }

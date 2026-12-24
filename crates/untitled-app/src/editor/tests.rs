@@ -1,4 +1,3 @@
-#[cfg(all(feature = "ime", test))]
 use std::borrow::Cow;
 
 #[cfg(test)]
@@ -601,27 +600,6 @@ fn clipboard_paste_inserts_at_each_caret_and_keeps_the_register() {
     assert_eq!(register, ["a"]);
 }
 
-#[cfg(not(feature = "ime"))]
-#[test]
-fn disabled_ime_leaves_editing_keys_and_mode_alone() {
-    let mut e = Editor::default();
-    for key in [K::F(2), K::F(13), K::F(14)] {
-        assert!(!e.japanese_key(key, KeyModifiers::NONE));
-    }
-    assert!(e.mode() == Mode::Normal);
-    e.key(K::Char('i'));
-    for c in "kana".chars() {
-        let key = K::Char(c);
-        assert!(!e.japanese_key(key, KeyModifiers::NONE));
-        e.key(key);
-    }
-    assert_eq!(e.buffer.text(), "kana");
-    assert!(!e.japanese_enabled());
-    assert!(e.japanese_preedit().is_none());
-    assert!(e.japanese_active_clause().is_none());
-}
-
-#[cfg(feature = "ime")]
 #[test]
 fn normal_f2_starts_japanese_insert_and_undo_restores_the_selection() {
     let mut e = Editor {
@@ -649,7 +627,6 @@ fn normal_f2_starts_japanese_insert_and_undo_restores_the_selection() {
     assert_eq!(e.buffer.typed_percent(), None);
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn japanese_regex_prompt_commits_at_the_prompt_cursor_before_selecting_matches() {
     let text = "日本語! English 日本語?";
@@ -680,7 +657,6 @@ fn japanese_regex_prompt_commits_at_the_prompt_cursor_before_selecting_matches()
     assert_eq!(e.buffer.cursors(&e.buffer.layout(80)).count(), 2);
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn kana_key_enables_japanese_in_search_and_regex_filters() {
     let mut e = Editor {
@@ -712,7 +688,6 @@ fn kana_key_enables_japanese_in_search_and_regex_filters() {
     }
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn picker_filters_committed_japanese_and_preserves_results_with_ime_on() {
     let mut e = Editor {
@@ -758,7 +733,6 @@ fn semicolon_collapses_selection_and_is_literal_in_insert() {
     assert_eq!(e.buffer.text(), "ab;c");
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn command_palette_starts_in_ascii_and_allows_explicit_japanese_input() {
     let mut e = Editor::default();
@@ -787,7 +761,6 @@ fn command_palette_starts_in_ascii_and_allows_explicit_japanese_input() {
     }
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn japanese_command_input_is_limited_to_open_and_write_paths() {
     let mut e = Editor::default();
@@ -818,7 +791,6 @@ fn japanese_command_input_is_limited_to_open_and_write_paths() {
     assert!(!e.japanese_key(K::F(14), mods));
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn shift_tap_resumes_kana_after_literal_english() {
     use KeyModifiers as M;
@@ -848,7 +820,6 @@ fn shift_tap_resumes_kana_after_literal_english() {
     assert!(e.buffer.text().is_empty());
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn shift_release_keeps_mixed_readings_pending() {
     use KeyModifiers as M;
@@ -885,7 +856,6 @@ fn shift_release_keeps_mixed_readings_pending() {
     }
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn mixed_candidates_skip_literal_english_and_cancel_together() {
     use KeyModifiers as M;
@@ -922,7 +892,6 @@ fn mixed_candidates_skip_literal_english_and_cancel_together() {
     assert!(e.buffer.text().is_empty());
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn japanese_display_maps_wrapped_preedits_back_to_each_document_caret() {
     let mut e = Editor {
@@ -959,7 +928,6 @@ fn japanese_display_maps_wrapped_preedits_back_to_each_document_caret() {
     assert_eq!(e.buffer.text(), "a猫b犬\r\nc鳥");
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn japanese_candidate_commit_is_one_undo_step_across_carets() {
     let original = "a猫\r\nb犬";
@@ -1000,7 +968,6 @@ fn japanese_candidate_commit_is_one_undo_step_across_carets() {
     assert_eq!(e.buffer.text(), "a!返還猫\r\nb!返還犬");
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn japanese_live_preedit_survives_arrow_keys_without_committing() {
     use KeyModifiers as M;
@@ -1034,7 +1001,6 @@ fn japanese_live_preedit_survives_arrow_keys_without_committing() {
     assert!(e.japanese_preedit().is_none());
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn japanese_cancellation_never_changes_or_checkpoints_the_document() {
     let mut e = Editor::default();
@@ -1066,7 +1032,6 @@ fn japanese_cancellation_never_changes_or_checkpoints_the_document() {
     assert_eq!(e.buffer.text(), "a");
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn japanese_input_converts_phrases_and_preserves_unconverted_kana() {
     let mut e = Editor::default();
@@ -1087,7 +1052,6 @@ fn japanese_input_converts_phrases_and_preserves_unconverted_kana() {
     assert!(e.buffer.text().ends_with('ん'));
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn japanese_live_conversion_keeps_the_readable_prefix_before_an_unfinished_syllable() {
     let mut e = Editor::default();
@@ -1106,7 +1070,6 @@ fn japanese_live_conversion_keeps_the_readable_prefix_before_an_unfinished_sylla
     assert_eq!(e.buffer.text(), preview);
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn japanese_live_preview_and_english_space_commit_the_displayed_text() {
     use KeyModifiers as M;
@@ -1130,7 +1093,6 @@ fn japanese_live_preview_and_english_space_commit_the_displayed_text() {
     }
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn japanese_shift_space_and_transliteration_use_the_same_preedit() {
     use KeyModifiers as M;
@@ -1161,7 +1123,6 @@ fn japanese_shift_space_and_transliteration_use_the_same_preedit() {
     assert_eq!(e.buffer.text(), "返還");
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn japanese_symbol_sequences_and_explicit_language_switches() {
     use KeyModifiers as M;
@@ -1193,7 +1154,6 @@ fn japanese_symbol_sequences_and_explicit_language_switches() {
     assert_eq!(e.buffer.text(), "・…←↓↑→日本語b");
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn japanese_punctuation_opens_candidates_and_fullwidth_input_stays_halfwidth() {
     use KeyModifiers as M;
@@ -1225,7 +1185,6 @@ fn japanese_punctuation_opens_candidates_and_fullwidth_input_stays_halfwidth() {
     assert_eq!(e.buffer.text(), "aB12");
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn typing_after_japanese_punctuation_confirms_the_selected_candidate() {
     use KeyModifiers as M;
@@ -1257,7 +1216,6 @@ fn typing_after_japanese_punctuation_confirms_the_selected_candidate() {
     assert_eq!(e.buffer.text(), format!("{selected}変換"));
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn japanese_tabs_cycle_over_literal_runs_in_both_directions() {
     use KeyModifiers as M;
@@ -1280,7 +1238,6 @@ fn japanese_tabs_cycle_over_literal_runs_in_both_directions() {
     }
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn japanese_clause_focus_resize_and_cancel_leave_the_buffer_untouched() {
     use KeyModifiers as M;

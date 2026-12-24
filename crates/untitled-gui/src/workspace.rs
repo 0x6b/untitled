@@ -5,9 +5,7 @@ mod disk;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
-    io::Error,
     mem::replace,
-    ops::Range,
     path::PathBuf,
     rc::Rc,
     sync::Arc,
@@ -19,7 +17,6 @@ use async_channel::Receiver;
 use checkpoint::Checkpoint;
 #[cfg(not(test))]
 use dirs::config_dir;
-use disk::DeferredSync;
 use rune::{App, AppHandle, AppSpec, KeyboardDispatch, Titlebar, Tx, text::set_language};
 use rune_kit::shell::TabDragState;
 use untitled_app::{
@@ -130,12 +127,9 @@ pub(super) struct Workspace {
     pub(super) tab_drag: TabDragState,
     pub(super) endpoint: Option<Endpoint>,
     watch: Option<DiskWatch>,
-    deferred_disk: Option<DeferredSync>,
     checkpoint: Checkpoint,
     pub(super) searching: bool,
     pub(super) search_wheel: f32,
-    pub(super) preedit: String,
-    pub(super) preedit_clause: Option<Range<usize>>,
     pub(super) shift_tap: ShiftTap,
     title: Option<PathBuf>,
     pub(super) weather: RefCell<Weather<()>>,
@@ -146,11 +140,7 @@ impl Workspace {
         spawn(move || {
             while let Ok(request) = requests.recv_blocking() {
                 handle.update(move |s, tx| {
-                    let result = if s.composing() {
-                        Err(Error::other("Finish IME composition before opening a file"))
-                    } else {
-                        s.session.get_mut().open_argument(request.path)
-                    };
+                    let result = s.session.get_mut().open_argument(request.path);
                     if result.is_ok() {
                         s.focus_opened_files(tx);
                     }
@@ -167,9 +157,6 @@ impl Workspace {
     }
 
     pub(super) fn open_files(&mut self, paths: &[PathBuf], tx: &mut Tx) {
-        if self.composing() {
-            return;
-        }
         let mut opened = false;
         for path in paths.iter().filter(|path| path.is_file() || path.is_dir()) {
             match self.session.get_mut().open_argument(path.clone()) {
@@ -195,34 +182,27 @@ impl Workspace {
         self.poll_git();
         let handle = self.handle.clone();
         self.network.set_waker(move || {
-            handle.update_if(|s, tx| {
-                if s.composing() {
-                    return false;
-                }
+            handle.update(|s, tx| {
                 if s.session.get_mut().poll_network(&mut s.network) {
                     s.changed(tx);
                 }
-                true
             });
         });
     }
 
     pub(super) fn changed(&mut self, tx: &mut Tx) {
         tx.instant();
-        if !self.composing() {
-            self.session.get_mut().poll_network(&mut self.network);
-            while let Some(index) = self.session.get_mut().take_saved_tab() {
-                self.close(index, LastTab::NewScratch, tx);
-            }
-            self.attach_manuscript_review();
+        self.session.get_mut().poll_network(&mut self.network);
+        while let Some(index) = self.session.get_mut().take_saved_tab() {
+            self.close(index, LastTab::NewScratch, tx);
         }
+        self.attach_manuscript_review();
         let session = self.session.get_mut();
         if session.tabs.is_empty() && !session.in_project() {
             return;
         }
         self.save_on_focus_change();
         self.sync_workspace(tx);
-        self.resume_disk_sync();
         self.sync_editor(tx);
         self.track_folders();
         self.schedule_search_poll();
@@ -307,8 +287,7 @@ impl Workspace {
         {
             self.editor_menu = None;
         }
-        if cfg!(feature = "ime")
-            && self.editor_menu.is_none()
+        if self.editor_menu.is_none()
             && !self.panels.workspace_menu
             && !self.panels.network_menu
             && ed.pending() != Pending::Reload
@@ -331,9 +310,6 @@ impl Workspace {
         }
     }
 }
-
-// Switching to direct input must not hand composition back to the system IME.
-pub(super) const OS_IME: bool = !cfg!(feature = "ime");
 
 pub(super) fn app(
     mut session: Session,
@@ -367,7 +343,6 @@ pub(super) fn app(
                 .controls(!cfg!(target_os = "linux")),
         );
     let app = if cfg!(windows) { app.keyboard_dispatch(KeyboardDispatch::Immediate) } else { app };
-    let app = if OS_IME { app.on_ime(Workspace::ime) } else { app };
     let handle = app.handle();
     let ready = handle.clone();
     app.args(Vec::new())
@@ -417,12 +392,9 @@ pub(super) fn app(
             tab_order: Default::default(),
             tab_drag: Default::default(),
             watch: None,
-            deferred_disk: None,
             checkpoint: Default::default(),
             searching: false,
             search_wheel: 0.,
-            preedit: String::new(),
-            preedit_clause: None,
             shift_tap: ShiftTap::Idle,
             title: None,
             weather: RefCell::new(Weather::Unavailable),

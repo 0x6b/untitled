@@ -104,9 +104,6 @@ impl Session {
     pub(super) fn refresh_peer(&mut self, peer: &str) {
         let mut calls = Vec::new();
         for tool in [Op::Projects, Op::Scratch, Op::Ime] {
-            if tool == Op::Ime && !cfg!(feature = "ime") {
-                continue;
-            }
             let args = if tool == Op::Scratch {
                 Args::Scratch { known: self.network.scratch_ack.get(peer).cloned() }
             } else {
@@ -217,13 +214,10 @@ impl Session {
                 e.buffer.dirty.hash(&mut hash);
             }
         }
-        #[cfg(feature = "ime")]
         let dictionary = self.ime.as_ref().and_then(|input| {
             input.generation.hash(&mut hash);
             input.dictionary.clone()
         });
-        #[cfg(not(feature = "ime"))]
-        let dictionary = None;
         let signature = hash.finish();
         let state = &mut self.network.changes;
         if state

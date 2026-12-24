@@ -1,4 +1,4 @@
-#[cfg(all(all(test, feature = "ime"), test))]
+#[cfg(test)]
 use std::io::sink;
 use std::{
     collections::HashSet,
@@ -9,10 +9,8 @@ use std::{
     time::Instant,
 };
 
-#[cfg(all(all(test, feature = "ime"), test))]
-use crossterm::event::KeyCode;
-#[cfg(all(all(test, feature = "ime"), test))]
-use crossterm::event::KeyModifiers;
+#[cfg(test)]
+use crossterm::event::{KeyCode, KeyModifiers};
 use crossterm::{
     cursor, execute, queue,
     style::{
@@ -750,7 +748,6 @@ fn draw(
     Ok((TextRect { cols, rows: y..y + menu_top as u16, hits, panel }, clock_deadline))
 }
 
-#[cfg(all(test, feature = "ime"))]
 #[test]
 fn opening_candidates_keeps_the_bottom_line_in_place() {
     let mut ed = Editor::from_text("line\n".repeat(20));

@@ -1,5 +1,4 @@
 use revision_sqlite::Journal;
-#[cfg(feature = "ime")]
 use untitled_ime::validate_user_dictionary;
 
 use super::*;
@@ -60,12 +59,8 @@ impl Editor {
 impl<'a> CheckedSave<'a> {
     fn write(self) -> Result<WrittenSave<'a>> {
         let Self { editor, path, expected } = self;
-        #[cfg(feature = "ime")]
         let dictionary = user_dictionary_path().is_ok_and(|dictionary| dictionary == path);
-        #[cfg(not(feature = "ime"))]
-        let dictionary = false;
         let formatted = if dictionary {
-            #[cfg(feature = "ime")]
             validate_user_dictionary(editor.buffer.text())?;
             None
         } else if is_json(&path) {

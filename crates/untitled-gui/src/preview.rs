@@ -295,7 +295,7 @@ impl Workspace {
             p.window_y,
             false,
             move |s: &mut Workspace, hit, tx| {
-                if s.composing() || !s.reading() {
+                if !s.reading() {
                     return;
                 }
                 let ed = s.session.get_mut().active();
@@ -342,9 +342,6 @@ impl Workspace {
     }
 
     pub fn open_preview_link(&mut self, url: &str, tx: &mut Tx) {
-        if self.composing() {
-            return;
-        }
         match self.session.get_mut().open_destination(url) {
             Ok(outcome) => self.finish(outcome, tx),
             Err(err) => self.session.get_mut().active().msg = err.to_string(),
@@ -476,12 +473,12 @@ impl Workspace {
                             section = section.child(source_changes(review, &kit_for_row, m));
                         }
                         let (card, _) =
-                            review.card(s, &kit_for_row, m, (width - 16., f32::INFINITY), editor);
+                            review.card(&kit_for_row, m, (width - 16., f32::INFINITY), editor);
                         section = section.child(card);
                     }
                     section
                         .on_press(|s: &mut Workspace, tx: &mut Tx| {
-                            if !s.composing() && !s.reading() {
+                            if !s.reading() {
                                 s.focus_editor(tx);
                                 s.changed(tx);
                             }
@@ -490,7 +487,6 @@ impl Workspace {
                             s.edit_preview(i, tx);
                         })
                         .on_layout_tx(move |s: &mut Workspace, rect, tx| {
-                            let composing = s.composing();
                             let cache = s.previews.get_mut();
                             let height = rect[3] + 16.;
                             cache.heights.insert(i, height);
@@ -505,7 +501,6 @@ impl Workspace {
                                 moved = s.panels.outline;
                             }
                             if (0.0..1.0).contains(&fraction)
-                                && !composing
                                 && let Some(progress) = cache.scroll.take()
                                 && let Some((_, blocks)) = &cache.embedded
                                 && i < blocks.len()
@@ -577,9 +572,6 @@ impl Workspace {
                     s.changed(tx);
                 })
                 .on_task_tx(move |s: &mut Workspace, _, offset, _, tx| {
-                    if s.composing() {
-                        return;
-                    }
                     let ed = s.session.get_mut().active();
                     if ed.buffer.text_version() == &version
                         && let Some((cached, blocks)) = &s.previews.get_mut().embedded

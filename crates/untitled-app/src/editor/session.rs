@@ -24,10 +24,7 @@ use serde_json::{from_str, to_writer};
 #[cfg(unix)]
 use tempfile::Builder;
 use tempfile::NamedTempFile;
-#[cfg(feature = "ime")]
-use untitled_ime::USER_DICTIONARY_TEMPLATE;
-#[cfg(feature = "ime")]
-use untitled_ime::with_registered_word;
+use untitled_ime::{USER_DICTIONARY_TEMPLATE, with_registered_word};
 
 use super::{named::Outcome, *};
 #[cfg(test)]
@@ -51,7 +48,6 @@ use std::{
 pub use checkpoint::CheckpointSchedule;
 use files::recover_move;
 pub use files::{FileOperation, PendingFileOperation};
-#[cfg(feature = "ime")]
 use ime::Input;
 use named::{Builtin, SpaceCommand, TabCommand, WorkspaceCommand};
 use owner::project_id;
@@ -346,7 +342,6 @@ pub fn session_path() -> Result<PathBuf> {
         .ok_or_else(|| Error::other("No user state directory"))?
         .join("untitled/session.sqlite"))
 }
-#[cfg(feature = "ime")]
 pub(super) fn user_dictionary_path() -> Result<PathBuf> {
     let dir = data_local_dir().ok_or_else(|| Error::other("No user data directory"))?;
     absolute(&dir.join("untitled/ime-dictionary.tsv"))
@@ -519,7 +514,6 @@ pub struct DisplaySettings {
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct Session<T = Editor> {
-    #[cfg(feature = "ime")]
     #[serde(skip)]
     pub(super) ime: Option<Box<Input>>,
     #[serde(skip)]
@@ -704,10 +698,7 @@ impl Session {
             session.add(None)?;
             session.active().set_mode(Mode::Insert);
         }
-        #[cfg(feature = "ime")]
-        {
-            session.ime = Some(Box::new(Input::open(file, user_dictionary_path().ok())));
-        }
+        session.ime = Some(Box::new(Input::open(file, user_dictionary_path().ok())));
         Ok(session)
     }
     pub fn open_argument(&mut self, path: PathBuf) -> Result<()> {
@@ -749,7 +740,6 @@ impl<T> Session<T> {
     pub(super) fn with_tabs<U>(&self, mut tabs: Vec<U>) -> Session<U> {
         let mut tail = tabs.split_off(self.tabs.len()).into_iter();
         Session {
-            #[cfg(feature = "ime")]
             ime: None,
             network: Default::default(),
             live_status: None,
@@ -1067,7 +1057,6 @@ impl Session {
         editor.context.activate(self.workspace.as_ref());
         editor
     }
-    #[cfg(feature = "ime")]
     pub(super) fn register_word(
         &mut self,
         path: &Path,
@@ -1093,7 +1082,6 @@ impl Session {
         }
         Ok(())
     }
-    #[cfg(feature = "ime")]
     pub(super) fn open_user_dictionary(&mut self, path: PathBuf) -> Result<()> {
         if !path.exists() {
             let dir = path.parent().unwrap();
@@ -1390,7 +1378,6 @@ impl Drop for PendingClose<'_> {
     }
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn registering_a_word_preserves_dictionary_entries_and_unsaved_edits() -> Result<()> {
     let dir = tempdir()?;

@@ -16,20 +16,14 @@ use untitled_app::{
 use untitled_presentation::picker_message;
 
 use crate::{
-    GuiCommand, K, Mode, OS_IME, Workspace,
+    GuiCommand, K, Mode, Workspace,
     pane::candidates,
     view::{Metrics, TITLE_HEIGHT, caret_color},
 };
 
 // The editor owns input, including Japanese conversion. Rune only renders the snapshot.
-fn prompt_edit(
-    ed: &Editor,
-    preedit: &str,
-    width: f32,
-    style: TextStyle,
-    theme: &Theme,
-) -> (TextEdit, El) {
-    let (prompt, end) = ed.prompt_display(preedit);
+fn prompt_edit(ed: &Editor, width: f32, style: TextStyle, theme: &Theme) -> (TextEdit, El) {
+    let (prompt, end) = ed.prompt_display();
     let mut cells = ((width - 24.) / (style.size * 0.6)).max(1.) as usize;
     let mut start = end;
     for (i, g) in prompt[..end].grapheme_indices(true).rev() {
@@ -41,13 +35,10 @@ fn prompt_edit(
     }
     let mut edit = TextEdit::new(&prompt[start..]);
     edit.set_caret(end - start);
-    let mut cursor = el()
+    let cursor = el()
         .key("field-caret")
         .size(2., style.line_px())
         .fill(caret_color(theme, ed.japanese_enabled()));
-    if OS_IME {
-        cursor = cursor.ime_cursor();
-    }
     let caret = row()
         .a11y_hidden()
         .child(
@@ -59,20 +50,11 @@ fn prompt_edit(
     (edit, caret)
 }
 
-pub fn prompt_field(
-    ed: &Editor,
-    preedit: &str,
-    width: f32,
-    kit: &Kit,
-    m: Metrics,
-    focused: bool,
-) -> El {
+pub fn prompt_field(ed: &Editor, width: f32, kit: &Kit, m: Metrics, focused: bool) -> El {
     let height = m.line + 8.;
     let style = kit.ty.ui.mono();
-    let (edit, mut caret) = prompt_edit(ed, preedit, width, style, m.theme);
-    if preedit.is_empty()
-        && let Some(pattern) = ed.regex_placeholder()
-    {
+    let (edit, mut caret) = prompt_edit(ed, width, style, m.theme);
+    if let Some(pattern) = ed.regex_placeholder() {
         caret = caret.max_w((width - 16.).max(0.)).child(
             text(pattern.replace(char::is_control, "◆"))
                 .font(style)
@@ -92,7 +74,6 @@ pub fn prompt_field(
 
 pub fn build(
     ed: &mut Editor,
-    preedit: &str,
     kit: &Kit,
     m: Metrics,
     window: f32,
@@ -103,18 +84,16 @@ pub fn build(
     let kit = &m.panel_kit(kit);
     let width = (window - 24.).clamp(1., kit.text_size(if search { 320. } else { 520. }));
     let close = |s: &mut Workspace| {
-        if s.preedit.is_empty() {
-            s.session
-                .get_mut()
-                .active()
-                .key_with_register(K::Esc, &mut s.register);
-        }
+        s.session
+            .get_mut()
+            .active()
+            .key_with_register(K::Esc, &mut s.register);
     };
     let header = if search {
         let mut find_kit = kit.clone();
         find_kit.ty.ui_compact = kit.ty.ui.mono();
         let field = width - kit.text_size(180.);
-        let (edit, caret) = prompt_edit(ed, preedit, field, find_kit.ty.ui_compact, m.theme);
+        let (edit, caret) = prompt_edit(ed, field, find_kit.ty.ui_compact, m.theme);
         let count = match ed.search_count() {
             Some(0) => "No matches".into(),
             Some(1) => "1 match".into(),
@@ -131,7 +110,7 @@ pub fn build(
             .status_text(count)
             .on_step(|s: &mut Workspace, forward, tx| {
                 let ed = s.session.get_mut().active();
-                if s.preedit.is_empty() && !ed.has_japanese_preedit() {
+                if !ed.has_japanese_preedit() {
                     ed.step_search(forward);
                     s.changed(tx);
                 }
@@ -143,7 +122,7 @@ pub fn build(
             .build(&find_kit)
             .child(caret.absolute(12., 8.))
     } else {
-        prompt_field(ed, preedit, width, kit, m, true)
+        prompt_field(ed, width, kit, m, true)
     };
     let x = if search { window - 8. } else { window / 2. };
     let placement = if search { Placement::BottomEnd } else { Placement::Bottom };
@@ -263,9 +242,7 @@ pub fn build(
                 .height(m.line)
             }))
             .on_choose(|s, id, tx| {
-                if s.preedit.is_empty()
-                    && s.session.get_mut().active().select_picker_row(id.parse().unwrap())
-                {
+                if s.session.get_mut().active().select_picker_row(id.parse().unwrap()) {
                     s.key(&KeyEvent { key: Key::Enter, mods: Mods::NONE }, tx);
                 }
             });
@@ -312,10 +289,8 @@ pub fn build(
                 item
             }))
             .on_choose(|s, name, tx| {
-                if s.preedit.is_empty() {
-                    s.session.get_mut().active().choose_completion(name);
-                    s.changed(tx);
-                }
+                s.session.get_mut().active().choose_completion(name);
+                s.changed(tx);
             });
     }
     list.build(kit, layer);

@@ -14,7 +14,7 @@ pub(super) fn button(kit: &Kit, metrics: Metrics, btw: bool) -> El {
         .pressed(btw)
         .label(label)
         .on_press(move |s: &mut Workspace, tx: &mut Tx| {
-            if s.composing() || s.chat.prompt().is_some_and(Editor::has_japanese_preedit) {
+            if s.chat.prompt().is_some_and(Editor::has_japanese_preedit) {
                 return;
             }
             s.focus_editor(tx);
@@ -84,7 +84,7 @@ impl Sidebar {
             })
             .control_size(ControlSize::Regular)
             .on_toggle_tx(move |s: &mut Workspace, tx: &mut Tx| {
-                if s.composing() || s.chat.prompt().is_some_and(Editor::has_japanese_preedit) {
+                if s.chat.prompt().is_some_and(Editor::has_japanese_preedit) {
                     return;
                 }
                 let Some(side) = &mut s.chat.0 else { return };

@@ -54,13 +54,9 @@ impl Screen {
                 out,
                 PushKeyboardEnhancementFlags(
                     KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
-                        | if cfg!(feature = "ime") {
-                            KeyboardEnhancementFlags::REPORT_EVENT_TYPES
-                                | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS
-                                | KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES
-                        } else {
-                            KeyboardEnhancementFlags::empty()
-                        }
+                        | KeyboardEnhancementFlags::REPORT_EVENT_TYPES
+                        | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS
+                        | KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES
                 )
             )?;
             screen.enhanced_keys = true;

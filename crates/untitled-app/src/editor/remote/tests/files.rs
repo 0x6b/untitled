@@ -569,8 +569,7 @@ fn focus_saves_the_departing_document_and_coalesces_only_confirmed_writes() -> R
     assert_eq!(fs::read_to_string(&file)?, "new first one\n");
     assert_eq!(fs::read_to_string(root.join("second.md"))?, "");
     assert_eq!(a.explorer_active_path(), Some("second.md"));
-    assert!(!sync_on_focus(&mut a, Some(1), true, |_, e| panic!("{e}")).changed);
-    assert!(sync_on_focus(&mut a, None, true, |_, e| panic!("{e}")).changed);
+    assert!(sync_on_focus(&mut a, true, |_, e| panic!("{e}")).changed);
     exchange(&mut a, &mut b, &mut net);
     assert_eq!(fs::read_to_string(root.join("second.md"))?, "two\n");
     write(&file, "outside\n")?;

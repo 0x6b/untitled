@@ -24,7 +24,6 @@ pub(super) enum Destination {
     Projects(Sender<Response>),
     Tree(Sender<Response>),
     Search(Sender<Response>),
-    #[cfg(feature = "ime")]
     Ime(Sender<Response>),
     Paths(Sender<Response>),
     Preview(Sender<Response>),
@@ -74,10 +73,8 @@ where
     }
 
     pub(super) async fn run(self, destination: Destination) {
-        #[cfg(feature = "ime")]
-        use Destination::Ime;
         use Destination::{
-            CommitStatus, Copy, Created, Document, Done, Ed, Files, History, Image, ImageName,
+            CommitStatus, Copy, Created, Document, Done, Ed, Files, History, Image, ImageName, Ime,
             Moved, Offset, Page, Paths, Preview, Projects, Read, Review, Revision, Scratch, Search,
             Tree, Versions,
         };
@@ -86,7 +83,6 @@ where
             Projects(tx) => drop(tx.send(self.receive().await.map(Response::Projects))),
             Tree(tx) => drop(tx.send(self.receive().await.map(Response::Tree))),
             Search(tx) => drop(tx.send(self.receive().await.map(Response::Search))),
-            #[cfg(feature = "ime")]
             Ime(tx) => drop(tx.send(self.receive().await.map(Response::Ime))),
             Paths(tx) => drop(tx.send(self.receive().await.map(Response::Paths))),
             Preview(tx) => drop(tx.send(self.receive().await.map(Response::Preview))),

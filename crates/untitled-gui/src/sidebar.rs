@@ -36,7 +36,7 @@ use rune::KeyEvent;
 use rune::PhysicalKeyCode;
 #[cfg(test)]
 use rune::Runtime;
-use rune::{Color, El, Ime, ScrollSpec, TextHighlight, TextStyle, Tx, col, el, text};
+use rune::{Color, El, ScrollSpec, TextHighlight, TextStyle, Tx, col, el, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, FileNode, FileTree, IconButton, IconButtonVariant, Kit,
     Markdown, MissingImage, ScrollBar, SidebarHeader, Tree, TreeItem, TreeModel, TreeStyle,
@@ -144,7 +144,6 @@ pub struct Browser {
     reveal: bool,
     filter: String,
     pub(super) editing_filter: Option<Box<Editor>>,
-    marked: Option<Range<usize>>,
     expanded: bool,
     preview: RefCell<Option<FilePreview>>,
     outline: RefCell<Option<(TextVersion, Vec<Heading>)>>,
@@ -264,10 +263,6 @@ impl Browser {
             .filter(|e| !e.directory)
             .map(|e| e.path.clone())
             .collect()
-    }
-
-    pub fn composing(&self) -> bool {
-        self.marked.is_some()
     }
 
     fn read(dir: &Path, order: FileOrder) -> Self {
@@ -1125,9 +1120,6 @@ impl Workspace {
             return false;
         }
         if let Some(prompt) = &mut b.editing_filter {
-            if b.marked.is_some() {
-                return true;
-            }
             if !self.session.get_mut().japanese_prompt_key(prompt, key, mods) {
                 match (key, mods) {
                     (K::Esc, Mods::NONE) | (K::Char('c'), Mods::CONTROL) => b.editing_filter = None,
@@ -1240,7 +1232,7 @@ impl Workspace {
 }
 
 #[test]
-fn filter_ime_replaces_only_the_marked_text() {
+fn filter_paste_inserts_at_the_caret_and_strips_controls() {
     let mut prompt = Box::<Editor>::default();
     prompt.set_mode(Mode::Files);
     prompt.cmd = "猫.md".into();
@@ -1250,12 +1242,11 @@ fn filter_ime_replaces_only_the_marked_text() {
         editing_filter: Some(prompt),
         ..Browser::default()
     };
-    assert!(browser.ime(&Ime::Preedit("い".into(), None, vec![])));
-    assert!(browser.ime(&Ime::Preedit("いぬ".into(), None, vec![])));
-    assert_eq!(browser.query(), "猫いぬ.md");
-    assert!(browser.ime(&Ime::Commit("犬\n".into())));
+    assert!(browser.paste("犬\n"));
     assert_eq!(browser.query(), "猫犬.md");
-    assert!(browser.marked.is_none());
+    browser.blur();
+    assert!(!browser.paste("鳥"));
+    assert_eq!(browser.query(), "猫犬.md");
 }
 
 impl Browser {
@@ -1263,38 +1254,19 @@ impl Browser {
         self.focused = false;
         self.expanded = false;
         self.preview.get_mut().take();
-        if self.marked.is_some() {
-            self.replace("", false);
-        }
     }
 
-    fn replace(&mut self, value: &str, mark: bool) -> bool {
+    pub fn paste(&mut self, value: &str) -> bool {
+        if !self.focused {
+            return false;
+        }
         let Some(prompt) = &mut self.editing_filter else {
             return false;
         };
         let pos = prompt.prompt_pos();
-        let range = self.marked.take().unwrap_or(pos..pos);
         let value = value.replace(char::is_control, "");
-        let start = range.start;
-        prompt.prompt_replace(range, &value);
-        self.marked = (mark && !value.is_empty()).then_some(start..start + value.len());
+        prompt.prompt_replace(pos..pos, &value);
         true
-    }
-
-    pub fn ime(&mut self, ev: &Ime) -> bool {
-        if !self.focused {
-            return false;
-        }
-        match ev {
-            Ime::Preedit(s, ..) => self.replace(s, true),
-            Ime::Commit(s) => self.paste(s),
-            Ime::Disabled if self.marked.is_some() => self.replace("", false),
-            _ => false,
-        }
-    }
-
-    pub fn paste(&mut self, value: &str) -> bool {
-        self.focused && self.replace(value, false)
     }
 
     pub fn headings(&self, editor: &mut Editor) -> Ref<'_, [Heading]> {
@@ -1395,9 +1367,7 @@ impl Browser {
                 .pr(8.)
                 .child(label)
                 .on_press(move |s: &mut Workspace, tx: &mut Tx| {
-                    if s.composing()
-                        || s.session.get_mut().active().buffer.text_version() != &version
-                    {
+                    if s.session.get_mut().active().buffer.text_version() != &version {
                         return;
                     }
                     s.jump_to_heading(at, tx);
@@ -1468,9 +1438,6 @@ impl Browser {
             )
         };
         let focus = |s: &mut Workspace, tx: &mut Tx| {
-            if s.composing() {
-                return;
-            }
             tx.blur();
             tx.instant();
             s.terminal.get_mut().blur();
@@ -1480,13 +1447,11 @@ impl Browser {
             s.browser.focused = true;
         };
         let root_menu = move |s: &mut Workspace, point, tx: &mut Tx| {
-            if !s.composing() {
-                focus(s, tx);
-                let root =
-                    if s.browser.remote.is_some() { PathBuf::new() } else { s.browser.dir.clone() };
-                s.editor_menu = Some(Menu::Explorer(point, root, true));
-                s.changed(tx);
-            }
+            focus(s, tx);
+            let root =
+                if s.browser.remote.is_some() { PathBuf::new() } else { s.browser.dir.clone() };
+            s.editor_menu = Some(Menu::Explorer(point, root, true));
+            s.changed(tx);
         };
         let mut panel = col()
             .key("file-browser")
@@ -1527,7 +1492,7 @@ impl Browser {
         let header = SidebarHeader::new("Explorer").action(actions);
         let header = metrics.panel_header(kit, Panel::Files, header);
         if let Some(prompt) = self.editing_filter.as_ref().filter(|_| self.focused) {
-            let field = prompt_field(prompt, "", width, kit, metrics, true);
+            let field = prompt_field(prompt, width, kit, metrics, true);
             panel = panel.child(field.w(width).key("file-filter"));
         } else if !self.query().is_empty() {
             panel = panel.child(label(format!("/{}", self.query()), ink));
@@ -1604,9 +1569,6 @@ impl Browser {
                 }
                 let id = node.path.clone();
                 return row.on_secondary_press(move |s: &mut Workspace, point, tx| {
-                    if s.composing() {
-                        return;
-                    }
                     focus(s, tx);
                     s.browser.tree.select(&id);
                     if let Some((dir, path)) = s.browser.selected() {
@@ -1626,9 +1588,6 @@ impl Browser {
             })
         })
         .on_select(move |s, _, tx| {
-            if s.composing() {
-                return;
-            }
             focus(s, tx);
             if let Some((directory, path)) = s.browser.selected()
                 && (directory || !s.browser.expanded)

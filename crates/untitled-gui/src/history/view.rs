@@ -24,9 +24,6 @@ impl History {
             .help("Preview (p) · Compare with Parent (d) or Current (Shift+D)")
             .pressed(self.preview.is_some())
             .on_press(|s: &mut Workspace, tx: &mut Tx| {
-                if s.composing() {
-                    return;
-                }
                 s.focus_history(tx);
                 s.history_key(K::Char('p'), Mods::NONE, tx);
                 s.changed(tx);
@@ -45,9 +42,6 @@ impl History {
                 })
                 .pressed(self.filtered)
                 .on_press(|s: &mut Workspace, tx: &mut Tx| {
-                    if s.composing() {
-                        return;
-                    }
                     s.focus_history(tx);
                     s.history_key(K::Char('f'), Mods::NONE, tx);
                     s.changed(tx);
@@ -139,9 +133,6 @@ impl History {
             }
             row.help(help)
                 .on_secondary_press(move |s: &mut Workspace, point, tx| {
-                    if s.composing() {
-                        return;
-                    }
                     s.focus_history(tx);
                     s.history.tree.select(&id);
                     s.history_content(false);
@@ -154,9 +145,6 @@ impl History {
                 })
         })
         .on_select(|s, id, tx| {
-            if s.composing() {
-                return;
-            }
             s.focus_history(tx);
             if s.history.tree.is_branch(id) {
                 // Rune already toggled this branch on pointer press.

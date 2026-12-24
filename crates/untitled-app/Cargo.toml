@@ -5,8 +5,6 @@ edition = "2024"
 license.workspace = true
 
 [features]
-default = ["ime"]
-ime = ["dep:untitled-ime", "untitled-network/ime"]
 test-support = []
 
 [dependencies]
@@ -35,7 +33,7 @@ unicode-segmentation.workspace = true
 untitled-core.workspace = true
 untitled-format.workspace = true
 untitled-history.workspace = true
-untitled-ime = { workspace = true, optional = true }
+untitled-ime.workspace = true
 untitled-layout.workspace = true
 untitled-network.workspace = true
 untitled-presentation.workspace = true

@@ -436,11 +436,8 @@ impl Session {
         self.sharing.is_some() && self.sharing == self.device_fingerprint()
     }
 
-    pub(super) const SHARING_SCOPE: &'static str = if cfg!(feature = "ime") {
-        "Open + Recent projects, Scratch, IME learned sentences and dictionary entries"
-    } else {
-        "Open + Recent projects and Scratch"
-    };
+    pub(super) const SHARING_SCOPE: &'static str =
+        "Open + Recent projects, Scratch, IME learned sentences and dictionary entries";
 
     pub fn login_network(&mut self, network: &mut Network, db: &Path) {
         if !self.sharing_enabled() && !self.network.confirm_login {
@@ -484,7 +481,6 @@ impl Session {
     }
 
     pub fn poll_network(&mut self, network: &mut Network) -> bool {
-        #[cfg(feature = "ime")]
         if let Some(ime) = &mut self.ime {
             ime.poll();
         }

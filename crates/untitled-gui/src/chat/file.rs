@@ -141,10 +141,7 @@ impl FileProposal {
 
 impl Workspace {
     pub(crate) fn decide_file(&mut self, approve: bool, clicked: Option<&Rc<Cell<bool>>>) -> bool {
-        if !self.panels.ed
-            || self.composing()
-            || self.session.get_mut().active().has_japanese_preedit()
-        {
+        if !self.panels.ed || self.session.get_mut().active().has_japanese_preedit() {
             return false;
         }
         let Some(side) = &mut self.chat.0 else { return false };

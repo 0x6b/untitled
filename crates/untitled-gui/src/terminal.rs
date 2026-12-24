@@ -22,13 +22,7 @@ use rio_vt::{
     event::{EventListener, RioEvent, WindowId},
     performer::handler::Processor,
 };
-#[cfg(test)]
-use rune::Key;
-#[cfg(test)]
-use rune::KeyEvent;
-#[cfg(test)]
-use rune::WheelEvent;
-use rune::{AppHandle, Color, El, Ime, ImePurpose, Tx, el, text};
+use rune::{AppHandle, Color, El, Tx, el};
 use rune_kit::{Kit, SidebarHeader};
 #[cfg(windows)]
 use untitled_app::wsl::directory_args;
@@ -38,7 +32,7 @@ use super::tests::editor;
 #[cfg(test)]
 use crate::tests::panel_key;
 use crate::{
-    K, Mods, OS_IME, Panel, Workspace, WorkspaceId,
+    K, Mods, Panel, Workspace, WorkspaceId,
     ipc::Endpoint,
     view::{Metrics, solid_background},
 };
@@ -89,7 +83,6 @@ pub struct Terminal {
     shell: Option<Shell>,
     visible: bool,
     focused: bool,
-    preedit: String,
 }
 
 impl Workspace {
@@ -115,7 +108,6 @@ impl Workspace {
                 terminal.visible = true;
             }
             terminal.focused = terminal.visible;
-            terminal.preedit.clear();
             if terminal.focused {
                 self.sidebar_focus = None;
                 self.chat_focused = false;
@@ -133,9 +125,6 @@ impl Workspace {
         let terminal = self.terminal.get_mut();
         if !terminal.focused {
             return false;
-        }
-        if !terminal.preedit.is_empty() {
-            return true;
         }
         let mut buf = [0; 4];
         let s = match key {
@@ -203,7 +192,7 @@ fn growing_the_window_keeps_the_current_terminal_height() {
 }
 
 #[test]
-fn terminal_focus_and_shortcuts_follow_the_build_ime_policy() {
+fn focused_terminal_keeps_panel_shortcuts_from_toggling_panels() {
     let mut rt = editor("abc");
     rt.state.session.get_mut().new_scratch();
     rt.state.terminal.get_mut().focused = true;
@@ -211,29 +200,6 @@ fn terminal_focus_and_shortcuts_follow_the_build_ime_policy() {
         panel_key(&mut rt, key);
     }
     assert!(!rt.state.panels.files && !rt.state.panels.outline && !rt.state.panels.ed);
-    assert!(rt.state.terminal.get_mut().focused());
-    rt.ime(Ime::Preedit("東京".into(), None, Default::default()));
-    rt.frame(0.02);
-    if !OS_IME {
-        assert!(!rt.state.composing());
-        assert!(rt.state.terminal.get_mut().focused());
-        return;
-    }
-    assert!(rt.state.composing());
-    assert_eq!(rt.state.session.get_mut().panes.active(), 1);
-    let (x, y) = rt.find("t-0").unwrap();
-    rt.wheel_event(WheelEvent::new(0., 22.).at(x, y));
-    rt.frame(0.02);
-    assert!(rt.state.composing());
-    rt.key(KeyEvent { key: Key::Function(12), mods: rune::Mods::NONE });
-    rt.frame(0.02);
-    assert_eq!(rt.state.session.get_mut().panes.active(), 1);
-    assert_eq!(rt.state.terminal.get_mut().preedit, "東京");
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    rt.frame(0.02);
-    assert!(!rt.state.composing());
-    assert_eq!(rt.state.session.get_mut().panes.active(), 1);
     assert!(rt.state.terminal.get_mut().focused());
     assert!(rt.state.session.get_mut().active().buffer.text().is_empty());
 }
@@ -245,10 +211,6 @@ impl Terminal {
             .is_some_and(|shell| !matches!(shell.child.try_wait(), Ok(Some(_))))
     }
 
-    pub fn composing(&self) -> bool {
-        !self.preedit.is_empty()
-    }
-
     pub fn visible(&self) -> bool {
         self.visible
     }
@@ -257,33 +219,17 @@ impl Terminal {
     }
     pub fn blur(&mut self) {
         self.focused = false;
-        self.preedit.clear();
     }
     pub fn write(&self, text: &str) {
         if let Some(shell) = &self.shell {
             let _ = shell.input.0.send(text.as_bytes().to_vec());
         }
     }
-    pub fn ime(&mut self, ev: &Ime) -> bool {
-        if !self.focused {
-            return false;
-        }
-        match ev {
-            Ime::Preedit(s, ..) => self.preedit.clone_from(s),
-            Ime::Commit(s) => {
-                self.preedit.clear();
-                self.write(s);
-            }
-            Ime::Disabled => self.preedit.clear(),
-            _ => return false,
-        }
-        true
-    }
     pub fn panel(&mut self, width: f32, height: f32, metrics: Metrics, kit: &Kit) -> El {
         let Some(shell) = self.shell.as_mut() else {
             return el();
         };
-        shell.panel(width, height, metrics, kit, self.focused.then_some(&self.preedit))
+        shell.panel(width, height, metrics, kit, self.focused)
     }
 }
 
@@ -417,14 +363,7 @@ impl Shell {
         };
         u32::from_be_bytes([0, color.r, color.g, color.b])
     }
-    fn panel(
-        &mut self,
-        width: f32,
-        height: f32,
-        metrics: Metrics,
-        kit: &Kit,
-        preedit: Option<&String>,
-    ) -> El {
+    fn panel(&mut self, width: f32, height: f32, metrics: Metrics, kit: &Kit, focused: bool) -> El {
         let Metrics { cell: cw, line: lh, .. } = metrics;
         let cols = ((width - 16.) / cw).max(2.) as u16;
         let rows = (height / lh - 1.).max(1.) as u16;
@@ -449,9 +388,6 @@ impl Shell {
             .size(width, height)
             .clip_soft(0.)
             .on_press(|s: &mut Workspace, tx: &mut Tx| {
-                if s.composing() {
-                    return;
-                }
                 tx.blur();
                 s.sidebar_focus = None;
                 s.chat_focused = false;
@@ -506,25 +442,10 @@ impl Shell {
                 body = body.child(glyph.absolute(8. + c as f32 * cw, (r + 1) as f32 * lh));
             }
         }
-        if let Some(preedit) = preedit
-            && self.grid.cursor().content != CursorShape::Hidden
-        {
+        if focused && self.grid.cursor().content != CursorShape::Hidden {
             let (x, y) = cursor_pos;
             let (x, y) = (8. + x as f32 * cw, (y + 1) as f32 * lh);
-            let mut cursor = el().size(2., lh).fill(cursor_color).absolute(x, y);
-            if OS_IME {
-                cursor = cursor.ime_cursor().ime_purpose(ImePurpose::Terminal);
-            }
-            body = body.child(cursor);
-            if !preedit.is_empty() {
-                body = body.child(
-                    text(preedit.clone())
-                        .font(mono)
-                        .color(Color::srgb(0xffffff))
-                        .fill(Color::srgb(background))
-                        .absolute(x + 2., y),
-                );
-            }
+            body = body.child(el().size(2., lh).fill(cursor_color).absolute(x, y));
         }
         body
     }

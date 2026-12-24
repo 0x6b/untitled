@@ -15,7 +15,6 @@ use untitled_assistant::ed::suggest_title;
 use untitled_workspace::EdReply;
 
 use super::*;
-use crate::OS_IME;
 
 enum Row {
     Group(&'static str),
@@ -239,7 +238,7 @@ impl Chat {
     pub fn rename_direct(&mut self, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
         use rune::Key::{Backspace, Command, Delete, Text};
 
-        if OS_IME || !matches!(ev.key, Text(_) | Command(_) | Backspace | Delete) {
+        if !matches!(ev.key, Text(_) | Command(_) | Backspace | Delete) {
             return false;
         }
         let history = &mut self.0.as_mut().unwrap().history;
@@ -484,7 +483,7 @@ pub(super) fn tree(state: &Workspace, kit: &Kit, metrics: Metrics) -> El {
         tx.instant();
     })
     .build(state, kit)
-    .read_only(!OS_IME && state.chat.renaming())
+    .read_only(state.chat.renaming())
     .grow(1.)
     .min_h(0.)
 }
@@ -494,14 +493,12 @@ mod tests {
     #[cfg(test)]
     use std::sync::mpsc::channel;
 
-    use rune::{Ime, Key, KeyEvent, Runtime};
+    use rune::{Key, KeyEvent, Runtime};
     use tempfile::{TempDir, tempdir};
     #[cfg(test)]
     use untitled_workspace::EdReply;
 
     use super::*;
-    #[cfg(test)]
-    use crate::OS_IME;
     use crate::{Panel, tests::editor};
 
     fn history() -> (TempDir, Runtime<Workspace>) {
@@ -588,18 +585,10 @@ mod tests {
         side.history.automatic.insert(1, old.clone());
         press(&mut rt, Key::Text("r".into()));
         assert!(rt.find("history-edit").is_some());
-        if OS_IME {
-            rt.ime(Ime::Preedit("あめ".into(), None, vec![]));
-            press(&mut rt, Key::Enter);
-            assert!(rt.state.chat.renaming());
-            rt.ime(Ime::Commit("雨の結び".into()));
-        } else {
-            assert_eq!(rt.window_ime_area(), None);
-            press(&mut rt, Key::Text("雨x".into()));
-            press(&mut rt, Key::Backspace);
-            rt.ime(Ime::Commit("ignored".into()));
-            rt.paste("の結び");
-        }
+        assert_eq!(rt.window_ime_area(), None);
+        press(&mut rt, Key::Text("雨x".into()));
+        press(&mut rt, Key::Backspace);
+        rt.paste("の結び");
         press(&mut rt, Key::Enter);
         let side = rt.state.chat.0.as_mut().unwrap();
         side.generated(1, &old, false, Some("遅れた提案".into()));
@@ -665,7 +654,6 @@ mod tests {
         assert_eq!(rows[0].title_source.as_deref(), Some("manual"));
     }
 
-    #[cfg(feature = "ime")]
     #[test]
     fn conversion_keys_do_not_submit_or_cancel_the_rename() {
         let (_dir, mut rt) = history();

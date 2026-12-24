@@ -403,14 +403,10 @@ fn commit_review_resumes_on_a_new_stream_only_after_the_writer_answers() -> Resu
         rows.iter()
             .any(|(label, text)| label == "Scratch" && text.starts_with("Last checked"))
     );
-    if cfg!(feature = "ime") {
-        assert!(
-            rows.iter()
-                .any(|(label, text)| label == "IME" && text.starts_with("Last checked"))
-        );
-    } else {
-        assert!(rows.contains(&("IME".into(), "Unavailable".into())));
-    }
+    assert!(
+        rows.iter()
+            .any(|(label, text)| label == "IME" && text.starts_with("Last checked"))
+    );
     a.show_network(&net.0);
     assert!(a.active().picker_page().is_some());
     a.workspace_picker_key(K::Esc);

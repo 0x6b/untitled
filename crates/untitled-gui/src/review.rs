@@ -283,7 +283,6 @@ impl Workspace {
                     if review.visible
                         && editor.mode() == Mode::Normal
                         && editor.external_selection() == selection
-                        && s.preedit.is_empty()
                         && !editor.has_japanese_preedit()
                     {
                         review.step(true, |range| editor.set_external_selection(range));
@@ -425,27 +424,18 @@ pub fn source_changes(review: &Review, kit: &Kit, m: Metrics) -> El {
 }
 
 pub trait ReviewCard {
-    fn card(
-        &self,
-        state: &Workspace,
-        kit: &Kit,
-        m: Metrics,
-        bounds: (f32, f32),
-        ed: &Editor,
-    ) -> (El, f32);
+    fn card(&self, kit: &Kit, m: Metrics, bounds: (f32, f32), ed: &Editor) -> (El, f32);
 }
 
 impl ReviewCard for Review {
     fn card(
         &self,
-        state: &Workspace,
         kit: &Kit,
         metrics: Metrics,
         (width, limit): (f32, f32),
         ed: &Editor,
     ) -> (El, f32) {
-        let can_navigate =
-            state.preedit.is_empty() && !ed.has_japanese_preedit() && ed.mode().is_editing();
+        let can_navigate = !ed.has_japanese_preedit() && ed.mode().is_editing();
         let line = metrics.line;
         let preview = self.preview();
         let fixes = preview.fixes;

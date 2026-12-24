@@ -35,7 +35,7 @@ impl Workspace {
 }
 
 fn dispatch(s: &mut Workspace, key: Key, mods: Mods, tx: &mut Tx) {
-    if !s.composing() && !s.session.get_mut().active().has_japanese_preedit() {
+    if !s.session.get_mut().active().has_japanese_preedit() {
         s.focus_editor(tx);
         s.key(&KeyEvent { key, mods }, tx);
     }
@@ -49,7 +49,6 @@ pub(super) struct SearchPanel {
 
 pub(super) fn panel(
     ed: &mut Editor,
-    preedit: &str,
     width: f32,
     height: f32,
     m: Metrics,
@@ -68,7 +67,7 @@ pub(super) fn panel(
         .child(action(&EYE, "Toggle preview (p in results, Ctrl+T)", Key::Command('t'), ctrl))
         .child(action(&CLOSE, "Close search (Esc)", Key::Escape, Mods::NONE));
     let header = m.flat_header(kit, SidebarHeader::new("Search").action(actions), kit.c.layer_02);
-    let field = prompt_field(ed, preedit, width, kit, m, !ed.search_results_focused())
+    let field = prompt_field(ed, width, kit, m, !ed.search_results_focused())
         .w(width)
         .key("search-input")
         .on_press(|s: &mut Workspace, tx: &mut Tx| {
@@ -113,7 +112,7 @@ pub(super) fn panel(
     let selected = page.selected;
     let count = page.count;
     panel = panel.on_wheel(move |s: &mut Workspace, w, tx| {
-        if s.composing() || w.mods.ctrl || w.dy == 0. || count == 0 {
+        if w.mods.ctrl || w.dy == 0. || count == 0 {
             return false;
         }
         let steps = -wheel_steps(&mut s.search_wheel, &w, line, true);
@@ -174,7 +173,7 @@ pub(super) fn panel(
                 .child(label)
                 .child(body)
                 .on_press(move |s: &mut Workspace, tx: &mut Tx| {
-                    if !s.composing() && s.session.get_mut().active().select_picker_row(index) {
+                    if s.session.get_mut().active().select_picker_row(index) {
                         s.focus_editor(tx);
                         s.changed(tx);
                     }

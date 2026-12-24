@@ -26,6 +26,6 @@ uuid.workspace = true
 
 [dev-dependencies]
 crossterm.workspace = true
-untitled-app = { workspace = true, features = ["ime", "test-support"] }
+untitled-app = { workspace = true, features = ["test-support"] }
 untitled-network = { workspace = true, features = ["test-support"] }
 untitled-tools = { workspace = true, features = ["test-support"] }

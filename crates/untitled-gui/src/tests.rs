@@ -21,11 +21,9 @@ use rune::WheelEvent;
 use rune::{Env, Ime, Key, KeyEvent, PhysicalInput, PhysicalKeyCode, Runtime, Tx};
 #[cfg(test)]
 use rune_kit::Kit;
-use untitled_app::editor::Pending;
 #[cfg(test)]
 use untitled_app::editor::named::WorkspaceCommand;
-#[cfg(all(feature = "ime", test))]
-use untitled_app::editor::panes::Panes::Split;
+use untitled_app::editor::{Pending, panes::Panes::Split};
 #[cfg(test)]
 use untitled_app::test_support::{temp_project, tempdir};
 #[cfg(test)]
@@ -38,13 +36,11 @@ use untitled_workspace::RepositoryReply;
 #[cfg(test)]
 use crate::markdown::MarkdownView;
 use crate::{
-    GuiCommand, Mode, OS_IME, Panel, Session, SidebarFocus, Workspace, WorkspaceId, app, context,
+    GuiCommand, K, Mode, Mods, Panel, Session, SidebarFocus, Workspace, WorkspaceId, app, context,
     review,
     review::Review,
     view::{self, TITLE_HEIGHT},
 };
-#[cfg(feature = "ime")]
-use crate::{K, Mods};
 
 #[test]
 fn network_selector_opens_from_command_even_when_off() {
@@ -827,7 +823,6 @@ pub(super) fn repeat_key(rt: &mut Runtime<Workspace>, code: PhysicalKeyCode, key
 }
 
 #[test]
-#[cfg(feature = "ime")]
 fn releasing_ctrl_first_does_not_turn_a_chord_into_a_shift_tap() {
     let mut rt = editor("");
     let s = &mut rt.state;
@@ -1633,7 +1628,6 @@ fn select_all_paints_long_runs_and_newlines_without_the_opaque_rect_fast_path() 
     }
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn window_blur_keeps_unconfirmed_japanese_when_disk_changes() {
     let dir = tempdir().unwrap();
@@ -1655,33 +1649,6 @@ fn window_blur_keeps_unconfirmed_japanese_when_disk_changes() {
     rt.window_focus(true);
     assert!(rt.state.session.get_mut().active().has_japanese_preedit());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "external");
-}
-
-#[cfg(not(feature = "ime"))]
-#[test]
-fn window_blur_waits_for_ime_commit_before_saving() {
-    let dir = tempdir().unwrap();
-    let path = dir.path().join("note.md");
-    write(&path, "").unwrap();
-    let db = dir.path().join("session.sqlite");
-    let mut session = Session::open_locked(&db, vec![path.clone()], |_| {}).unwrap();
-    session.active().set_mode(Mode::Insert);
-    let mut rt = app(session, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
-    rt.frame(0.);
-    rt.window_focus(true);
-    rt.key(KeyEvent {
-        key: Key::Text("先に".into()),
-        mods: rune::Mods::NONE,
-    });
-    rt.frame(0.1);
-    assert_eq!(rt.state.session.get_mut().active().buffer.text(), "先に");
-    rt.ime(Ime::Preedit("入力".into(), None, Default::default()));
-    rt.frame(0.1);
-    assert_eq!(rt.state.preedit, "入力");
-    rt.window_focus(false);
-    rt.frame(0.1);
-    assert_eq!(rt.state.session.get_mut().active().buffer.text().trim(), "先に入力");
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "先に入力\n");
 }
 
 #[test]
@@ -2291,24 +2258,14 @@ fn releasing_outside_the_document_does_not_toggle_a_task() {
 }
 
 #[test]
-fn system_ime_cannot_replace_the_selection_when_disabled_or_cancelled() {
+fn system_ime_cannot_replace_the_selection() {
     let mut rt = editor("abcd");
     rt.state.session.get_mut().active().set_external_selection(1..3);
-    assert_eq!(rt.window_ime_area().is_some(), OS_IME);
+    assert_eq!(rt.window_ime_area(), None);
     rt.ime(Ime::Preedit("東京".into(), Some((0, 6)), Default::default()));
     rt.frame(0.02);
-    if OS_IME {
-        assert_eq!(rt.state.preedit, "東京");
-        rt.key(KeyEvent { key: Key::Enter, mods: rune::Mods::NONE });
-        rt.frame(0.02);
-        assert_eq!(rt.state.preedit, "東京");
-        rt.ime(Ime::Commit(String::new()));
-    } else {
-        assert!(!rt.state.composing());
-        rt.ime(Ime::Commit("東京".into()));
-    }
+    rt.ime(Ime::Commit("東京".into()));
     rt.frame(0.02);
-    assert!(rt.state.preedit.is_empty());
     let ed = rt.state.session.get_mut().active();
     assert_eq!(ed.buffer.text(), "abcd");
     assert_eq!(ed.external_selection(), 1..3);
@@ -3137,7 +3094,6 @@ fn file_splitter_tracks_window_distance_across_redraws() {
     assert_eq!(rt.presented("preview").unwrap().0, preview);
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn kana_and_eisuu_route_to_the_active_prompt_and_click_confirms_only_conversion() {
     use Key::{Escape, Function, Text};
@@ -3219,7 +3175,6 @@ fn kana_and_eisuu_route_to_the_active_prompt_and_click_confirms_only_conversion(
     }
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn conversion_survives_tab_and_pane_round_trips() {
     use untitled_app::editor::panes::{Axis, Side};
@@ -3286,7 +3241,6 @@ fn conversion_survives_tab_and_pane_round_trips() {
     }
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn same_width_preedit_lands_a_moving_caret_in_both_editors() {
     for chat in [false, true] {
@@ -3336,7 +3290,6 @@ fn same_width_preedit_lands_a_moving_caret_in_both_editors() {
     }
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn conversion_menu_follows_the_clause_and_keeps_terminal_closed() {
     let mut rt = editor("abc");
@@ -3366,7 +3319,6 @@ fn conversion_menu_follows_the_clause_and_keeps_terminal_closed() {
     assert_eq!(ed.japanese_preedit().as_deref(), Some("とうきょう"));
 }
 
-#[cfg(feature = "ime")]
 #[test]
 fn clicking_a_clipped_candidate_page_commits_the_displayed_number() {
     let prefix = "\n".repeat(8);

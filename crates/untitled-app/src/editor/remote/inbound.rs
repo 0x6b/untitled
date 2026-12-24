@@ -64,14 +64,11 @@ impl Session {
                 reply.run_json(move || pages.serve_page(&peer, args));
             }
             Request::Scratch(args) => run(reply, self.scratch_response(peer, args)),
-            #[cfg(feature = "ime")]
             Request::Ime {} => run(
                 reply,
                 self.ime_exchange(None)
                     .map(|job| move || job().map(|(state, _)| state)),
             ),
-            #[cfg(not(feature = "ime"))]
-            Request::Ime {} => reply.send(Err(Error::other("IME sync disabled"))),
             Request::Read(args) if args.preview == Some(true) => {
                 run(reply, self.prepare_preview(args));
             }

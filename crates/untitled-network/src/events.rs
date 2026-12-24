@@ -11,9 +11,7 @@ use tokio::{
     sync::{Semaphore, mpsc, oneshot},
     task::spawn_blocking,
 };
-#[cfg(feature = "ime")]
-use untitled_sync::ime;
-use untitled_sync::{Document, History, HistoryAck, ScratchReply};
+use untitled_sync::{Document, History, HistoryAck, ScratchReply, ime::Snapshot};
 use untitled_workspace as rpc;
 use untitled_workspace::{
     CommitReceipt, CommitReview, EdReply, ExplorerTree, Listing, Moved, Output, ProjectText,
@@ -49,8 +47,7 @@ pub enum Response {
     Projects(Vec<Listing>),
     Tree(ExplorerTree),
     Search(RemotePage),
-    #[cfg(feature = "ime")]
-    Ime(ime::Snapshot),
+    Ime(Snapshot),
     Paths(Vec<String>),
     Preview(Text),
     Copy(ProjectText),
@@ -60,7 +57,6 @@ pub enum Response {
     CommitStatus(CommitReceipt),
     Repository(RepositoryReply),
     DiskChanged(bool),
-    #[cfg(feature = "ime")]
     ImeMerged(bool),
     Done,
 }

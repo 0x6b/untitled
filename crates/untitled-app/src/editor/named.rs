@@ -2,21 +2,19 @@ use std::{ffi::OsString, io::Result, mem::take, num::NonZeroUsize};
 
 use helix_core::line_ending::auto_detect_line_ending;
 use io::Error;
-#[cfg(feature = "ime")]
-use session::user_dictionary_path;
-use session::{LastTab, absolute};
+use session::{LastTab, absolute, user_dictionary_path};
 
 use super::{action::Action, session::Session, *};
 
 macro_rules! commands {
-    ($ty:ident { $($(#[$attr:meta])* $variant:ident: $name:literal $(| $alias:literal)*),+ $(,)? }) => {
+    ($ty:ident { $($variant:ident: $name:literal $(| $alias:literal)*),+ $(,)? }) => {
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub enum $ty { $($(#[$attr])* $variant),+ }
+        pub enum $ty { $($variant),+ }
         impl $ty {
             pub fn lookup(name: &str) -> Option<Self> {
-                Some(match name { $($(#[$attr])* $name $(| $alias)* => Self::$variant,)+ _ => return None })
+                Some(match name { $($name $(| $alias)* => Self::$variant,)+ _ => return None })
             }
-            pub const NAMES: &'static [&'static str] = &[$($(#[$attr])* $name, $($alias,)* )+];
+            pub const NAMES: &'static [&'static str] = &[$($name, $($alias,)* )+];
         }
     };
 }
@@ -39,7 +37,6 @@ commands!(Builtin {
     NewFile: "new-file",
     RenameFile: "rename-file",
     MoveFile: "move-file",
-    #[cfg(feature = "ime")]
     UserDictionary: "open-ime-dictionary",
     Only: "only",
     QuitAll: "qa" | "qa!",
@@ -491,7 +488,6 @@ impl Session {
                     self.active().msg = err.to_string();
                 }
             }
-            #[cfg(feature = "ime")]
             Builtin::UserDictionary => {
                 if let Err(err) =
                     user_dictionary_path().and_then(|path| self.open_user_dictionary(path))
@@ -537,7 +533,6 @@ impl Session {
             Builtin::Write | Builtin::WriteQuit => {
                 let result =
                     if arg.is_empty() { self.active().save_file(arg) } else { self.save_as(arg) };
-                #[cfg(feature = "ime")]
                 if result.is_ok()
                     && let Some(input) = &mut self.ime
                 {
@@ -727,11 +722,9 @@ impl Editor {
                 let result = self.save_file(arg);
                 return self.write_outcome(command, result);
             }
-            #[cfg(feature = "ime")]
-            UserDictionary => self.msg = "Command requires a workspace".into(),
             Ask | Review | CompareOwner | Accept | Commit | Decline | Cancel | New
             | NewInProject | QuitAll | Only | Theme | OpenProject | OpenUri | NewFile
-            | RenameFile | MoveFile => {
+            | RenameFile | MoveFile | UserDictionary => {
                 self.msg = "Command requires a workspace".into();
             }
         }

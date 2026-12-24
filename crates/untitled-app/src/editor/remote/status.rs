@@ -248,10 +248,7 @@ impl Session {
             }
             details.join("\n")
         };
-        (
-            sync(Op::Scratch, &activity.scratch),
-            if cfg!(feature = "ime") { sync(Op::Ime, &activity.ime) } else { "Unavailable".into() },
-        )
+        (sync(Op::Scratch, &activity.scratch), sync(Op::Ime, &activity.ime))
     }
 
     fn append_operations(&self, rows: &mut Vec<(String, String, Option<NetworkAction>)>) {

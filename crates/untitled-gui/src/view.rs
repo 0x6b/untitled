@@ -20,7 +20,7 @@ use untitled_app::{
 };
 use untitled_presentation::tab_title;
 
-#[cfg(all(target_os = "macos", feature = "ime"))]
+#[cfg(target_os = "macos")]
 use crate::macos_ime::CAPTURE_JIS;
 use crate::{
     Panel, Session, SidebarFocus, Workspace,
@@ -166,11 +166,9 @@ impl Metrics {
             .variant(IconButtonVariant::Ghost)
             .control_size(ControlSize::Small)
             .on_press(|s: &mut Workspace, tx: &mut Tx| {
-                if !s.composing() {
-                    s.focus_editor(tx);
-                    s.session.get_mut().new_scratch();
-                    s.changed(tx);
-                }
+                s.focus_editor(tx);
+                s.session.get_mut().new_scratch();
+                s.changed(tx);
             })
             .build(kit)
             .key("new");
@@ -212,10 +210,8 @@ impl Metrics {
                         pill.children.retain(|child| child.key_ref() != Some("avatar"));
                     }
                     slot.on_secondary_press(move |s: &mut Workspace, point, tx| {
-                        if !s.composing() {
-                            s.editor_menu = Some(Menu::Tab(point, i));
-                            s.changed(tx);
-                        }
+                        s.editor_menu = Some(Menu::Tab(point, i));
+                        s.changed(tx);
                     })
                 })
         });
@@ -235,29 +231,22 @@ impl Metrics {
             .select_on_drag_start(false)
             .drag_state(&state.tab_drag, |s: &mut Workspace| &mut s.tab_drag)
             .on_select(|s: &mut Workspace, id, tx| {
-                if !s.composing() {
-                    s.focus_editor(tx);
-                    s.session.get_mut().panes.select(id.parse().unwrap());
-                    s.changed(tx);
-                }
+                s.focus_editor(tx);
+                s.session.get_mut().panes.select(id.parse().unwrap());
+                s.changed(tx);
             })
             .on_close(|s: &mut Workspace, id, tx| {
-                if !s.composing() {
-                    s.close(id.parse().unwrap(), LastTab::NewScratch, tx);
-                    s.changed(tx);
-                }
+                s.close(id.parse().unwrap(), LastTab::NewScratch, tx);
+                s.changed(tx);
             })
             .on_reorder(|s: &mut Workspace, r, tx| {
-                if s.composing() {
-                    return;
-                }
                 s.tab_order.reorder(s.session.get_mut(), r.from, r.to);
                 s.changed(tx);
             })
             .build(&tab_kit)
             .on_wheel(move |s: &mut Workspace, w, tx| {
                 let n = s.session.get_mut().tabs.len();
-                if n < 2 || w.mods.ctrl || w.dy == 0. || s.composing() {
+                if n < 2 || w.mods.ctrl || w.dy == 0. {
                     return false;
                 }
                 let steps = wheel_steps(&mut s.tab_scroll, &w, self.line, false);
@@ -338,9 +327,7 @@ impl Metrics {
             .help(label)
             .pressed(open)
             .on_press(|s: &mut Workspace, _: &mut Tx| {
-                if !s.composing() {
-                    s.panels.network_menu = !s.panels.network_menu;
-                }
+                s.panels.network_menu = !s.panels.network_menu;
             })
             .build(&button_kit);
         let mut popup = Popover::new("network-selector")
@@ -444,9 +431,7 @@ impl Metrics {
                     .truncate_fade(),
             )
             .on_press(|s: &mut Workspace| {
-                if !s.composing() {
-                    s.panels.workspace_menu = !s.panels.workspace_menu;
-                }
+                s.panels.workspace_menu = !s.panels.workspace_menu;
             });
         let mut menu = rune_kit::Menu::new("workspace-switcher")
             .label("Workspace")
@@ -535,9 +520,6 @@ impl Metrics {
                         Panel::Ed => state.panels.ed,
                     })
                     .on_press(move |s: &mut Workspace, tx: &mut Tx| {
-                        if s.composing() {
-                            return;
-                        }
                         s.toggle(panel, tx);
                         s.changed(tx);
                     })
@@ -558,11 +540,10 @@ enum WorkspaceAction {
 
 pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let mut session = s.session.borrow_mut();
-    #[cfg(all(target_os = "macos", feature = "ime"))]
+    #[cfg(target_os = "macos")]
     CAPTURE_JIS.set(
         !session.tabs.is_empty()
             && !s.terminal.borrow().focused()
-            && s.preedit.is_empty()
             && s.editor_menu.is_none()
             && !s.panels.workspace_menu
             && !s.panels.network_menu
@@ -711,7 +692,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .size(main, pane_h);
         (content, bar.or(other))
     };
-    let search_panel = search.then(|| panel(session.active(), &s.preedit, left, h, m, &kit));
+    let search_panel = search.then(|| panel(session.active(), left, h, m, &kit));
     let visible = (main * 0.3).round();
     let preview_width = main - visible;
     let overlay = if let Some(results) = &search_panel {
@@ -908,7 +889,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         && s.sidebar_focus.is_none()
         && !s.terminal.borrow().focused()
     {
-        build(session.active(), &s.preedit, &kit, m, width, h, &mut layer);
+        build(session.active(), &kit, m, width, h, &mut layer);
     } else if m.compact().overflow_message(session.active()) {
         let toast = Toast::new("editor-message", session.active().msg.clone())
             .width((width - 16.).clamp(1., 440.))
@@ -931,16 +912,6 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         &kit,
         &mut layer,
     );
-    // Rune commits native preedit before dispatching pointer down. Keep that
-    // first click on the composing target instead of activating another tab.
-    if s.composing() {
-        layer.push(
-            el().absolute(0., 0.)
-                .size(width, h + TITLE_HEIGHT + line)
-                .on_drag(|_: &mut Workspace, _, _| {})
-                .on_secondary_press(|_: &mut Workspace, _, _| {}),
-        );
-    }
     if let Some(lightbox) = &s.lightbox {
         layer.push(lightbox.overlay(&kit, width, height));
     }
@@ -978,7 +949,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         )
         .children(layer)
         .on_wheel(move |s: &mut Workspace, w, tx| {
-            if !w.mods.ctrl || w.dy == 0. || s.composing() {
+            if !w.mods.ctrl || w.dy == 0. {
                 return false;
             }
             let steps = wheel_steps(&mut s.zoom_scroll, &w, line, false);
@@ -991,7 +962,6 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .on_drop_files(Workspace::open_files)
         .on_paste_content(|s: &mut Workspace, content, tx| {
             if s.lightbox.is_some()
-                || s.composing()
                 || s.reading()
                 || matches!(s.sidebar_focus, Some(SidebarFocus::Outline(_) | SidebarFocus::History))
             {

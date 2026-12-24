@@ -6,17 +6,17 @@ use std::{
 
 use arboard::Clipboard;
 use crossterm::event::ModifierKeyCode;
-#[cfg(all(target_os = "macos", feature = "ime"))]
+#[cfg(target_os = "macos")]
 use rune::AppHandle;
-use rune::{Clause, Ime, Key, KeyEvent, PhysicalInput, PhysicalKeyCode, Tx};
+use rune::{Key, KeyEvent, PhysicalInput, PhysicalKeyCode, Tx};
 use untitled_app::editor::{
-    Editor, InputOrigin, Pending,
+    Pending,
     named::{Builtin, ClipboardRequest, Outcome, PrefixCommand},
     session::LastTab,
 };
 use untitled_host::{clipboard::RichClipboard, open_external};
 
-#[cfg(all(target_os = "macos", feature = "ime"))]
+#[cfg(target_os = "macos")]
 use crate::macos_ime::install;
 use crate::{
     GuiCommand, K, Mode, Mods, Panel, SidebarFocus, Workspace, inline_images::paste,
@@ -38,7 +38,7 @@ pub(super) fn copy(clipboard: &mut RichClipboard, value: String, tx: &mut Tx) {
 }
 
 impl Workspace {
-    #[cfg(all(target_os = "macos", feature = "ime"))]
+    #[cfg(target_os = "macos")]
     pub(super) fn install_jis(handle: AppHandle<Self>) -> impl Fn() {
         install(move |key| {
             handle.update(move |s, tx| {
@@ -58,18 +58,11 @@ impl Workspace {
             && !self.terminal.borrow().focused()
     }
 
-    pub fn composing(&self) -> bool {
-        !self.preedit.is_empty() || self.browser.composing() || self.terminal.borrow().composing()
-    }
-
     pub fn focus_editor(&mut self, tx: &mut Tx) {
         self.chat_focused = false;
         self.sidebar_focus = None;
         self.browser.blur();
         self.terminal.get_mut().blur();
-        self.preedit.clear();
-        self.preedit_clause = None;
-        self.suggestion_composing(false);
         tx.blur();
     }
 
@@ -248,7 +241,7 @@ impl Workspace {
     }
 
     pub fn modifiers(&mut self, m: rune::Mods, tx: &mut Tx) {
-        if self.lightbox.is_some() || self.composing() || self.reading() {
+        if self.lightbox.is_some() || self.reading() {
             self.shift_tap = ShiftTap::Idle;
             return;
         }
@@ -292,88 +285,6 @@ impl Workspace {
         }
     }
 
-    pub fn ime(&mut self, ev: &Ime, tx: &mut Tx) -> bool {
-        if self.lightbox.is_some() || self.reading() {
-            return true;
-        }
-        if self.terminal.get_mut().focused() {
-            return self.terminal.get_mut().ime(ev);
-        }
-        if let Some(focus) = self.sidebar_focus {
-            return focus != SidebarFocus::Files || self.browser.ime(ev);
-        }
-        let mode = if self.chat_focused {
-            self.chat.prompt().map(Editor::mode)
-        } else {
-            Some(self.session.get_mut().active().mode())
-        };
-        if matches!(mode, Some(Mode::Normal | Mode::Select)) {
-            return false;
-        }
-        match ev {
-            Ime::Preedit(text, selection, clauses) => {
-                if !self.chat_focused && !text.is_empty() {
-                    self.session.get_mut().active().cancel_japanese();
-                }
-                self.preedit_clause = clauses
-                    .iter()
-                    .find(|c| c.is_target())
-                    .map(Clause::range)
-                    .or_else(|| selection.map(|(a, b)| a.min(b)..a.max(b)))
-                    .filter(|r| !r.is_empty() && text.get(r.clone()).is_some());
-                self.preedit.clone_from(text);
-                self.suggestion_composing(!text.is_empty());
-            }
-            Ime::Commit(text) => {
-                let composing = !self.preedit.is_empty();
-                self.preedit.clear();
-                self.preedit_clause = None;
-                self.suggestion_composing(false);
-                if text.is_empty() {
-                    self.changed(tx);
-                    return true;
-                }
-                if self.chat_focused {
-                    self.chat_paste(text);
-                    self.changed(tx);
-                    return true;
-                }
-                self.before_suggestion_input();
-                let ed = self.session.get_mut().active();
-                if !composing && ed.japanese_active_clause().is_some() {
-                    return true;
-                }
-                if ed.mode() == Mode::Insert
-                    && !composing
-                    && let Some(c) = text.chars().next().filter(|c| c.len_utf8() == text.len())
-                {
-                    ed.key_with_register(K::Char(c), &mut self.register);
-                } else if ed.mode() == Mode::Insert {
-                    let range = ed.buffer.primary_range();
-                    ed.replace_with_origin(range.start, range.end, text, Some(InputOrigin::Typed));
-                } else {
-                    let pos = ed.prompt_pos();
-                    ed.prompt_replace(pos..pos, text);
-                }
-                self.changed(tx);
-            }
-            Ime::Disabled => {
-                self.preedit.clear();
-                self.preedit_clause = None;
-                self.suggestion_composing(false);
-            }
-            _ => return false,
-        }
-        if self.chat_focused {
-            // Keep the caret and IME anchor in step with each preedit update.
-            tx.instant();
-        }
-        if self.ready_to_sync() {
-            self.changed(tx);
-        }
-        true
-    }
-
     pub fn answer_reload(&mut self, discard: bool, tx: &mut Tx) {
         if self.session.get_mut().active().pending() == Pending::Reload {
             self.input(K::Char(if discard { 'y' } else { 'n' }), Mods::NONE, tx);
@@ -386,8 +297,7 @@ impl Workspace {
         let PhysicalInput::Key { key, mods, pressed: true, repeat, .. } = ev else {
             return false;
         };
-        if !cfg!(feature = "ime") || *mods != rune::Mods::NONE || self.terminal.get_mut().focused()
-        {
+        if *mods != rune::Mods::NONE || self.terminal.get_mut().focused() {
             return false;
         }
         let alias = match key {
@@ -409,11 +319,7 @@ impl Workspace {
         if self.shift_tap == ShiftTap::Armed {
             self.shift_tap = ShiftTap::Cancelled;
         }
-        if self.editor_menu.is_some()
-            || self.panels.workspace_menu
-            || self.panels.network_menu
-            || self.composing()
-        {
+        if self.editor_menu.is_some() || self.panels.workspace_menu || self.panels.network_menu {
             return false;
         }
         if self.session.get_mut().active().pending() == Pending::Reload {

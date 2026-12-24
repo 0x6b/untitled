@@ -54,7 +54,7 @@ impl Workspace {
                 }
                 s.chat_follow();
                 if let Some(side) = &mut s.chat.0 {
-                    side.finish_handoff(&token, result, !s.preedit.is_empty());
+                    side.finish_handoff(&token, result);
                     s.changed(tx);
                 }
             });
@@ -73,12 +73,7 @@ impl Sidebar {
         Arc::downgrade(pending)
     }
 
-    fn finish_handoff(
-        &mut self,
-        token: &Weak<Pending>,
-        result: Result<EditorialBrief, String>,
-        composing: bool,
-    ) {
+    fn finish_handoff(&mut self, token: &Weak<Pending>, result: Result<EditorialBrief, String>) {
         let Some(pending) = token.upgrade() else { return };
         self.handoff = None;
         let parent = &self.chats.active.thread;
@@ -90,7 +85,6 @@ impl Sidebar {
             || self.chats.active.unsaved
             || !matches!(self.screen, Screen::Compose)
             || self.prompt.buffer.text() != pending.command
-            || composing
             || self.prompt.has_japanese_preedit()
         {
             return;
@@ -251,9 +245,6 @@ impl Link {
             .w_full()
             .truncate()
             .on_press(move |s: &mut Workspace, tx: &mut Tx| {
-                if s.composing() {
-                    return;
-                }
                 let Some(side) = &mut s.chat.0 else { return };
                 if side.chats.active.thread.id != source
                     || side.chats.active.running()
@@ -336,32 +327,32 @@ mod tests {
             let side = s.chat.0.as_mut().unwrap();
             assert!(side.handoff.is_none());
             assert_eq!(side.chats.active.notice, "Stopped");
-            side.finish_handoff(&cancelled, brief(), false);
+            side.finish_handoff(&cancelled, brief());
             assert_eq!(side.chats.store.summaries().unwrap().len(), 1);
             let cancelled = side.begin_handoff();
             s.chat_key(K::Char('c'), Mods::CONTROL, tx);
             let side = s.chat.0.as_mut().unwrap();
             let retry = side.begin_handoff();
-            side.finish_handoff(&cancelled, brief(), false);
+            side.finish_handoff(&cancelled, brief());
             assert!(side.handoff.is_some());
-            side.finish_handoff(&retry, Err("timeout".into()), false);
+            side.finish_handoff(&retry, Err("timeout".into()));
             assert_eq!(side.chats.active.notice, "timeout");
             assert_eq!(side.prompt.buffer.text(), "/handoff");
             let stale = side.begin_handoff();
             side.clear_command();
             side.insert("別の下書き");
             side.save();
-            side.finish_handoff(&stale, brief(), false);
+            side.finish_handoff(&stale, brief());
             assert_eq!(side.chats.store.load(1).unwrap().draft, "別の下書き");
             side.clear_command();
             side.insert("/handoff");
             let switched = side.begin_handoff();
             side.resume(side.chats.store.load(1).unwrap());
             side.insert("/handoff");
-            side.finish_handoff(&switched, brief(), false);
+            side.finish_handoff(&switched, brief());
             assert_eq!(side.chats.store.summaries().unwrap().len(), 1);
             let current = side.begin_handoff();
-            side.finish_handoff(&current, brief(), false);
+            side.finish_handoff(&current, brief());
             assert_eq!(side.chats.active.thread.id, 2);
             assert!(side.prompt.buffer.text().is_empty());
             assert_eq!(side.chats.store.load(1).unwrap().messages.len(), 1);

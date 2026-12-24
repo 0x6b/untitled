@@ -34,7 +34,7 @@ pub(super) fn reference_links(md: Markdown, skill: Option<&SkillUse>, web: bool)
                 side.chats.active.notice = error.to_string();
             }
         } else if url.parse::<Uri>().is_ok() {
-            if s.composing() || s.chat.prompt().is_some_and(Editor::has_japanese_preedit) {
+            if s.chat.prompt().is_some_and(Editor::has_japanese_preedit) {
                 return;
             }
             s.focus_editor(tx);
@@ -134,7 +134,7 @@ impl Workspace {
         line: Option<usize>,
         tx: &mut Tx,
     ) {
-        if self.composing() || self.chat.prompt().is_some_and(Editor::has_japanese_preedit) {
+        if self.chat.prompt().is_some_and(Editor::has_japanese_preedit) {
             return;
         }
         let Some(chat) = &mut self.chat.0 else { return };

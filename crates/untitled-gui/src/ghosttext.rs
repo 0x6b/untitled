@@ -116,9 +116,6 @@ impl Workspace {
     }
 
     fn connect_ghosttext(&mut self, connection: Connection, tx: &mut Tx) {
-        if self.composing() && !connection.resume {
-            return;
-        }
         let Connection {
             text,
             selection,
@@ -335,7 +332,6 @@ impl Workspace {
             session.active().msg = "GhostText disconnected".into();
         }
         if let Some(document) = &activate
-            && !self.composing()
             && self.session.get_mut().select_ghosttext_tab(document)
         {
             self.focus_editor(tx);
@@ -377,7 +373,7 @@ impl Workspace {
         };
         editor.msg = if !field.can_submit {
             "GhostText: this connection does not support form submission"
-        } else if !self.preedit.is_empty() || editor.has_japanese_preedit() {
+        } else if editor.has_japanese_preedit() {
             "GhostText: finish composing before submitting"
         } else {
             let text = editor.buffer.snapshot();

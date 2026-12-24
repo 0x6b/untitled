@@ -27,7 +27,7 @@ use untitled_layout::{candidate_panel, whitespace_mark};
 use untitled_presentation::{cursor_details, menu_label, mode_badge, startup_clock_row};
 
 use crate::{
-    Mode, OS_IME, Session, SidebarFocus, Workspace,
+    Mode, Session, SidebarFocus, Workspace,
     context::Menu,
     inline_images::{HEIGHT, ImageRows, InlineImage},
     key_help,
@@ -277,10 +277,7 @@ impl Workspace {
             labels.index.layout(&labels.text, ed.wrap_cols)
         });
         let to_display = |at| labels.display_at(at);
-        let mut display = if let Some(s) = suggestion.or_else(|| {
-            (editing && !self.preedit.is_empty() && ed.mode() == Mode::Insert)
-                .then_some(self.preedit.as_str())
-        }) {
+        let mut display = if let Some(s) = suggestion {
             Some(if compact {
                 ed.inline_display(&original, &labels.text, &labels.index, to_display, s)
             } else {
@@ -293,12 +290,6 @@ impl Workspace {
         } else {
             ed.japanese_display(&original)
         };
-        if editing
-            && !self.preedit.is_empty()
-            && let Some(d) = &mut display
-        {
-            d.clause.clone_from(&self.preedit_clause);
-        }
         let mut prediction = 0..0;
         if let Some(d) = &mut display
             && let Some(suggestion) = self.prediction.suggestion(ed)
@@ -451,7 +442,7 @@ impl Workspace {
             // Keep the first two replacement lines visible on short screens when possible.
             let max_card_rows = (available - diff_rows.min(2)).max(3);
             let limit = max_card_rows as f32 * line - 12.;
-            let (element, pixels) = review.card(self, kit, m, (w, limit), ed);
+            let (element, pixels) = review.card(kit, m, (w, limit), ed);
             let card_rows = (((pixels + 12.) / line).ceil() as usize).min(max_card_rows);
             let at = if start - first + card_rows + 2 <= rows { first } else { start };
             images.card = Some((at, card_rows));
@@ -839,9 +830,6 @@ impl Workspace {
                     ),
             );
         }
-        if OS_IME && editing && ed.mode() == Mode::Insert {
-            page = page.child(el().size(1., line).absolute(ime_pos.0, ime_pos.1).ime_cursor());
-        }
         let top_byte = sticky.map(|(byte, ..)| byte);
         let last_hit = (images.text_top(cells.last_row()) - y0 + offset).min(hits.len() - 1);
         let painted_top = original.at(boundary(cells.row_start(top))).row;
@@ -850,7 +838,7 @@ impl Workspace {
         let menu_hits = hits.clone();
         page = page
             .on_secondary_press(move |s: &mut Workspace, point, tx| {
-                if s.composing() || s.session.get_mut().active().has_japanese_preedit() {
+                if s.session.get_mut().active().has_japanese_preedit() {
                     return;
                 }
                 let session = s.session.get_mut();
@@ -886,7 +874,7 @@ impl Workspace {
                 s.changed(tx);
             })
             .on_wheel(move |s: &mut Workspace, w, tx| {
-                if w.mods.ctrl || w.dy == 0. || s.composing() {
+                if w.mods.ctrl || w.dy == 0. {
                     return false;
                 }
                 let session = s.session.get_mut();
@@ -913,9 +901,6 @@ impl Workspace {
                 true
             })
             .on_drag(move |s: &mut Workspace, d, tx| {
-                if s.composing() {
-                    return;
-                }
                 let inside = (0.0..d.w).contains(&d.x) && (0.0..d.h).contains(&d.y);
                 let y = ((d.y / line + clipped) as usize).min(last_hit);
                 let hit = &hits[y];
@@ -994,7 +979,7 @@ impl Workspace {
                         .hover_fill(kit.c.text_muted),
                 )
                 .on_drag(move |s: &mut Workspace, d, tx| {
-                    if s.composing() || d.cancelled() {
+                    if d.cancelled() {
                         return;
                     }
                     let session = s.session.get_mut();
@@ -1167,9 +1152,7 @@ impl Workspace {
         } else {
             None
         };
-        if cfg!(feature = "ime")
-            && let Some(japanese) = ime
-        {
+        if let Some(japanese) = ime {
             bar = bar.child(
                 text(if japanese { "あ" } else { "A" })
                     .key("ime-mode")

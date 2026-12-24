@@ -14,7 +14,7 @@ mod inline_images;
 mod input;
 mod ipc;
 mod key_help;
-#[cfg(all(target_os = "macos", feature = "ime"))]
+#[cfg(target_os = "macos")]
 mod macos_ime;
 mod markdown;
 mod nes;
@@ -54,7 +54,7 @@ use untitled_app::{
 use untitled_assistant::{ed::worker, remote::handle};
 use untitled_backup::lock_editor;
 use untitled_host::runtime_log::{debug, failure};
-use workspace::{OS_IME, Panel, SidebarFocus, Workspace, app};
+use workspace::{Panel, SidebarFocus, Workspace, app};
 
 fn main() -> Result<()> {
     if worker()? {
@@ -78,10 +78,10 @@ fn main() -> Result<()> {
         let session = Session::open_locked(&file, paths, debug)?;
         let app = app(session, file, Some(endpoint));
         Workspace::listen(app.handle(), requests);
-        #[cfg(all(target_os = "macos", feature = "ime"))]
+        #[cfg(target_os = "macos")]
         let remove = Workspace::install_jis(app.handle());
         app.run();
-        #[cfg(all(target_os = "macos", feature = "ime"))]
+        #[cfg(target_os = "macos")]
         remove();
         Ok(())
     })

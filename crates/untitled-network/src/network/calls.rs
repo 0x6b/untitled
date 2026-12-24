@@ -21,7 +21,6 @@ impl Network {
             "ed" => Destination::Ed,
             "projects" => Destination::Projects,
             "files" if enabled("metadata") => Destination::Tree,
-            #[cfg(feature = "ime")]
             "ime" => Destination::Ime,
             "search" if enabled("cancel") => Destination::Done,
             "search" if arguments.get("offset").is_some_and(|offset| !offset.is_null()) => {

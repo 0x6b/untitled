@@ -215,7 +215,7 @@ impl Input {
         *last_click = None;
         if matches!(event, Event::FocusLost | Event::FocusGained) {
             *shifts_held = [false; 2];
-            let result = sync_on_focus(session, None, event == Event::FocusLost, failure);
+            let result = sync_on_focus(session, event == Event::FocusLost, failure);
             if result.changed || result.failed {
                 checkpoint.schedule();
             }
@@ -499,7 +499,6 @@ fn commands_work_without_modified_keys_and_only_plain_y_discards() {
     }
 }
 
-#[cfg(all(test, feature = "ime"))]
 #[test]
 fn tab_shortcuts_keep_candidates_and_live_input_separate() {
     use crossterm::event::KeyEvent;
@@ -557,7 +556,6 @@ fn tab_shortcuts_keep_candidates_and_live_input_separate() {
     assert_eq!(session.tabs[0].buffer.text(), format!("{selected}\t"));
 }
 
-#[cfg(all(test, feature = "ime"))]
 #[test]
 fn kitty_alternate_letters_use_the_held_shift_keys() {
     use crossterm::event::KeyEvent;

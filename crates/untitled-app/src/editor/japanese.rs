@@ -1,20 +1,15 @@
 use std::{borrow::Cow, ops::Range};
 
 use crossterm::event::{KeyCode, KeyModifiers};
-#[cfg(feature = "ime")]
 use jiff::{Timestamp, ZonedDateTime};
-#[cfg(feature = "ime")]
 use untitled_ime::{Commit, Engine, JapaneseInput, Key, Modifiers};
 use untitled_layout::{Layout, RowIndex};
 use untitled_text::ByteEdit;
 
-#[cfg(feature = "ime")]
-use super::TextVersion;
-use super::{Builtin, Editor, Mode, session::Session};
-#[cfg(feature = "ime")]
 use super::{
+    Builtin, Editor, Mode, TextVersion,
     named::{PrefixCommand, WorkspaceCommand},
-    session::user_dictionary_path,
+    session::{Session, user_dictionary_path},
 };
 
 /// Display-only insertions. Document offsets exclude IME preedits and suggestions.
@@ -27,7 +22,6 @@ pub struct InlineDisplay {
     pub clause: Option<Range<usize>>,
 }
 
-#[cfg(feature = "ime")]
 pub(super) struct PreviousCommit {
     version: TextVersion,
     head: usize,
@@ -38,7 +32,6 @@ pub(super) struct PreviousCommit {
 impl Session {
     pub fn japanese_key(&mut self, key: KeyCode, mods: KeyModifiers) -> bool {
         // Let the workspace switch tabs without sending the shortcut to the composing editor.
-        #[cfg(feature = "ime")]
         if !mods.is_empty()
             && matches!(
                 PrefixCommand::shortcut(key, mods),
@@ -52,7 +45,6 @@ impl Session {
         {
             return false;
         }
-        #[cfg(feature = "ime")]
         if (key, mods) == (KeyCode::Enter, KeyModifiers::NONE)
             && let Some((reading, spelling)) = self
                 .active()
@@ -74,17 +66,12 @@ impl Session {
             }
             return true;
         }
-        #[cfg(feature = "ime")]
-        {
-            let mut input = self.ime.take().unwrap_or_default();
-            input.poll();
-            let handled = self.active().handle_japanese_key(key, mods, true, &mut input.engine);
-            input.persist();
-            self.ime = Some(input);
-            handled
-        }
-        #[cfg(not(feature = "ime"))]
-        self.active().japanese_key(key, mods)
+        let mut input = self.ime.take().unwrap_or_default();
+        input.poll();
+        let handled = self.active().handle_japanese_key(key, mods, true, &mut input.engine);
+        input.persist();
+        self.ime = Some(input);
+        handled
     }
 
     pub fn japanese_prompt_key(
@@ -93,7 +80,6 @@ impl Session {
         key: KeyCode,
         mods: KeyModifiers,
     ) -> bool {
-        #[cfg(feature = "ime")]
         if let Some(input) = &mut self.ime {
             input.poll();
             let handled = editor.handle_japanese_key(key, mods, false, &mut input.engine);
@@ -104,33 +90,24 @@ impl Session {
     }
 
     pub fn japanese_predictions(&self, reading: &str) -> Vec<(String, String)> {
-        #[cfg(feature = "ime")]
         if let Some(input) = &self.ime {
             return input.engine.history.predictions(reading);
         }
-        #[cfg(not(feature = "ime"))]
-        let _ = reading;
         Vec::new()
     }
 
     pub fn commit_prediction(&mut self, reading: String, phrase: String) {
-        #[cfg(feature = "ime")]
-        {
-            self.active().cancel_japanese();
-            self.active().insert_committed_text(&phrase);
-            let input = self.ime.get_or_insert_default();
-            input
-                .engine
-                .history
-                .remember_phrases([(reading, phrase)], Timestamp::now().as_second());
-            input.persist();
-        }
-        #[cfg(not(feature = "ime"))]
-        let _ = (reading, phrase);
+        self.active().cancel_japanese();
+        self.active().insert_committed_text(&phrase);
+        let input = self.ime.get_or_insert_default();
+        input
+            .engine
+            .history
+            .remember_phrases([(reading, phrase)], Timestamp::now().as_second());
+        input.persist();
     }
 }
 
-#[cfg(feature = "ime")]
 impl Editor {
     fn insert_japanese(&mut self, commit: Commit, document: bool, engine: &mut Engine) {
         let learn = document && self.can_predict_japanese();
@@ -214,32 +191,18 @@ impl InlineDisplay {
 
 impl Editor {
     pub fn japanese_key(&mut self, key: KeyCode, mods: KeyModifiers) -> bool {
-        #[cfg(feature = "ime")]
-        {
-            let mut engine = self.interaction.standalone_ime.take().unwrap_or_default();
-            let handled = self.handle_japanese_key(key, mods, false, &mut engine);
-            self.interaction.standalone_ime = Some(engine);
-            handled
-        }
-        #[cfg(not(feature = "ime"))]
-        {
-            let _ = (key, mods);
-            false
-        }
+        let mut engine = self.interaction.standalone_ime.take().unwrap_or_default();
+        let handled = self.handle_japanese_key(key, mods, false, &mut engine);
+        self.interaction.standalone_ime = Some(engine);
+        handled
     }
 
     pub fn japanese_reading(&self) -> Option<&str> {
-        #[cfg(feature = "ime")]
-        return self.interaction.japanese.as_ref()?.phrase_reading();
-        #[cfg(not(feature = "ime"))]
-        None
+        self.interaction.japanese.as_ref()?.phrase_reading()
     }
 
     pub fn japanese_prediction_prefix(&self) -> Option<&str> {
-        #[cfg(feature = "ime")]
-        return self.interaction.japanese.as_ref()?.prediction_prefix();
-        #[cfg(not(feature = "ime"))]
-        None
+        self.interaction.japanese.as_ref()?.prediction_prefix()
     }
 
     pub fn can_predict_japanese(&self) -> bool {
@@ -251,14 +214,10 @@ impl Editor {
     }
 
     pub fn japanese_shift_released(&mut self) -> bool {
-        #[cfg(feature = "ime")]
-        return self
-            .interaction
+        self.interaction
             .japanese
             .as_mut()
-            .is_some_and(JapaneseInput::shift_released);
-        #[cfg(not(feature = "ime"))]
-        false
+            .is_some_and(JapaneseInput::shift_released)
     }
 
     /// A searchable palette accepts Japanese before the first command argument.
@@ -349,10 +308,7 @@ impl Editor {
             clause: self.japanese_active_clause(),
         }
     }
-}
 
-#[cfg(feature = "ime")]
-impl Editor {
     fn handle_japanese_key(
         &mut self,
         key: KeyCode,
@@ -453,7 +409,6 @@ impl Editor {
     }
 }
 
-#[cfg(feature = "ime")]
 fn input_key(key: KeyCode, mods: KeyModifiers) -> (Key, Modifiers) {
     use crossterm::event::ModifierKeyCode::{LeftShift, RightShift};
     let key = match key {
@@ -479,25 +434,4 @@ fn input_key(key: KeyCode, mods: KeyModifiers) -> (Key, Modifiers) {
         _ => Modifiers::Other,
     };
     (key, mods)
-}
-
-#[cfg(not(feature = "ime"))]
-impl Editor {
-    pub fn cancel_japanese(&mut self) {}
-
-    pub fn japanese_enabled(&self) -> bool {
-        false
-    }
-
-    pub fn has_japanese_preedit(&self) -> bool {
-        false
-    }
-
-    pub fn japanese_preedit(&self) -> Option<Cow<'_, str>> {
-        None
-    }
-
-    pub fn japanese_active_clause(&self) -> Option<Range<usize>> {
-        None
-    }
 }

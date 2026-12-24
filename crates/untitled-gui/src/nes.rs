@@ -90,17 +90,8 @@ impl Workspace {
         self.check_suggestions();
     }
 
-    pub(super) fn suggestion_composing(&mut self, composing: bool) {
-        if composing {
-            self.nes.clear();
-            self.nes.before = None;
-            self.prediction.cancel_lookup();
-        }
-    }
-
     fn check_suggestions(&mut self) -> bool {
         let focused = !self.nes.blurred
-            && self.preedit.is_empty()
             && !self.chat_focused
             && self.sidebar_focus.is_none()
             && !self.terminal.get_mut().focused()
