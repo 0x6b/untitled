@@ -19,18 +19,16 @@ pub mod remote;
 pub mod replica;
 pub mod repository;
 mod revision_sqlite;
-mod revisions;
-use revisions::Revisions;
+
+use buffer::Revisions;
 pub mod session;
 #[cfg(test)]
 mod tests;
 use std::{
     cell::OnceCell,
     collections::VecDeque,
-    hash::{Hash, Hasher},
     mem::take,
     path::{Path, PathBuf},
-    rc::Rc,
     sync::Arc,
 };
 
@@ -44,19 +42,20 @@ pub fn is_markdown(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown"))
 }
 
-use std::{cell::RefCell, env::current_dir, io, iter::once, rc::Weak};
+use std::{env::current_dir, io, iter::once};
 
 use action::{Action, Binding};
-pub use buffer::TrackedRanges;
-use commands::{MatchKey, image::PastedImage, newline::Markdown};
+use buffer::Markdown;
+pub use buffer::{Buffer, DocumentId, Heading, TextVersion, TrackedRanges};
+use commands::{MatchKey, image::PastedImage};
 use completion::Completion;
 use crossterm::event::{KeyCode as K, KeyModifiers};
-use helix_core::{Rope, movement, textobject};
+use helix_core::{movement, textobject};
 #[cfg(feature = "ime")]
 use japanese::PreviousCommit;
 use named::{Builtin, PrefixCommand};
 use picker::Picker;
-pub use picker::{Heading, PickerPage, PickerRow, PickerStatus, text_file_prefix};
+pub use picker::{PickerPage, PickerRow, PickerStatus, text_file_prefix};
 pub use project_search::{SearchFilter, SearchProgress, SearchSource};
 use regex_cursor::engines::meta::Regex;
 use remote::image::{Label, Paste};
@@ -64,10 +63,10 @@ use revision_sqlite::Journal;
 use serde::{Deserialize, Serialize, Serializer};
 use unicode_segmentation::UnicodeSegmentation;
 pub use untitled_history::InputOrigin;
-use untitled_history::{HistoryDirection, Origins, Revision, Spans};
+use untitled_history::{HistoryDirection, Revision, Spans};
 #[cfg(feature = "ime")]
 use untitled_ime::JapaneseInput;
-use untitled_layout::{Cell, Layout, RowIndex};
+use untitled_layout::{Cell, Layout};
 use untitled_network::ImageReader;
 use uuid::Uuid;
 
@@ -354,60 +353,6 @@ impl Serialize for InputState {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         self.mode().serialize(s)
     }
-}
-
-// Keep the allocation alive as long as any cache still holds its identity.
-#[derive(Clone, Default, Eq)]
-struct Identity(Rc<()>);
-
-impl PartialEq for Identity {
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-impl Hash for Identity {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        Rc::as_ptr(&self.0).hash(state);
-    }
-}
-
-/// Identity of a live buffer, independent of its path and SQLite journal.
-#[derive(Clone, Default, PartialEq, Eq, Hash)]
-pub struct DocumentId(Identity);
-
-#[derive(Clone, Default, PartialEq, Eq, Hash)]
-pub struct TextVersion(Identity);
-
-#[derive(Default, Serialize, Deserialize)]
-pub struct Buffer {
-    #[serde(skip)]
-    rope: OnceCell<Rope>,
-    #[serde(skip)]
-    has_crlf: OnceCell<bool>,
-    #[serde(skip)]
-    markdown: Markdown,
-    #[serde(skip)]
-    document_id: DocumentId,
-    #[serde(skip)]
-    text_version: TextVersion,
-    #[serde(skip)]
-    tracked_ranges: Vec<Weak<TrackedRanges>>,
-    #[serde(skip)]
-    origins: Arc<Origins>,
-    #[serde(skip)]
-    index: RefCell<RowIndex>,
-    baseline: Option<Arc<String>>,
-    undo: VecDeque<Revision>,
-    redo: VecDeque<Revision>,
-    #[serde(skip)]
-    revisions: Option<Revisions>,
-    #[serde(skip)]
-    history_bytes: usize,
-    spans: Spans,
-    text: Arc<String>,
-    head: usize,
-    dirty: bool,
 }
 
 /// Input and navigation belong to the tab even when its workspace disconnects.

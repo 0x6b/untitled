@@ -1,55 +1,7 @@
-use tree_sitter::{InputEdit, Node, Point, Tree};
+use tree_sitter::Node;
 use untitled_syntax::MarkdownTree;
-use untitled_text::ByteEdit;
 
 use super::*;
-
-#[derive(Default)]
-pub(in crate::editor) struct Markdown {
-    syntax: MarkdownTree,
-    pub(in crate::editor) expansions: Vec<Selection>,
-}
-
-impl Markdown {
-    pub(in crate::editor) fn edit(&mut self, old: &Rope, new: &Rope, edits: &[ByteEdit]) {
-        self.expansions.clear();
-        self.syntax.edit(|| {
-            let start = edits[0].old.start;
-            let last = edits.last().unwrap();
-            let (end, after) = (last.old.end, last.new_end);
-            let point = |doc: &Rope, byte| {
-                let row = doc.byte_to_line(byte);
-                Point::new(row, byte - doc.line_to_byte(row))
-            };
-            InputEdit {
-                start_byte: start,
-                old_end_byte: end,
-                new_end_byte: after,
-                start_position: point(old, start),
-                old_end_position: point(old, end),
-                new_end_position: point(new, after),
-            }
-        });
-    }
-
-    pub(in crate::editor) fn tree(&mut self, text: &str) -> &Tree {
-        self.syntax.tree(text)
-    }
-
-    fn marker(&mut self, text: &str, at: usize, quote: bool) -> bool {
-        let node = self
-            .tree(text)
-            .root_node()
-            .named_descendant_for_byte_range(at, at + 1);
-        node.is_some_and(|n| {
-            if quote {
-                matches!(n.kind(), "block_quote_marker" | "block_continuation")
-            } else {
-                n.kind().starts_with("list_marker_")
-            }
-        })
-    }
-}
 
 pub(super) fn list_tab(
     doc: &Rope,

@@ -1,26 +1,6 @@
 use std::collections::BTreeMap;
 
-use newline::Markdown;
-
 use super::*;
-
-impl Markdown {
-    /// Only the middle cell of a parsed task marker is interactive.
-    pub(super) fn task_at(&mut self, text: &str, at: usize) -> Option<&'static str> {
-        let start = at.checked_sub(1)?;
-        let replacement = match text.as_bytes().get(start..at + 2)? {
-            b"[ ]" | b"[\t]" => "x",
-            b"[x]" | b"[X]" => " ",
-            _ => return None,
-        };
-        let node = self
-            .tree(text)
-            .root_node()
-            .named_descendant_for_byte_range(at, at + 1)?;
-        matches!(node.kind(), "task_list_marker_checked" | "task_list_marker_unchecked")
-            .then_some(replacement)
-    }
-}
 
 impl Editor {
     /// Match the line-based ToggleTask command, not just a click inside the checkbox.

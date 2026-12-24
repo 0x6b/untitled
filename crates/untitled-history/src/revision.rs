@@ -93,10 +93,10 @@ pub struct Revision {
     pub next_origins: Arc<Origins>,
 }
 impl Revision {
-    pub fn new(ids: (i64, i64), now: i64, spans: Spans, origins: Arc<Origins>) -> Self {
+    pub fn new(ids: (i64, i64), uuid: Uuid, now: i64, spans: Spans, origins: Arc<Origins>) -> Self {
         Self {
             ids,
-            uuid: Uuid::now_v7(),
+            uuid,
             timestamps: (now, now),
             edit_bytes: 0,
             text: None,

@@ -5,7 +5,6 @@ use super::*;
 pub(super) mod image;
 mod matching;
 pub(super) mod newline;
-mod selection;
 mod tables;
 mod tasks;
 pub use matching::MatchKey;
@@ -145,31 +144,31 @@ impl Editor {
         placement: Placement,
         origin: Option<InputOrigin>,
     ) {
-        let (form, step) = match &mut self.interaction.input {
-            InputState::Insert(state) => {
-                let step = if tx.changes().is_empty() {
-                    UndoStep::New(None)
-                } else {
-                    match mem::replace(state, InsertState::Grouped) {
-                        InsertState::Fresh => UndoStep::New(None),
-                        InsertState::Before(spans) => UndoStep::New(Some(spans)),
-                        InsertState::Grouped
-                            if self
-                                .buffer
-                                .revisions
-                                .as_ref()
-                                .is_some_and(|j| j.published.get() == j.current) =>
-                        {
-                            UndoStep::New(None)
-                        }
-                        InsertState::Grouped => UndoStep::Continue,
-                    }
-                };
-                (SelectionForm::Carets, step)
+        let form =
+            if self.mode() == Mode::Insert { SelectionForm::Carets } else { SelectionForm::Ranges };
+        if tx.changes().is_empty() {
+            if let Some(after) = tx.selection() {
+                self.buffer.place_selection(&doc, after.clone(), form);
             }
-            _ => (SelectionForm::Ranges, UndoStep::New(None)),
+            return;
+        }
+        let step = if let InputState::Insert(state) = &mut self.interaction.input {
+            match mem::replace(state, InsertState::Grouped) {
+                InsertState::Before(spans) => UndoStep::New(Uuid::now_v7(), Some(spans)),
+                InsertState::Grouped if !self.buffer.published() => UndoStep::Continue,
+                _ => UndoStep::New(Uuid::now_v7(), None),
+            }
+        } else {
+            UndoStep::New(Uuid::now_v7(), None)
         };
-        self.buffer.apply(doc, sel, tx, placement, form, (step, origin));
+        self.buffer.apply(
+            doc,
+            sel,
+            tx,
+            placement,
+            form,
+            (step, origin, jiff::Timestamp::now().as_millisecond()),
+        );
     }
     pub fn editing_modifiers(&self, key: K, mods: KeyModifiers) -> KeyModifiers {
         if mods == KeyModifiers::SHIFT && !(key == K::Enter && self.mode() == Mode::Insert) {
@@ -460,8 +459,14 @@ impl Editor {
             }
             _ => SelectionForm::Ranges,
         };
-        self.buffer
-            .apply(doc, sel, &tx, Placement::Transaction, form, (UndoStep::New(None), None));
+        self.buffer.apply(
+            doc,
+            sel,
+            &tx,
+            Placement::Transaction,
+            form,
+            (UndoStep::New(Uuid::now_v7(), None), None, jiff::Timestamp::now().as_millisecond()),
+        );
         self.buffer.baseline = Some(self.buffer.text.clone());
         self.mark_disk_revision();
         self.buffer.dirty = false;

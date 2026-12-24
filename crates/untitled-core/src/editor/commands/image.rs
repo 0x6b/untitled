@@ -136,11 +136,7 @@ impl Editor {
     pub(in crate::editor) fn apply_image_label(&mut self, at: usize, name: &str, new: String) {
         // The reply must still belong to the unpublished paste undo group.
         if self.buffer.undo.is_empty()
-            || self
-                .buffer
-                .revisions
-                .as_ref()
-                .is_some_and(|j| j.published.get() == j.current)
+            || self.buffer.published()
             || self.buffer.text.get(at..at + name.len()) != Some(name)
         {
             return;
@@ -157,7 +153,7 @@ impl Editor {
             &tx,
             Placement::Transaction,
             form,
-            (UndoStep::Continue, Some(InputOrigin::Paste)),
+            (UndoStep::Continue, Some(InputOrigin::Paste), jiff::Timestamp::now().as_millisecond()),
         );
     }
 }

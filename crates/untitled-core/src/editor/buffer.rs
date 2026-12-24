@@ -9,14 +9,21 @@ use helix_core::{
     Assoc, Range, Rope, Selection, Transaction,
     graphemes::{ensure_grapheme_boundary_next, next_grapheme_boundary},
 };
-use jiff::Timestamp;
 use unicode_segmentation::UnicodeSegmentation;
 use untitled_layout::{Cell, Layout};
 use untitled_text::{ByteEdit, ResolvedRange, Utf16Range};
+use uuid::Uuid;
 
-use super::{
-    Buffer, DocumentId, HistoryDirection, InputOrigin, Revision, Revisions, Spans, TextVersion,
-};
+mod document;
+mod headings;
+mod revisions;
+mod selection;
+mod syntax;
+pub use document::{Buffer, DocumentId, TextVersion};
+pub use headings::Heading;
+pub use revisions::Revisions;
+pub use syntax::Markdown;
+use untitled_history::{HistoryDirection, InputOrigin, Revision, Spans};
 
 pub type TrackedRanges = RefCell<Vec<Option<ops::Range<usize>>>>;
 
@@ -50,7 +57,7 @@ pub(super) enum SelectionForm {
     Carets,
 }
 pub(super) enum UndoStep {
-    New(Option<Spans>),
+    New(Uuid, Option<Spans>),
     Continue,
 }
 #[derive(Copy, Clone, PartialEq)]
@@ -243,6 +250,17 @@ impl Buffer {
         let (a, h) = ranges[i];
         (at < a.max(h) || carets && a == h && at == h).then_some(i == self.spans.primary)
     }
+    pub fn published(&self) -> bool {
+        self.revisions
+            .as_ref()
+            .is_some_and(|j| j.published.get() == j.current)
+    }
+    pub(super) fn place_selection(&mut self, doc: &Rope, sel: Selection, form: SelectionForm) {
+        match form {
+            SelectionForm::Ranges => self.set_selection(doc, sel),
+            SelectionForm::Carets => self.store_selection(doc, &sel),
+        }
+    }
     pub(super) fn apply(
         &mut self,
         mut doc: Rope,
@@ -250,22 +268,19 @@ impl Buffer {
         tx: &Transaction,
         placement: Placement,
         form: SelectionForm,
-        (undo, origin): (UndoStep, Option<InputOrigin>),
+        (undo, origin, now): (UndoStep, Option<InputOrigin>, i64),
     ) {
-        let store: fn(&mut Self, &Rope, Selection) = match form {
-            SelectionForm::Ranges => Self::set_selection,
-            SelectionForm::Carets => |buf, doc, sel| buf.store_selection(doc, &sel),
-        };
         if tx.changes().is_empty() {
             if let Some(after) = tx.selection() {
-                store(self, &doc, after.clone());
+                self.place_selection(&doc, after.clone(), form);
             }
             return;
         }
-        let now = self.revisions.as_ref().map(|_| Timestamp::now().as_millisecond());
+        let now = self.revisions.as_ref().map(|_| now);
         match undo {
-            UndoStep::New(before) => self.undo.push_back(Revision::new(
+            UndoStep::New(uuid, before) => self.undo.push_back(Revision::new(
                 self.revisions.as_mut().map_or((0, 0), Revisions::advance),
+                uuid,
                 now.unwrap_or_default(),
                 before.unwrap_or_else(|| Spans::capture(&doc, &self.selection(&doc))),
                 self.origins.clone(),
@@ -292,7 +307,7 @@ impl Buffer {
         } else {
             sel.map(tx.changes())
         };
-        store(self, &doc, after);
+        self.place_selection(&doc, after, form);
         let original = self.document();
         self.undo.back_mut().unwrap().next = self.spans.clone();
         let mut changes = tx.changes_iter().peekable();
@@ -392,4 +407,31 @@ impl Buffer {
         self.refresh_dirty();
         true
     }
+}
+
+#[test]
+fn edits_use_supplied_revision_metadata_without_a_session() {
+    let mut b = Buffer {
+        revisions: Some(Revisions::default()),
+        ..Default::default()
+    };
+    let id = Uuid::from_u128(0x01900000_0000_7000_8000_000000000001);
+    let doc = b.document();
+    let tx = Transaction::change(&doc, [(0, 0, Some("夏🍉".into()))].into_iter());
+    b.apply(
+        doc,
+        Selection::point(0),
+        &tx,
+        Placement::EndOfEdit,
+        SelectionForm::Carets,
+        (UndoStep::New(id, None), Some(InputOrigin::Typed), 123),
+    );
+    assert_eq!(b.text(), "夏🍉");
+    assert_eq!(b.head(), 7);
+    assert_eq!(b.undo[0].uuid, id);
+    assert_eq!(b.undo[0].timestamps, (123, 123));
+    assert!(b.history(HistoryDirection::Undo));
+    assert_eq!(b.text(), "");
+    assert!(b.history(HistoryDirection::Redo));
+    assert_eq!(b.text(), "夏🍉");
 }

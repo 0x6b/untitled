@@ -1112,7 +1112,11 @@ fn compare_checkpoint_backends() -> Result<()> {
                         &tx,
                         Placement::Transaction,
                         SelectionForm::Ranges,
-                        (UndoStep::New(None), None),
+                        (
+                            UndoStep::New(Uuid::now_v7(), None),
+                            None,
+                            jiff::Timestamp::now().as_millisecond(),
+                        ),
                     );
                     edits.push(millis(start));
                 }

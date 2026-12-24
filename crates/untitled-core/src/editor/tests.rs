@@ -7,6 +7,7 @@ use serde_json::from_str;
 use session::Session;
 #[cfg(test)]
 use untitled_text::ByteEdit;
+use untitled_layout::RowIndex;
 
 use super::*;
 

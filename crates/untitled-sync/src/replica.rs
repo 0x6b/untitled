@@ -238,9 +238,11 @@ mod tests {
 
     #[test]
     fn shared_parent_resolves_by_uuid_not_remote_row_number() -> Result<()> {
-        let mut parent = Revision::new((1, 0), 0, Default::default(), Default::default());
+        let mut parent =
+            Revision::new((1, 0), Uuid::now_v7(), 0, Default::default(), Default::default());
         parent.record(0, "", "a");
-        let mut child = Revision::new((2, 1), 1, Default::default(), Default::default());
+        let mut child =
+            Revision::new((2, 1), Uuid::now_v7(), 1, Default::default(), Default::default());
         child.record(1, "", "b");
         let mut history =
             History::from_graph(Graph::from([(1, parent.clone()), (2, child)]), 2, 2, 2)?;

@@ -3,19 +3,14 @@ use std::iter::successors;
 use tree_sitter::{Node, Parser};
 use tree_sitter_md::INLINE_LANGUAGE;
 
-use super::*;
+use super::{Buffer, Range, Rope, Selection};
 
 fn ancestors(node: Option<Node<'_>>) -> impl Iterator<Item = Node<'_>> {
     successors(node, Node::parent)
 }
 
 impl Buffer {
-    pub(super) fn syntax_selection(
-        &mut self,
-        doc: &Rope,
-        sel: Selection,
-        expand: bool,
-    ) -> Selection {
+    pub fn syntax_selection(&mut self, doc: &Rope, sel: Selection, expand: bool) -> Selection {
         let history = &mut self.markdown.expansions;
         if history.last() != Some(&sel) {
             history.clear();
