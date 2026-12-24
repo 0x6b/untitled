@@ -3,7 +3,6 @@ use std::{
     env::var,
     io,
     io::{BufRead, BufReader},
-    mem::take,
     sync::{
         LazyLock,
         atomic::{AtomicUsize, Ordering},
@@ -17,7 +16,7 @@ use reqwest::{
     redirect::Policy,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, from_str, json};
+use serde_json::{Value, from_str, to_value};
 use tiktoken::pricing::{Provider, get_model};
 
 pub(super) const RESPONSES: &str = "https://api.openai.com/v1/responses";
@@ -28,19 +27,67 @@ pub(super) fn chat_model() -> String {
     model("OPENAI_CHAT_MODEL", DEFAULT_MODEL)
 }
 
-pub(super) fn output_text(response: &Value) -> Result<String, &'static str> {
-    if response["status"] != "completed" {
+#[derive(Deserialize)]
+pub(super) struct Reply {
+    status: Option<String>,
+    pub output: Option<Vec<Output>>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(super) enum Output {
+    Message {
+        role: Option<String>,
+        #[serde(default)]
+        content: Vec<Part>,
+    },
+    WebSearchCall {
+        status: Option<String>,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(super) enum Part {
+    OutputText {
+        text: Option<String>,
+        #[serde(default)]
+        annotations: Vec<Annotation>,
+    },
+    Refusal,
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(super) enum Annotation {
+    UrlCitation {
+        url: Option<String>,
+        title: Option<String>,
+    },
+    #[serde(other)]
+    Other,
+}
+
+pub(super) fn output_text(response: &Reply) -> Result<String, &'static str> {
+    if response.status.as_deref() != Some("completed") {
         return Err("OpenAI did not complete the request.");
     }
     let mut text = String::new();
-    for item in response["output"].as_array().into_iter().flatten() {
-        if item["type"] != "message" || item["role"] != "assistant" {
+    for item in response.output.iter().flatten() {
+        let Output::Message { role: Some(role), content } = item else {
+            continue;
+        };
+        if role != "assistant" {
             continue;
         }
-        for content in item["content"].as_array().into_iter().flatten() {
-            match content["type"].as_str() {
-                Some("refusal") => return Err("OpenAI declined the request."),
-                Some("output_text") => text.push_str(content["text"].as_str().unwrap_or_default()),
+        for part in content {
+            match part {
+                Part::Refusal => return Err("OpenAI declined the request."),
+                Part::OutputText { text: Some(value), .. } => text.push_str(value),
                 _ => (),
             }
         }
@@ -49,10 +96,7 @@ pub(super) fn output_text(response: &Value) -> Result<String, &'static str> {
 }
 
 pub(super) fn model(variable: &str, default: &str) -> String {
-    var(variable)
-        .ok()
-        .filter(|model| !model.trim().is_empty())
-        .unwrap_or_else(|| default.into())
+    var(variable).ok().filter(|model| !model.trim().is_empty()).unwrap_or_else(|| default.into())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -69,14 +113,16 @@ pub struct Message {
 }
 
 pub fn function(name: &str, description: &str, mut parameters: Value) -> Value {
+    #[derive(Serialize)]
+    struct Function<'a> {
+        r#type: &'static str,
+        name: &'a str,
+        description: &'a str,
+        strict: bool,
+        parameters: Value,
+    }
     strict(&mut parameters);
-    json!({
-        "type": "function",
-        "name": name,
-        "description": description,
-        "strict": true,
-        "parameters": parameters,
-    })
+    to_value(Function { r#type: "function", name, description, strict: true, parameters }).unwrap()
 }
 
 // Strict function calls require even nullable properties, including nested edits.
@@ -91,13 +137,13 @@ fn strict(schema: &mut Value) {
     object.remove("title");
     // Schemars omits properties for tools without arguments.
     if object.get("type").and_then(Value::as_str) == Some("object") {
-        object.entry("properties").or_insert_with(|| json!({}));
+        object.entry("properties").or_insert_with(|| Value::Object(Default::default()));
     }
     if let Some(properties) = object.get_mut("properties").and_then(Value::as_object_mut) {
         for child in properties.values_mut() {
             strict(child);
         }
-        let required = json!(properties.keys().collect::<Vec<_>>());
+        let required = Value::Array(properties.keys().cloned().map(Value::String).collect());
         object.insert("required".into(), required);
         object.insert("additionalProperties".into(), Value::Bool(false));
     }
@@ -115,12 +161,8 @@ pub fn chat(
 ) -> Result<Option<f32>, String> {
     let key = api_key("Ed")?;
     let model = chat_model();
-    let mut request = chat_request(&model, messages, instructions);
-    request["tools"] = tools;
-    while remaining
-        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
-        .is_ok()
-    {
+    let mut request = chat_request(&model, messages, instructions, tools);
+    while remaining.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok() {
         if !delta("") {
             return Err("Stopped".into());
         }
@@ -144,56 +186,126 @@ fn context_fraction(id: &str, total: u64) -> Option<f32> {
     Some(total as f32 / model.context_window as f32)
 }
 
+#[derive(Deserialize)]
+struct FunctionCall<'a> {
+    call_id: &'a str,
+    name: &'a str,
+    namespace: Option<&'a str>,
+    arguments: &'a str,
+}
+
 fn continue_chat(
-    request: &mut Value,
+    request: &mut ChatRequest<'_, Streaming>,
     output: Vec<Value>,
     call: &mut impl FnMut(Option<&str>, &str, &Value) -> Value,
 ) -> Result<bool, String> {
     let mut results = Vec::new();
     for item in output.iter().filter(|item| item["type"] == "function_call") {
-        let (Some(id), Some(name), Some(args)) =
-            (item["call_id"].as_str(), item["name"].as_str(), item["arguments"].as_str())
-        else {
-            return Err("Invalid tool call.".into());
-        };
-        let args = from_str(args).map_err(|_| "Invalid tool arguments.")?;
-        results.push(json!({"type":"function_call_output", "call_id":id,
-            "output":call(item["namespace"].as_str(), name, &args).to_string()}));
+        let tool = FunctionCall::deserialize(item).map_err(|_| "Invalid tool call.")?;
+        let args = from_str(tool.arguments).map_err(|_| "Invalid tool arguments.")?;
+        results.push(Input::Result {
+            r#type: "function_call_output",
+            call_id: tool.call_id.into(),
+            output: call(tool.namespace, tool.name, &args).to_string(),
+        });
     }
     if results.is_empty() {
         return Ok(false);
     }
-    let input = request["input"].as_array_mut().unwrap();
-    input.extend(output);
-    input.extend(results);
+    request.input.extend(output.into_iter().map(Input::Replay));
+    request.input.extend(results);
     Ok(true)
 }
 
-fn chat_body(model: &str, messages: &[Message], instructions: &str) -> Value {
-    let mut body = json!({"model": model, "input": messages, "store": false,
-        "instructions": instructions});
-    if model == DEFAULT_MODEL {
-        body["reasoning"] = json!({"effort": "low"});
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Input<'a> {
+    Message(&'a Message),
+    // Replay all server fields verbatim, including encrypted reasoning and unknown items.
+    Replay(Value),
+    Result { r#type: &'static str, call_id: String, output: String },
+}
+
+#[derive(Serialize)]
+pub(super) struct Reasoning {
+    pub effort: &'static str,
+}
+
+#[derive(Serialize)]
+pub(super) struct Text<F> {
+    pub format: F,
+}
+
+#[derive(Serialize)]
+struct ChatRequest<'a, T> {
+    model: String,
+    input: Vec<Input<'a>>,
+    store: bool,
+    instructions: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning: Option<Reasoning>,
+    #[serde(flatten)]
+    options: T,
+}
+
+#[derive(Serialize)]
+struct Streaming {
+    stream: bool,
+    include: [&'static str; 1],
+    parallel_tool_calls: bool,
+    tools: Value,
+}
+
+#[derive(Serialize)]
+struct Structured {
+    text: Text<Value>,
+}
+
+fn chat_body<'a, T>(
+    model: String,
+    messages: &'a [Message],
+    instructions: &'a str,
+    options: T,
+) -> ChatRequest<'a, T> {
+    ChatRequest {
+        reasoning: (model == DEFAULT_MODEL).then_some(Reasoning { effort: "low" }),
+        model,
+        input: messages.iter().map(Input::Message).collect(),
+        store: false,
+        instructions,
+        options,
     }
-    body
 }
 
 pub fn chat_instructions(local: &str) -> String {
     format!("{INSTRUCTIONS}\n## Local writing guidance\n\n{local}")
 }
 
-fn chat_request(model: &str, messages: &[Message], instructions: &str) -> Value {
-    let mut body = chat_body(model, messages, instructions);
-    body["stream"] = json!(true);
-    body["include"] = json!(["reasoning.encrypted_content"]);
-    body["parallel_tool_calls"] = json!(false);
-    body
+fn chat_request<'a>(
+    model: &str,
+    messages: &'a [Message],
+    instructions: &'a str,
+    tools: Value,
+) -> ChatRequest<'a, Streaming> {
+    chat_body(
+        model.into(),
+        messages,
+        instructions,
+        Streaming {
+            stream: true,
+            include: ["reasoning.encrypted_content"],
+            parallel_tool_calls: false,
+            tools,
+        },
+    )
 }
 
-fn structured_request(messages: &[Message], instructions: &str, format: Value) -> Value {
-    let mut body = chat_body(&chat_model(), messages, instructions);
-    body["text"]["format"] = format;
-    body
+fn structured_request<'a>(
+    messages: &'a [Message],
+    instructions: &'a str,
+    format: Value,
+) -> ChatRequest<'a, Structured> {
+    chat_body(chat_model(), messages, instructions, Structured { text: Text { format } })
 }
 
 /// One tool-free response from Ed's configured chat model.
@@ -209,6 +321,18 @@ pub fn structured_chat(
     output_text(&response).map_err(String::from)
 }
 
+#[derive(Default, Deserialize)]
+struct Completion {
+    #[serde(default)]
+    output: Vec<Value>,
+    usage: Option<Usage>,
+}
+
+#[derive(Deserialize)]
+struct Usage {
+    total_tokens: Option<u64>,
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "type")]
 enum ChatEvent<'a> {
@@ -220,7 +344,7 @@ enum ChatEvent<'a> {
     #[serde(rename = "response.completed")]
     Completed {
         #[serde(default)]
-        response: Value,
+        response: Completion,
     },
     #[serde(rename = "response.incomplete")]
     Incomplete,
@@ -239,10 +363,7 @@ fn read_event(reader: &mut impl BufRead, line: &mut String, data: &mut String) -
         if reader.read_line(line)? == 0 {
             return Ok(false);
         }
-        let line = line
-            .strip_suffix("\r\n")
-            .or_else(|| line.strip_suffix('\n'))
-            .unwrap_or(line);
+        let line = line.strip_suffix("\r\n").or_else(|| line.strip_suffix('\n')).unwrap_or(line);
         // SSE joins the data fields of an event with newlines, ignoring other fields.
         if let Some(value) = line.strip_prefix("data:") {
             data.push_str(value);
@@ -275,12 +396,11 @@ fn read_chat(
                     return Ok((Vec::new(), None));
                 }
             }
-            ChatEvent::Completed { mut response } => {
-                let output = response["output"].as_array_mut().map_or_default(take);
+            ChatEvent::Completed { response: Completion { output, usage } } => {
                 if !received_text && !output.iter().any(|item| item["type"] == "function_call") {
                     return Err("OpenAI returned no text.".into());
                 }
-                return Ok((output, response["usage"]["total_tokens"].as_u64()));
+                return Ok((output, usage.and_then(|usage| usage.total_tokens)));
             }
             ChatEvent::Incomplete => return Err(INCOMPLETE.into()),
             ChatEvent::Failed => return Err("OpenAI could not generate a reply.".into()),
@@ -301,7 +421,7 @@ pub(super) fn api_key(feature: &str) -> Result<String, String> {
 pub(super) fn post(
     url: &str,
     key: &str,
-    body: &Value,
+    body: &impl Serialize,
     timeout: Duration,
 ) -> Result<Response, String> {
     static CLIENT: LazyLock<Result<Client, Error>> =
@@ -330,12 +450,13 @@ pub(super) fn post(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{from_value, json};
 
     #[test]
     fn structured_chat_uses_only_the_supplied_instructions_without_tools_or_storage() {
         let messages = [Message { role: Role::Assistant, content: "雨".into() }];
         let format = json!({"type": "json_schema"});
-        let body = structured_request(&messages, "summarize", format.clone());
+        let body = to_value(structured_request(&messages, "summarize", format.clone())).unwrap();
         assert_eq!(body["input"], json!(messages));
         assert_eq!(body["instructions"], "summarize");
         assert_eq!(body["text"]["format"], format);
@@ -347,7 +468,7 @@ mod tests {
     #[test]
     fn only_terra_uses_low_reasoning_for_chat() {
         for model in ["gpt-6.1-terra", "other-model"] {
-            let body = chat_request(model, &[], "");
+            let body = to_value(chat_request(model, &[], "", json!([]))).unwrap();
             assert_eq!(body["model"], model);
             if model == "gpt-6.1-terra" {
                 assert_eq!(body["reasoning"]["effort"], "low");
@@ -364,7 +485,13 @@ mod tests {
             Message { role: Role::Assistant, content: "Hi!".into() },
             Message { role: Role::User, content: "日本語で".into() },
         ];
-        let body = chat_request("test-model", &messages, &chat_instructions("local preference"));
+        let body = to_value(chat_request(
+            "test-model",
+            &messages,
+            &chat_instructions("local preference"),
+            json!([]),
+        ))
+        .unwrap();
         let instructions = body["instructions"].as_str().unwrap();
         assert!(instructions.contains("propose_edits"));
         assert!(instructions.ends_with("local preference"));
@@ -388,7 +515,7 @@ mod tests {
         let stream = format!("data: {event}\n\n");
         let (items, usage) = read_chat(stream.as_bytes(), |_| panic!()).unwrap();
         assert_eq!(usage, None);
-        let mut request = chat_request("test", &[], "");
+        let mut request = chat_request("test", &[], "", json!([]));
         assert!(
             continue_chat(&mut request, items, &mut |namespace, name, _| {
                 assert_eq!(namespace, None);
@@ -397,6 +524,7 @@ mod tests {
             })
             .unwrap()
         );
+        let request = to_value(request).unwrap();
         assert_eq!(request["input"][0], output[0]);
         assert_eq!(request["input"][1], output[1]);
         assert_eq!(
@@ -480,9 +608,11 @@ mod tests {
 
     #[test]
     fn output_text_rejects_refusals_and_incomplete_responses() {
-        let completed = |kind, text| json!({"status": "completed", "output": [{"type": "message", "role": "assistant", "content": [{"type": kind, "text": text}]}]});
+        let completed = |kind, text| {
+            from_value(json!({"status": "completed", "output": [{"type": "message", "role": "assistant", "content": [{"type": kind, "text": text}]}]})).unwrap()
+        };
         assert_eq!(output_text(&completed("output_text", "本文")).unwrap(), "本文");
         assert!(output_text(&completed("refusal", "")).is_err());
-        assert!(output_text(&json!({"status": "incomplete"})).is_err());
+        assert!(output_text(&from_value(json!({"status": "incomplete"})).unwrap()).is_err());
     }
 }

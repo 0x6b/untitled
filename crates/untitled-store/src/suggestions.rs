@@ -11,7 +11,7 @@ use std::{
 };
 
 use jiff::Timestamp;
-use serde_json::Value;
+use serde_json::value::RawValue;
 #[cfg(test)]
 use tempfile::tempdir;
 use toasty::{
@@ -24,8 +24,8 @@ use toasty_driver_sqlite::Sqlite;
 use super::{schema::migrate_wal, session::run};
 
 pub enum Event {
-    Request(Value),
-    Response { body: Option<Value>, latency_ms: i64, error: Option<String> },
+    Request(Box<RawValue>),
+    Response { body: Option<Box<RawValue>>, latency_ms: i64, error: Option<String> },
     Displayed,
     Decided(&'static str),
 }
@@ -68,7 +68,7 @@ pub fn record(session: &Path, events: Receiver<(Timestamp, Event)>) -> Result<()
             let update = match event {
                 Event::Request(body) => {
                     let mut rows = query("INSERT INTO suggestions(requested_at, request) VALUES (?1, ?2) RETURNING id")
-                        .bind(at).bind(body.to_string()).exec(&mut db).await.map_err(Error::other)?;
+                        .bind(at).bind(Box::<str>::from(body).into_string()).exec(&mut db).await.map_err(Error::other)?;
                     let row = rows.pop().ok_or_else(|| Error::other("Missing suggestion id"))?;
                     id = i64::load(row.into_record()[0].take()).map_err(Error::other)?;
                     continue;
@@ -77,7 +77,7 @@ pub fn record(session: &Path, events: Receiver<(Timestamp, Event)>) -> Result<()
                     "UPDATE suggestions SET response=?2, latency_ms=?3, error=?4 WHERE id=?1",
                 )
                 .bind(id)
-                .bind_typed(body.map(|v| v.to_string()), Type::Text)
+                .bind_typed(body.map(|v| Box::<str>::from(v).into_string()), Type::Text)
                 .bind(latency_ms)
                 .bind_typed(error, Type::Text),
                 Event::Displayed => statement("UPDATE suggestions SET displayed_at=?2 WHERE id=?1")
@@ -98,22 +98,23 @@ pub fn record(session: &Path, events: Receiver<(Timestamp, Event)>) -> Result<()
 
 #[test]
 fn decisions_and_usage_stay_with_their_request() {
-    use serde_json::json;
+    use serde_json::from_str;
 
     let dir = tempdir().unwrap();
     let (tx, rx) = channel();
+    let response = r#"{"model":"actual", "usage":{"input_tokens_details":{
+        "cached_tokens":1024, "cache_write_tokens":57
+    }}, "unknown":{"id":123456789012345678901234567890}}"#;
     for event in [
-        Event::Request(json!({"model":"alias", "reasoning":{"effort":"none"}})),
+        Event::Request(from_str(r#"{"model":"alias", "reasoning":{"effort":"none"}}"#).unwrap()),
         Event::Response {
-            body: Some(json!({"model":"actual", "usage":{"input_tokens_details":{
-                "cached_tokens":1024, "cache_write_tokens":57
-            }}})),
+            body: Some(from_str(response).unwrap()),
             latency_ms: 321,
             error: None,
         },
         Event::Displayed,
         Event::Decided("accepted"),
-        Event::Request(json!({"model":"other"})),
+        Event::Request(from_str(r#"{"model":"other"}"#).unwrap()),
         Event::Response {
             body: None,
             latency_ms: 8000,
@@ -134,10 +135,11 @@ fn decisions_and_usage_stay_with_their_request() {
             "SELECT id FROM suggestions WHERE decided_at IS NOT NULL AND (
                 (id=1 AND model='actual' AND reasoning_effort='none' AND outcome='accepted'
                     AND displayed_at IS NOT NULL AND latency_ms=321 AND cached_tokens=1024
-                    AND cache_write_tokens=57 AND error IS NULL)
+                    AND cache_write_tokens=57 AND error IS NULL AND response=?1)
                 OR (id=2 AND model='other' AND outcome='error' AND displayed_at IS NULL
                     AND response IS NULL AND cached_tokens IS NULL AND error='timeout'))",
         )
+        .bind(response)
         .exec(&mut db)
         .await
         .map_err(Error::other)?;
