@@ -1,0 +1,1 @@
+Preview a Git or jj commit for a saved manuscript on the owner device. Only the writer can authorize the displayed diff and message through form elicitation. Without form support the result is preview-only. Approval expires after ten minutes and is single-use. Never push or retry an uncertain commit. Check repository status first.

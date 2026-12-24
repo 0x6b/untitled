@@ -1,0 +1,1 @@
+Check Scratch against the last merged digest in `known`. Null means unchanged. On `changed: true`, call again with `inventory` mapping local draft IDs to their revision UUIDs. Merge the returned missing revisions and retirements before recording the new digest.

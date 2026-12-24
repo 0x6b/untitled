@@ -1,0 +1,1 @@
+List the project's visible Markdown paths and unsaved draft IDs. Pass a path or draft ID unchanged to `read`. With `folders: true`, entries ending in `/` are folders for display only. With `metadata: true`, returns an object with `paths` and `metadata` keyed by saved file path (modified and created times, changed and staged flags). Use `search` to find text instead.

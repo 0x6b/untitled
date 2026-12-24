@@ -1,0 +1,16 @@
+[package]
+name = "untitled-workspace"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+
+[dependencies]
+futures.workspace = true
+rmcp = { workspace = true, features = ["client", "macros"] }
+schemars.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+tokio = { workspace = true, features = ["rt", "time", "io-util", "sync", "macros"] }
+tokio-util = "0.7"
+untitled-sync.workspace = true
+uuid = { workspace = true, features = ["serde"] }
