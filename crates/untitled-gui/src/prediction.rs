@@ -6,9 +6,7 @@ use super::Workspace;
 
 impl Workspace {
     pub(super) fn update_prediction(&mut self) {
-        let session = self.session.get_mut();
-        let e = &session.tabs[session.panes.active()];
-        let Some(request) = self.prediction.update(e, session.ime_decisions) else {
+        let Some(request) = self.prediction.update(self.session.get_mut()) else {
             return;
         };
         let handle = self.handle.clone();

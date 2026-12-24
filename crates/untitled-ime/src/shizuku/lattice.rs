@@ -5,15 +5,10 @@
 //! surface の 文字位置ごとに並ぶ。スコアは f32 で、Swift と同じ和の順序で足す (ビット一致のため)。
 #![forbid(unsafe_code)]
 
-use std::{
-    collections::HashMap,
-    ops::Range,
-    rc::Rc,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use std::{collections::HashMap, ops::Range, sync::Arc};
 
 use super::{
-    dict::{CC_MISSING, DictError, Dictionary, Entry},
+    dict::{CC_MISSING, Dictionary, Entry},
     elem::{Elem, MID_BOS_EOS, include_mm_value_calculation, is_clause},
     user_dictionary::Entries,
     wise::wise_dicdata,
@@ -25,7 +20,7 @@ pub const MAX_LENGTH: usize = 20;
 /// 1 回の辞書引きの結果の 1 件。`ruby_chars` は ruby のスカラー数 (= ノードの長さ)。
 #[derive(Debug, Clone)]
 pub struct Found {
-    pub elem: Rc<Elem>,
+    pub elem: Arc<Elem>,
     pub ruby_chars: usize,
 }
 
@@ -34,14 +29,14 @@ impl From<Entry> for Found {
         let Entry { word, ruby, lcid, rcid, mid, value } = entry;
         let ruby_chars = ruby.chars().count();
         let elem = Elem::new(word, ruby, lcid.into(), rcid.into(), mid.into(), value);
-        Self { elem: Rc::new(elem), ruby_chars }
+        Self { elem: Arc::new(elem), ruby_chars }
     }
 }
 
 /// トライのノードごとの辞書引きのメモ。変換のたびに全再計算するが、辞書引きは使い回す。
 /// 1 ノードの Elem は 1 度だけ作るので、大きさは辞書のうち実際に引いた部分で頭打ちになる。
 pub struct LookupCache {
-    map: HashMap<(char, usize), Rc<[Found]>>,
+    map: HashMap<(char, usize), Arc<[Found]>>,
     limit: usize,
 }
 
@@ -62,35 +57,21 @@ impl LookupCache {
         &mut self,
         dict: &Dictionary,
         substring: &[char],
-    ) -> impl Iterator<Item = Rc<[Found]>> {
-        let nodes = dict.prefix_nodes(substring).inspect_err(log_lookup_failure);
+    ) -> impl Iterator<Item = Arc<[Found]>> {
+        let nodes = dict.prefix_nodes(substring);
         nodes.into_iter().flatten().map(move |(first, node)| {
             if let Some(v) = self.map.get(&(first, node)) {
                 return v.clone();
             }
             // 読めなかったノードも空で覚え、clear まで読み直さない
-            let entries = match dict.node_entries(first, node) {
-                Ok(e) => e,
-                Err(err) => {
-                    log_lookup_failure(&err);
-                    Vec::new()
-                }
-            };
-            let found: Rc<[Found]> = entries.into_iter().map(Found::from).collect();
+            let entries = dict.node_entries(first, node).unwrap_or_default();
+            let found: Arc<[Found]> = entries.into_iter().map(Found::from).collect();
             if self.map.len() >= self.limit {
                 self.map.clear();
             }
             self.map.insert((first, node), found.clone());
             found
         })
-    }
-}
-
-/// 読み (ユーザーの入力) はログに出さない。毎回出ないよう 1 度だけ。
-fn log_lookup_failure(err: &DictError) {
-    static LOGGED: AtomicBool = AtomicBool::new(false);
-    if !LOGGED.swap(true, Ordering::Relaxed) {
-        eprintln!("Shizuku dictionary lookup failed: {}", err.kind());
     }
 }
 
@@ -104,12 +85,12 @@ const NONE: u32 = u32::MAX;
 
 #[derive(Debug)]
 pub struct Node {
-    pub elem: Rc<Elem>,
+    pub elem: Arc<Elem>,
     /// 終端の surface index (排他的)
     pub end: usize,
     /// 辞書ではなく `getWiseDicdata` で作ったか
     pub wise: bool,
-    /// `elem.lcid` / `elem.removed` の写し (遷移先の走査で Rc をたどらないため)
+    /// `elem.lcid` / `elem.removed` の写し (遷移先の走査で Arc をたどらないため)
     lcid: usize,
     removed: bool,
     /// prevs が N 個そろっているとき、その中の最小の total。そろっていなければ -inf。
@@ -120,7 +101,7 @@ pub struct Node {
 }
 
 impl Node {
-    fn new(elem: Rc<Elem>, end: usize, wise: bool) -> Self {
+    fn new(elem: Arc<Elem>, end: usize, wise: bool) -> Self {
         Self {
             lcid: elem.lcid,
             removed: elem.removed,
@@ -155,7 +136,7 @@ pub struct Clause {
 pub struct CandidateData {
     /// (文節, その文節の終わりまでの累積スコア)
     pub clauses: Vec<(Clause, f32)>,
-    pub data: Vec<Rc<Elem>>,
+    pub data: Vec<Arc<Elem>>,
 }
 
 pub struct Lattice {
@@ -203,7 +184,7 @@ impl Lattice {
         user: &Entries,
     ) -> Self {
         let n = chars.len();
-        let mut nodes = vec![Node::new(Rc::new(Elem::bos()), 0, false)];
+        let mut nodes = vec![Node::new(Arc::new(Elem::bos()), 0, false)];
         let mut ranges = Vec::with_capacity(n);
         let mut segment = String::new();
         for start in 0..n {
@@ -224,7 +205,7 @@ impl Lattice {
                     nodes.extend(entries.iter().map(|elem| Node::new(elem.clone(), i + 1, false)));
                 }
                 for e in wise_dicdata(&segment, start..i + 1, chars) {
-                    nodes.push(Node::new(Rc::new(e), i + 1, true));
+                    nodes.push(Node::new(Arc::new(e), i + 1, true));
                 }
             }
             ranges.push(from..nodes.len());
@@ -369,7 +350,7 @@ impl Lattice {
             },
             0.0,
         )];
-        let mut data: Vec<Rc<Elem>> = Vec::with_capacity(chain.len());
+        let mut data: Vec<Arc<Elem>> = Vec::with_capacity(chain.len());
         let mut last = 0usize;
 
         for i in 1..chain.len() {
@@ -414,13 +395,13 @@ impl Lattice {
 mod tests {
     use super::{super::dict::to_katakana, *};
 
-    fn elem(word: &str, ruby: &str, lcid: usize, rcid: usize, mid: usize, v: f32) -> Rc<Elem> {
-        Rc::new(Elem::new(word.into(), ruby.into(), lcid, rcid, mid, v))
+    fn elem(word: &str, ruby: &str, lcid: usize, rcid: usize, mid: usize, v: f32) -> Arc<Elem> {
+        Arc::new(Elem::new(word.into(), ruby.into(), lcid, rcid, mid, v))
     }
 
     /// 辞書を使わない小さなラティス。nodes: (start, end, elem)
-    fn manual(n: usize, defs: &[(usize, usize, Rc<Elem>)]) -> Lattice {
-        let mut nodes = vec![Node::new(Rc::new(Elem::bos()), 0, false)];
+    fn manual(n: usize, defs: &[(usize, usize, Arc<Elem>)]) -> Lattice {
+        let mut nodes = vec![Node::new(Arc::new(Elem::bos()), 0, false)];
         let mut ranges = Vec::new();
         for start in 0..n {
             let from = nodes.len();

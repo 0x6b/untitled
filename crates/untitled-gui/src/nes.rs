@@ -128,7 +128,7 @@ impl Workspace {
         if !mods.is_empty() {
             return false;
         }
-        if key == K::Tab && self.prediction.accept(self.session.get_mut().active()) {
+        if key == K::Tab && self.prediction.accept(self.session.get_mut()) {
             return true;
         }
         if !self.nes.displayed.get() || !matches!(key, K::Esc | K::Tab) {

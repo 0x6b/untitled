@@ -1,7 +1,7 @@
 //! LOUDS (Level-Order Unary Degree Sequence) の読み込みと子ノード探索。
 #![forbid(unsafe_code)]
 
-use std::{ops::Range, rc::Rc};
+use std::{ops::Range, sync::Arc};
 
 /// ビット列は u64 の配列で、各ワード内は MSB 先頭。末尾は 1 で埋められている。
 /// ノード 0 は super-root、ノード 1 が root。ノード p の子は「p 番目の 0 の直後から次の 0 まで」の
@@ -106,7 +106,7 @@ impl Louds {
     }
 
     /// root から文字 ID 列をたどり、最初の不一致までの各ノードを返す。
-    pub fn walk(self: Rc<Self>, ids: impl Iterator<Item = u8>) -> impl Iterator<Item = usize> {
+    pub fn walk(self: Arc<Self>, ids: impl Iterator<Item = u8>) -> impl Iterator<Item = usize> {
         let mut node = 1;
         ids.map_while(move |id| {
             node = self.find_child(node, id)?;
@@ -160,7 +160,7 @@ mod tests {
         assert_eq!(l.search(&[2, 5]), Some(6));
         assert_eq!(l.search(&[2, 4]), Some(5));
         assert_eq!(l.search(&[1, 2]), None);
-        let mut path = Rc::new(l).walk([2, 9, 4].into_iter());
+        let mut path = Arc::new(l).walk([2, 9, 4].into_iter());
         assert_eq!(path.next(), Some(3));
         assert_eq!(path.next(), None);
         assert_eq!(path.next(), None);

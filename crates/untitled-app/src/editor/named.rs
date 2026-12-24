@@ -534,8 +534,18 @@ impl Session {
                 return Outcome::CloseFolder;
             }
             _ if self.tabs.is_empty() => self.active().msg = "No document open".into(),
-            Builtin::Write | Builtin::WriteQuit if !arg.is_empty() => {
-                let result = self.save_as(arg);
+            Builtin::Write | Builtin::WriteQuit => {
+                let result =
+                    if arg.is_empty() { self.active().save_file(arg) } else { self.save_as(arg) };
+                #[cfg(feature = "ime")]
+                if result.is_ok()
+                    && let Some(input) = &mut self.ime
+                {
+                    let editor = &self.tabs[self.panes.active()];
+                    if input.dictionary.as_ref() == Some(&editor.path) {
+                        let _ = input.replace_dictionary(editor.buffer.text());
+                    }
+                }
                 return self.active().write_outcome(command, result);
             }
             _ => return self.active().buffer_builtin(command, arg),

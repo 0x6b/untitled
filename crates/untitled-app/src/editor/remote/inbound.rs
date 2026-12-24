@@ -7,8 +7,6 @@ use blake3::hash;
 use commits::approval_key;
 use owner::ReadRequest;
 use serde_json::to_vec;
-#[cfg(feature = "ime")]
-use untitled_ime::sync::prepare_snapshot;
 use untitled_network::Reply;
 use untitled_sync::Snapshot;
 use untitled_workspace::Request;
@@ -67,7 +65,11 @@ impl Session {
             }
             Request::Scratch(args) => run(reply, self.scratch_response(peer, args)),
             #[cfg(feature = "ime")]
-            Request::Ime {} => run(reply, prepare_snapshot()),
+            Request::Ime {} => run(
+                reply,
+                self.ime_exchange(None)
+                    .map(|job| move || job().map(|(state, _)| state)),
+            ),
             #[cfg(not(feature = "ime"))]
             Request::Ime {} => reply.send(Err(Error::other("IME sync disabled"))),
             Request::Read(args) if args.preview == Some(true) => {

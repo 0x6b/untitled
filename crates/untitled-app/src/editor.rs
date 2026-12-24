@@ -5,6 +5,8 @@ mod commands;
 mod completion;
 pub mod context;
 pub mod headless;
+#[cfg(feature = "ime")]
+mod ime;
 mod japanese;
 mod link;
 pub mod markdown;
@@ -65,6 +67,8 @@ use serde::{Deserialize, Serialize, Serializer};
 use unicode_segmentation::UnicodeSegmentation;
 pub use untitled_history::InputOrigin;
 use untitled_history::{HistoryDirection, Revision, Spans};
+#[cfg(feature = "ime")]
+use untitled_ime::Engine;
 #[cfg(feature = "ime")]
 use untitled_ime::JapaneseInput;
 use untitled_layout::{Cell, Layout};
@@ -320,6 +324,9 @@ struct Interaction {
     #[cfg(feature = "ime")]
     #[serde(skip)]
     japanese: Option<JapaneseInput>,
+    #[cfg(feature = "ime")]
+    #[serde(skip)]
+    standalone_ime: Option<Box<Engine>>,
     #[cfg(feature = "ime")]
     #[serde(skip)]
     previous_commit: Option<PreviousCommit>,

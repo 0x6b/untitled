@@ -2,8 +2,6 @@
 //! editor thread can apply the result of a worker to a live document.
 use std::sync::mpsc::channel;
 
-#[cfg(feature = "ime")]
-use untitled_ime::sync::prepare_merge;
 use untitled_network::Response;
 use untitled_sync::{Drafts, ScratchReply, Snapshot, Upload};
 
@@ -53,8 +51,10 @@ impl Session {
                 Ok(Response::Scratch(reply)) => self.receive_scratch(network, call, reply),
                 #[cfg(feature = "ime")]
                 Ok(Response::Ime(snapshot)) => {
-                    let started = prepare_merge(snapshot).and_then(|job| {
-                        network.background_response(move || job().map(Response::ImeMerged))
+                    let started = self.ime_exchange(Some(snapshot)).and_then(|job| {
+                        network.background_response(move || {
+                            job().map(|(_, changed)| Response::ImeMerged(changed))
+                        })
                     });
                     self.track_merge(call, Op::ImeMerge, started)
                 }

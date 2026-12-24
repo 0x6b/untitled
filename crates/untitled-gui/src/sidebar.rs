@@ -1128,7 +1128,7 @@ impl Workspace {
             if b.marked.is_some() {
                 return true;
             }
-            if !prompt.japanese_key(key, mods) {
+            if !self.session.get_mut().japanese_prompt_key(prompt, key, mods) {
                 match (key, mods) {
                     (K::Esc, Mods::NONE) | (K::Char('c'), Mods::CONTROL) => b.editing_filter = None,
                     (K::Enter, Mods::NONE) => b.filter = b.editing_filter.take().unwrap().cmd,

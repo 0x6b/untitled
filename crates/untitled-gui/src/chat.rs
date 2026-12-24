@@ -1058,10 +1058,11 @@ impl Workspace {
             self.git_key(key, mods, tx);
             return true;
         }
+        let session = self.session.get_mut();
         chat.prompt.wrap_cols = chat.cols.get();
         if matches!(chat.screen, Screen::Compose)
             && !chat.chats.detached()
-            && chat.prompt.japanese_key(key, mods)
+            && session.japanese_prompt_key(&mut chat.prompt, key, mods)
         {
             if chat.prompt.has_japanese_preedit() {
                 tx.settle();
@@ -1071,7 +1072,7 @@ impl Workspace {
         }
         if let Screen::Find(search) = &mut chat.screen {
             search.input.wrap_cols = chat.cols.get();
-            if search.input.japanese_key(key, mods) {
+            if session.japanese_prompt_key(&mut search.input, key, mods) {
                 if search.input.cmd != search.query {
                     chat.refresh_results();
                 }

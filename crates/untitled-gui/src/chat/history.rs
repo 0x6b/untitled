@@ -251,11 +251,11 @@ impl Chat {
         true
     }
 
-    pub fn rename_key(&mut self, key: K, mods: Mods, tx: &mut Tx) -> bool {
+    pub fn rename_key(&mut self, session: &mut Session, key: K, mods: Mods, tx: &mut Tx) -> bool {
         let history = &mut self.0.as_mut().unwrap().history;
         let rename = history.rename.as_mut().unwrap();
         let input = &mut rename.input;
-        let handled = input.japanese_key(key, mods);
+        let handled = session.japanese_prompt_key(input, key, mods);
         if handled || input.has_japanese_preedit() || !input.cmd.is_empty() {
             history.sync_input();
             tx.instant();

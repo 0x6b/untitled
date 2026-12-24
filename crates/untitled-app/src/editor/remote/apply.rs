@@ -1,7 +1,5 @@
 use blake3::hash;
 use commits::Review;
-#[cfg(feature = "ime")]
-use untitled_ime::sync::refresh;
 use untitled_network::Response;
 use untitled_sync::{History, HistoryAck};
 use untitled_workspace::{ExplorerTree, ProjectText as OwnerCopy};
@@ -256,9 +254,6 @@ impl Session {
             }
             #[cfg(feature = "ime")]
             (Op::ImeMerge, Response::ImeMerged(changed)) => {
-                if changed {
-                    refresh()?;
-                }
                 return Ok(changed);
             }
             (Op::Files, Response::Paths(paths)) => {

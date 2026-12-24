@@ -37,7 +37,7 @@ fn restore_keeps_scratch_history_chat_and_ime_but_excludes_device_identity() -> 
     chat::Store::open(&chat::path(&db))?.save(&mut thread)?;
     let mut learning = ime::Rows::default();
     learning.candidates.push_back(("げんこう".into(), "原稿".into()));
-    ime::Store::open(&db)?.0.save(&learning)?;
+    ime::Store::open(&db)?.0.learn(&learning)?;
     assert_eq!(device_identity(&db)?, None);
     let old = b"fake-previous-node-state";
     let current = b"fake-current-node-state";

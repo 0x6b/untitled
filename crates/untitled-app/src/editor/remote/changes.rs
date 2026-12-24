@@ -13,10 +13,6 @@ use std::{
 };
 
 use notify::{Event, EventKind, RecursiveMode, Watcher, recommended_watcher};
-#[cfg(feature = "ime")]
-use untitled_ime::sync::dictionary_path;
-#[cfg(feature = "ime")]
-use untitled_ime::sync::generation;
 
 use super::*;
 
@@ -222,10 +218,10 @@ impl Session {
             }
         }
         #[cfg(feature = "ime")]
-        let dictionary = {
-            generation().hash(&mut hash);
-            dictionary_path()
-        };
+        let dictionary = self.ime.as_ref().and_then(|input| {
+            input.generation.hash(&mut hash);
+            input.dictionary.clone()
+        });
         #[cfg(not(feature = "ime"))]
         let dictionary = None;
         let signature = hash.finish();

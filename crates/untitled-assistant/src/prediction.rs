@@ -1,6 +1,6 @@
 use std::sync::{Arc, Weak};
 
-use untitled_app::editor::{DocumentId, Editor, TextVersion};
+use untitled_app::editor::{DocumentId, Editor, TextVersion, session::Session};
 use untitled_openai::choose_phrase;
 
 #[derive(Clone)]
@@ -94,16 +94,21 @@ impl Prediction {
         })
     }
 
-    pub fn accept(&mut self, e: &mut Editor) -> bool {
-        let Some(phrase) = self.visible(e).cloned() else {
+    pub fn accept(&mut self, session: &mut Session) -> bool {
+        let Some(phrase) = self.visible(session.active()).cloned() else {
             return false;
         };
-        e.commit_prediction(phrase.reading, phrase.text);
+        session.commit_prediction(phrase.reading, phrase.text);
         self.cancel_lookup();
         true
     }
 
-    pub fn update(&mut self, e: &Editor, decisions: bool) -> Option<Request> {
+    pub fn update(&mut self, session: &Session) -> Option<Request> {
+        let decisions = session.ime_decisions;
+        let Some(e) = session.tabs.get(session.panes.active()) else {
+            self.cancel_lookup();
+            return None;
+        };
         let Some(reading) = e
             .japanese_prediction_prefix()
             .filter(|_| e.can_predict_japanese() && e.japanese_active_clause().is_none())
@@ -124,8 +129,8 @@ impl Prediction {
         {
             return None;
         }
-        let candidates: Vec<_> = e
-            .japanese_predictions()
+        let candidates: Vec<_> = session
+            .japanese_predictions(reading)
             .into_iter()
             .map(|(reading, text)| Phrase { reading, text })
             .collect();
@@ -184,30 +189,31 @@ mod tests {
         let mut session =
             Session::open_locked(&dir.path().join("session.sqlite"), vec![], |_| {}).unwrap();
         session.japanese_key(KeyCode::F(2), KeyModifiers::NONE);
-        let e = session.active();
-        e.commit_prediction("よろしく".into(), "よろしく".into());
+        session.commit_prediction("よろしく".into(), "よろしく".into());
         let mut p = Prediction::default();
         for c in "yorosi".chars() {
-            e.japanese_key(KeyCode::Char(c), KeyModifiers::NONE);
+            session.japanese_key(KeyCode::Char(c), KeyModifiers::NONE);
         }
-        assert_eq!(context(e), "よろしく");
-        e.ghosttext_connected = true;
-        assert!(p.update(e, true).is_none());
+        assert_eq!(context(session.active()), "よろしく");
+        session.ime_decisions = true;
+        session.active().ghosttext_connected = true;
+        assert!(p.update(&session).is_none());
         assert!(p.lookup.is_none());
-        e.ghosttext_connected = false;
-        let stale = p.update(e, true).unwrap();
+        session.active().ghosttext_connected = false;
+        let stale = p.update(&session).unwrap();
         p.cancel_lookup();
-        let current = p.update(e, true).unwrap();
+        let current = p.update(&session).unwrap();
         assert!(stale.cancelled());
         assert!(!p.apply(&stale, Ok(Some(0)), true));
-        assert!(p.suggestion(e).is_none());
+        assert!(p.suggestion(session.active()).is_none());
         assert!(p.apply(&current, Err("offline".into()), true));
-        assert_eq!(p.suggestion(e), Some(Suggestion::Append("く")));
-        assert!(p.update(e, false).is_none());
-        e.japanese_key(KeyCode::Char('s'), KeyModifiers::NONE);
-        assert!(p.update(e, false).is_none());
-        assert_eq!(p.suggestion(e), Some(Suggestion::Append("く")));
-        assert!(p.accept(e));
-        assert_eq!(e.buffer.text(), "よろしくよろしく");
+        assert_eq!(p.suggestion(session.active()), Some(Suggestion::Append("く")));
+        session.ime_decisions = false;
+        assert!(p.update(&session).is_none());
+        session.japanese_key(KeyCode::Char('s'), KeyModifiers::NONE);
+        assert!(p.update(&session).is_none());
+        assert_eq!(p.suggestion(session.active()), Some(Suggestion::Append("く")));
+        assert!(p.accept(&mut session));
+        assert_eq!(session.active().buffer.text(), "よろしくよろしく");
     }
 }

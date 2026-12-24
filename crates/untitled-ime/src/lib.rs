@@ -2,12 +2,15 @@
 #![forbid(unsafe_code)]
 
 mod composition;
+mod engine;
 mod history;
+mod key;
 mod shizuku;
-pub mod sync;
 
 pub use composition::{
     CandidateRow, Commit, JapaneseInput, KeyOutcome, RegistrationDraft, USER_DICTIONARY_TEMPLATE,
-    set_user_dictionary, validate_user_dictionary, with_registered_word,
+    dictionary_entry, validate_user_dictionary, with_registered_word,
 };
-pub use history::{load_history, predictions, remember_phrases};
+pub use engine::{Engine, UserDictionary};
+pub use history::History;
+pub use key::{Key, Modifiers};

@@ -27,10 +27,6 @@ use tempfile::NamedTempFile;
 #[cfg(feature = "ime")]
 use untitled_ime::USER_DICTIONARY_TEMPLATE;
 #[cfg(feature = "ime")]
-use untitled_ime::load_history;
-#[cfg(feature = "ime")]
-use untitled_ime::set_user_dictionary;
-#[cfg(feature = "ime")]
 use untitled_ime::with_registered_word;
 
 use super::{named::Outcome, *};
@@ -55,6 +51,8 @@ use std::{
 pub use checkpoint::CheckpointSchedule;
 use files::recover_move;
 pub use files::{FileOperation, PendingFileOperation};
+#[cfg(feature = "ime")]
+use ime::Input;
 use named::{Builtin, SpaceCommand, TabCommand, WorkspaceCommand};
 use owner::project_id;
 use project_search::Previous;
@@ -521,6 +519,9 @@ pub struct DisplaySettings {
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct Session<T = Editor> {
+    #[cfg(feature = "ime")]
+    #[serde(skip)]
+    pub(super) ime: Option<Box<Input>>,
     #[serde(skip)]
     pub(super) network: State,
     #[serde(skip)]
@@ -704,10 +705,8 @@ impl Session {
             session.active().set_mode(Mode::Insert);
         }
         #[cfg(feature = "ime")]
-        load_history(file);
-        #[cfg(feature = "ime")]
-        if let Ok(path) = user_dictionary_path() {
-            set_user_dictionary(path);
+        {
+            session.ime = Some(Box::new(Input::open(file, user_dictionary_path().ok())));
         }
         Ok(session)
     }
@@ -750,6 +749,8 @@ impl<T> Session<T> {
     pub(super) fn with_tabs<U>(&self, mut tabs: Vec<U>) -> Session<U> {
         let mut tail = tabs.split_off(self.tabs.len()).into_iter();
         Session {
+            #[cfg(feature = "ime")]
+            ime: None,
             network: Default::default(),
             live_status: None,
             operations: self.operations.clone(),
@@ -1079,14 +1080,17 @@ impl Session {
         }
         let current = disk(path)?;
         let text = current.as_deref().map_or(USER_DICTIONARY_TEMPLATE, String::as_str);
-        if let Some(updated) = with_registered_word(text, reading, spelling)? {
+        let updated = with_registered_word(text, reading, spelling)?;
+        if let Some(updated) = &updated {
             create_dir_all(path.parent().unwrap())?;
-            persist_document(path, &updated, current.as_deref())?;
+            persist_document(path, updated, current.as_deref())?;
             if let Some(tab) = tab {
-                tab.accept_disk_text(&updated);
+                tab.accept_disk_text(updated);
             }
         }
-        set_user_dictionary(path.to_owned());
+        if let Some(ime) = &mut self.ime {
+            ime.replace_dictionary(updated.as_deref().unwrap_or(text))?;
+        }
         Ok(())
     }
     #[cfg(feature = "ime")]

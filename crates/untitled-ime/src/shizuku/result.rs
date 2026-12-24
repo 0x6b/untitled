@@ -9,7 +9,7 @@
 use std::{
     cmp::Ordering,
     collections::{HashMap, HashSet, hash_map::Entry},
-    rc::Rc,
+    sync::Arc,
 };
 
 use super::{
@@ -43,14 +43,14 @@ pub struct Cand {
     pub value: f32,
     /// ルビ文字数 (data の ruby の grapheme 数の合計)
     pub ruby_count: usize,
-    pub data: Vec<Rc<Elem>>,
+    pub data: Vec<Arc<Elem>>,
     pub(super) clause_ends: Vec<usize>,
     #[cfg(test)]
     pub source: Source,
 }
 
 impl Cand {
-    pub(super) fn new(text: String, value: f32, data: Vec<Rc<Elem>>, _source: Source) -> Self {
+    pub(super) fn new(text: String, value: f32, data: Vec<Arc<Elem>>, _source: Source) -> Self {
         let ruby_count = data.iter().map(|e| e.ruby_len).sum();
         Self {
             text,
@@ -160,7 +160,7 @@ fn katakana_score(katakana: &str) -> f32 {
 /// `getAdditionalCandidate`: 読みをそのままカタカナ・ひらがな・大文字にした候補。
 fn additional_candidates(katakana: &str) -> Vec<Cand> {
     let mk = |word: String, data_value: f32, cand_value: f32| {
-        let elem = Rc::new(Elem::new(
+        let elem = Arc::new(Elem::new(
             word.clone(),
             katakana.to_string(),
             CID_PROPER_NOUN,
@@ -188,7 +188,7 @@ fn special_candidates(reading_katakana: &str) -> Vec<Cand> {
 }
 
 fn special_cand(text: String, ruby: &str, value: f32) -> Cand {
-    let elem = Rc::new(Elem::new(text.clone(), ruby.to_string(), 0, 0, MID_GENERAL, value));
+    let elem = Arc::new(Elem::new(text.clone(), ruby.to_string(), 0, 0, MID_GENERAL, value));
     Cand::new(text, value, vec![elem], Source::Special)
 }
 
@@ -340,7 +340,7 @@ mod tests {
     };
 
     fn cand(text: &str, ruby: &str, value: f32) -> Cand {
-        let e = Rc::new(Elem::new(text.into(), ruby.into(), 1288, 1288, 501, value));
+        let e = Arc::new(Elem::new(text.into(), ruby.into(), 1288, 1288, 501, value));
         Cand::new(text.into(), value, vec![e], Source::Word)
     }
 
@@ -468,7 +468,7 @@ mod tests {
 
     #[test]
     fn special_candidates_are_inserted_after_fifth_word_candidate() {
-        let core = KkcCore::open().unwrap();
+        let mut core = KkcCore::default();
         let c = core.convert_katakana("u+3042");
         let w: Vec<&Cand> = c
             .iter()
@@ -526,7 +526,7 @@ mod tests {
 
     #[test]
     fn real_dictionary_conversion_matches_swift_golden_top() {
-        let core = KkcCore::open().unwrap();
+        let mut core = KkcCore::default();
         let c = core.convert_katakana(&to_katakana("きょうはいいてんきですね"));
         // Swift 版 (golden) の 1 位とビット一致
         assert_eq!(c[0].text, "強はいい天気ですね");

@@ -49,9 +49,9 @@ static ASSISTANT: OnceLock<Assistant> = OnceLock::new();
 
 pub struct SessionIdentity<'a>(pub &'a Path);
 
-impl untitled_network::IdentityStore for SessionIdentity<'_> {
+impl IdentityStore for SessionIdentity<'_> {
     fn load(&self) -> Result<Option<Vec<u8>>> {
-        untitled_store::device_identity(self.0)
+        device_identity(self.0)
     }
 
     fn save(&self, identity: Option<Vec<u8>>) -> Result<()> {
@@ -119,6 +119,7 @@ use std::{
 use owner::{ReadRequest, SearchSlot, valid_path};
 use replica::{ScratchGuard, ScratchPlan};
 use turns::Batch;
+use untitled_network::IdentityStore;
 use untitled_store::device_identity;
 pub(super) use untitled_sync::Document;
 use untitled_sync::Pages;
@@ -483,6 +484,10 @@ impl Session {
     }
 
     pub fn poll_network(&mut self, network: &mut Network) -> bool {
+        #[cfg(feature = "ime")]
+        if let Some(ime) = &mut self.ime {
+            ime.poll();
+        }
         let sharing = self.initialize_sharing();
         let mut changed = false;
         let mut invalidated = HashSet::new();

@@ -16,8 +16,6 @@ struct WrittenSave<'a> {
     path: PathBuf,
     formatted: Option<String>,
     fork: Option<(Journal, Revisions)>,
-    #[cfg(feature = "ime")]
-    dictionary: bool,
 }
 
 impl Editor {
@@ -91,14 +89,7 @@ impl<'a> CheckedSave<'a> {
             }
             return Err(err);
         }
-        Ok(WrittenSave {
-            editor,
-            path,
-            formatted,
-            fork,
-            #[cfg(feature = "ime")]
-            dictionary,
-        })
+        Ok(WrittenSave { editor, path, formatted, fork })
     }
 }
 
@@ -112,10 +103,6 @@ impl WrittenSave<'_> {
         }
         if let Some(text) = &self.formatted {
             editor.apply_format(text);
-        }
-        #[cfg(feature = "ime")]
-        if self.dictionary {
-            set_user_dictionary(self.path.clone());
         }
         editor.ghosttext_connected = false;
         editor.ghosttext_source = None;

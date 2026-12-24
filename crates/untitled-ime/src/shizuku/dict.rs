@@ -16,8 +16,7 @@ use std::{
     fmt::{Debug, Display, Formatter},
     io::{self, Read},
     path::{Path, PathBuf},
-    rc::Rc,
-    sync::LazyLock,
+    sync::{Arc, LazyLock},
 };
 
 use flate2::read::GzDecoder;
@@ -58,17 +57,6 @@ impl Display for DictError {
             DictError::Corrupt { path, reason } => {
                 write!(f, "辞書の形式が不正です ({}): {reason}", path.display())
             }
-        }
-    }
-}
-
-impl DictError {
-    /// ログ用の種別。パスや読みなど入力由来の情報は含まない。
-    pub fn kind(&self) -> String {
-        match self {
-            DictError::NotFound(_) => "not_found".into(),
-            DictError::Io { source, .. } => format!("io:{:?}", source.kind()),
-            DictError::Corrupt { .. } => "corrupt".into(),
         }
     }
 }
@@ -237,14 +225,14 @@ impl Shard {
     }
 }
 
-type CachedShards = HashMap<(char, usize), Option<Rc<Shard>>>;
+type CachedShards = HashMap<(char, usize), Option<Arc<Shard>>>;
 
 /// 辞書。ファイルは必要になったときに読み込む (単一スレッド前提。`RefCell` を使う)。
 pub struct Dictionary {
     dir: PathBuf,
     char_ids: HashMap<char, u8>,
     mm: Vec<f32>,
-    tries: RefCell<HashMap<char, Option<Rc<Louds>>>>,
+    tries: RefCell<HashMap<char, Option<Arc<Louds>>>>,
     shards: RefCell<CachedShards>,
     cc_rows: Vec<OnceCell<Option<Box<[f32]>>>>,
 }
@@ -324,7 +312,7 @@ impl Dictionary {
     }
 
     /// `first` で始まる語のトライ。その文字のファイルが無ければ `None`。
-    pub fn trie(&self, first: char) -> Result<Option<Rc<Louds>>, DictError> {
+    pub fn trie(&self, first: char) -> Result<Option<Arc<Louds>>, DictError> {
         if let Some(t) = self.tries.borrow().get(&first) {
             return Ok(t.clone());
         }
@@ -332,7 +320,7 @@ impl Dictionary {
         let louds_path = self.dir.join(format!("louds/{id}.louds"));
         let chars_path = self.dir.join(format!("louds/{id}.loudschars2"));
         let loaded = match (read_file_optional(&louds_path)?, read_file_optional(&chars_path)?) {
-            (Some(l), Some(c)) => Some(Rc::new(
+            (Some(l), Some(c)) => Some(Arc::new(
                 Louds::from_bytes(&l, c)
                     .map_err(|reason| DictError::Corrupt { path: louds_path, reason })?,
             )),
@@ -343,14 +331,14 @@ impl Dictionary {
     }
 
     /// `first` のトライのノード `shard_index` 番目の shard ファイル。無ければ `None`。
-    pub fn shard(&self, first: char, shard_index: usize) -> Result<Option<Rc<Shard>>, DictError> {
+    pub fn shard(&self, first: char, shard_index: usize) -> Result<Option<Arc<Shard>>, DictError> {
         if let Some(s) = self.shards.borrow().get(&(first, shard_index)) {
             return Ok(s.clone());
         }
         let id = escaped_identifier(&first.to_string());
         let path = self.dir.join(format!("louds/{id}{shard_index}.loudstxt3"));
         let loaded = match read_file_optional(&path)? {
-            Some(b) => Some(Rc::new(Shard::from_bytes(b, path)?)),
+            Some(b) => Some(Arc::new(Shard::from_bytes(b, path)?)),
             None => None,
         };
         self.shards.borrow_mut().insert((first, shard_index), loaded.clone());
@@ -464,18 +452,6 @@ mod tests {
 
     fn dict() -> Dictionary {
         Dictionary::open_default().expect("辞書を開けること")
-    }
-
-    #[test]
-    fn error_kind_does_not_contain_paths_or_reasons() {
-        let path = PathBuf::from("/secret/ア/shard");
-        let io = DictError::Io {
-            path: path.clone(),
-            source: io::Error::from(io::ErrorKind::NotFound),
-        };
-        assert_eq!(io.kind(), "io:NotFound");
-        assert_eq!(DictError::Corrupt { path, reason: "ア".into() }.kind(), "corrupt");
-        assert_eq!(DictError::NotFound("ア".into()).kind(), "not_found");
     }
 
     #[test]

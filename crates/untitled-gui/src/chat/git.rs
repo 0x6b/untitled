@@ -418,7 +418,7 @@ impl Workspace {
         let commit = side.chats.active.view.commit.as_mut().unwrap();
         if let Some(input) = commit.input_mut() {
             input.wrap_cols = side.cols.get();
-            if input.japanese_key(key, mods) {
+            if self.session.get_mut().japanese_prompt_key(input, key, mods) {
                 return;
             }
         }

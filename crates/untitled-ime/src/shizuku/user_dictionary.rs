@@ -1,10 +1,7 @@
 use std::{
     collections::HashMap,
-    fs::{metadata, read_to_string},
     io::{Error, ErrorKind, Result},
-    path::PathBuf,
-    rc::Rc,
-    time::SystemTime,
+    sync::Arc,
 };
 
 use unicode_normalization::UnicodeNormalization;
@@ -19,40 +16,7 @@ use super::{
     lattice::MAX_LENGTH,
 };
 
-pub type Entries = HashMap<String, Vec<Rc<Elem>>>;
-
-#[derive(Default)]
-pub struct UserDictionary {
-    pub path: Option<PathBuf>,
-    pub stamp: Option<(SystemTime, u64)>,
-    entries: Entries,
-}
-
-impl UserDictionary {
-    pub fn entries(&mut self) -> &Entries {
-        if let Some(path) = &self.path {
-            match metadata(path) {
-                Ok(meta) => {
-                    let stamp = meta.modified().ok().map(|time| (time, meta.len()));
-                    if stamp.is_none() || self.stamp != stamp {
-                        self.stamp = stamp;
-                        if let Ok(text) = read_to_string(path)
-                            && let Ok(entries) = parse(&text)
-                        {
-                            self.entries = entries;
-                        }
-                    }
-                }
-                Err(err) if err.kind() == ErrorKind::NotFound => {
-                    self.stamp = None;
-                    self.entries.clear();
-                }
-                Err(_) => {}
-            }
-        }
-        &self.entries
-    }
-}
+pub type Entries = HashMap<String, Vec<Arc<Elem>>>;
 
 pub fn parse(text: &str) -> Result<Entries> {
     let mut entries = Entries::new();
@@ -96,7 +60,7 @@ pub fn parse(text: &str) -> Result<Entries> {
         let group = entries.entry(ruby.clone()).or_default();
         if !group.iter().any(|entry| entry.word == word && entry.lcid == cid) {
             // Prefer registered words while keeping their normal connection costs.
-            group.push(Rc::new(Elem::new(word.into(), ruby, cid, cid, MID_GENERAL, 0.0)));
+            group.push(Arc::new(Elem::new(word.into(), ruby, cid, cid, MID_GENERAL, 0.0)));
         }
     }
     Ok(entries)

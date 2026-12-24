@@ -832,10 +832,10 @@ fn releasing_ctrl_first_does_not_turn_a_chord_into_a_shift_tap() {
     let mut rt = editor("");
     let s = &mut rt.state;
     let mut tx = Tx::default();
-    let ed = s.session.get_mut().active();
-    ed.japanese_key(K::F(2), Mods::NONE);
+    let session = s.session.get_mut();
+    session.japanese_key(K::F(2), Mods::NONE);
     for c in "GitHub to".chars() {
-        ed.japanese_key(K::Char(c), Mods::NONE);
+        session.japanese_key(K::Char(c), Mods::NONE);
     }
     let shift = rune::Mods { shift: true, ..rune::Mods::NONE };
     for m in [shift, rune::Mods { ctrl: true, ..shift }, shift, rune::Mods::NONE] {
@@ -1645,11 +1645,11 @@ fn window_blur_keeps_unconfirmed_japanese_when_disk_changes() {
     let mut rt = app(session, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
     rt.frame(0.);
     rt.window_focus(true);
-    let ed = rt.state.session.get_mut().active();
+    let session = rt.state.session.get_mut();
     for key in [K::F(2), K::Char('t'), K::Char('o')] {
-        ed.japanese_key(key, Mods::NONE);
+        session.japanese_key(key, Mods::NONE);
     }
-    assert!(ed.has_japanese_preedit());
+    assert!(session.active().has_japanese_preedit());
     write(&path, "external").unwrap();
     rt.window_focus(false);
     rt.window_focus(true);
@@ -3304,8 +3304,13 @@ fn same_width_preedit_lands_a_moving_caret_in_both_editors() {
         }
         // Start a layout animation from the half-width k to the full-width ko candidate.
         rt.update(|s, tx| {
-            let ed = if chat { s.chat.prompt_mut().unwrap() } else { s.session.get_mut().active() };
-            assert!(ed.japanese_key(K::Char('o'), Mods::NONE));
+            let session = s.session.get_mut();
+            if chat {
+                let prompt = s.chat.prompt_mut().unwrap();
+                assert!(session.japanese_prompt_key(prompt, K::Char('o'), Mods::NONE));
+            } else {
+                assert!(session.japanese_key(K::Char('o'), Mods::NONE));
+            }
             tx.animated();
         });
         rt.frame(0.012);

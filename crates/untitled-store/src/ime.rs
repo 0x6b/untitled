@@ -75,11 +75,13 @@ impl Store {
         Ok(Self { db, runtime })
     }
 
-    pub fn save(&mut self, changes: &Rows) -> Result<()> {
+    /// Each phrase in a local batch represents one confirmation. A merge may
+    /// have changed the stored total since the composing editor saw it.
+    pub fn learn(&mut self, changes: &Rows) -> Result<()> {
         self.runtime
             .block_on(async {
                 let mut tx = self.db.transaction().await?;
-                save_rows(&mut tx, changes).await?;
+                save_rows(&mut tx, changes, true).await?;
                 tx.commit().await
             })
             .map_err(Error::other)
@@ -123,7 +125,7 @@ impl Store {
             let pending = read_rows(&mut tx, cursors).await.map_err(Error::other)?;
             let (next, changes, result) = reconcile(state.as_deref(), pending)?;
             if let Some(rows) = changes {
-                save_rows(&mut tx, &rows).await.map_err(Error::other)?;
+                save_rows(&mut tx, &rows, false).await.map_err(Error::other)?;
             }
             if state.as_ref() != Some(&next) {
                 statement(
@@ -191,7 +193,7 @@ async fn read_rows(tx: &mut dyn Executor, cursors: [i64; 3]) -> toasty::Result<R
     Ok(rows)
 }
 
-async fn save_rows(tx: &mut dyn Executor, changes: &Rows) -> toasty::Result<()> {
+async fn save_rows(tx: &mut dyn Executor, changes: &Rows, local: bool) -> toasty::Result<()> {
     // REPLACE assigns a fresh id, preserving order even within one commit.
     for (reading, spelling) in &changes.candidates {
         statement("REPLACE INTO candidates(reading, spelling) VALUES (?1, ?2)")
@@ -209,16 +211,17 @@ async fn save_rows(tx: &mut dyn Executor, changes: &Rows) -> toasty::Result<()> 
             .await?;
     }
     for p in &changes.phrases {
-        statement(
+        let sql = if local {
             "REPLACE INTO phrases(reading, spelling, confirmations, last_confirmed)
-                           VALUES (?1, ?2, ?3, ?4)",
-        )
-        .bind(&p.reading)
-        .bind(&p.text)
-        .bind(p.confirmations)
-        .bind(p.last_confirmed)
-        .exec(tx)
-        .await?;
+             VALUES (?1, ?2, min(9223372036854775807, 1 + coalesce(
+                (SELECT confirmations FROM phrases WHERE reading = ?1 AND spelling = ?2), 0)), ?3)"
+        } else {
+            "REPLACE INTO phrases(reading, spelling, confirmations, last_confirmed)
+             VALUES (?1, ?2, ?4, ?3)"
+        };
+        let stmt = statement(sql).bind(&p.reading).bind(&p.text).bind(p.last_confirmed);
+        let stmt = if local { stmt } else { stmt.bind(p.confirmations) };
+        stmt.exec(tx).await?;
     }
     if !changes.candidates.is_empty() {
         trim(tx, "candidates", LIMIT).await?;
@@ -260,7 +263,7 @@ fn history_is_bounded_and_independent_of_the_session_and_legacy_json() -> Result
             last_confirmed: 100,
         });
     }
-    store.save(&rows)?;
+    store.learn(&rows)?;
     let stored = store
         .runtime
         .block_on(query("SELECT id FROM phrases").exec(&mut store.db))

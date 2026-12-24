@@ -252,14 +252,20 @@ impl Workspace {
             self.shift_tap = ShiftTap::Idle;
             return;
         }
-        let ed = if self.chat_focused {
+        let session = self.session.get_mut();
+        let mut prompt = if self.chat_focused {
             self.chat.prompt_mut()
         } else if self.sidebar_focus == Some(SidebarFocus::Files) {
             self.browser.editing_filter.as_deref_mut()
-        } else if self.sidebar_focus.is_some() || self.terminal.get_mut().focused() {
+        } else {
+            None
+        };
+        let ed = if self.chat_focused || self.sidebar_focus.is_some() {
+            prompt.as_deref_mut()
+        } else if self.terminal.get_mut().focused() {
             None
         } else {
-            Some(self.session.get_mut().active())
+            Some(session.active())
         };
         let Some(ed) = ed.filter(|e| e.japanese_enabled()) else {
             self.shift_tap = ShiftTap::Idle;
@@ -274,8 +280,13 @@ impl Workspace {
             return;
         }
         let tap = take(&mut self.shift_tap) == ShiftTap::Armed && m == rune::Mods::NONE;
+        let key = K::Modifier(ModifierKeyCode::LeftShift);
         if ed.japanese_shift_released()
-            || tap && ed.japanese_key(K::Modifier(ModifierKeyCode::LeftShift), Mods::NONE)
+            || tap
+                && match prompt {
+                    Some(input) => session.japanese_prompt_key(input, key, Mods::NONE),
+                    None => session.japanese_key(key, Mods::NONE),
+                }
         {
             self.changed(tx);
         }
@@ -434,7 +445,8 @@ impl Workspace {
             Key::Command(c) => K::Char(*c),
             Key::Text(s) => {
                 if renaming {
-                    return s.chars().all(|c| self.chat.rename_key(K::Char(c), mods, tx))
+                    let session = self.session.get_mut();
+                    return s.chars().all(|c| self.chat.rename_key(session, K::Char(c), mods, tx))
                         || self.chat.rename_direct(ev, tx);
                 }
                 for c in s.chars() {
@@ -465,7 +477,8 @@ impl Workspace {
             return true;
         }
         if renaming {
-            return self.chat.rename_key(key, mods, tx) || self.chat.rename_direct(ev, tx);
+            return self.chat.rename_key(self.session.get_mut(), key, mods, tx)
+                || self.chat.rename_direct(ev, tx);
         }
         if self.chat_focused
             && !self.chat.searching()

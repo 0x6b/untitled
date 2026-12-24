@@ -83,10 +83,9 @@ impl Input {
                 KeyEventKind::Release => {
                     shifts_held[side] = false;
                     let tap = shift_tap.take() == Some(code);
-                    let editor = session.active();
                     if *shifts_held == [false; 2]
-                        && (editor.japanese_shift_released()
-                            || tap && editor.japanese_key(key.code, KeyModifiers::NONE))
+                        && (session.active().japanese_shift_released()
+                            || tap && session.japanese_key(key.code, KeyModifiers::NONE))
                     {
                         checkpoint.schedule();
                     }
