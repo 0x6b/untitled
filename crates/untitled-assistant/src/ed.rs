@@ -125,7 +125,7 @@ pub fn web_query(input: &str) -> Result<Option<&str>, &'static str> {
 
 pub fn run(
     mut document: Document,
-    mut turn: Turn,
+    turn: &mut Turn,
     messages: &[Message],
     read: impl Fn(Source) + Clone + Send + 'static,
     mut apply: impl FnMut(Action) -> ToolResult<Receipt>,

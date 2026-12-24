@@ -77,12 +77,12 @@ fn run(
                 && (text.is_empty() || tx.try_send(Update::Text(text.to_owned())).is_ok())
         })
     };
-    let Some((document, turn)) = tools else {
+    let Some((document, mut turn)) = tools else {
         return ed::run_btw(messages, delta);
     };
     ed::run(
         document,
-        turn,
+        &mut turn,
         messages,
         move |source| {
             if let Some(tx) = reads.upgrade() {

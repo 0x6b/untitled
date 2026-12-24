@@ -25,6 +25,7 @@ use serde_json::{
 use serde_yaml_ng::from_str;
 use tempfile::{NamedTempFile, tempdir_in};
 use untitled_app::editor::session::absolute;
+use untitled_store::chat::SkillUse;
 
 use crate::{
     defaults::FILES,
@@ -274,14 +275,19 @@ impl Definitions {
         {
             return Err(format!("Unknown skill ${name}. See /ed skills."));
         }
-        Ok(Turn { catalog, active: manual.map(str::to_owned) })
+        let active = manual.map(|name| SkillUse {
+            name: name.to_owned(),
+            automatic: false,
+            resources: Vec::new(),
+        });
+        Ok(Turn { catalog, active })
     }
 }
 
 #[derive(Clone)]
 pub struct Turn {
     catalog: Arc<Catalog>,
-    active: Option<String>,
+    pub(crate) active: Option<SkillUse>,
 }
 
 impl PartialEq for Turn {
@@ -308,7 +314,7 @@ impl Turn {
         if self.catalog.skills.is_empty() {
             return guidance;
         }
-        if let Some(name) = &self.active {
+        if let Some(SkillUse { name, .. }) = &self.active {
             let skill = to_string(&self.catalog.skills[name].instructions()).unwrap();
             write!(guidance, "\n\nUse ${name} for this request: {skill}").unwrap();
         } else {
@@ -337,20 +343,25 @@ impl Turn {
             return Err("A skill is already active");
         }
         let skill = self.catalog.skills.get(&name).ok_or("Unknown skill")?;
-        self.active = Some(name);
+        self.active = Some(SkillUse { name, automatic: true, resources: Vec::new() });
         Ok(skill.instructions())
     }
 
     #[doc = include_str!("definitions/read_skill_resource.md")]
     #[tool(annotations(read_only_hint = true))]
     fn read_skill_resource(
-        &self,
+        &mut self,
         Parameters(ReadSkillResource { path }): Parameters<ReadSkillResource>,
     ) -> ToolResult<Resource<'_>> {
-        let skill = self.active.as_ref().map(|n| &self.catalog.skills[n]);
-        let Some(text) = skill.and_then(|s| s.resources.get(&path)) else {
+        let Some(active) = &mut self.active else {
             return Err("Resource not listed for the active skill");
         };
+        let Some(text) = self.catalog.skills[&active.name].resources.get(&path) else {
+            return Err("Resource not listed for the active skill");
+        };
+        if !active.resources.contains(&path) {
+            active.resources.push(path);
+        }
         if let Cow::Borrowed(text) = text {
             let mut numbered = String::new();
             for (i, line) in text.lines().enumerate() {
@@ -751,6 +762,7 @@ mod tests {
         let args = json!({"name":"tighten"});
         assert_eq!(auto.invoke("use_skill", &args, |_| {}).unwrap()["instructions"], "手順本文");
         assert_eq!(read(&mut auto, "assets/template.txt")["text"], "素材");
+        assert_eq!(read(&mut auto, "assets/template.txt")["text"], "素材");
         for invalid in [
             "/etc/passwd",
             "../ED.md",
@@ -760,10 +772,14 @@ mod tests {
         ] {
             assert!(read(&mut auto, invalid)["error"].is_string());
         }
+        let used = auto.active.as_ref().unwrap();
+        assert!(used.automatic);
+        assert_eq!(used.resources, ["assets/template.txt"]);
         write(root.join(path), [0xff]).unwrap();
         write(temp.path().join("PREFERENCES.md"), "new preference").unwrap();
         assert!(defs.reload().unwrap_err().contains("例.md"));
         let mut manual = defs.turn(Some("tighten")).unwrap();
+        assert!(!manual.active.as_ref().unwrap().automatic);
         let mut tools = Vec::new();
         let prompt = manual.prepare(&mut tools);
         assert!(

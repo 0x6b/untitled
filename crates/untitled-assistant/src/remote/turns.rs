@@ -251,7 +251,7 @@ impl Turn {
             .unwrap_or(&prompt)
             .strip_prefix('$')
             .and_then(|s| s.split_whitespace().next());
-        let turn = definitions()?
+        let mut turn = definitions()?
             .turn(skill)
             .map_err(|_| Error::other("Ed skill unavailable"))?;
         let latest = if fresh {
@@ -278,7 +278,7 @@ impl Turn {
         let mut proposals = Proposals::default();
         ed::run(
             doc.clone(),
-            turn,
+            &mut turn,
             &messages(&history),
             |_| {},
             |action| {
@@ -298,6 +298,7 @@ impl Turn {
         let mut message = Message::new(Role::Assistant, &answer.text);
         drop(answer);
         let metadata = proposals.finish(&text, &mut message);
+        history.messages.last_mut().unwrap().skill = turn.active;
         history.messages.push(message);
         store.save_turn(&mut history, &self.id.to_string(), &self.peer, &to_string(&metadata)?)
     }
