@@ -38,7 +38,7 @@ use untitled_assistant::{
     definitions::Turn,
     ed::{self, Action, Document, Receipt, Source, Target, ToolResult},
 };
-use untitled_core::editor::{DocumentId, session::Session};
+use untitled_core::editor::{DocumentId, repository, session::Session};
 use untitled_network::Network;
 use untitled_store::chat::{Edit, Message, ReviewItem, Role, SkillUse, Store};
 
@@ -342,7 +342,7 @@ fn receive(
                     let _ = request.confirm.send(Err("Return to the original tab and try again"));
                     continue;
                 }
-                match Commit::start(editor, Some(request.confirm.clone())) {
+                match Commit::start(session, Some(request.confirm.clone())) {
                     Ok(commit) => {
                         if commit.waiting() {
                             chat.view.sources.push("VCS diff".into());
@@ -352,7 +352,7 @@ fn receive(
                     Err(error) => {
                         chat.notice = error.to_string();
                         let _ = request.confirm.send(Err(
-                            if matches!(error, untitled_vcs::Error::Unchanged) {
+                            if matches!(error, repository::Error::Unchanged) {
                                 "No changes from the version control baseline"
                             } else {
                                 "Diff unavailable; see local notice"
@@ -881,10 +881,11 @@ fn check_commit_approval(dirty: bool, jj: bool) {
             &root.join(".git"),
         ))
         .unwrap();
-        let untitled_vcs::Review::Jj(p) = untitled_vcs::review(&path, false).unwrap() else {
-            panic!()
-        };
-        p.record(&path, "first").unwrap();
+        let mut session = Session::default();
+        session.add(Some(path.clone())).unwrap();
+        let pending = session.prepare_commit().unwrap();
+        assert!(matches!(pending.proposal(), Some(repository::Review::Jj(_))));
+        pending.record(&mut session, "first").unwrap();
         fs::write(root.join("private.md"), "not sent\n").unwrap();
     } else {
         git(&["add", "chapter.md"]);

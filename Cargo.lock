@@ -10210,7 +10210,6 @@ dependencies = [
  "untitled-review",
  "untitled-store",
  "untitled-tools",
- "untitled-vcs",
  "untitled-workspace",
  "uuid",
  "widestring",

@@ -16,9 +16,8 @@ use imara_diff::{Algorithm, Diff, InternedInput, Token};
 use rune::AppHandle;
 use unicode_segmentation::UnicodeSegmentation;
 use untitled_core::editor::archive::read;
-use untitled_network::ProjectReader;
 
-use super::{HistoryFile, Version, Workspace, commit_text, line_diff};
+use super::{HistoryFile, ProjectHistory, Version, Workspace, line_diff};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Counts {
@@ -108,7 +107,7 @@ impl Stats {
         db: PathBuf,
         scan: &Arc<()>,
         handle: AppHandle<Workspace>,
-        reader: Option<ProjectReader>,
+        project: ProjectHistory,
     ) -> Self {
         let (queue, requests) = channel::<StatsRequest>();
         let ticket = Arc::downgrade(scan);
@@ -126,8 +125,8 @@ impl Stats {
                     let (before, after) = match version {
                         Version::Local(id) => (local(parent)?, local(id)?),
                         Version::Commit(v) => (
-                            commit_text(reader.as_ref(), path, &v, true)?,
-                            commit_text(reader.as_ref(), path, &v, false)?,
+                            project.commit_text(path, &v, true)?,
+                            project.commit_text(path, &v, false)?,
                         ),
                         Version::Current => unreachable!(),
                     };

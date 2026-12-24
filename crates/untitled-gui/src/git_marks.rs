@@ -11,8 +11,10 @@ use std::{
 use imara_diff::{Algorithm, Diff, InternedInput};
 use rune::{Color, El, el};
 use rune_kit::Kit;
-use untitled_core::editor::{Editor, TextVersion};
-use untitled_vcs::{Baseline, Status, markers};
+use untitled_core::editor::{
+    Editor, TextVersion,
+    repository::{Baseline, Status},
+};
 
 use crate::{Workspace, review::change_colors};
 
@@ -33,23 +35,11 @@ struct Pane {
 impl Workspace {
     // Schedule the next read only after this one finishes, even on slow UNC shares.
     pub fn poll_git(&mut self) {
-        let session = self.session.get_mut();
-        let panes: Vec<_> = session
-            .panes
-            .tabs()
-            .iter()
-            .filter_map(|&i| session.tabs.get(i))
-            .filter(|e| {
-                !e.path.as_os_str().is_empty()
-                    && e.ghosttext_source.is_none()
-                    && !e.ghosttext_connected
-            })
-            .map(|e| e.path.clone())
-            .collect();
         let files = if self.panels.files { self.browser.git_paths() } else { Vec::new() };
+        let markers = self.session.get_mut().repository_markers(files);
         let handle = self.handle.clone();
         spawn(move || {
-            let next = markers(&files, &panes);
+            let next = markers();
             handle.update_if(move |s, tx| {
                 if s.git.files == next {
                     return false;

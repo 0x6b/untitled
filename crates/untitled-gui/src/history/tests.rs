@@ -337,7 +337,10 @@ fn peer_history_previews_only_visible_owner_versions() {
     }
     // Even an existing commit containing this path isn't a version if unreachable.
     let other = git(&["commit-tree", "HEAD^{tree}", "-m", "Unrelated history"]);
-    let reader = rt.state.history.reader.clone().unwrap();
+    let Some(super::ProjectHistory::Remote(_, Some(reader))) = rt.state.history.project.clone()
+    else {
+        panic!("expected connected history");
+    };
     let version = format!("git:{head}");
     let denied = spawn(move || {
         let runtime = Builder::new_current_thread().build().unwrap();

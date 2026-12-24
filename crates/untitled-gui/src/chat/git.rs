@@ -1,12 +1,11 @@
-use std::{
-    path::PathBuf,
-    sync::mpsc::{Receiver, Sender, TryRecvError},
-};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 
 use ed::{Receipt, ToolResult};
 use rune_kit::{Button, ControlSize};
-use untitled_core::editor::{DocumentId, remote::OwnerReview};
-use untitled_vcs::{Error, Identity, Requirement, Review, review};
+use untitled_core::editor::{
+    remote::OwnerReview,
+    repository::{Error, Identity, OwnerCommit, PendingCommit, Requirement, Review},
+};
 
 use super::*;
 use crate::{ed::stop, review::change_colors};
@@ -21,12 +20,15 @@ enum Step {
     Review,
 }
 
+enum Target {
+    Local(Box<PendingCommit>),
+    Remote(OwnerCommit),
+}
+
 // Keep the commit message separate from the conversation draft and chat store.
 pub(crate) struct Commit {
-    document: DocumentId,
-    path: PathBuf,
+    target: Target,
     reply: Option<Sender<ToolResult<Receipt>>>,
-    proposal: Option<Review>,
     step: Step,
     message: Option<Box<Editor>>,
     pending: Option<Receiver<io::Result<OwnerReview>>>,
@@ -40,27 +42,21 @@ impl Commit {
     }
 
     pub(super) fn manual(session: &mut Session, message: &str) -> io::Result<Self> {
-        if !matches!(session.workspace_id(), WorkspaceId::Remote { .. }) {
-            let mut card = Self::start(session.active(), None).map_err(io::Error::other)?;
+        let Some(owner) = session.owner_commit()? else {
+            let mut card = Self::start(session, None).map_err(io::Error::other)?;
             if card.step == Step::Save {
                 card.initial = message.into();
             } else if !message.is_empty() {
                 card.suggest(message);
             }
             return Ok(card);
-        }
-        let ed = session.active();
-        let path = ed
-            .remote_file_path()
-            .ok_or_else(|| io::Error::other("No remote manuscript"))?;
+        };
         let mut input = Box::<Editor>::default();
         input.set_mode(Mode::Files);
         input.prompt_replace(0..0, message);
         let mut card = Self {
-            document: ed.buffer.document_id().clone(),
-            path: path.into(),
+            target: Target::Remote(owner),
             reply: None,
-            proposal: None,
             step: Step::Message,
             message: Some(input),
             pending: None,
@@ -74,12 +70,8 @@ impl Commit {
     }
 
     fn fetch(&mut self, session: &mut Session) -> io::Result<()> {
-        let ed = session.active();
-        if ed.buffer.document_id() != &self.document || ed.remote_file_path() != self.path.to_str()
-        {
-            return Err(io::Error::other("Manuscript changed; review again"));
-        }
-        self.pending = Some(session.owner_review(&self.input().unwrap().cmd)?);
+        let Target::Remote(owner) = &self.target else { unreachable!() };
+        self.pending = Some(owner.review(session, &self.input().unwrap().cmd)?);
         self.message = None;
         self.step = Step::Fetching;
         Ok(())
@@ -98,42 +90,39 @@ impl Commit {
     }
 
     pub fn start(
-        editor: &Editor,
+        session: &mut Session,
         reply: Option<Sender<ToolResult<Receipt>>>,
     ) -> Result<Self, Error> {
-        if editor.path.as_os_str().is_empty() {
-            return Err(Error::NotFile);
-        }
         let mut commit = Self {
-            document: editor.buffer.document_id().clone(),
-            path: editor.path.clone(),
+            target: Target::Local(Box::new(session.prepare_commit()?)),
             reply,
-            proposal: None,
             step: Step::Save,
             message: None,
             pending: None,
             owner: None,
             initial: String::new(),
         };
-        if !editor.buffer.is_dirty() {
-            commit.preview(editor)?;
+        if commit.proposal().is_some() {
+            commit.preview()?;
         }
         Ok(commit)
     }
 
-    fn preview(&mut self, editor: &Editor) -> Result<(), Error> {
-        let proposal = review(&self.path, editor.buffer.is_dirty())?;
-        if !proposal.matches_text(editor.buffer.text()) {
-            return Err(Error::Changed);
+    fn proposal(&self) -> Option<&Review> {
+        match &self.target {
+            Target::Local(pending) => pending.proposal(),
+            Target::Remote(_) => None,
         }
+    }
+
+    fn preview(&mut self) -> Result<(), Error> {
         if let Some(reply) = self.reply.take() {
+            let proposal = self.proposal().unwrap();
             reply
                 .send(Ok(Receipt::Diff(proposal.diff().to_owned())))
                 .map_err(|_| Error::Changed)?;
-            self.proposal = Some(proposal);
             self.step = Step::Waiting;
         } else {
-            self.proposal = Some(proposal);
             let message = take(&mut self.initial);
             self.suggest(&message);
         }
@@ -146,7 +135,7 @@ impl Commit {
 
     pub fn suggest(&mut self, message: &str) {
         self.step = Step::Review;
-        if self.proposal.as_ref().unwrap().ready() || !message.is_empty() {
+        if self.proposal().unwrap().ready() || !message.is_empty() {
             let mut input = Box::<Editor>::default();
             input.set_mode(Mode::Files);
             input.prompt_replace(0..0, message);
@@ -168,36 +157,20 @@ impl Commit {
         }
     }
 
-    fn advance(&mut self, editor: &mut Editor) -> Result<Option<String>, Error> {
-        if self.document != *editor.buffer.document_id() || editor.path != self.path {
-            return Err(Error::Changed);
-        }
+    fn advance(&mut self, session: &mut Session) -> Result<Option<String>, Error> {
+        let Target::Local(pending) = &mut self.target else { return Err(Error::Changed) };
         if self.step == Step::Save {
-            // A save must not touch a staged, untracked or conflicted manuscript.
-            match review(&self.path, false) {
-                Ok(_) | Err(Error::Unchanged) => (),
-                Err(error) => return Err(error),
-            }
-            editor.sync_with_disk(true)?;
-            self.preview(editor)?;
+            pending.save_and_review(session)?;
+            self.preview()?;
             return Ok(None);
         }
-        let p = self.proposal.as_ref().unwrap();
-        if editor.buffer.is_dirty() || !p.matches_text(editor.buffer.text()) {
-            return Err(Error::Changed);
-        }
-        let message = self.input().ok_or(Error::PreviewOnly)?;
-        match p {
-            Review::Git(p) => {
-                p.record(&self.path, false, &message.cmd)?;
-            }
-            Review::Jj(p) => p.record(&self.path, &message.cmd)?,
-        }
-        Ok(Some(format!("Committed {}.", Self::file_count(p))))
+        let message = self.message.as_ref().ok_or(Error::PreviewOnly)?;
+        pending.record(session, &message.cmd)?;
+        Ok(Some(format!("Committed {}.", Self::file_count(pending.proposal().unwrap()))))
     }
 
     pub(super) fn title(&self) -> &'static str {
-        match self.proposal {
+        match self.proposal() {
             Some(Review::Git(_)) => "Ed · Git",
             Some(Review::Jj(_)) => "Ed · jj",
             None => "Ed · Commit",
@@ -222,12 +195,13 @@ impl Commit {
         if let Some(owner) = &self.owner {
             return Self::diff(body, kit, font, &owner.display);
         }
-        if matches!(self.step, Step::Message | Step::Fetching) {
-            return body.child(label(self.path.display().to_string()));
-        }
-        let Some(proposal) = &self.proposal else {
+        let pending = match &self.target {
+            Target::Remote(owner) => return body.child(label(owner.path().into())),
+            Target::Local(pending) => pending,
+        };
+        let Some(proposal) = pending.proposal() else {
             return body
-                .child(label(self.path.display().to_string()).font(kit.ty.ui.mono()))
+                .child(label(pending.path().display().to_string()).font(kit.ty.ui.mono()))
                 .child(label("Save the entire file first, including Markdown formatting.".into()));
         };
         let title = format!("Changes · {}", Self::file_count(proposal));
@@ -362,7 +336,7 @@ impl Commit {
                 None
             }
             Step::Review => {
-                let ready = self.proposal.as_ref().unwrap().ready();
+                let ready = self.proposal().unwrap().ready();
                 if let Some(prompt) = prompt {
                     let label = if ready { "Message" } else { "Suggested message" };
                     footer = footer.child(note(label.into())).child(prompt);
@@ -423,7 +397,7 @@ impl Workspace {
             self.changed(tx);
             return;
         }
-        match commit.advance(self.session.get_mut().active()) {
+        match commit.advance(self.session.get_mut()) {
             Ok(Some(notice)) => {
                 chat.view.commit = None;
                 chat.notice = notice;

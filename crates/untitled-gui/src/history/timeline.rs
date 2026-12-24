@@ -106,7 +106,7 @@ impl History {
     pub(super) fn rebuild(&mut self) {
         let now = ZonedDateTime::now();
         let mut tree = TreeModel::new().key("history-tree");
-        let root = self.root.as_deref().unwrap_or(Path::new(""));
+        let root = self.project.as_ref().and_then(|p| p.root()).unwrap_or(Path::new(""));
         let title = |path: &Path| path.strip_prefix(root).unwrap_or(path).display().to_string();
         if let Some(document) = &self.document {
             let name = title(&self.path);

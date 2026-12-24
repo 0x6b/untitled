@@ -9,11 +9,17 @@ use std::{
 };
 
 use ignore::{DirEntry, WalkBuilder};
-use untitled_store::{self as store, Document, HistoryRow, invalid_graph};
+use tokio::runtime::Builder;
+use untitled_network::{Network, ProjectReader};
+pub use untitled_store::HistoryRow;
+use untitled_store::{self as store, Document, invalid_graph};
+pub use untitled_vcs::FileVersion;
+use untitled_vcs::{project_history, read_parent, read_version};
 use untitled_workspace::{LocalHistory, LocalHistory::Rows, Request, local_document};
 
 use super::{
     Editor, HistoryDirection, Revision,
+    remote::history,
     revision_sqlite::{self, decode_editor},
     session::{Session, WorkspaceId},
 };
@@ -91,6 +97,104 @@ pub struct HistoryFile {
     pub document: String,
     pub path: PathBuf,
     pub title: String,
+}
+
+/// Capture the project and its current connection together. A disconnected
+/// owner still has cached revisions, never a local checkout at the same path.
+#[derive(Clone, PartialEq)]
+pub enum ProjectHistory {
+    Local(PathBuf),
+    Remote(WorkspaceId, Option<ProjectReader>),
+}
+
+impl Session {
+    pub fn project_history(&self, network: &Network) -> Option<ProjectHistory> {
+        match self.workspace_id() {
+            WorkspaceId::Project(root) => Some(ProjectHistory::Local(root.clone())),
+            id @ WorkspaceId::Remote { peer, project, .. } => {
+                Some(ProjectHistory::Remote(id.clone(), network.project_reader(peer, project)))
+            }
+            _ => None,
+        }
+    }
+}
+
+impl ProjectHistory {
+    pub fn root(&self) -> Option<&Path> {
+        match self {
+            Self::Local(root) => Some(root),
+            Self::Remote(..) => None,
+        }
+    }
+
+    pub fn path(&self, editor: &Editor) -> PathBuf {
+        match self {
+            Self::Local(_) => editor.path.clone(),
+            Self::Remote(..) => editor.title().into(),
+        }
+    }
+
+    pub fn files(&self, db: &Path, drafts: &HashSet<String>) -> Result<Vec<HistoryFile>> {
+        match self {
+            Self::Local(root) => history_files(db, root, drafts),
+            Self::Remote(id, _) => {
+                let mut files = cached_history_files(db, id)?;
+                for file in &mut files {
+                    file.path = file.title.clone().into();
+                }
+                Ok(files)
+            }
+        }
+    }
+
+    pub fn can_scan(&self) -> bool {
+        !matches!(self, Self::Remote(_, None))
+    }
+
+    /// Run on the history worker, not the editor thread.
+    pub fn scan(&self, emit: impl FnMut(Vec<(PathBuf, FileVersion)>) -> bool) -> Result<()> {
+        match self {
+            Self::Local(root) => project_history(project_files(root), emit),
+            Self::Remote(_, Some(reader)) => Builder::new_current_thread()
+                .build()?
+                .block_on(history::scan(reader, emit)),
+            Self::Remote(_, None) => Err(Error::other("Owner unavailable")),
+        }
+    }
+
+    pub fn commit_text(&self, path: &Path, version: &FileVersion, parent: bool) -> Result<String> {
+        match self {
+            Self::Local(root) if path.is_absolute() && path.starts_with(root) => {
+                if parent {
+                    read_parent(path, version)
+                } else {
+                    read_version(path, version)
+                }
+            }
+            Self::Remote(_, Some(reader)) => Builder::new_current_thread()
+                .build()?
+                .block_on(history::read(reader, path, version, parent)),
+            _ => Err(Error::other("Owner unavailable")),
+        }
+    }
+
+    pub fn current(&self, db: &Path, file: &HistoryFile) -> Result<String> {
+        match self {
+            Self::Local(_) if !file.path.as_os_str().is_empty() => {
+                std::fs::read_to_string(&file.path)
+            }
+            Self::Remote(_, reader)
+                if file.document.is_empty() && !file.path.as_os_str().is_empty() =>
+            {
+                let reader = reader.as_ref().ok_or_else(|| Error::other("Owner unavailable"))?;
+                Ok(Builder::new_current_thread()
+                    .build()?
+                    .block_on(reader.read_text(&file.title))?
+                    .text)
+            }
+            _ => read(db, &file.document, store::checkpoint(db, &file.document)?.current),
+        }
+    }
 }
 
 pub fn cached_history_files(db: &Path, workspace: &WorkspaceId) -> Result<Vec<HistoryFile>> {

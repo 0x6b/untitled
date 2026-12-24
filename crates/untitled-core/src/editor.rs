@@ -17,6 +17,7 @@ mod project_search;
 mod prompt;
 pub mod remote;
 pub mod replica;
+pub mod repository;
 mod revision_sqlite;
 pub mod session;
 #[cfg(test)]

@@ -8,11 +8,10 @@ use std::{
     cell::Cell,
     cmp::Reverse,
     collections::HashMap,
-    fs::read_to_string,
     io,
     io::Error,
     mem::take,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc,
         mpsc::{Sender, channel},
@@ -25,18 +24,10 @@ use imara_diff::{Algorithm, BasicLineDiffPrinter, Diff, InternedInput};
 use rune::Tx;
 use rune_kit::TreeModel;
 use stats::Stats;
-use tokio::runtime::Builder;
 use untitled_core::editor::{
     Editor, TextVersion,
-    archive::{
-        self, HistoryFile, cached_history_files, history_files, history_rows, project_files,
-    },
-    remote::{history, history::scan},
-    session::WorkspaceId,
+    archive::{self, FileVersion, HistoryFile, HistoryRow, ProjectHistory, history_rows},
 };
-use untitled_network::ProjectReader;
-use untitled_store::{HistoryRow, checkpoint};
-use untitled_vcs::{FileVersion, project_history, read_parent, read_version};
 
 use crate::{K, Menu, Mods, Panel, SidebarFocus, Workspace, input::copy};
 
@@ -66,9 +57,7 @@ enum Preview {
 
 #[derive(Default)]
 pub(super) struct History {
-    root: Option<PathBuf>,
-    peer: Option<WorkspaceId>,
-    reader: Option<ProjectReader>,
+    project: Option<ProjectHistory>,
     filtered: bool,
     document: Option<String>,
     path: PathBuf,
@@ -90,23 +79,6 @@ pub(super) struct History {
     local_error: Option<String>,
     vcs_error: Option<String>,
     checkpoint: Option<(TextVersion, bool)>,
-}
-
-fn commit_text(
-    reader: Option<&ProjectReader>,
-    path: &Path,
-    version: &FileVersion,
-    parent: bool,
-) -> io::Result<String> {
-    if let Some(reader) = reader {
-        return Builder::new_current_thread()
-            .build()?
-            .block_on(history::read(reader, path, version, parent));
-    }
-    if !path.is_absolute() {
-        return Err(Error::other("Owner unavailable"));
-    }
-    if parent { read_parent(path, version) } else { read_version(path, version) }
 }
 
 impl History {
@@ -151,36 +123,14 @@ impl Workspace {
         if self.sidebar_focus != Some(SidebarFocus::History) && h.preview.is_some() {
             h.close_preview();
         }
-        let root = session
-            .project_root()
-            .filter(|_| self.panels.history)
-            .map(PathBuf::from);
-        let peer = (self.panels.history
-            && matches!(session.workspace_id(), WorkspaceId::Remote { .. }))
-        .then(|| session.workspace_id().clone());
-        let reader = match &peer {
-            Some(WorkspaceId::Remote { peer, project, .. }) => {
-                self.network.project_reader(peer, project)
-            }
-            _ => None,
-        };
-        let target = ((root.is_some() || peer.is_some()) && !session.tabs.is_empty())
-            .then(|| session.active())
-            .and_then(|ed| {
-                ed.persistent_document_id().map(|id| {
-                    (
-                        id.to_owned(),
-                        if peer.is_some() { ed.title().into() } else { ed.path.clone() },
-                    )
-                })
-            });
+        let project =
+            if self.panels.history { session.project_history(&self.network) } else { None };
+        let target = project.as_ref().filter(|_| !session.tabs.is_empty()).and_then(|p| {
+            let ed = session.active();
+            ed.persistent_document_id().map(|id| (id.to_owned(), p.path(ed)))
+        });
         let (document, path) = target.map_or_default(|(id, p)| (Some(id), p));
-        if h.root == root
-            && h.peer == peer
-            && h.reader == reader
-            && h.document == document
-            && h.path == path
-        {
+        if h.project == project && h.document == document && h.path == path {
             return;
         }
         *h = History {
@@ -188,20 +138,16 @@ impl Workspace {
             filtered: h.filtered && document.is_some(),
             document,
             path,
-            root: root.clone(),
-            peer,
-            reader: reader.clone(),
+            project: project.clone(),
             ..Default::default()
         };
         if matches!(self.editor_menu, Some(Menu::History(..))) {
             self.editor_menu = None;
         }
-        if root.is_none() && h.peer.is_none() {
-            return;
-        }
-        h.stats = Stats::start(self.file.clone(), &h.scan, self.handle.clone(), reader.clone());
+        let Some(project) = project else { return };
+        h.stats = Stats::start(self.file.clone(), &h.scan, self.handle.clone(), project.clone());
         h.rebuild();
-        if root.is_some() || reader.is_some() {
+        if project.can_scan() {
             h.scanning = true;
             let ticket = Arc::downgrade(&h.scan);
             let handle = self.handle.clone();
@@ -231,12 +177,7 @@ impl Workspace {
                     batch.extend(versions);
                     true
                 };
-                let result = match reader {
-                    Some(reader) => Builder::new_current_thread()
-                        .build()
-                        .and_then(|rt| rt.block_on(scan(&reader, emit))),
-                    None => project_history(project_files(&root.unwrap()), emit),
-                };
+                let result = project.scan(emit);
                 handle.update_if(move |s, _| {
                     if ticket.upgrade().is_none() {
                         return false;
@@ -263,11 +204,7 @@ impl Workspace {
 
     pub(super) fn load_local_history(&mut self, saved: bool) {
         let h = &mut self.history;
-        let root = h.root.clone();
-        let peer = h.peer.clone();
-        if root.is_none() && peer.is_none() {
-            return;
-        }
+        let Some(project) = h.project.clone() else { return };
         let session = self.session.get_mut();
         let ed = session.active();
         let stamp = (ed.buffer.text_version().clone(), ed.buffer.is_dirty());
@@ -284,16 +221,7 @@ impl Workspace {
         spawn(move || {
             let result = (|| -> io::Result<_> {
                 let mut rows = Vec::new();
-                let files = match peer {
-                    Some(id) => {
-                        let mut files = cached_history_files(&db, &id)?;
-                        for file in &mut files {
-                            file.path = file.title.clone().into();
-                        }
-                        files
-                    }
-                    None => history_files(&db, root.as_ref().unwrap(), &drafts)?,
-                };
+                let files = project.files(&db, &drafts)?;
                 for file in files {
                     if ticket.upgrade().is_none() {
                         break;
@@ -351,8 +279,7 @@ impl Workspace {
             return;
         }
         if key == K::Char('r') && !tx.key_repeat() {
-            h.root = None;
-            h.peer = None;
+            h.project = None;
             self.sync_history();
             return;
         }
@@ -485,13 +412,10 @@ impl Workspace {
         let Some(selected) = entry.version.clone() else { return };
         let file = entry.file.clone();
         let document = file.document.clone();
-        let peer = h.peer.is_some();
-        let reader = h.reader.clone();
+        let Some(project) = h.project.clone() else { return };
         let editor = self.session.get_mut().tabs.iter().find(|ed| {
-            if peer && document.is_empty() {
-                ed.title() == file.title
-            } else if document.is_empty() {
-                ed.path == file.path
+            if document.is_empty() {
+                project.path(ed) == file.path
             } else {
                 ed.persistent_document_id() == Some(&document)
             }
@@ -531,22 +455,11 @@ impl Workspace {
             let read = |v| match v {
                 Version::Current => match &current {
                     Some(text) => Ok(text.as_ref().clone()),
-                    None if path.as_os_str().is_empty() || (peer && !document.is_empty()) => {
-                        archive::read(&db, &document, checkpoint(&db, &document)?.current)
-                    }
-                    None if peer => {
-                        let reader =
-                            reader.as_ref().ok_or_else(|| Error::other("Owner unavailable"))?;
-                        Ok(Builder::new_current_thread()
-                            .build()?
-                            .block_on(reader.read_text(&file.title))?
-                            .text)
-                    }
-                    None => read_to_string(&path),
+                    None => project.current(&db, &file),
                 },
                 Version::Local(0) => Ok(String::new()),
                 Version::Local(id) => archive::read(&db, &document, id),
-                Version::Commit(ref version) => commit_text(reader.as_ref(), &path, version, false),
+                Version::Commit(ref version) => project.commit_text(&path, version, false),
             };
             let result = (|| -> io::Result<String> {
                 match mode {
@@ -556,9 +469,7 @@ impl Workspace {
                                 archive::read(&db, &source.document, id)?
                             }
                             (Some((_, v)), _) => read(v)?,
-                            (_, Version::Commit(v)) => {
-                                commit_text(reader.as_ref(), &path, v, true)?
-                            }
+                            (_, Version::Commit(v)) => project.commit_text(&path, v, true)?,
                             _ if parent.is_none() && revision.is_some_and(|id| id != 0) => {
                                 return Err(Error::other("Parent not yet available"));
                             }
