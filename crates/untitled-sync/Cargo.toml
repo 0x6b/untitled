@@ -12,6 +12,7 @@ serde_json = { workspace = true, features = ["raw_value"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt"] }
 untitled-history.workspace = true
+untitled-ime-history.workspace = true
 schemars.workspace = true
 uuid = { workspace = true, features = ["serde"] }
 

@@ -2,6 +2,36 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use untitled_ime_history::{Phrase, Rows};
+
+mod replica;
+#[cfg(test)]
+mod tests;
+
+use std::io::Result;
+
+pub use replica::{validate, word_key};
+
+/// Persist locally; only the snapshot travels between peers.
+#[derive(Serialize, Deserialize)]
+pub struct Replica {
+    id: String,
+    pub state: Snapshot,
+}
+
+#[derive(Clone, Copy)]
+pub struct Limits {
+    pub preferences: usize,
+    pub phrases: usize,
+}
+
+pub struct Changes {
+    pub rows: Rows,
+    pub dictionary: Option<String>,
+}
+
+/// Return a normalized word key, None for a comment or blank, or a parse error.
+pub type WordKey = fn(&str) -> Result<Option<String>>;
 
 // A hybrid clock keeps local edits newer than everything already observed.
 // Concurrent edits use capture time, then replica id, not delivery order.

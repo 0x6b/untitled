@@ -10387,6 +10387,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "untitled-history",
+ "untitled-ime-history",
  "uuid",
 ]
 
