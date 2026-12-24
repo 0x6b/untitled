@@ -251,7 +251,7 @@ impl Agents {
         started: impl FnOnce(),
         job: impl FnOnce(Weak<()>) -> Result<String, String> + Send + 'static,
     ) -> ToolResult<Value> {
-        if self.open.len() >= 2 {
+        if self.open.len() >= 5 {
             return Err("Close an agent before spawning another");
         }
         let id = self.next.to_string();
@@ -331,29 +331,33 @@ mod tests {
     fn wait_returns_the_fast_agent_while_the_first_is_still_blocked() {
         let mut agents = Agents::new(Arc::new(AtomicUsize::new(MAX_REQUESTS_PER_TURN)));
         let (started, ready) = channel();
-        let (release, blocked) = channel();
         let limit = Duration::from_secs(3);
-        let slow = agents
-            .spawn(
-                || {},
-                move |token| {
-                    started.send(token).unwrap();
-                    blocked.recv_timeout(limit).unwrap();
-                    Ok("late".into())
-                },
-            )
-            .unwrap();
-        let token = ready.recv_timeout(limit).unwrap();
+        let mut ids = Vec::new();
+        let mut workers = Vec::new();
+        for _ in 0..4 {
+            let (release, blocked) = channel();
+            let started = started.clone();
+            let slow = agents
+                .spawn(
+                    || {},
+                    move |token| {
+                        started.send(token).unwrap();
+                        blocked.recv_timeout(limit).unwrap();
+                        Ok("late".into())
+                    },
+                )
+                .unwrap();
+            ids.push(slow["agent_id"].as_str().unwrap().to_owned());
+            workers.push((release, ready.recv_timeout(limit).unwrap()));
+        }
         let fast = agents.spawn(|| {}, |_| Ok("found".into())).unwrap();
+        let fast = fast["agent_id"].as_str().unwrap().to_owned();
+        ids.push(fast.clone());
         assert!(agents.spawn(|| unreachable!(), |_| unreachable!()).is_err());
-        let ids = [
-            slow["agent_id"].as_str().unwrap().to_owned(),
-            fast["agent_id"].as_str().unwrap().to_owned(),
-        ];
         let result = agents.wait(&ids, limit, &|| true).unwrap();
         assert_eq!(
             result,
-            json!({"status":{(ids[1].clone()):{"completed":"found"}},"timed_out":false})
+            json!({"status":{(fast.clone()):{"completed":"found"}},"timed_out":false})
         );
         assert_eq!(
             agents.wait(&ids[..1], Duration::ZERO, &|| true).unwrap(),
@@ -370,16 +374,19 @@ mod tests {
             .unwrap();
         assert_eq!(waited, result);
         assert!(
-            matches!(received.try_recv(), Ok(Source::Agent(id, AgentEvent::Delivered)) if id == ids[1])
+            matches!(received.try_recv(), Ok(Source::Agent(id, AgentEvent::Delivered)) if id == fast)
         );
         let mut close = |target: &str| {
             agents.invoke("close_agent", &json!({"target":target}), &doc, &[], &read, &|| true)
         };
-        assert_eq!(close(&ids[1]).unwrap(), json!({"previous_status":{"completed":null}}));
+        assert_eq!(close(&fast).unwrap(), json!({"previous_status":{"completed":null}}));
         assert!(received.try_recv().is_err());
-        assert_eq!(close(&ids[0]).unwrap(), json!({"previous_status":"running"}));
-        assert!(token.upgrade().is_none());
-        release.send(()).unwrap();
+        for (id, (release, token)) in ids.iter().zip(workers) {
+            assert_eq!(close(id).unwrap(), json!({"previous_status":"running"}));
+            assert!(token.upgrade().is_none());
+            release.send(()).unwrap();
+        }
         assert!(agents.wait(&ids, limit, &|| true).is_err());
+        assert!(agents.spawn(|| {}, |_| Ok("next".into())).is_ok());
     }
 }
