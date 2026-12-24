@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)] [string] $BuildMessages,
     [Parameter(Mandatory)] [string] $SourceRepository,
-    [Parameter(Mandatory)] [ValidatePattern('^[a-f0-9]{40}$')] [string] $SourceCommit
+    [Parameter(Mandatory)] [ValidatePattern('^[a-f0-9]{40}$')] [string] $SourceCommit,
+    [string] $OutputDirectory = 'target/dist'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -92,6 +93,7 @@ try {
         '```'
     )
 
+    $recipe = if ($IsLinux) { 'scripts/bundle-windows.sh' } else { '.github/workflows/windows.yml' }
     @"
 Untitled for Windows ARM64
 
@@ -106,12 +108,12 @@ including the dictionary disclaimer in licenses/THIRD_PARTY_NOTICES.txt.
 The application source for this exact build is available at no extra charge:
 $SourceRepository/archive/$SourceCommit.zip
 
-Build recipe: .github/workflows/windows.yml at the same commit.
+Build recipe: $recipe at the same commit.
 For additional dependency sources and build inputs, see licenses/textlint-v8-sources.md in this ZIP.
 "@ | Set-Content -LiteralPath (Join-Path $stage 'SOURCE.txt')
 
-    New-Item -ItemType Directory -Force -Path 'target/dist' | Out-Null
-    $zip = 'target/dist/untitled-windows-arm64.zip'
+    New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
+    $zip = Join-Path $OutputDirectory 'untitled-windows-arm64.zip'
     Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Force
     $archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip).Path)
     try {
