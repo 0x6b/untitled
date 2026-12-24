@@ -42,7 +42,7 @@ pub(in crate::editor) struct SavedTab {
 impl SavedTab {
     fn restore(&self, e: &mut Editor) -> Result<()> {
         self.position.clone().restore(e);
-        if e.path != self.path || !e.validate_history() {
+        if e.path != self.path || !e.buffer.validate_history() {
             return Err(Error::other("Invalid saved project tab"));
         }
         e.finish_command();

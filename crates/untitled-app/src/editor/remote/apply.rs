@@ -143,7 +143,7 @@ impl Session {
                             .all_tabs()
                             .find(|e| {
                                 e.persistent_document_id() == Some(&key)
-                                    && version.ptr_eq(&Arc::downgrade(&e.buffer.text))
+                                    && version.ptr_eq(&Arc::downgrade(e.buffer.shared_text()))
                             })
                             .map(|e| e.buffer.document_id().clone());
                         if let Some(id) = id {
@@ -467,7 +467,7 @@ impl Editor {
         binding.shared = self.adopt_peer_history(history, text)?;
         binding.needs_check = false;
         self.context.remote = Some(binding);
-        self.buffer.baseline = Some(self.buffer.text.clone());
+        self.buffer.baseline = Some(self.buffer.snapshot());
         self.buffer.dirty = false;
         self.mark_disk_revision();
         self.buffer.normalize();

@@ -49,7 +49,7 @@ impl Editor {
         digest: Hash,
     ) {
         self.context.image_label = Some(Box::new(Label {
-            version: self.buffer.text_version.clone(),
+            version: self.buffer.text_version().clone(),
             at,
             name,
             stem,
@@ -67,7 +67,7 @@ impl Session {
         if label.sent.is_some() {
             return;
         }
-        if label.version != editor.buffer.text_version {
+        if &label.version != editor.buffer.text_version() {
             editor.context.image_label = None;
             return;
         }
@@ -112,7 +112,7 @@ impl Session {
         let paste = Paste {
             digest,
             id: id.clone(),
-            version: editor.buffer.text_version.clone(),
+            version: editor.buffer.text_version().clone(),
             spans: editor.buffer.spans.clone(),
             mode: editor.mode(),
         };
@@ -136,14 +136,14 @@ impl Session {
 
     pub(super) fn finish_remote_image(&mut self, call: Call, result: Result<String>) -> bool {
         let Args::Image(image) = call.args else { unreachable!() };
-        let active = self.active().buffer.document_id.clone();
+        let active = self.active().buffer.document_id().clone();
         let Some(editor) = self
             .all_tabs_mut()
             .find(|e| e.persistent_document_id() == call.source.as_deref())
         else {
             return false;
         };
-        let same_document = active == editor.buffer.document_id
+        let same_document = &active == editor.buffer.document_id()
             && editor.mode().is_editing()
             && editor.japanese_active_clause().is_none()
             && editor.context.remote.as_ref().is_some_and(|binding| {
@@ -157,7 +157,7 @@ impl Session {
             };
             let Some((spans, mode)) = label.sent else { return false };
             if !same_document
-                || label.version != editor.buffer.text_version
+                || &label.version != editor.buffer.text_version()
                 || stem != label.stem
                 || spans != editor.buffer.spans
                 || mode != editor.mode()
@@ -189,7 +189,7 @@ impl Session {
                 return Err(Error::other("Invalid owner image name"));
             }
             if !same_document
-                || editor.buffer.text_version != paste.version
+                || editor.buffer.text_version() != &paste.version
                 || editor.buffer.spans != paste.spans
                 || editor.mode() != paste.mode
             {

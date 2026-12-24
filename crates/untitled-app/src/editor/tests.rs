@@ -154,7 +154,7 @@ fn command_completion_shows_shortcuts_for_the_active_frontend() {
 fn goto_command_and_numeric_shorthand_move_to_logical_lines() {
     let text = "長い行abc\r\nsecond\r\nthird\r\n";
     let mut e = Editor {
-        buffer: Buffer { text: text.to_owned().into(), ..Default::default() },
+        buffer: Buffer::new(text.to_owned().into()),
         wrap_cols: 4,
         ..Default::default()
     };
@@ -194,11 +194,11 @@ fn small_edits_can_undo_past_64_steps() {
     for _ in 0..128 {
         e.key(K::Char('u'));
     }
-    assert_eq!(e.buffer.text.as_str(), "");
+    assert_eq!(e.buffer.text(), "");
     for _ in 0..128 {
         e.key(K::Char('U'));
     }
-    assert_eq!(e.buffer.text.as_str(), "猫".repeat(128));
+    assert_eq!(e.buffer.text(), "猫".repeat(128));
 }
 
 #[test]
@@ -209,24 +209,21 @@ fn large_edits_evict_old_steps_but_remain_reversible() {
     e.replace(0, 0, &half);
     e.key(K::Char('u'));
     e.key(K::Char('u'));
-    assert_eq!(e.buffer.text.as_str(), half);
+    assert_eq!(e.buffer.text(), half);
     e.key(K::Char('U'));
     e.key(K::Char('%'));
     e.key(K::Char('d')); // deleting the whole document exceeds the budget
     e.key(K::Char('u'));
     e.key(K::Char('u'));
-    assert_eq!(e.buffer.text.as_str(), half.repeat(2));
+    assert_eq!(e.buffer.text(), half.repeat(2));
     e.key(K::Char('U'));
-    assert!(e.buffer.text.is_empty());
+    assert!(e.buffer.text().is_empty());
 }
 
 #[test]
 fn page_motion_uses_display_rows_not_logical_lines() {
     let mut e = Editor {
-        buffer: Buffer {
-            text: "abcdefghijklmnopqrstuvwxyz".to_owned().into(),
-            ..Default::default()
-        },
+        buffer: Buffer::new("abcdefghijklmnopqrstuvwxyz".to_owned().into()),
         wrap_cols: 2,
         rows: 4,
         ..Default::default()
@@ -245,10 +242,7 @@ fn page_motion_uses_display_rows_not_logical_lines() {
 #[test]
 fn wheel_scroll_leaves_room_below_the_last_display_row() {
     let mut e = Editor {
-        buffer: Buffer {
-            text: "abcdefg".to_owned().into(),
-            ..Default::default()
-        },
+        buffer: Buffer::new("abcdefg".to_owned().into()),
         wrap_cols: 2,
         rows: 3,
         ..Default::default()
@@ -269,16 +263,13 @@ fn wheel_scroll_leaves_room_below_the_last_display_row() {
 fn delete_inclusive_selection_in_either_direction() {
     for keys in ["lvld", "llvhd"] {
         let mut editor = Editor {
-            buffer: Buffer {
-                text: "aか\u{3099}👩‍💻z\r\n".to_owned().into(),
-                ..Default::default()
-            },
+            buffer: Buffer::new("aか\u{3099}👩‍💻z\r\n".to_owned().into()),
             ..Default::default()
         };
         for c in keys.chars() {
             editor.key(K::Char(c));
         }
-        assert_eq!(editor.buffer.text.as_str(), "az\r\n");
+        assert_eq!(editor.buffer.text(), "az\r\n");
     }
 }
 
@@ -286,10 +277,7 @@ fn delete_inclusive_selection_in_either_direction() {
 fn join_selects_inserted_spaces_once_across_ranges() {
     let original = "猫猫\r\n\t犬\r\n  \r\n　魚";
     let mut e = Editor {
-        buffer: Buffer {
-            text: original.to_owned().into(),
-            ..Default::default()
-        },
+        buffer: Buffer::new(original.to_owned().into()),
         ..Default::default()
     };
     for c in "%s猫".chars() {
@@ -297,27 +285,24 @@ fn join_selects_inserted_spaces_once_across_ranges() {
     }
     e.key(K::Enter);
     e.key(K::Char('J'));
-    assert_eq!(e.buffer.text.as_str(), "猫猫 犬\r\n  \r\n　魚");
+    assert_eq!(e.buffer.text(), "猫猫 犬\r\n  \r\n　魚");
     e.key(K::Char('u'));
     for c in "%J".chars() {
         e.key(K::Char(c));
     }
-    assert_eq!(e.buffer.text.as_str(), "猫猫 犬 　魚");
+    assert_eq!(e.buffer.text(), "猫猫 犬 　魚");
     e.key(K::Char('d'));
-    assert_eq!(e.buffer.text.as_str(), "猫猫犬　魚");
+    assert_eq!(e.buffer.text(), "猫猫犬　魚");
     for c in "uu".chars() {
         e.key(K::Char(c));
     }
-    assert_eq!(e.buffer.text.as_str(), original);
+    assert_eq!(e.buffer.text(), original);
 }
 
 #[test]
 fn auto_pairs_follow_each_insertion_point() {
     let mut e = Editor {
-        buffer: Buffer {
-            text: "猫: x/犬:y".to_owned().into(),
-            ..Default::default()
-        },
+        buffer: Buffer::new("猫: x/犬:y".to_owned().into()),
         ..Default::default()
     };
     for c in "%s:".chars() {
@@ -327,25 +312,22 @@ fn auto_pairs_follow_each_insertion_point() {
     for c in "a(".chars() {
         e.key(K::Char(c));
     }
-    assert_eq!(e.buffer.text.as_str(), "猫:() x/犬:(y");
+    assert_eq!(e.buffer.text(), "猫:() x/犬:(y");
     e.key(K::Backspace);
-    assert_eq!(e.buffer.text.as_str(), "猫: x/犬:y");
+    assert_eq!(e.buffer.text(), "猫: x/犬:y");
     for c in "(a)b".chars() {
         e.key(K::Char(c));
     }
-    assert_eq!(e.buffer.text.as_str(), "猫:(a)b x/犬:(a)by");
+    assert_eq!(e.buffer.text(), "猫:(a)b x/犬:(a)by");
     e.key(K::Esc);
     e.key(K::Char('u'));
-    assert_eq!(e.buffer.text.as_str(), "猫: x/犬:y");
+    assert_eq!(e.buffer.text(), "猫: x/犬:y");
 }
 
 #[test]
 fn composition_at_two_selections_restores_as_one_edit() {
     let mut e = Editor {
-        buffer: Buffer {
-            text: "猫犬/猫犬".to_owned().into(),
-            ..Default::default()
-        },
+        buffer: Buffer::new("猫犬/猫犬".to_owned().into()),
         ..Default::default()
     };
     for c in "%s猫犬".chars() {
@@ -361,10 +343,10 @@ fn composition_at_two_selections_restores_as_one_edit() {
     assert_eq!(mark, 13..19);
     e.key(K::Esc);
     e.key(K::Char('u'));
-    assert_eq!((e.buffer.text.as_str(), e.buffer.head), ("猫犬/猫犬", 7));
+    assert_eq!((e.buffer.text(), e.buffer.head), ("猫犬/猫犬", 7));
     e.key(K::Char(','));
     e.key(K::Char('U'));
-    assert_eq!((e.buffer.text.as_str(), e.buffer.head), ("仮名猫犬/仮名猫犬", 16));
+    assert_eq!((e.buffer.text(), e.buffer.head), ("仮名猫犬/仮名猫犬", 16));
     assert_eq!(e.buffer.highlight(3), Some(false));
     assert_eq!(e.buffer.highlight(16), Some(true));
 }
@@ -373,17 +355,11 @@ fn composition_at_two_selections_restores_as_one_edit() {
 fn yank_across_buffers_adapts_line_endings_and_selection_count() {
     let mut register = Vec::new();
     let mut source = Editor {
-        buffer: Buffer {
-            text: "猫\n犬\n".to_owned().into(),
-            ..Default::default()
-        },
+        buffer: Buffer::new("猫\n犬\n".to_owned().into()),
         ..Default::default()
     };
     let mut dest = Editor {
-        buffer: Buffer {
-            text: "a\r\nb\r\nc\r\n".to_owned().into(),
-            ..Default::default()
-        },
+        buffer: Buffer::new("a\r\nb\r\nc\r\n".to_owned().into()),
         ..Default::default()
     };
     let mut send = |e: &mut Editor, keys: &str| {
@@ -393,9 +369,9 @@ fn yank_across_buffers_adapts_line_endings_and_selection_count() {
     };
     send(&mut source, "%s.\\n\ny");
     send(&mut dest, "%s[a-c]\n)2p");
-    assert_eq!(dest.buffer.text.as_str(), "a\r\n猫\r\n猫\r\nb\r\n犬\r\n犬\r\nc\r\n犬\r\n犬\r\n");
+    assert_eq!(dest.buffer.text(), "a\r\n猫\r\n猫\r\nb\r\n犬\r\n犬\r\nc\r\n犬\r\n犬\r\n");
     send(&mut dest, "u");
-    assert_eq!(dest.buffer.text.as_str(), "a\r\nb\r\nc\r\n");
+    assert_eq!(dest.buffer.text(), "a\r\nb\r\nc\r\n");
 }
 
 #[test]
@@ -407,7 +383,7 @@ fn counted_j_and_k_follow_line_numbers_even_with_an_explicit_one() {
         for key in keys.chars() {
             e.key(K::Char(key));
         }
-        assert!(e.buffer.text[e.buffer.head..].starts_with(expected), "{keys}");
+        assert!(e.buffer.text()[e.buffer.head..].starts_with(expected), "{keys}");
     }
 }
 
@@ -415,12 +391,12 @@ fn counted_j_and_k_follow_line_numbers_even_with_an_explicit_one() {
 fn wrapped_navigation_keeps_graphemes_and_logical_lines_intact() {
     let text = "abc👩‍💻か\u{3099}Z\r\nnext";
     let mut e = Editor {
-        buffer: Buffer { text: text.to_owned().into(), ..Default::default() },
+        buffer: Buffer::new(text.to_owned().into()),
         wrap_cols: 4,
         ..Default::default()
     };
     e.key(K::Char('j'));
-    assert_eq!(&e.buffer.text[e.buffer.head..], "👩‍💻か\u{3099}Z\r\nnext");
+    assert_eq!(&e.buffer.text()[e.buffer.head..], "👩‍💻か\u{3099}Z\r\nnext");
     e.key(K::Char('g'));
     e.key(K::Char('j'));
     assert!(e.buffer.head >= text.find("next").unwrap());
@@ -432,7 +408,7 @@ fn wrapped_navigation_keeps_graphemes_and_logical_lines_intact() {
             .collect::<Vec<_>>(),
         [1, 2]
     );
-    assert_eq!(e.buffer.text.as_str(), text);
+    assert_eq!(e.buffer.text(), text);
 }
 
 #[test]
@@ -467,10 +443,7 @@ fn hanging_indent_survives_row_restarts_edits_and_margin_clicks() {
 #[test]
 fn wrapped_motion_tracks_reload_undo_and_resize() {
     let mut e = Editor {
-        buffer: Buffer {
-            text: "abcdefghi".to_owned().into(),
-            ..Default::default()
-        },
+        buffer: Buffer::new("abcdefghi".to_owned().into()),
         wrap_cols: 4,
         ..Default::default()
     };
@@ -522,7 +495,7 @@ fn input_origins_follow_review_and_manual_edits_through_history() {
     e.clipboard_paste("猫 old 犬".into());
     let origins = |e: &Editor| {
         e.buffer
-            .text
+            .text()
             .char_indices()
             .map(|(at, _)| e.buffer.input_origin(at))
             .collect::<Vec<_>>()
@@ -533,10 +506,10 @@ fn input_origins_follow_review_and_manual_edits_through_history() {
     assert_eq!(e.buffer.typed_percent(), Some(0));
     assert!(e.apply_review_edits(&[(0..11, "猫 old 犬", "猫 NEW 犬")]));
     let accepted = [paste, paste, review, review, review, paste, paste];
-    assert_eq!(e.buffer.text.as_str(), "猫 NEW 犬");
+    assert_eq!(e.buffer.text(), "猫 NEW 犬");
     assert_eq!(origins(&e), accepted);
     e.replace(5, 6, "字");
-    assert_eq!(e.buffer.text.as_str(), "猫 N字W 犬");
+    assert_eq!(e.buffer.text(), "猫 N字W 犬");
     assert_eq!(origins(&e), [paste, paste, review, Some(InputOrigin::Typed), review, paste, paste]);
     assert_eq!(e.buffer.typed_percent(), Some(20));
     e.key(K::Char('u'));
@@ -566,11 +539,11 @@ fn url_paste_wraps_a_mouse_selection_without_retyping_the_label() {
     e.drag_text(0, 0);
     e.release_text(true);
     e.clipboard_paste("https://example.org/a)b".into());
-    assert_eq!(e.buffer.text.as_str(), "[参考資料](<https://example.org/a)b>)です");
+    assert_eq!(e.buffer.text(), "[参考資料](<https://example.org/a)b>)です");
     assert_eq!(e.buffer.input_origin(1), Some(InputOrigin::Typed));
     assert_eq!(e.buffer.input_origin(15), Some(InputOrigin::Paste));
     e.key(K::Char('u'));
-    assert_eq!(e.buffer.text.as_str(), "参考資料です");
+    assert_eq!(e.buffer.text(), "参考資料です");
     assert_eq!(e.external_selection(), 0..12);
 }
 
@@ -587,12 +560,12 @@ fn url_paste_requires_a_plain_markdown_selection_and_a_single_web_url() {
     ] {
         let mut e = Editor {
             path: path.into(),
-            buffer: Buffer { text: text.to_owned().into(), ..Default::default() },
+            buffer: Buffer::new(text.to_owned().into()),
             ..Default::default()
         };
         e.set_external_selection(selection);
         e.clipboard_paste(value.into());
-        assert_eq!(e.buffer.text.as_str(), expected, "{path}: {text}");
+        assert_eq!(e.buffer.text(), expected, "{path}: {text}");
     }
 }
 
@@ -604,18 +577,15 @@ fn space_p_pastes_markdown_in_one_undo_step() {
         assert!(matches!(request, named::ClipboardRequest::ReadMarkdown));
         Ok("**確認**\n\n- 資料".into())
     }));
-    assert_eq!(e.buffer.text.as_str(), "**確認**\n\n- 資料");
+    assert_eq!(e.buffer.text(), "**確認**\n\n- 資料");
     e.key(K::Char('u'));
-    assert_eq!(e.buffer.text.as_str(), "");
+    assert_eq!(e.buffer.text(), "");
 }
 
 #[test]
 fn clipboard_paste_inserts_at_each_caret_and_keeps_the_register() {
     let mut e = Editor {
-        buffer: Buffer {
-            text: "a猫\r\nb犬".to_owned().into(),
-            ..Default::default()
-        },
+        buffer: Buffer::new("a猫\r\nb犬".to_owned().into()),
         ..Default::default()
     };
     let mut register = Vec::new();
@@ -624,10 +594,10 @@ fn clipboard_paste_inserts_at_each_caret_and_keeps_the_register() {
     }
     e.clipboard_paste("字\n".into());
     e.key(K::Char('!'));
-    assert_eq!(e.buffer.text.as_str(), "a字\r\n!猫\r\nb字\r\n!犬");
+    assert_eq!(e.buffer.text(), "a字\r\n!猫\r\nb字\r\n!犬");
     e.key(K::Esc);
     e.key(K::Char('u'));
-    assert_eq!(e.buffer.text.as_str(), "a猫\r\nb犬");
+    assert_eq!(e.buffer.text(), "a猫\r\nb犬");
     assert_eq!(register, ["a"]);
 }
 
@@ -645,7 +615,7 @@ fn disabled_ime_leaves_editing_keys_and_mode_alone() {
         assert!(!e.japanese_key(key, KeyModifiers::NONE));
         e.key(key);
     }
-    assert_eq!(e.buffer.text.as_str(), "kana");
+    assert_eq!(e.buffer.text(), "kana");
     assert!(!e.japanese_enabled());
     assert!(e.japanese_preedit().is_none());
     assert!(e.japanese_active_clause().is_none());
@@ -655,10 +625,7 @@ fn disabled_ime_leaves_editing_keys_and_mode_alone() {
 #[test]
 fn normal_f2_starts_japanese_insert_and_undo_restores_the_selection() {
     let mut e = Editor {
-        buffer: Buffer {
-            text: "xyz".to_owned().into(),
-            ..Default::default()
-        },
+        buffer: Buffer::new("xyz".to_owned().into()),
         ..Default::default()
     };
     e.key(K::Char('l'));
@@ -671,13 +638,13 @@ fn normal_f2_starts_japanese_insert_and_undo_restores_the_selection() {
     assert_eq!(e.japanese_preedit().as_deref(), Some("日本語"));
     assert!(!e.can_suggest());
     assert!(e.japanese_key(K::F(2), KeyModifiers::NONE));
-    assert_eq!(e.buffer.text.as_str(), "x日本語yz");
+    assert_eq!(e.buffer.text(), "x日本語yz");
     assert_eq!(e.buffer.typed_percent(), Some(100));
     assert!(!e.japanese_enabled());
     assert!(e.mode() == Mode::Insert);
     e.key(K::Esc);
     e.key(K::Char('u'));
-    assert_eq!(e.buffer.text.as_str(), "xyz");
+    assert_eq!(e.buffer.text(), "xyz");
     assert_eq!(e.buffer.head, 1);
     assert_eq!(e.buffer.typed_percent(), None);
 }
@@ -687,7 +654,7 @@ fn normal_f2_starts_japanese_insert_and_undo_restores_the_selection() {
 fn japanese_regex_prompt_commits_at_the_prompt_cursor_before_selecting_matches() {
     let text = "日本語! English 日本語?";
     let mut e = Editor {
-        buffer: Buffer { text: text.to_owned().into(), ..Default::default() },
+        buffer: Buffer::new(text.to_owned().into()),
         ..Default::default()
     };
     for c in "%s[!?]".chars() {
@@ -709,7 +676,7 @@ fn japanese_regex_prompt_commits_at_the_prompt_cursor_before_selecting_matches()
     e.key(K::Enter);
     assert!(e.mode() == Mode::Normal);
     assert!(!e.japanese_enabled());
-    assert_eq!(e.buffer.text.as_str(), text);
+    assert_eq!(e.buffer.text(), text);
     assert_eq!(e.buffer.cursors(&e.buffer.layout(80)).count(), 2);
 }
 
@@ -717,10 +684,7 @@ fn japanese_regex_prompt_commits_at_the_prompt_cursor_before_selecting_matches()
 #[test]
 fn kana_key_enables_japanese_in_search_and_regex_filters() {
     let mut e = Editor {
-        buffer: Buffer {
-            text: "before 日本語 after".to_owned().into(),
-            ..Default::default()
-        },
+        buffer: Buffer::new("before 日本語 after".to_owned().into()),
         ..Default::default()
     };
     let mods = KeyModifiers::NONE;
@@ -741,7 +705,7 @@ fn kana_key_enables_japanese_in_search_and_regex_filters() {
         assert!(!e.japanese_enabled());
         assert_eq!(e.cmd, "日本語");
         if prompt == '/' {
-            assert_eq!(&e.buffer.text[e.buffer.primary_range()], "日本語");
+            assert_eq!(&e.buffer.text()[e.buffer.primary_range()], "日本語");
         }
         e.key(K::Esc);
         assert!(e.mode() == Mode::Normal);
@@ -752,10 +716,7 @@ fn kana_key_enables_japanese_in_search_and_regex_filters() {
 #[test]
 fn picker_filters_committed_japanese_and_preserves_results_with_ime_on() {
     let mut e = Editor {
-        buffer: Buffer {
-            text: "# 日本語\n# English\n".to_owned().into(),
-            ..Default::default()
-        },
+        buffer: Buffer::new("# 日本語\n# English\n".to_owned().into()),
         ..Default::default()
     };
     e.start_toc();
@@ -870,21 +831,21 @@ fn shift_tap_resumes_kana_after_literal_english() {
     }
     assert_eq!(e.japanese_preedit().as_deref(), Some("to"));
     assert!(e.japanese_key(K::Modifier(ModifierKeyCode::RightShift), M::NONE));
-    assert_eq!(e.buffer.text.as_str(), "GitHub to");
+    assert_eq!(e.buffer.text(), "GitHub to");
     assert!(e.japanese_enabled());
     for c in "wo".chars() {
         assert!(e.japanese_key(K::Char(c), M::NONE));
     }
     assert_eq!(e.japanese_preedit().as_deref(), Some("を"));
     assert!(e.japanese_key(K::Enter, M::NONE));
-    assert_eq!(e.buffer.text.as_str(), "GitHub toを");
+    assert_eq!(e.buffer.text(), "GitHub toを");
     e.key(K::Esc);
     e.key(K::Char('u'));
-    assert_eq!(e.buffer.text.as_str(), "GitHub to");
+    assert_eq!(e.buffer.text(), "GitHub to");
     e.key(K::Char('u'));
-    assert_eq!(e.buffer.text.as_str(), "GitHub ");
+    assert_eq!(e.buffer.text(), "GitHub ");
     e.key(K::Char('u'));
-    assert!(e.buffer.text.is_empty());
+    assert!(e.buffer.text().is_empty());
 }
 
 #[cfg(feature = "ime")]
@@ -903,7 +864,7 @@ fn shift_release_keeps_mixed_readings_pending() {
             let before = e.japanese_preedit().unwrap_or_default().into_owned();
             for c in "EOS".chars() {
                 assert!(e.japanese_key(K::Char(c), M::SHIFT));
-                assert!(e.buffer.text.is_empty());
+                assert!(e.buffer.text().is_empty());
                 if report_release {
                     // Also cover pressing and releasing Shift separately for each letter.
                     assert!(e.japanese_shift_released());
@@ -914,12 +875,12 @@ fn shift_release_keeps_mixed_readings_pending() {
                 assert!(e.japanese_key(K::Char(c), M::NONE));
             }
             assert_eq!(e.japanese_preedit().unwrap(), format!("{before}EOSで"));
-            assert!(e.buffer.text.is_empty());
+            assert!(e.buffer.text().is_empty());
             assert!(e.japanese_key(K::Enter, M::NONE));
-            assert_eq!(e.buffer.text.as_str(), format!("{before}EOSで"));
+            assert_eq!(e.buffer.text(), format!("{before}EOSで"));
             e.key(K::Esc);
             e.key(K::Char('u'));
-            assert!(e.buffer.text.is_empty());
+            assert!(e.buffer.text().is_empty());
         }
     }
 }
@@ -943,7 +904,7 @@ fn mixed_candidates_skip_literal_english_and_cancel_together() {
         assert!(e.japanese_key(K::Char(c), M::SHIFT));
     }
     assert!(e.japanese_active_clause().is_none());
-    assert!(e.buffer.text.is_empty());
+    assert!(e.buffer.text().is_empty());
     for c in "henkan".chars() {
         key(&mut e, K::Char(c));
     }
@@ -958,17 +919,14 @@ fn mixed_candidates_skip_literal_english_and_cancel_together() {
     assert_eq!(e.japanese_preedit().as_deref(), Some("にほんごEOSへんかん"));
     key(&mut e, K::Esc);
     assert!(e.japanese_preedit().is_none());
-    assert!(e.buffer.text.is_empty());
+    assert!(e.buffer.text().is_empty());
 }
 
 #[cfg(feature = "ime")]
 #[test]
 fn japanese_display_maps_wrapped_preedits_back_to_each_document_caret() {
     let mut e = Editor {
-        buffer: Buffer {
-            text: "a猫b犬\r\nc鳥".to_owned().into(),
-            ..Default::default()
-        },
+        buffer: Buffer::new("a猫b犬\r\nc鳥".to_owned().into()),
         wrap_cols: 6,
         ..Default::default()
     };
@@ -998,7 +956,7 @@ fn japanese_display_maps_wrapped_preedits_back_to_each_document_caret() {
     assert_eq!((cells.at(11).row, cells.at(11).col), (1, 3));
     assert_eq!(cells.at(14).row, 2);
     assert_eq!(display.source(cells.text.len()), (original.text.len(), None));
-    assert_eq!(e.buffer.text.as_str(), "a猫b犬\r\nc鳥");
+    assert_eq!(e.buffer.text(), "a猫b犬\r\nc鳥");
 }
 
 #[cfg(feature = "ime")]
@@ -1006,10 +964,7 @@ fn japanese_display_maps_wrapped_preedits_back_to_each_document_caret() {
 fn japanese_candidate_commit_is_one_undo_step_across_carets() {
     let original = "a猫\r\nb犬";
     let mut e = Editor {
-        buffer: Buffer {
-            text: original.to_owned().into(),
-            ..Default::default()
-        },
+        buffer: Buffer::new(original.to_owned().into()),
         ..Default::default()
     };
     for c in "lCi".chars() {
@@ -1020,7 +975,7 @@ fn japanese_candidate_commit_is_one_undo_step_across_carets() {
     for c in "henkan ".chars() {
         assert!(e.japanese_key(K::Char(c), KeyModifiers::NONE));
     }
-    assert_eq!(e.buffer.text.as_str(), "a!猫\r\nb!犬");
+    assert_eq!(e.buffer.text(), "a!猫\r\nb!犬");
     assert_eq!(e.japanese_preedit().as_deref(), Some("変換"));
     assert!(e.japanese_key(K::Char(' '), KeyModifiers::SHIFT)); // wrap backward
     assert!(e.japanese_key(K::Char(' '), KeyModifiers::NONE)); // wrap forward
@@ -1029,20 +984,20 @@ fn japanese_candidate_commit_is_one_undo_step_across_carets() {
         |row| matches!(row, MenuRow::Candidate { text, selected: true, .. } if text == "返還")
     ));
     assert!(e.japanese_key(K::Enter, KeyModifiers::NONE));
-    assert_eq!(e.buffer.text.as_str(), "a!返還猫\r\nb!返還犬");
+    assert_eq!(e.buffer.text(), "a!返還猫\r\nb!返還犬");
     assert!(!e.japanese_key(K::Esc, KeyModifiers::NONE));
     e.key(K::Char('!'));
     e.key(K::Esc);
     e.key(K::Char('u'));
-    assert_eq!(e.buffer.text.as_str(), "a!返還猫\r\nb!返還犬");
+    assert_eq!(e.buffer.text(), "a!返還猫\r\nb!返還犬");
     e.key(K::Char('u'));
-    assert_eq!(e.buffer.text.as_str(), "a!猫\r\nb!犬");
+    assert_eq!(e.buffer.text(), "a!猫\r\nb!犬");
     e.key(K::Char('u'));
-    assert_eq!(e.buffer.text.as_str(), original);
+    assert_eq!(e.buffer.text(), original);
     e.key(K::Char('U'));
-    assert_eq!(e.buffer.text.as_str(), "a!猫\r\nb!犬");
+    assert_eq!(e.buffer.text(), "a!猫\r\nb!犬");
     e.key(K::Char('U'));
-    assert_eq!(e.buffer.text.as_str(), "a!返還猫\r\nb!返還犬");
+    assert_eq!(e.buffer.text(), "a!返還猫\r\nb!返還犬");
 }
 
 #[cfg(feature = "ime")]
@@ -1070,12 +1025,12 @@ fn japanese_live_preedit_survives_arrow_keys_without_committing() {
             assert!(e.japanese_key(key, mods), "{key:?} with {mods:?} reached the editor");
             assert_eq!(e.japanese_preedit().as_deref(), Some("日本語w"));
             assert!(e.japanese_active_clause().is_none());
-            assert!(e.buffer.text.is_empty());
+            assert!(e.buffer.text().is_empty());
         }
     }
     assert!(e.japanese_key(K::Char('o'), M::NONE));
     assert!(e.japanese_key(K::Enter, M::NONE));
-    assert_eq!(e.buffer.text.as_str(), "日本語を");
+    assert_eq!(e.buffer.text(), "日本語を");
     assert!(e.japanese_preedit().is_none());
 }
 
@@ -1108,7 +1063,7 @@ fn japanese_cancellation_never_changes_or_checkpoints_the_document() {
     assert!(key(&mut e, K::F(2)));
     assert!(!key(&mut e, K::Char('a')));
     e.key(K::Char('a'));
-    assert_eq!(e.buffer.text.as_str(), "a");
+    assert_eq!(e.buffer.text(), "a");
 }
 
 #[cfg(feature = "ime")]
@@ -1126,10 +1081,10 @@ fn japanese_input_converts_phrases_and_preserves_unconverted_kana() {
         assert!(key(&mut e, K::Char(c)));
     }
     assert!(key(&mut e, K::Enter));
-    assert_eq!(e.buffer.text.as_str(), "こんにちは、日本語を書きます。");
+    assert_eq!(e.buffer.text(), "こんにちは、日本語を書きます。");
     assert!(key(&mut e, K::Char('n')));
     assert!(key(&mut e, K::Enter));
-    assert!(e.buffer.text.ends_with('ん'));
+    assert!(e.buffer.text().ends_with('ん'));
 }
 
 #[cfg(feature = "ime")]
@@ -1143,12 +1098,12 @@ fn japanese_live_conversion_keeps_the_readable_prefix_before_an_unfinished_sylla
     let preview = e.japanese_preedit().unwrap();
     assert!(preview.starts_with("日本語の"), "{preview}");
     assert!(preview.ends_with('j'), "{preview}");
-    assert!(e.buffer.text.is_empty());
+    assert!(e.buffer.text().is_empty());
     assert!(e.japanese_key(K::Char('i'), KeyModifiers::NONE));
     let preview = e.japanese_preedit().unwrap().into_owned();
     assert!(preview.starts_with("日本語の") && !preview.contains('j'), "{preview}");
     assert!(e.japanese_key(K::Enter, KeyModifiers::NONE));
-    assert_eq!(e.buffer.text.as_str(), preview);
+    assert_eq!(e.buffer.text(), preview);
 }
 
 #[cfg(feature = "ime")]
@@ -1163,15 +1118,15 @@ fn japanese_live_preview_and_english_space_commit_the_displayed_text() {
         ("test", "test", K::Char(' '), "変換test "),
         ("GitHub", "GitHub", K::Enter, "変換test GitHub"),
     ] {
-        let before = e.buffer.text.to_string();
+        let before = e.buffer.text().to_string();
         for c in raw.chars() {
             assert!(e.japanese_key(K::Char(c), M::NONE));
         }
         assert_eq!(e.japanese_preedit().as_deref(), Some(preview));
         assert!(e.menu_rows(12).is_empty());
-        assert_eq!(e.buffer.text.as_str(), before);
+        assert_eq!(e.buffer.text(), before);
         assert!(e.japanese_key(confirm, M::NONE));
-        assert_eq!(e.buffer.text.as_str(), expected);
+        assert_eq!(e.buffer.text(), expected);
     }
 }
 
@@ -1203,7 +1158,7 @@ fn japanese_shift_space_and_transliteration_use_the_same_preedit() {
     let rows = e.menu_rows(4);
     assert_eq!(rows[0], MenuRow::Candidate { text: "返還".into(), selected: true, digit: '1' });
     assert!(e.japanese_key(K::Char('1'), M::NONE));
-    assert_eq!(e.buffer.text.as_str(), "返還");
+    assert_eq!(e.buffer.text(), "返還");
 }
 
 #[cfg(feature = "ime")]
@@ -1232,10 +1187,10 @@ fn japanese_symbol_sequences_and_explicit_language_switches() {
     assert_eq!(e.japanese_preedit().as_deref(), Some("日本語"));
     assert!(e.japanese_key(K::F(13), M::NONE));
     assert!(!e.japanese_enabled());
-    assert_eq!(e.buffer.text.as_str(), "・…←↓↑→日本語");
+    assert_eq!(e.buffer.text(), "・…←↓↑→日本語");
     assert!(!e.japanese_key(K::Char('b'), M::NONE));
     e.key(K::Char('b'));
-    assert_eq!(e.buffer.text.as_str(), "・…←↓↑→日本語b");
+    assert_eq!(e.buffer.text(), "・…←↓↑→日本語b");
 }
 
 #[cfg(feature = "ime")]
@@ -1261,13 +1216,13 @@ fn japanese_punctuation_opens_candidates_and_fullwidth_input_stays_halfwidth() {
         assert!(e.japanese_key(K::Esc, M::NONE));
         assert!(e.japanese_key(K::Esc, M::NONE));
     }
-    assert!(e.buffer.text.is_empty());
+    assert!(e.buffer.text().is_empty());
     for c in "ａＢ１２".chars() {
         assert!(e.japanese_key(K::Char(c), M::NONE));
     }
     assert_eq!(e.japanese_preedit().as_deref(), Some("aB12"));
     assert!(e.japanese_key(K::Enter, M::NONE));
-    assert_eq!(e.buffer.text.as_str(), "aB12");
+    assert_eq!(e.buffer.text(), "aB12");
 }
 
 #[cfg(feature = "ime")]
@@ -1282,24 +1237,24 @@ fn typing_after_japanese_punctuation_confirms_the_selected_candidate() {
     let selected = e.japanese_preedit().unwrap().into_owned();
     assert_ne!(selected, "日本語。");
     assert!(selected.ends_with('。'));
-    assert!(e.buffer.text.is_empty());
+    assert!(e.buffer.text().is_empty());
     for c in "henkan".chars() {
         assert!(e.japanese_key(K::Char(c), M::NONE));
     }
-    assert_eq!(e.buffer.text.as_str(), selected);
+    assert_eq!(e.buffer.text(), selected);
     assert_eq!(e.japanese_preedit().as_deref(), Some("変換"));
     assert!(e.japanese_active_clause().is_none());
     assert!(e.japanese_key(K::Enter, M::NONE));
-    assert_eq!(e.buffer.text.as_str(), format!("{selected}変換"));
+    assert_eq!(e.buffer.text(), format!("{selected}変換"));
     e.key(K::Esc);
     e.key(K::Char('u'));
-    assert_eq!(e.buffer.text.as_str(), selected);
+    assert_eq!(e.buffer.text(), selected);
     e.key(K::Char('u'));
-    assert!(e.buffer.text.is_empty());
+    assert!(e.buffer.text().is_empty());
     e.key(K::Char('U'));
-    assert_eq!(e.buffer.text.as_str(), selected);
+    assert_eq!(e.buffer.text(), selected);
     e.key(K::Char('U'));
-    assert_eq!(e.buffer.text.as_str(), format!("{selected}変換"));
+    assert_eq!(e.buffer.text(), format!("{selected}変換"));
 }
 
 #[cfg(feature = "ime")]
@@ -1320,7 +1275,7 @@ fn japanese_tabs_cycle_over_literal_runs_in_both_directions() {
             let text = e.japanese_preedit().unwrap();
             assert_eq!(text, "日本語X変換Y学校");
             assert_eq!(&text[e.japanese_active_clause().unwrap()], clause);
-            assert!(e.buffer.text.is_empty());
+            assert!(e.buffer.text().is_empty());
         }
     }
 }
@@ -1378,7 +1333,7 @@ fn japanese_clause_focus_resize_and_cancel_leave_the_buffer_untouched() {
     ] {
         assert!(e.japanese_key(key, modifiers));
         assert_eq!(snapshot(&mut e), before);
-        assert!(e.buffer.text.is_empty());
+        assert!(e.buffer.text().is_empty());
     }
     assert!(e.japanese_key(K::Up, M::NONE));
     assert_eq!(focused(&e), edited);
@@ -1389,7 +1344,7 @@ fn japanese_clause_focus_resize_and_cancel_leave_the_buffer_untouched() {
     assert!(e.japanese_key(K::Esc, M::NONE));
     assert_eq!(e.japanese_preedit().as_deref(), Some("きょうはいいてんきですね"));
     assert!(e.japanese_active_clause().is_none());
-    assert!(e.buffer.text.is_empty());
+    assert!(e.buffer.text().is_empty());
     assert!(e.japanese_key(K::Esc, M::NONE));
     assert!(!e.japanese_key(K::Tab, M::NONE));
 }
@@ -1406,10 +1361,7 @@ fn japanese_word_motions_distinguish_scripts_but_long_words_join_them() {
         ("v2wy", "日本語を"),
     ] {
         let mut e = Editor {
-            buffer: Buffer {
-                text: "日本語をテストRust".to_owned().into(),
-                ..Default::default()
-            },
+            buffer: Buffer::new("日本語をテストRust".to_owned().into()),
             ..Default::default()
         };
         let mut register = Vec::new();

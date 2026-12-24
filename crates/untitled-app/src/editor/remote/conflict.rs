@@ -79,7 +79,7 @@ impl Session {
                 return Err(Error::other("Manuscript changed; compare again"));
             }
             let comparison = Comparison {
-                version: editor.buffer.text_version.clone(),
+                version: editor.buffer.text_version().clone(),
                 binding: binding.clone(),
                 base,
                 text,
@@ -103,7 +103,7 @@ impl Session {
 
 impl Comparison {
     pub(in crate::editor) fn restore(self, editor: &mut Editor) {
-        if editor.buffer.text_version != self.version
+        if editor.buffer.text_version() != &self.version
             || editor.context.remote.as_ref().is_none_or(|binding| {
                 binding.workspace != self.binding.workspace
                     || binding.path != self.binding.path

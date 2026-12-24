@@ -158,7 +158,7 @@ impl Session {
                 FileOperation::Move {
                     from: from.replace(MAIN_SEPARATOR, "/"),
                     path,
-                    text: tab.buffer.text.clone(),
+                    text: tab.buffer.snapshot(),
                 }
             }
             _ => unreachable!(),
@@ -206,7 +206,7 @@ impl Session {
             FileOperation::Create { .. } => (None, None),
             FileOperation::SaveScratch { .. } => {
                 let tab = self.tabs.get(self.panes.active()).ok_or_else(stale)?;
-                if !tab.is_project_scratch() || *tab.buffer.text != *text {
+                if !tab.is_project_scratch() || *tab.buffer.text() != *text {
                     return Err(stale());
                 }
                 (Some(tab), None)
@@ -217,7 +217,7 @@ impl Session {
                 let tab = self.tabs.iter().find(|e| e.path == from);
                 if parked(&from)
                     || tab.is_some_and(|e| e.buffer.baseline.as_ref() != Some(&disk))
-                    || tab.map_or(&disk, |e| &e.buffer.text).as_ref() != text
+                    || tab.map_or(&disk, |e| e.buffer.shared_text()).as_ref() != text
                 {
                     return Err(stale());
                 }
@@ -418,7 +418,7 @@ fn project_file_commands_create_move_and_save_in_place() -> Result<()> {
         assert_eq!(s.active().path, root.path().join(path));
         assert_eq!(fs::read_to_string(&s.active().path)?, "");
         assert!(s.active().buffer.document_id() == &id);
-        assert_eq!(s.active().buffer.text.as_str(), "雨");
+        assert_eq!(s.active().buffer.text(), "雨");
         assert!(s.active().buffer.dirty);
     }
     s.builtin(Builtin::NewInProject, "");

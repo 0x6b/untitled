@@ -121,7 +121,7 @@ impl Editor {
         history.join(
             self.journal.as_ref().unwrap().prepare_graph(&self.buffer)()?,
             j.current,
-            &self.buffer.text,
+            self.buffer.text(),
             submitted,
         )
     }

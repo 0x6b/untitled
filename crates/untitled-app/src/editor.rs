@@ -409,7 +409,7 @@ pub struct GhostTextSource {
 
 impl Editor {
     pub fn from_text(text: String) -> Self {
-        let mut buffer = Buffer { text: Arc::new(text), ..Buffer::default() };
+        let mut buffer = Buffer::new(Arc::new(text));
         buffer.normalize();
         Self { buffer, ..Self::default() }
     }

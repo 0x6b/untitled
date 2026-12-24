@@ -5,6 +5,7 @@ use std::fs::write;
 use std::{io::ErrorKind, iter::once};
 
 use blake3::Hash;
+use jiff::Timestamp;
 #[cfg(test)]
 use tempfile::NamedTempFile;
 use tempfile::TempPath;
@@ -64,7 +65,7 @@ impl Editor {
 
     pub fn check_image_label(&mut self) {
         let Some(image) = &self.context.pasted_image else { return };
-        let before = self.buffer.text.get(image.start..self.buffer.head);
+        let before = self.buffer.text().get(image.start..self.buffer.head);
         if before.is_none_or(|s| s.contains([']', '\n', '\r'])) {
             self.finish_image_label(false);
         }
@@ -74,7 +75,7 @@ impl Editor {
         let Some(PastedImage { start, name, digest }) = self.context.pasted_image.take() else {
             return false;
         };
-        let text = &self.buffer.text;
+        let text = self.buffer.text();
         let Some(tail) = text.get(start..) else { return false };
         let Some((label, _)) = tail.split_once(&format!("](./images/{name})")) else {
             return false;
@@ -137,7 +138,7 @@ impl Editor {
         // The reply must still belong to the unpublished paste undo group.
         if self.buffer.undo.is_empty()
             || self.buffer.published()
-            || self.buffer.text.get(at..at + name.len()) != Some(name)
+            || self.buffer.text().get(at..at + name.len()) != Some(name)
         {
             return;
         }
@@ -153,7 +154,7 @@ impl Editor {
             &tx,
             Placement::Transaction,
             form,
-            (UndoStep::Continue, Some(InputOrigin::Paste), jiff::Timestamp::now().as_millisecond()),
+            (UndoStep::Continue, Some(InputOrigin::Paste), Timestamp::now().as_millisecond()),
         );
     }
 }
@@ -176,15 +177,15 @@ fn image_label_renames_once_and_undo_never_restores_the_old_path() -> Result<()>
     }
     e.key(K::Enter);
     let expected = "![港/灯台](./images/stamp-港-灯台-2.png)";
-    assert_eq!(e.buffer.text.as_str(), expected);
+    assert_eq!(e.buffer.text(), expected);
     assert_eq!(e.buffer.head, expected.len());
     assert!(!dir.join("stamp.png").exists());
     assert!(dir.join("stamp-港-灯台-2.png").is_file());
     assert_eq!(std::fs::read_to_string(dir.join("stamp-港-灯台.png"))?, "original");
     e.key(K::Esc);
     e.key(K::Char('u'));
-    assert!(e.buffer.text.is_empty());
+    assert!(e.buffer.text().is_empty());
     e.key(K::Char('U'));
-    assert_eq!(e.buffer.text.as_str(), expected);
+    assert_eq!(e.buffer.text(), expected);
     Ok(())
 }

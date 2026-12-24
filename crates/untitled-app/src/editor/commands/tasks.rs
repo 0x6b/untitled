@@ -5,7 +5,7 @@ use super::*;
 impl Editor {
     /// Match the line-based ToggleTask command, not just a click inside the checkbox.
     pub fn task_at(&self, byte: usize) -> bool {
-        let text = self.buffer.text.as_str();
+        let text = self.buffer.text();
         if byte >= text.len() {
             return false;
         }
@@ -20,7 +20,8 @@ impl Editor {
     }
 
     pub fn toggle_task_at(&mut self, at: usize) {
-        let Some(value) = self.buffer.markdown.task_at(&self.buffer.text, at) else { return };
+        let (text, markdown) = self.buffer.markdown();
+        let Some(value) = markdown.task_at(text, at) else { return };
         let doc = self.buffer.document();
         let changes = BTreeMap::from([(doc.byte_to_char(at), value)]);
         self.apply_tasks(doc, changes);
@@ -29,10 +30,10 @@ impl Editor {
     pub(crate) fn toggle_tasks(&mut self, at_cursor: bool) {
         let doc = self.buffer.document();
         let sel = self.buffer.selection(&doc);
-        let text = self.buffer.text.as_str();
+        let (text, markdown) = self.buffer.markdown();
         let mut changes = BTreeMap::new();
         let mut check = |at| {
-            if let Some(value) = self.buffer.markdown.task_at(text, at) {
+            if let Some(value) = markdown.task_at(text, at) {
                 changes.insert(doc.byte_to_char(at), value);
             }
         };

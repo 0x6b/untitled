@@ -890,7 +890,7 @@ impl Session {
         match self.remote_status(e) {
             Some(RemoteStatus::Saving) => {
                 let key = e.persistent_document_id().unwrap().to_owned();
-                let version = Arc::downgrade(&e.buffer.text);
+                let version = Arc::downgrade(e.buffer.shared_text());
                 self.network.save_after_write.insert(key, version);
                 return Ok(false);
             }

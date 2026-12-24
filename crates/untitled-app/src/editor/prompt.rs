@@ -8,10 +8,7 @@ use super::*;
 #[test]
 fn editing_a_search_updates_its_match_and_cancel_restores_the_cursor() {
     let mut e = Editor {
-        buffer: Buffer {
-            text: "A 犬 e\u{301}猫".to_owned().into(),
-            ..Default::default()
-        },
+        buffer: Buffer::new("A 犬 e\u{301}猫".to_owned().into()),
         ..Default::default()
     };
     e.key(K::Char('/'));

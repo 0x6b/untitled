@@ -75,6 +75,14 @@ impl Buffer {
         *self.has_crlf.get_or_init(|| self.text.contains("\r\n"))
     }
 
+    pub fn shared_text(&self) -> &Arc<String> {
+        &self.text
+    }
+
+    pub fn markdown(&mut self) -> (&str, &mut Markdown) {
+        (&self.text, &mut self.markdown)
+    }
+
     pub fn snapshot(&self) -> Arc<String> {
         self.text.clone()
     }

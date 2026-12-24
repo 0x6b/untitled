@@ -38,12 +38,11 @@ impl Editor {
         if query != &self.cmd || query.is_empty() {
             return None;
         }
-        Some(*preview.matches.get_or_init(|| {
-            regex
-                .find_iter(Input::new(self.buffer.text.as_str()))
-                .take(1001)
-                .count()
-        }))
+        Some(
+            *preview
+                .matches
+                .get_or_init(|| regex.find_iter(Input::new(self.buffer.text())).take(1001).count()),
+        )
     }
 
     pub fn preview_search(&mut self) {
@@ -113,7 +112,7 @@ impl Editor {
         let mut sel = self.buffer.selection(&doc);
         for _ in 0..count {
             let primary = sel.primary();
-            let input = || Input::new(self.buffer.text.as_str());
+            let input = || Input::new(self.buffer.text());
             let m = if reverse {
                 re.find_iter(input().range(..doc.char_to_byte(primary.from())))
                     .last()
@@ -140,10 +139,7 @@ impl Editor {
 fn selected_search_distinguishes_whole_words_from_substrings() {
     for (bounded, expected) in [(true, 8), (false, 3)] {
         let mut e = Editor {
-            buffer: Buffer {
-                text: "a cat x a".to_owned().into(),
-                ..Default::default()
-            },
+            buffer: Buffer::new("a cat x a".to_owned().into()),
             ..Default::default()
         };
         if bounded {
@@ -159,10 +155,7 @@ fn selected_search_distinguishes_whole_words_from_substrings() {
 #[test]
 fn search_previews_wraps_and_restores_cancelled_selections() {
     let mut e = Editor {
-        buffer: Buffer {
-            text: "猫 Cat 犬 cat".to_owned().into(),
-            ..Default::default()
-        },
+        buffer: Buffer::new("猫 Cat 犬 cat".to_owned().into()),
         ..Default::default()
     };
     for c in "/ca.".chars() {

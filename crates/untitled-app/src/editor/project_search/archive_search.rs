@@ -100,7 +100,7 @@ pub(super) fn archived(
             if (!doc.closed && !scope.all_scratch) || kind != Kind::Scratch {
                 continue;
             }
-            for (line, content) in editor.buffer.text.lines().enumerate() {
+            for (line, content) in editor.buffer.text().lines().enumerate() {
                 if cancelled.load(Relaxed) {
                     return Ok(());
                 }
@@ -128,7 +128,7 @@ pub(super) fn archived(
             };
             text.into()
         } else {
-            editor.buffer.text.clone()
+            editor.buffer.snapshot()
         };
         let mut seen = HashSet::new();
         for content in current.lines() {

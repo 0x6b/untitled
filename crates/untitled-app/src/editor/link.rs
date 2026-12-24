@@ -200,7 +200,7 @@ impl Editor {
     }
 
     pub fn code_at_cursor(&self) -> Option<String> {
-        let mut events = Parser::new(&self.buffer.text).into_offset_iter();
+        let mut events = Parser::new(self.buffer.text()).into_offset_iter();
         events.find(|(event, range)| {
             matches!(event, Event::Start(Tag::CodeBlock(_))) && range.contains(&self.buffer.head())
         })?;
@@ -217,7 +217,7 @@ impl Editor {
 
     /// Return the innermost destination before path resolution, and whether it's an image.
     pub fn link_at(&self, byte: usize) -> Option<(String, bool)> {
-        Parser::new(&self.buffer.text)
+        Parser::new(self.buffer.text())
             .into_offset_iter()
             .filter(|(_, range)| range.contains(&byte))
             .filter_map(|(event, range)| match event {
@@ -228,7 +228,7 @@ impl Editor {
             .min_by_key(|(len, ..)| *len)
             .map(|(_, url, image)| (url.into_string(), image))
             .or_else(|| {
-                let text = self.buffer.text.as_str();
+                let text = self.buffer.text();
                 let start = text
                     .get(..byte)?
                     .rfind(char::is_whitespace)
@@ -240,7 +240,7 @@ impl Editor {
     }
 
     pub(super) fn jump_to_fragment(&mut self, fragment: &str) -> Result<()> {
-        let text = &self.buffer.text;
+        let text = self.buffer.text();
         let byte = if fragment.is_empty() {
             0
         } else {

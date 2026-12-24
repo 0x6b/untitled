@@ -220,10 +220,7 @@ fn find_and_till_distinguish_direction_count_and_adjacent_targets() {
         ("geglF猫y", "猫z"),
     ] {
         let mut e = Editor {
-            buffer: Buffer {
-                text: "a猫\r\nb猫z".to_owned().into(),
-                ..Default::default()
-            },
+            buffer: Buffer::new("a猫\r\nb猫z".to_owned().into()),
             ..Default::default()
         };
         let mut register = Vec::new();
@@ -253,7 +250,7 @@ fn selects_inside_and_around_text_objects() {
         ("「['猫']」", "3lma「y", "「['猫']」"),
     ] {
         let mut e = Editor {
-            buffer: Buffer { text: text.to_owned().into(), ..Default::default() },
+            buffer: Buffer::new(text.to_owned().into()),
             ..Default::default()
         };
         let mut register = Vec::new();
@@ -269,26 +266,20 @@ fn surround_edits_use_the_same_pair_as_text_objects() {
     for (keys, expected) in [("10lma_md_", "_ before 猫犬"), ("10lmi_mr_(", "_ before (猫犬)")]
     {
         let mut e = Editor {
-            buffer: Buffer {
-                text: "_ before _猫犬_".to_owned().into(),
-                ..Default::default()
-            },
+            buffer: Buffer::new("_ before _猫犬_".to_owned().into()),
             ..Default::default()
         };
         for c in keys.chars() {
             e.key(K::Char(c));
         }
-        assert_eq!(e.buffer.text.as_str(), expected, "{keys}");
+        assert_eq!(e.buffer.text(), expected, "{keys}");
     }
 }
 
 #[test]
 fn edits_surrounds_across_selections_as_one_change() {
     let mut e = Editor {
-        buffer: Buffer {
-            text: "猫\n犬".to_owned().into(),
-            ..Default::default()
-        },
+        buffer: Buffer::new("猫\n犬".to_owned().into()),
         ..Default::default()
     };
     for (keys, expected) in
@@ -297,6 +288,6 @@ fn edits_surrounds_across_selections_as_one_change() {
         for ch in keys.chars() {
             e.key(K::Char(ch));
         }
-        assert_eq!(e.buffer.text.as_str(), expected, "{keys}");
+        assert_eq!(e.buffer.text(), expected, "{keys}");
     }
 }

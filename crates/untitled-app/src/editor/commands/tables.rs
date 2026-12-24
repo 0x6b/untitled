@@ -20,8 +20,8 @@ fn is_table_row(n: &Node<'_>) -> bool {
 
 impl Editor {
     pub(super) fn insert_tab(&mut self, doc: Rope, sel: Selection, back: bool) {
-        let text = self.buffer.text.as_str();
-        let root = self.buffer.markdown.tree(text).root_node();
+        let (text, markdown) = self.buffer.markdown();
+        let root = markdown.tree(text).root_node();
         let mut inserts = BTreeMap::new();
         let mut targets = Vec::with_capacity(sel.len());
         for r in &sel {
@@ -128,7 +128,7 @@ fn table_events(text: &str) -> impl Iterator<Item = (Event<'_>, ops::Range<usize
 
 impl Editor {
     pub fn table_at(&self, byte: usize) -> Option<ops::Range<usize>> {
-        table_events(&self.buffer.text).find_map(|(event, range)| {
+        table_events(self.buffer.text()).find_map(|(event, range)| {
             (matches!(event, Event::Start(Tag::Table(_))) && range.contains(&byte)).then_some(range)
         })
     }
@@ -142,7 +142,7 @@ impl Editor {
     }
 
     pub(crate) fn collapse_tables(&mut self) {
-        self.format_table_rows(0..self.buffer.text.len(), true);
+        self.format_table_rows(0..self.buffer.text().len(), true);
     }
 
     pub fn add_column_right(&mut self, byte: usize) {
@@ -151,7 +151,7 @@ impl Editor {
             return;
         };
         let rows = self.table_rows(scope);
-        let text = self.buffer.text.as_str();
+        let text = self.buffer.text();
         let selected = rows.partition_point(|(r, _)| r.start <= byte).saturating_sub(1);
         let row = &rows[selected].0;
         let pipes = |r: &ops::Range<usize>| {
@@ -199,7 +199,7 @@ impl Editor {
     }
 
     fn table_rows(&self, scope: ops::Range<usize>) -> Vec<(ops::Range<usize>, bool)> {
-        let text = self.buffer.text.as_str();
+        let text = self.buffer.text();
         // Keep container prefixes and original line endings outside the formatter.
         let mut rows = Vec::new();
         for (event, range) in table_events(text) {
@@ -228,7 +228,7 @@ impl Editor {
 
     fn format_table_rows(&mut self, scope: ops::Range<usize>, collapse: bool) {
         let rows = self.table_rows(scope);
-        let text = self.buffer.text.as_str();
+        let text = self.buffer.text();
         let formatted;
         let mut lines = if collapse {
             None
@@ -309,22 +309,22 @@ fn insert_column_in_clicked_table() {
     let text = format!("{before}A | B\r\n> :- | -:\r\n> 猫\\|犬 | 色\r\n");
     let mut e = Editor::from_text(text.clone());
     e.add_column_right(text.find('a').unwrap());
-    assert_eq!(e.buffer.text.as_str(), text);
+    assert_eq!(e.buffer.text(), text);
     e.add_column_right(text.find('犬').unwrap());
     assert_eq!(
-        e.buffer.text.as_str(),
+        e.buffer.text(),
         format!("{before}A |  | B\r\n> :- | --- | -:\r\n> 猫\\|犬 |  | 色\r\n")
     );
-    assert_eq!(&e.buffer.text[e.buffer.head()..], " | 色\r\n");
+    assert_eq!(&e.buffer.text()[e.buffer.head()..], " | 色\r\n");
     e.key(K::Char('u'));
-    assert_eq!(e.buffer.text.as_str(), text);
+    assert_eq!(e.buffer.text(), text);
     e.set_external_selection(text.find('色').unwrap()..text.find('色').unwrap());
     for c in ":add-column-right".chars() {
         e.key(K::Char(c));
     }
     e.key(K::Enter);
     assert_eq!(
-        e.buffer.text.as_str(),
+        e.buffer.text(),
         format!("{before}A | B |  |\r\n> :- | -: | --- |\r\n> 猫\\|犬 | 色 |  |\r\n")
     );
 }
@@ -345,19 +345,19 @@ fn clicked_table_format_preserves_other_blocks_and_is_undoable() {
     }
     e.key(K::Enter);
     assert_eq!(
-        e.buffer.text.as_str(),
+        e.buffer.text(),
         format!("{before}| Name | N |\r\n> | - | -: |\r\n> | 猫 | 42 |\r\n{after}")
     );
     e.key(K::Char('u'));
-    assert_eq!(e.buffer.text.as_str(), text);
+    assert_eq!(e.buffer.text(), text);
     e.set_external_selection(at..at);
     for c in ":format-table".chars() {
         e.key(K::Char(c));
     }
     e.key(K::Enter);
-    assert!(e.buffer.text.starts_with(&format!("{before}| Name")));
-    assert!(e.buffer.text.contains("\r\n> | 猫"));
-    assert!(e.buffer.text.ends_with(after));
+    assert!(e.buffer.text().starts_with(&format!("{before}| Name")));
+    assert!(e.buffer.text().contains("\r\n> | 猫"));
+    assert!(e.buffer.text().ends_with(after));
     e.key(K::Char('u'));
-    assert_eq!(e.buffer.text.as_str(), text);
+    assert_eq!(e.buffer.text(), text);
 }

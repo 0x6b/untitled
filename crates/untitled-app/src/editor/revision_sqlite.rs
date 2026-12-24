@@ -190,7 +190,7 @@ impl Editor {
         let baseline = self.buffer.baseline.clone();
         revisions.current = 0;
         self.journal = Some(journal);
-        self.buffer = Buffer { revisions: Some(revisions), ..Default::default() };
+        self.buffer = Buffer::with_revisions(revisions);
         if let Some(text) = &baseline {
             self.replace_with_origin(0, 0, text, None);
         }
@@ -198,7 +198,7 @@ impl Editor {
             self.buffer.revisions.as_mut().unwrap().retain(revision);
         }
         self.buffer.history_bytes = 0;
-        self.buffer.baseline = baseline.map(|_| self.buffer.text.clone());
+        self.buffer.baseline = baseline.map(|_| self.buffer.snapshot());
         self.buffer.dirty = false;
         self.buffer.spans = Default::default();
         self.mark_disk_revision();
@@ -221,7 +221,7 @@ impl<'a> ClosedTab<'a> {
         if editor.path.as_os_str().is_empty()
             && !editor.ghosttext_connected
             && editor.ghosttext_source.is_none()
-            && editor.buffer.text.is_empty()
+            && editor.buffer.text().is_empty()
             && let Some(journal) = &editor.journal
             && editor.buffer.revisions.as_ref().unwrap().last == 0
             // If chat.sqlite is unavailable, keep the scratch rather than orphan a conversation.
@@ -292,7 +292,7 @@ pub(super) fn prepare_session(
             if !closed
                 && let Some(previous) = prepared.as_ref()
                 && previous.committed.load(Relaxed)
-                && previous.version == b.text_version
+                && &previous.version == b.text_version()
                 && previous.generation == r.generation
                 && previous.view == state.view
             {
@@ -305,7 +305,7 @@ pub(super) fn prepare_session(
             }
             // An in-flight document may still fail or be superseded by this save.
             *prepared = (!closed).then(|| PreparedTab {
-                version: b.text_version.clone(),
+                version: b.text_version().clone(),
                 generation: r.generation,
                 view: state.view.clone(),
                 position: state.position.clone(),
@@ -406,7 +406,7 @@ pub(super) fn decode_editor(state: &[u8]) -> Result<Editor> {
         if editor.buffer.baseline.is_some() {
             return Err(invalid_graph());
         }
-        editor.buffer.baseline = Some(editor.buffer.text.clone());
+        editor.buffer.baseline = Some(editor.buffer.snapshot());
     }
     Ok(editor)
 }
@@ -433,7 +433,7 @@ impl Editor {
         let prepared = (!doc.closed).then(|| {
             let state = CheckpointKind::Sqlite.capture(self);
             PreparedTab {
-                version: self.buffer.text_version.clone(),
+                version: self.buffer.text_version().clone(),
                 generation: 0,
                 view: state.view,
                 position: state.position,
@@ -473,7 +473,7 @@ pub(super) fn reopen_file(path: &Path, mut editor: Editor) -> Result<Editor> {
             editor.journal = Some(journal);
             editor.buffer.revisions = previous.buffer.revisions;
             editor.buffer.undo = previous.buffer.undo;
-            if !editor.validate_history() {
+            if !editor.buffer.validate_history() {
                 return Err(invalid_graph());
             }
             editor.buffer.normalize();
@@ -536,12 +536,13 @@ pub(super) fn recover_document(path: &Path, id: &str) -> Result<Editor> {
         // Scratch and detached GhostText start from the empty root. Use the
         // saved head: a newer revision number may belong to another branch.
         let mut redo = path_to(&graph, current, 0)?;
-        editor.buffer.text =
+        editor.buffer.restore_text(
             Revision::replay(redo.make_contiguous(), String::new(), HistoryDirection::Redo)
                 .ok_or_else(invalid_graph)?
-                .into();
+                .into(),
+        );
     }
-    if !editor.validate_history() {
+    if !editor.buffer.validate_history() {
         return Err(invalid_graph());
     }
     editor.set_mode(Mode::Normal);
@@ -571,9 +572,8 @@ pub fn read(path: &Path, id: &str, target: i64) -> Result<String> {
     }
     let undo = undo.make_contiguous();
     undo.reverse();
-    let ancestor =
-        Revision::replay(undo, editor.buffer.text.as_str().to_owned(), HistoryDirection::Undo)
-            .ok_or_else(invalid_graph)?;
+    let ancestor = Revision::replay(undo, editor.buffer.text().to_owned(), HistoryDirection::Undo)
+        .ok_or_else(invalid_graph)?;
     Revision::replay(redo.make_contiguous(), ancestor, HistoryDirection::Redo)
         .ok_or_else(invalid_graph)
 }

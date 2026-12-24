@@ -68,7 +68,7 @@ impl<'a> CheckedSave<'a> {
         let dictionary = false;
         let formatted = if dictionary {
             #[cfg(feature = "ime")]
-            validate_user_dictionary(&editor.buffer.text)?;
+            validate_user_dictionary(editor.buffer.text())?;
             None
         } else if is_json(&path) {
             None
@@ -84,7 +84,7 @@ impl<'a> CheckedSave<'a> {
         } else {
             None
         };
-        let text = formatted.as_deref().unwrap_or(&editor.buffer.text);
+        let text = formatted.as_deref().unwrap_or(editor.buffer.text());
         if let Err(err) = persist_document(&path, text, expected.as_deref()) {
             if path == editor.path && disk(&path).is_ok_and(|now| now != expected) {
                 editor.disk_conflict = true;
@@ -107,11 +107,7 @@ impl WrittenSave<'_> {
         let editor = self.editor;
         if let Some(fork) = self.fork {
             // Pending proposals and in-flight tool selections belong to the original document.
-            for weak in editor.buffer.tracked_ranges.drain(..) {
-                if let Some(ranges) = weak.upgrade() {
-                    ranges.borrow_mut().fill(None);
-                }
-            }
+            editor.buffer.discard_ranges();
             (editor.journal, editor.buffer.revisions) = (Some(fork.0), Some(fork.1));
         }
         if let Some(text) = &self.formatted {
@@ -124,10 +120,10 @@ impl WrittenSave<'_> {
         editor.ghosttext_connected = false;
         editor.ghosttext_source = None;
         editor.path = self.path;
-        editor.buffer.baseline = Some(editor.buffer.text.clone());
+        editor.buffer.baseline = Some(editor.buffer.snapshot());
         editor.mark_disk_revision();
         if project && let Some(journal) = &editor.journal {
-            let written = self.formatted.as_deref().unwrap_or(&editor.buffer.text);
+            let written = self.formatted.as_deref().unwrap_or(editor.buffer.text());
             journal.record_write(&editor.path, written.as_bytes());
         }
         editor.buffer.dirty = false;

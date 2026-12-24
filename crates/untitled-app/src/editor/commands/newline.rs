@@ -124,8 +124,8 @@ impl Editor {
     pub(super) fn insert_markdown_newline(&mut self, keep_indent: bool) {
         let doc = self.buffer.document();
         let sel = self.buffer.selection(&doc);
-        let text = self.buffer.text.as_str();
         let nl = if self.buffer.has_crlf() { "\r\n" } else { "\n" };
+        let (text, markdown) = self.buffer.markdown();
         let mut previous = None;
         let mut following = sel.iter().skip(1);
         let mut toggled = BTreeSet::new();
@@ -159,7 +159,7 @@ impl Editor {
             if r.from() == r.to() {
                 let center =
                     if text.as_bytes().get(at) == Some(&b']') { at.saturating_sub(1) } else { at };
-                if let Some(value) = self.buffer.markdown.task_at(text, center) {
+                if let Some(value) = markdown.task_at(text, center) {
                     let pos = doc.byte_to_char(center);
                     if toggled.insert(pos) {
                         return (pos, pos + 1, Some(value.into()));
@@ -168,7 +168,7 @@ impl Editor {
                 }
             }
             let mut last_quote = None;
-            while left[i..].starts_with('>') && self.buffer.markdown.marker(text, start + i, true) {
+            while left[i..].starts_with('>') && markdown.marker(text, start + i, true) {
                 last_quote = Some(i);
                 i += 1;
                 i += spaces(&left[i..]);
@@ -179,7 +179,7 @@ impl Editor {
             let bullet = rest.starts_with(['-', '+', '*']);
             let ordered = (1..=9).contains(&digits) && rest[digits..].starts_with(['.', ')']);
             let mut empty_from = last_quote.filter(|_| rest.is_empty());
-            if (bullet || ordered) && self.buffer.markdown.marker(text, start + i, false) {
+            if (bullet || ordered) && markdown.marker(text, start + i, false) {
                 let end = digits + 1;
                 let gap = spaces(&rest[end..]);
                 if gap > 0 || rest.len() == end {

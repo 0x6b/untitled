@@ -88,7 +88,7 @@ fn background_cursor_survives_checkpoint_before_first_edit() -> Result<()> {
 
     let s = Session::restore(&db)?;
     assert_eq!(s.tabs[0].buffer.primary_range(), 3..9);
-    assert!(s.tabs[0].buffer.rope.get().is_none());
+    assert!(!s.tabs[0].buffer.has_document_cache());
     s.persist(&db)?;
     let mut s = Session::restore(&db)?;
     s.panes.select(0);
@@ -112,12 +112,12 @@ fn legacy_session_moves_once_with_drafts_and_undo_history() -> Result<()> {
 
     let mut restored = Session::restore(&db)?;
     assert!(!old.exists());
-    assert_eq!(restored.active().buffer.text.as_str(), "原稿です");
+    assert_eq!(restored.active().buffer.text(), "原稿です");
     keys(restored.active(), "u");
-    assert_eq!(restored.active().buffer.text.as_str(), "原稿");
+    assert_eq!(restored.active().buffer.text(), "原稿");
     restored.persist(&db)?;
     fs::write(&old, b"do not replace either file")?;
-    assert_eq!(Session::restore(&db)?.active().buffer.text.as_str(), "原稿");
+    assert_eq!(Session::restore(&db)?.active().buffer.text(), "原稿");
     assert_eq!(fs::read(old)?, b"do not replace either file");
     Ok(())
 }
@@ -136,9 +136,9 @@ fn undo_reload_restores_the_draft_after_restart() -> Result<()> {
     session.persist(&db)?;
 
     let mut restored = Session::restore(&db)?;
-    assert_eq!(restored.active().buffer.text.as_str(), "本文");
+    assert_eq!(restored.active().buffer.text(), "本文");
     restored.active().key(K::Char('u'));
-    assert_eq!(restored.active().buffer.text.as_str(), "下書きの本文");
+    assert_eq!(restored.active().buffer.text(), "下書きの本文");
     assert!(restored.active().buffer.dirty);
     assert_eq!(fs::read_to_string(path)?, "本文");
     Ok(())
@@ -217,13 +217,13 @@ fn failed_close_keeps_the_tab_and_preserves_the_last_checkpoint() -> Result<()> 
     assert!(!db.exists());
     assert_eq!(session.tabs.len(), 1);
     assert!(session.closed_ids.is_empty());
-    assert_eq!(session.active().buffer.text.as_str(), "Before and after");
-    assert_eq!(Session::restore(&backup)?.active().buffer.text.as_str(), "Before");
+    assert_eq!(session.active().buffer.text(), "Before and after");
+    assert_eq!(Session::restore(&backup)?.active().buffer.text(), "Before");
     fs::rename(&backup, &db)?;
     close(&mut session, &db)?;
     let mut session = Session::restore(&db)?;
     assert!(session.reopen_closed_tab()?);
-    assert_eq!(session.active().buffer.text.as_str(), "Before and after");
+    assert_eq!(session.active().buffer.text(), "Before and after");
     Ok(())
 }
 
@@ -287,7 +287,7 @@ fn timestamps_distinguish_group_edits_from_checkpoints() -> Result<()> {
     session.persist(&db)?;
     assert_eq!(read()?[2], second[2]);
     keys(session.active(), "uU");
-    assert_eq!(session.active().buffer.text.as_str(), "ABbefore");
+    assert_eq!(session.active().buffer.text(), "ABbefore");
     session.persist(&db)?;
     assert_eq!(read()?[0], second[0]);
     Ok(())
@@ -387,7 +387,7 @@ fn keys_and_recovery_across_processes() -> Result<()> {
             keys(control.active(), key);
             let actual = &restored.active().buffer;
             let expected = &control.active().buffer;
-            assert_eq!(actual.text.as_str(), text, "key {key}");
+            assert_eq!(actual.text(), text, "key {key}");
             assert_eq!(actual.spans.ranges, expected.spans.ranges, "key {key}");
             assert_eq!(actual.spans.primary, expected.spans.primary, "key {key}");
             assert_eq!(actual.head, expected.head, "key {key}");
@@ -398,16 +398,16 @@ fn keys_and_recovery_across_processes() -> Result<()> {
             .collect::<Result<Vec<_>>>()?;
         archived.sort_by_key(|e| e.path.clone());
         assert_eq!(archived.len(), 2);
-        assert_eq!(archived[0].buffer.text.as_str(), "閉じた下書き");
+        assert_eq!(archived[0].buffer.text(), "閉じた下書き");
         let scratch = document_id(&archived[0]).unwrap();
         assert_eq!(revision_parents(&db, scratch)?, [(1, 0), (2, 0)]);
         assert_eq!(recover_revision(&db, scratch, 1)?, "未保存の旧案");
         assert_eq!(archived[1].path, source);
-        assert_eq!(archived[1].buffer.text.as_str(), "公開前原本👩‍💻\n");
+        assert_eq!(archived[1].buffer.text(), "公開前原本👩‍💻\n");
         keys(&mut archived[1], "u");
-        assert_eq!(archived[1].buffer.text.as_str(), "原本👩‍💻\n");
+        assert_eq!(archived[1].buffer.text(), "原本👩‍💻\n");
         keys(&mut archived[1], "U");
-        assert_eq!(archived[1].buffer.text.as_str(), "公開前原本👩‍💻\n");
+        assert_eq!(archived[1].buffer.text(), "公開前原本👩‍💻\n");
         assert_eq!(fs::read_to_string(source)?, "原本👩‍💻\n");
         return Ok(());
     }
@@ -457,11 +457,11 @@ fn restore_follows_the_active_branch_across_history_pages() -> Result<()> {
 
     let mut restored = Session::restore(&db)?;
     let e = restored.active();
-    assert_eq!(e.buffer.text.as_str(), "猫");
+    assert_eq!(e.buffer.text(), "猫");
     keys(e, "u");
-    assert_eq!(e.buffer.text.as_str(), "");
+    assert_eq!(e.buffer.text(), "");
     keys(e, "UU");
-    assert_eq!(e.buffer.text.as_str(), "鳥猫");
+    assert_eq!(e.buffer.text(), "鳥猫");
     Ok(())
 }
 
@@ -505,9 +505,9 @@ fn recovery_keeps_revisions_evicted_from_live_undo() -> Result<()> {
     assert_eq!(revision_parents(&db, &id)?, [(1, 0), (2, 1)]);
     assert_eq!(recover_revision(&db, &id, 0)?, "");
     keys(e, "u"); // The archived first edit is outside the ordinary Undo window.
-    assert_eq!(e.buffer.text.len(), half.len());
+    assert_eq!(e.buffer.text().len(), half.len());
     keys(e, "U");
-    assert_eq!(e.buffer.text.len(), half.len() * 2);
+    assert_eq!(e.buffer.text().len(), half.len() * 2);
     Ok(())
 }
 
@@ -528,7 +528,7 @@ fn checkpoints_share_saved_text_but_preserve_a_distinct_disk_baseline() -> Resul
         s = Session::restore(&db)?;
         let b = &s.active().buffer;
         assert_eq!(b.baseline.as_ref().unwrap().as_str(), "原本");
-        assert_eq!(b.text.as_str(), if copies == 1 { "原本" } else { "仮案原本" });
+        assert_eq!(b.text(), if copies == 1 { "原本" } else { "仮案原本" });
     }
     Ok(())
 }
@@ -546,7 +546,7 @@ fn file_reopen_keeps_identity_but_starts_at_disk_revision() -> Result<()> {
     assert_eq!(s.submit_command(&mut Vec::new(), |_| unreachable!()), Outcome::Done);
     assert_eq!(fs::read_to_string(&file)?, "保存原本\n");
     keys(s.active(), "i旧案\x1b");
-    assert_eq!(s.active().buffer.text.as_str(), "保旧案存原本\n");
+    assert_eq!(s.active().buffer.text(), "保旧案存原本\n");
     let archived = s.active().buffer.revisions.as_ref().unwrap().current;
     close(&mut s, &db)?;
     drop(s);
@@ -556,9 +556,9 @@ fn file_reopen_keeps_identity_but_starts_at_disk_revision() -> Result<()> {
     let e = s.active();
     assert_eq!(document_id(e), Some(id.as_str()));
     keys(e, "U");
-    assert_eq!(e.buffer.text.as_str(), "保存原本\n");
+    assert_eq!(e.buffer.text(), "保存原本\n");
     keys(e, "u");
-    assert_eq!(e.buffer.text.as_str(), "原本\n");
+    assert_eq!(e.buffer.text(), "原本\n");
     keys(e, "Uhi新案\x1b");
     assert_eq!(e.buffer.revisions.as_ref().unwrap().current, archived + 1);
     close(&mut s, &db)?;
@@ -571,7 +571,7 @@ fn file_reopen_keeps_identity_but_starts_at_disk_revision() -> Result<()> {
     let e = s.active();
     assert_eq!(document_id(e), Some(id.as_str()));
     keys(e, "uU");
-    assert_eq!(e.buffer.text.as_str(), "外部更新\n");
+    assert_eq!(e.buffer.text(), "外部更新\n");
     s.persist(&db)?;
     assert_eq!(revision_parents(&db, &id)?.last(), Some(&(5, 0)));
     assert_eq!(recover_revision(&db, &id, archived)?, "保旧案存原本\n");
@@ -581,7 +581,7 @@ fn file_reopen_keeps_identity_but_starts_at_disk_revision() -> Result<()> {
     fs::write(&file, "再起動前の更新\n")?;
     let mut s = Session::restore(&db)?;
     assert_eq!(document_id(s.active()), Some(id.as_str()));
-    assert_eq!(s.active().buffer.text.as_str(), "再起動前の更新\n");
+    assert_eq!(s.active().buffer.text(), "再起動前の更新\n");
     s.persist(&db)?;
     assert_eq!(revision_parents(&db, &id)?.last(), Some(&(6, 0)));
     assert_eq!(recover_revision(&db, &id, 5)?, "外部更新\n");
@@ -604,9 +604,9 @@ fn late_autosave_cannot_replace_a_completed_close() -> Result<()> {
     assert_ne!(document_id(restored.active()), Some(id.as_str()));
     assert!(restored.reopen_closed_tab()?);
     assert_eq!(document_id(restored.active()), Some(id.as_str()));
-    assert_eq!(restored.active().buffer.text.as_str(), "Before and after");
+    assert_eq!(restored.active().buffer.text(), "Before and after");
     keys(restored.active(), "u");
-    assert!(restored.active().buffer.text.is_empty());
+    assert!(restored.active().buffer.text().is_empty());
     Ok(())
 }
 
@@ -645,14 +645,14 @@ fn project_move_preserves_dirty_branches_and_rebinds_closed_history() -> Result<
     let mut s = Session::restore(&db)?;
     assert_eq!(s.active().path, moved);
     assert_eq!(document_id(s.active()), Some(id.as_str()));
-    assert_eq!(s.active().buffer.text.as_str(), "New original\n");
+    assert_eq!(s.active().buffer.text(), "New original\n");
     assert!(s.active().buffer.dirty);
     assert_eq!(revision_parents(&db, &id)?, [(1, 0), (2, 1), (3, 1)]);
     assert_eq!(recover_revision(&db, &id, 2)?, "old original\n");
     keys(s.active(), "u");
-    assert_eq!(s.active().buffer.text.as_str(), "original\n");
+    assert_eq!(s.active().buffer.text(), "original\n");
     keys(s.active(), "U");
-    assert_eq!(s.active().buffer.text.as_str(), "New original\n");
+    assert_eq!(s.active().buffer.text(), "New original\n");
     assert_eq!(s.active().path, moved);
     close(&mut s, &db)?;
     let pending = s.prepare_file_operation(FileOperation::Move {
@@ -740,10 +740,10 @@ fn save_as_keeps_both_path_identities_and_copies_branch_history() -> Result<()> 
     assert_eq!(fs::read_to_string(&source)?, "original\n");
     assert_eq!(fs::read_to_string(&target)?, "Copy of original\n");
     keys(s.active(), "uU");
-    assert_eq!(s.active().buffer.text.as_str(), "Copy of original\n");
+    assert_eq!(s.active().buffer.text(), "Copy of original\n");
     s.add(Some(source.clone()))?;
     assert_eq!(document_id(s.active()), Some(original.as_str()));
-    assert_eq!(s.active().buffer.text.as_str(), "original\n");
+    assert_eq!(s.active().buffer.text(), "original\n");
     assert_eq!(s.builtin(Builtin::WriteQuit, target.to_str().unwrap()), Outcome::Done);
     assert_eq!(s.active().path, source);
     assert_eq!(fs::read_to_string(&target)?, "Copy of original\n");
@@ -763,9 +763,9 @@ fn save_as_keeps_both_path_identities_and_copies_branch_history() -> Result<()> 
     s.add(Some(target))?;
     assert_eq!(document_id(s.active()), Some(copy.as_str()));
     keys(s.active(), "u");
-    assert_eq!(s.active().buffer.text.as_str(), "original\n");
+    assert_eq!(s.active().buffer.text(), "original\n");
     keys(s.active(), "U");
-    assert_eq!(s.active().buffer.text.as_str(), "Copy of original\n");
+    assert_eq!(s.active().buffer.text(), "Copy of original\n");
     for id in [original, copy] {
         assert_eq!(revision_parents(&db, &id)?, [(1, 0), (2, 1), (3, 1)]);
         assert_eq!(recover_revision(&db, &id, 2)?, "old original\n");
@@ -789,9 +789,9 @@ fn scratch_reopen_keeps_uuid_and_continues_revision_numbers() -> Result<()> {
     assert!(s.reopen_closed_tab()?);
     assert_eq!(document_id(s.active()), Some(id.as_str()));
     keys(s.active(), "u");
-    assert!(s.active().buffer.text.is_empty());
+    assert!(s.active().buffer.text().is_empty());
     keys(s.active(), "U");
-    assert_eq!(s.active().buffer.text.as_str(), "下書き");
+    assert_eq!(s.active().buffer.text(), "下書き");
     keys(s.active(), "i続き\x1b");
     let count = s.tabs.len();
     assert!(!s.reopen_closed_tab()?);
@@ -831,7 +831,7 @@ fn scratch_with_chat_reopens_empty_and_keeps_identity_on_first_save() -> Result<
             continue;
         }
         session.open_conversation_document(&id)?;
-        assert!(session.active().buffer.text.is_empty());
+        assert!(session.active().buffer.text().is_empty());
         let path = dir.path().join(format!("draft{index}.md"));
         assert_eq!(session.builtin(Builtin::Write, path.to_str().unwrap()), Outcome::Done);
         assert_eq!(document_id(session.active()), Some(id.as_str()));
@@ -853,7 +853,7 @@ fn closing_scratch_discards_only_unedited_empty_tabs() -> Result<()> {
     for edit in ["iDeleted\x1b%d", "iUndone\x1bu"] {
         s.add(None)?;
         keys(s.active(), edit);
-        assert!(s.active().buffer.text.is_empty());
+        assert!(s.active().buffer.text().is_empty());
         close(&mut s, &db)?;
     }
 
@@ -872,9 +872,9 @@ fn closing_scratch_discards_only_unedited_empty_tabs() -> Result<()> {
     let mut s = Session::restore(&db)?;
     for (key, text) in [("U", "Undone"), ("u", "Deleted")] {
         assert!(s.reopen_closed_tab()?);
-        assert!(s.active().buffer.text.is_empty());
+        assert!(s.active().buffer.text().is_empty());
         keys(s.active(), key);
-        assert_eq!(s.active().buffer.text.as_str(), text);
+        assert_eq!(s.active().buffer.text(), text);
     }
     assert!(!s.reopen_closed_tab()?);
     Ok(())
@@ -935,9 +935,9 @@ fn archive_visits_branches_and_opens_by_identity() -> Result<()> {
     assert_eq!(visits, 1);
     let mut s = Session::restore(&db)?;
     s.open_archived(&scratch)?;
-    assert_eq!(s.active().buffer.text.as_str(), "猫犬鳥星月");
+    assert_eq!(s.active().buffer.text(), "猫犬鳥星月");
     s.open_archived(&named)?;
-    assert_eq!(s.active().buffer.text.as_str(), "原本👩‍💻");
+    assert_eq!(s.active().buffer.text(), "原本👩‍💻");
     keys(s.active(), "i下書き\x1b");
     close(&mut s, &db)?;
     fs::remove_file(&file)?;
@@ -946,7 +946,7 @@ fn archive_visits_branches_and_opens_by_identity() -> Result<()> {
     let copy = s.active();
     assert!(copy.path.as_os_str().is_empty());
     assert_ne!(document_id(copy), Some(named.as_str()));
-    assert_eq!(copy.buffer.text.as_str(), "下書き原本👩‍💻");
+    assert_eq!(copy.buffer.text(), "下書き原本👩‍💻");
     assert!(copy.buffer.dirty);
     s.persist(&db)?;
     assert!(!file.exists());
@@ -977,12 +977,12 @@ fn disconnected_ghosttext_restores_shared_baseline_and_undo() -> Result<()> {
     let mut restored = Session::restore(&db)?;
     let e = restored.active();
     assert!(e.path.as_os_str().is_empty());
-    assert_eq!(e.buffer.text.as_str(), "新案");
-    assert!(Arc::ptr_eq(e.buffer.baseline.as_ref().unwrap(), &e.buffer.text));
+    assert_eq!(e.buffer.text(), "新案");
+    assert!(Arc::ptr_eq(e.buffer.baseline.as_ref().unwrap(), e.buffer.shared_text()));
     keys(e, "u");
-    assert_eq!(e.buffer.text.as_str(), "旧案");
+    assert_eq!(e.buffer.text(), "旧案");
     keys(e, "U");
-    assert_eq!(e.buffer.text.as_str(), "新案");
+    assert_eq!(e.buffer.text(), "新案");
     Ok(())
 }
 
@@ -1012,7 +1012,7 @@ fn closed_ghosttext_replays_the_saved_head_as_a_detached_scratch() -> Result<()>
     assert_eq!(e.title(), "👻browser.example");
     e.accept_disk_text("ブラウザー👩‍💻");
     keys(e, "i旧案\x1b");
-    assert_eq!(e.buffer.text.as_str(), "ブラウザー👩‍💻旧案");
+    assert_eq!(e.buffer.text(), "ブラウザー👩‍💻旧案");
     keys(e, "ui新案\x1bu");
     assert!(s.open_archived(&id).is_err());
     close(&mut s, &db)?;
@@ -1038,19 +1038,19 @@ fn closed_ghosttext_replays_the_saved_head_as_a_detached_scratch() -> Result<()>
     let mut s = Session::restore(&db)?;
     assert!(s.reopen_closed_tab()?);
     assert_eq!(s.active().path, file);
-    assert_eq!(s.active().buffer.text.as_str(), "on disk");
+    assert_eq!(s.active().buffer.text(), "on disk");
     assert_eq!(fs::read_to_string(&file)?, "on disk");
     assert!(s.reopen_closed_tab()?);
     assert!(!s.reopen_closed_tab()?);
     let e = s.active();
     assert_eq!(document_id(e), Some(id.as_str()));
-    assert_eq!(e.buffer.text.as_str(), "ブラウザー👩‍💻");
+    assert_eq!(e.buffer.text(), "ブラウザー👩‍💻");
     assert!(!e.ghosttext_connected);
     assert_eq!(e.title(), "👻browser.example");
     assert_eq!(e.ghosttext_source.as_ref().unwrap().page_url.as_deref(), Some(page_url));
     assert!(e.path.as_os_str().is_empty());
     keys(e, "U");
-    assert_eq!(e.buffer.text.as_str(), "ブラウザー👩‍💻新案");
+    assert_eq!(e.buffer.text(), "ブラウザー👩‍💻新案");
     let mut branch = path_to(&store::revisions(&db, &id)?, 2, 0)?;
     let old = Revision::replay(branch.make_contiguous(), String::new(), HistoryDirection::Redo);
     assert_eq!(old.as_deref(), Some("ブラウザー👩‍💻旧案"));
@@ -1094,7 +1094,7 @@ fn compare_checkpoint_backends() -> Result<()> {
                 let path = dir.path().join(if sqlite { "bench.sqlite" } else { "bench.json" });
                 let mut s = Session::restore(&path)?;
                 s.add(None)?;
-                s.active().buffer.text = initial.clone().into();
+                s.active().buffer.restore_text(initial.clone().into());
                 s.active().buffer.normalize();
                 for (i, &at) in places.iter().enumerate() {
                     let start = Instant::now();
@@ -1134,12 +1134,12 @@ fn compare_checkpoint_backends() -> Result<()> {
                 s.persist(&path)?;
                 checkpoint.push(millis(start));
                 capacity = fs::metadata(&path)?.len();
-                let expected = s.active().buffer.text.clone();
+                let expected = s.active().buffer.snapshot();
                 drop(s);
                 let start = Instant::now();
                 let restarted = Session::restore(&path)?;
                 reopen.push(millis(start));
-                assert_eq!(restarted.tabs[0].buffer.text, expected);
+                assert_eq!(restarted.tabs[0].buffer.text(), expected.as_str());
                 assert_eq!(restarted.tabs[0].buffer.undo.len(), groups);
             }
             println!(

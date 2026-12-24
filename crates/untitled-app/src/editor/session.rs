@@ -24,7 +24,6 @@ use serde_json::{from_str, to_writer};
 #[cfg(unix)]
 use tempfile::Builder;
 use tempfile::NamedTempFile;
-use unicode_segmentation::GraphemeCursor;
 #[cfg(feature = "ime")]
 use untitled_ime::USER_DICTIONARY_TEMPLATE;
 #[cfg(feature = "ime")]
@@ -429,38 +428,6 @@ impl Editor {
         // A terminal title is an OSC string: never emit control bytes from a path.
         Some(title.replace(char::is_control, "◆"))
     }
-    pub(super) fn validate_history(&mut self) -> bool {
-        let text = self.buffer.text.as_str();
-        let head = self.buffer.head;
-        let valid = text.is_char_boundary(head)
-            && GraphemeCursor::new(head, text.len(), true).is_boundary(text, 0) == Ok(true)
-            && self.buffer.spans.valid(&self.buffer.text)
-            && Revision::valid_stack(
-                self.buffer.undo.make_contiguous(),
-                &self.buffer.text,
-                HistoryDirection::Undo,
-            )
-            && Revision::valid_stack(
-                self.buffer.redo.make_contiguous(),
-                &self.buffer.text,
-                HistoryDirection::Redo,
-            );
-        if valid {
-            // Deserialization does not preserve Arc sharing between clean snapshots.
-            if !self.buffer.dirty && self.buffer.baseline.as_ref() == Some(&self.buffer.text) {
-                self.buffer.baseline = Some(self.buffer.text.clone());
-            }
-            self.buffer.history_bytes = self
-                .buffer
-                .undo
-                .iter()
-                .chain(&self.buffer.redo)
-                .map(Revision::bytes)
-                .sum();
-            self.buffer.trim_history();
-        }
-        valid
-    }
     pub fn cache(&self) -> Result<()> {
         if self.journal.is_some() {
             return Ok(());
@@ -521,19 +488,15 @@ fn open_document(path: &Path, use_cache: bool) -> Result<Editor> {
             cache_path(&path, "files-v2").and_then(|p| load::<Editor>(&p).ok().flatten())
         && e.path == path
         && !e.buffer.dirty
-        && Some(&e.buffer.text) == baseline.as_ref()
-        && e.validate_history()
+        && Some(e.buffer.shared_text()) == baseline.as_ref()
+        && e.buffer.validate_history()
     {
         e.set_mode(Mode::Normal);
         e.buffer.normalize();
         return Ok(e);
     }
     Ok(Editor {
-        buffer: Buffer {
-            text: baseline.clone().unwrap_or_default(),
-            baseline,
-            ..Default::default()
-        },
+        buffer: Buffer::from_baseline(baseline),
         path,
         ..Default::default()
     })
@@ -659,7 +622,7 @@ pub(super) enum CheckpointKind {
 
 impl CheckpointKind {
     pub(super) fn capture(&self, e: &Editor) -> CheckpointTab {
-        let mut tab = CheckpointTab { text: e.buffer.text.clone(), ..Default::default() };
+        let mut tab = CheckpointTab { text: e.buffer.snapshot(), ..Default::default() };
         let view = Arc::get_mut(&mut tab.view).unwrap();
         view.scratch_number = e.context.scratch_number;
         view.remote.clone_from(&e.context.remote);
@@ -994,7 +957,7 @@ impl Session {
             recover_move(path)?;
             load_session(path)?
         };
-        if !s.all_tabs_mut().all(Editor::validate_history)
+        if !s.all_tabs_mut().all(|e| e.buffer.validate_history())
             || !s.valid_workspaces()
             || (!s.tabs.is_empty() && s.panes.tabs().iter().any(|&p| p >= s.tabs.len()))
         {
@@ -1013,11 +976,7 @@ impl Session {
                         let revisions = e.buffer.revisions.take();
                         *e = Editor {
                             path: e.path.clone(),
-                            buffer: Buffer {
-                                text: text.clone(),
-                                baseline: Some(text),
-                                ..Default::default()
-                            },
+                            buffer: Buffer::from_baseline(Some(text)),
                             ..Default::default()
                         };
                         if let Some(journal) = journal {
@@ -1047,12 +1006,12 @@ impl Session {
             // background tab's Rope unbuilt until the first editing operation.
             let b = &mut e.buffer;
             if !panes.tabs().contains(&index)
-                && let [(anchor, end)] = b.spans.ranges.as_mut_slice()
+                && let [(anchor, end)] = b.spans.ranges.as_slice()
                 && *anchor == b.head
             {
-                let next = b.head + b.text[b.head..].graphemes(true).next().map_or(0, str::len);
+                let next = b.head + b.text()[b.head..].graphemes(true).next().map_or(0, str::len);
                 if *end == b.head || *end == next {
-                    *end = next;
+                    b.spans.ranges[0].1 = next;
                     continue;
                 }
             }
@@ -1195,8 +1154,7 @@ impl Session {
         match editor.path.metadata() {
             Err(error) if !from_chat && error.kind() == ErrorKind::NotFound => {
                 self.add(None)?;
-                self.active()
-                    .replace_with_origin(0, 0, editor.buffer.text.as_str(), None);
+                self.active().replace_with_origin(0, 0, editor.buffer.text(), None);
                 return Ok(());
             }
             Err(error) => return Err(error),
@@ -1255,10 +1213,10 @@ impl Session {
                     scratch_number: self.last_scratch_number,
                     ..Default::default()
                 },
-                buffer: Buffer {
-                    revisions: self.sqlite_history.as_ref().map(|_| Revisions::default()),
-                    ..Default::default()
-                },
+                buffer: self
+                    .sqlite_history
+                    .as_ref()
+                    .map_or_else(Buffer::default, |_| Buffer::with_revisions(Revisions::default())),
                 ..Default::default()
             });
             self.tabs.len() - 1
@@ -1441,16 +1399,16 @@ fn registering_a_word_preserves_dictionary_entries_and_unsaved_edits() -> Result
     s.register_word(&path, "さいとう", "齋藤")?;
     assert_eq!(fs::read_to_string(&path)?, original);
     s.active().replace(1, 1, " UNSAVED");
-    let unsaved = s.active().buffer.text.clone();
+    let unsaved = s.active().buffer.snapshot();
     assert!(unsaved.contains("UNSAVED"));
     assert!(s.register_word(&path, "はるさわ", "晴沢").is_err());
     assert_eq!(fs::read_to_string(&path)?, original);
-    assert_eq!(s.active().buffer.text, unsaved);
+    assert_eq!(s.active().buffer.text(), unsaved.as_str());
     s.active().reload_from_disk();
     s.register_word(&path, "はるさわ", "晴沢")?;
     let expected = format!("{original}\nはるさわ\t晴沢\n");
     assert_eq!(fs::read_to_string(&path)?, expected);
-    assert_eq!(s.active().buffer.text.as_str(), expected);
+    assert_eq!(s.active().buffer.text(), expected);
     Ok(())
 }
 
@@ -1471,7 +1429,7 @@ fn closing_last_draft_persists_a_fresh_buffer() -> Result<()> {
     let mut restored = Session::restore(&file)?;
     assert_eq!(restored.tabs.len(), 1);
     assert_eq!(restored.active().title(), "[scratch]");
-    assert!(restored.active().buffer.text.is_empty());
+    assert!(restored.active().buffer.text().is_empty());
     assert!(restored.active().path.as_os_str().is_empty());
     restored.add(None)?;
     assert_eq!(restored.active().title(), "[scratch 2]");
@@ -1492,7 +1450,7 @@ fn reopens_closed_drafts_in_reverse_close_order_without_a_count_limit() -> Resul
     }
     for label in labels.into_iter().rev() {
         assert!(session.reopen_closed_tab()?);
-        assert_eq!(session.active().buffer.text.as_str(), label.to_string());
+        assert_eq!(session.active().buffer.text(), label.to_string());
     }
     assert!(!session.reopen_closed_tab()?);
     assert!(!Session::restore(&path)?.reopen_closed_tab()?);
@@ -1537,7 +1495,7 @@ fn numbered_shortcuts_request_display_positions_without_switching_documents() ->
         assert_eq!(s.panes.tabs(), &[2, 0]);
     }
     assert!(s.active().mode() == Mode::Insert);
-    assert!(s.active().buffer.text.is_empty());
+    assert!(s.active().buffer.text().is_empty());
 
     for _ in 3..10 {
         s.add(None)?;
@@ -1597,14 +1555,14 @@ fn ghosttext_checkpoints_restore_only_the_current_text_as_a_scratch() -> Result<
         }
         let mut restored = Session::restore(&file)?;
         assert_eq!(restored.panes, s.panes);
-        assert_eq!(restored.tabs[0].buffer.text.as_str(), "ordinary draft");
+        assert_eq!(restored.tabs[0].buffer.text(), "ordinary draft");
         let e = restored.active();
-        assert_eq!(e.buffer.text.as_str(), text);
+        assert_eq!(e.buffer.text(), text);
         assert_eq!(e.title(), "[scratch 2]");
         assert!(e.ghosttext_source.is_none());
         assert!(e.buffer.dirty && e.path.as_os_str().is_empty() && e.msg.is_empty());
         e.key(K::Char('u'));
-        assert_eq!(e.buffer.text.as_str(), text);
+        assert_eq!(e.buffer.text(), text);
         assert!(!fs::read_to_string(&file)?.contains("previous browser text"));
     }
     Ok(())
@@ -1626,7 +1584,7 @@ fn command_line_location_reuses_tab_and_counts_graphemes() -> Result<()> {
         let literal = dir.path().join("draft.md:2:3");
         write(&literal, "literal")?;
         s.open_argument(literal)?;
-        assert_eq!(s.active().buffer.text.as_str(), "literal");
+        assert_eq!(s.active().buffer.text(), "literal");
     }
     Ok(())
 }
@@ -1671,7 +1629,7 @@ fn project_search_updates_for_literal_queries_and_visits_live_text() -> Result<(
     assert_eq!(s.tabs.len(), 2);
     let active = s.active();
     assert!(active.path.ends_with("notes.md"));
-    assert!(active.buffer.text[active.buffer.head..].starts_with("[猫]"));
+    assert!(active.buffer.text()[active.buffer.head..].starts_with("[猫]"));
     Ok(())
 }
 
@@ -1734,7 +1692,7 @@ fn completed_buffer_command_switches_to_an_existing_draft() {
     assert_eq!(s.submit_command(&mut Vec::new(), |_| unreachable!()), named::Outcome::Done);
     s.active().clipboard_paste("[scratch]".into());
     assert_eq!(s.workspace_picker_key(K::Enter), Some(Outcome::Done));
-    assert_eq!(s.active().buffer.text.as_str(), "猫");
+    assert_eq!(s.active().buffer.text(), "猫");
     assert_eq!(s.tabs.len(), 2);
 }
 
@@ -1921,23 +1879,23 @@ fn markdown_format_is_one_unsaved_edit() -> Result<()> {
     for key in [' ', 'm'] {
         assert!(e.space_key(K::Char(key), |_| unreachable!()));
     }
-    assert_eq!(e.buffer.text.as_str(), formatted);
+    assert_eq!(e.buffer.text(), formatted);
     assert_eq!(fs::read_to_string(&path)?, original);
     e.key(K::Char('u'));
-    assert_eq!(e.buffer.text.as_str(), original);
+    assert_eq!(e.buffer.text(), original);
     for command in [":fmt", ":format"] {
         for c in command.chars() {
             e.key(K::Char(c));
         }
         e.key(K::Enter);
-        assert_eq!(e.buffer.text.as_str(), formatted);
+        assert_eq!(e.buffer.text(), formatted);
         assert!(e.buffer.dirty);
     }
     e.key(K::Char('u'));
-    assert_eq!(e.buffer.text.as_str(), original);
+    assert_eq!(e.buffer.text(), original);
     assert!(!e.buffer.dirty);
     e.key(K::Char('U'));
-    assert_eq!(e.buffer.text.as_str(), formatted);
+    assert_eq!(e.buffer.text(), formatted);
     assert_eq!(fs::read_to_string(path)?, original);
     Ok(())
 }
@@ -1966,10 +1924,10 @@ fn json_save_preserves_source_and_explicit_format_is_undoable() -> Result<()> {
             e.key(K::Char(c));
         }
         e.key(K::Enter);
-        assert_eq!(e.buffer.text.as_str(), formatted);
+        assert_eq!(e.buffer.text(), formatted);
         assert_eq!(fs::read_to_string(&path)?, original);
         e.key(K::Char('u'));
-        assert_eq!(e.buffer.text.as_str(), original);
+        assert_eq!(e.buffer.text(), original);
     }
     Ok(())
 }
@@ -1992,13 +1950,13 @@ fn explicit_table_commands_are_unsaved_and_reversible() -> Result<()> {
         e.key(K::Enter);
     };
     command(&mut e, ":collapse-tables");
-    assert_eq!(e.buffer.text.as_str(), compact);
+    assert_eq!(e.buffer.text(), compact);
     command(&mut e, ":collapse-tables");
     e.key(K::Char('u'));
-    assert_eq!(e.buffer.text.as_str(), original);
+    assert_eq!(e.buffer.text(), original);
     command(&mut e, ":format-with-tables");
-    assert!(e.buffer.text.contains("日本語 Rust"));
-    assert!(e.buffer.text.contains("> | A"));
+    assert!(e.buffer.text().contains("日本語 Rust"));
+    assert!(e.buffer.text().contains("> | A"));
     assert_eq!(fs::read_to_string(path)?, original);
     Ok(())
 }
@@ -2032,15 +1990,15 @@ fn autoformat_ignores_extension_and_keeps_conflicting_draft() -> Result<()> {
     let mut e = open_file(&source)?;
     e.save_file("")?;
     assert_eq!(fs::read_to_string(&source)?, "日本語 Rust 入門\n");
-    assert_eq!(e.buffer.text.as_str(), "日本語 Rust 入門\n");
+    assert_eq!(e.buffer.text(), "日本語 Rust 入門\n");
     assert!(!e.buffer.dirty);
     e.key(K::Char('u'));
-    assert_eq!(e.buffer.text.as_str(), original);
+    assert_eq!(e.buffer.text(), original);
     assert!(e.buffer.dirty);
     write(&source, "external")?;
     e.cmd = "w".into();
     assert!(e.save_file("").is_err());
-    assert_eq!(e.buffer.text.as_str(), original);
+    assert_eq!(e.buffer.text(), original);
     assert_eq!(fs::read_to_string(source)?, "external");
     Ok(())
 }
@@ -2058,7 +2016,7 @@ fn failed_save_as_keeps_the_unformatted_draft_and_original_path() -> Result<()> 
     let missing = dir.path().join("missing/new.md");
     assert!(e.save_file(missing.to_str().unwrap()).is_err());
     assert_eq!(e.path, source);
-    assert_eq!(e.buffer.text.as_str(), "日本語Rust\n");
+    assert_eq!(e.buffer.text(), "日本語Rust\n");
     assert!(e.buffer.dirty);
     e.save_file("")?;
     assert_eq!(fs::read_to_string(source)?, "日本語 Rust\n");
@@ -2106,33 +2064,33 @@ fn reload_only_clean_files_and_keep_undo_and_disk_conflict_protection() -> Resul
     write(&path, "前\n日本語\nRust")?;
     assert!(e.sync_with_disk(false)?);
     assert!(!e.buffer.dirty);
-    assert_eq!(&e.buffer.text[e.buffer.head..], "Rust");
+    assert_eq!(&e.buffer.text()[e.buffer.head..], "Rust");
     assert!(!e.sync_with_disk(false)?);
     remove_file(&path)?;
     assert!(e.sync_with_disk(false).is_err());
-    assert_eq!(e.buffer.text.as_str(), "前\n日本語\nRust");
+    assert_eq!(e.buffer.text(), "前\n日本語\nRust");
     e.key(K::Char('u'));
     write(&path, "external")?;
     assert!(e.buffer.dirty);
     assert!(e.sync_with_disk(false)?);
     assert!(e.disk_conflict);
     assert!(!e.sync_with_disk(true)?);
-    assert_eq!(e.buffer.text.as_str(), "日本語\nRust");
+    assert_eq!(e.buffer.text(), "日本語\nRust");
     assert!(e.save_file("").is_err());
     assert_eq!(fs::read_to_string(&path)?, "external");
     for key in [' ', 'l', 'n'] {
         assert!(e.space_key(K::Char(key), |_| unreachable!()));
     }
-    assert_eq!(e.buffer.text.as_str(), "日本語\nRust");
+    assert_eq!(e.buffer.text(), "日本語\nRust");
     for key in [' ', 'l'] {
         e.space_key(K::Char(key), |_| unreachable!());
     }
     write(&path, "newest")?;
     e.space_key(K::Char('y'), |_| unreachable!());
-    assert_eq!(e.buffer.text.as_str(), "newest");
+    assert_eq!(e.buffer.text(), "newest");
     assert!(!e.buffer.dirty && !e.disk_conflict);
     e.key(K::Char('u'));
-    assert_eq!(e.buffer.text.as_str(), "日本語\nRust");
+    assert_eq!(e.buffer.text(), "日本語\nRust");
     assert!(e.buffer.dirty);
     Ok(())
 }
@@ -2144,7 +2102,7 @@ fn restore_accepts_only_grapheme_boundaries() {
     for head in 0..=text.len() + 1 {
         editor.buffer.head = head;
         assert_eq!(
-            editor.validate_history(),
+            editor.buffer.validate_history(),
             head == text.len() || text.grapheme_indices(true).any(|(at, _)| at == head),
             "byte {head}"
         );
@@ -2175,7 +2133,7 @@ fn restore_old_unicode_snapshots_on_both_sides_of_history() -> Result<()> {
         [('u', "β猫z", 0), ('U', "α猫z", 2), ('U', "α犬猫z", 5), ('u', "α猫z", 2)]
     {
         e.key(K::Char(key));
-        assert_eq!((e.buffer.text.as_str(), e.buffer.head), (expected, head));
+        assert_eq!((e.buffer.text(), e.buffer.head), (expected, head));
     }
     Ok(())
 }
@@ -2189,17 +2147,17 @@ fn grouped_edits_preserve_reader_snapshots_and_saved_undo() -> Result<()> {
     for c in "iあ".chars() {
         e.key(K::Char(c));
     }
-    let reader = e.buffer.text.clone();
+    let reader = e.buffer.snapshot();
     for c in "いう".chars() {
         e.key(K::Char(c));
     }
     assert_eq!(reader.as_str(), "あ猫\r\n犬");
     e.key(K::Esc);
     e.key(K::Char('u'));
-    assert_eq!(e.buffer.text.as_str(), "猫\r\n犬");
+    assert_eq!(e.buffer.text(), "猫\r\n犬");
     assert!(!e.buffer.dirty);
     e.key(K::Char('U'));
-    assert_eq!(e.buffer.text.as_str(), "あいう猫\r\n犬");
+    assert_eq!(e.buffer.text(), "あいう猫\r\n犬");
     Ok(())
 }
 
@@ -2261,18 +2219,18 @@ fn restore_draft_and_history_without_overwriting_external_changes() -> Result<()
     assert_eq!((s.tabs.len(), s.panes.tabs(), s.panes.focus()), (2, &[0, 1][..], 1));
     s.active().key(K::Char('U'));
     let draft = s.active();
-    assert_eq!((draft.buffer.text.as_str(), draft.buffer.head), ("日本語", 6));
+    assert_eq!((draft.buffer.text(), draft.buffer.head), ("日本語", 6));
     s.active().key(K::Char('u'));
     s.active().key(K::Char('i'));
     s.active().key(K::Char('別'));
     s.active().key(K::Esc);
     s.active().key(K::Char('U'));
-    assert_eq!(s.active().buffer.text.as_str(), "別");
+    assert_eq!(s.active().buffer.text(), "別");
     s.panes.focus_on(0);
     assert!(s.active().path.as_os_str().is_empty());
-    assert_eq!(s.active().buffer.text.as_str(), "az");
+    assert_eq!(s.active().buffer.text(), "az");
     s.active().key(K::Char('u'));
-    assert_eq!(s.active().buffer.text.as_str(), "aが👩‍💻z");
+    assert_eq!(s.active().buffer.text(), "aが👩‍💻z");
     assert_eq!(fs::read_to_string(source)?, "external");
     Ok(())
 }

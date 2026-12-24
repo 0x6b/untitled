@@ -1,6 +1,6 @@
 //! Speculate on an isolated journal. Only the editor thread can publish a
 //! staged replacement, after checking both the live tab and the disk again.
-use std::{mem::take, ops::Range, rc::Weak, sync::Arc};
+use std::{ops::Range, sync::Arc};
 
 use tempfile::NamedTempFile;
 use untitled_workspace::Save;
@@ -40,42 +40,16 @@ pub(in crate::editor) struct Staged {
 }
 
 fn ranges(b: &Buffer) -> Ranges {
-    b.tracked_ranges
-        .iter()
-        .filter_map(Weak::upgrade)
-        .map(|r| r.borrow().clone())
-        .collect()
+    b.live_ranges().map(|r| r.borrow().clone()).collect()
 }
 
 // Buffer itself contains UI-local identities, weak references and caches.
 // Reconstitute just the editable state, in either direction.
 pub(in crate::editor) fn snapshot(e: &Editor) -> impl FnOnce() -> Editor + Send + 'static + use<> {
-    let b = &e.buffer;
-    let revisions = b.revisions.as_ref().unwrap().snapshot();
+    let buffer = e.buffer.worker_copy();
     let journal = e.journal.as_ref().unwrap().save_snapshot();
-    let text = b.snapshot();
-    let baseline = b.baseline.clone();
-    let undo = b.undo.clone();
-    let redo = b.redo.clone();
-    let history_bytes = b.history_bytes;
-    let origins = b.origins.clone();
-    let spans = b.spans.clone();
-    let head = b.head;
-    let dirty = b.dirty;
     move || Editor {
-        buffer: Buffer {
-            revisions: Some(revisions),
-            text,
-            baseline,
-            undo,
-            redo,
-            history_bytes,
-            origins,
-            spans,
-            head,
-            dirty,
-            ..Buffer::default()
-        },
+        buffer: buffer(),
         journal: Some(journal()),
         ..Default::default()
     }
@@ -162,7 +136,7 @@ impl Session {
                 .collect::<Vec<_>>();
             if path.is_some()
                 && !create
-                && !disk_matches(&saved_file(&root, &name)?, &e.buffer.text)?
+                && !disk_matches(&saved_file(&root, &name)?, e.buffer.text())?
             {
                 return Err(Error::other("File changed on disk; read again"));
             }
@@ -255,7 +229,7 @@ impl Guard {
                 .find(|e| e.persistent_document_id() == Some(live.id.as_str()))
                 .ok_or_else(stale)?;
             let b = &e.buffer;
-            if !Arc::ptr_eq(&b.text, &live.text)
+            if !Arc::ptr_eq(b.shared_text(), &live.text)
                 || e.current_revision() != Some(live.revision)
                 || e.mode() != live.mode
                 || b.spans != live.spans
@@ -284,14 +258,7 @@ impl Guard {
             }
             let staged = buffer();
             e.journal = staged.journal;
-            let mut next = staged.buffer;
-            next.document_id = b.document_id.clone();
-            next.tracked_ranges = take(&mut e.buffer.tracked_ranges);
-            for (handle, ranges) in next.tracked_ranges.iter().filter_map(Weak::upgrade).zip(mapped)
-            {
-                *handle.borrow_mut() = ranges;
-            }
-            e.buffer = next;
+            e.buffer.adopt_worker_copy(staged.buffer, mapped);
             if let InputState::Insert(state) = &mut e.interaction.input {
                 *state = InsertState::Fresh;
             }

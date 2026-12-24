@@ -354,7 +354,7 @@ impl Entry {
                 if !session
                     .tabs
                     .get(index)
-                    .is_some_and(|e| Arc::ptr_eq(&text, &e.buffer.text))
+                    .is_some_and(|e| Arc::ptr_eq(&text, e.buffer.shared_text()))
                 {
                     return Err(stale());
                 }
@@ -1064,7 +1064,7 @@ mod tests {
             Entry::matched("note".into(), Target::Live(None, 0, text.clone()), 0, "rain", 0..4);
         let mut s = Session::default();
         s.add(None)?;
-        s.active().buffer.text = text;
+        s.active().buffer.restore_text(text);
         let (notes, rx) = sync_channel(1);
         notes.send(Ok(entry)).unwrap();
         drop(notes);

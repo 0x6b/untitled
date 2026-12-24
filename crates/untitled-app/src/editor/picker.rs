@@ -165,7 +165,7 @@ impl Picker {
         Self::new(
             Source::Headings {
                 offsets,
-                version: buffer.text_version.clone(),
+                version: buffer.text_version().clone(),
                 top: 0,
             },
             names,
@@ -403,7 +403,7 @@ fn toc_scrolls_one_heading_at_a_time() {
     for height in [8, 12] {
         let text = (1..=20).map(|i| format!("# Chapter {i}\n")).collect::<String>();
         let mut e = Editor::default();
-        e.buffer.text = text.clone().into();
+        e.buffer.restore_text(text.clone().into());
         e.start_toc();
         let check = |e: &mut Editor, first, last, selected| {
             let rows = paths(e, height);
@@ -445,14 +445,11 @@ fn toc_filters_the_draft_and_jumps_to_the_selected_duplicate() {
     let text =
         "設計\n====\n\n## Windows\n### 検証 ###\n```md\n# ignored\n```\n\n## Linux\n### 検証\n";
     let mut e = Editor {
-        buffer: Buffer {
-            text: text.to_owned().into(),
-            head: text.find("```md").unwrap(),
-            dirty: true,
-            ..Default::default()
-        },
+        buffer: Buffer::new(text.to_owned().into()),
         ..Default::default()
     };
+    e.buffer.head = text.find("```md").unwrap();
+    e.buffer.dirty = true;
     for c in [' ', 's'] {
         assert!(e.space_key(K::Char(c), |_| unreachable!()));
     }
@@ -497,13 +494,10 @@ fn picker_respects_ignore_rules_and_preserves_dirty_buffer() -> Result<()> {
     write(root.join("binary.md"), b"\x00binary")?;
     let mut e = Editor {
         path: root.join("docs/note.md"),
-        buffer: Buffer {
-            text: "draft".to_owned().into(),
-            dirty: true,
-            ..Default::default()
-        },
+        buffer: Buffer::new("draft".to_owned().into()),
         ..Default::default()
     };
+    e.buffer.dirty = true;
     e.start_picker(false)?;
     e.rows = 8;
     let rows = e.picker_page().unwrap().rows;
@@ -520,7 +514,7 @@ fn picker_respects_ignore_rules_and_preserves_dirty_buffer() -> Result<()> {
     e.key(K::Tab);
     assert_eq!(e.picked_path(), Some(root.join("設計メモ.md")));
     e.key(K::Enter);
-    assert_eq!(e.buffer.text.as_str(), "draft");
+    assert_eq!(e.buffer.text(), "draft");
     assert!(e.msg.contains("Unsaved"));
     let mut session = Session::default();
     session.tabs.push(e);
@@ -746,7 +740,7 @@ impl Session {
             if e.buffer.dirty {
                 name.push_str(" [+]");
             }
-            picker.labels.insert(i, Some(picker_label(&name, &e.buffer.text)));
+            picker.labels.insert(i, Some(picker_label(&name, e.buffer.text())));
         }
         for (name, e) in picker.names.iter_mut().zip(&self.tabs) {
             if e.buffer.dirty {
@@ -1210,7 +1204,7 @@ impl Editor {
         let Source::Headings { offsets, version, .. } = &f.source else {
             return;
         };
-        if version != &self.buffer.text_version {
+        if version != self.buffer.text_version() {
             self.close_picker();
             self.start_toc();
             return;

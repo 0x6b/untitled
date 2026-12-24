@@ -35,6 +35,7 @@ use helix_core::{
     text_annotations::TextAnnotations,
     textobject::{TextObject, textobject_word},
 };
+use jiff::Timestamp;
 use link::paste_destination;
 use named::ClipboardRequest;
 use regex_cursor::{engines::meta::Regex, regex_automata::util::syntax::Config};
@@ -167,7 +168,7 @@ impl Editor {
             tx,
             placement,
             form,
-            (step, origin, jiff::Timestamp::now().as_millisecond()),
+            (step, origin, Timestamp::now().as_millisecond()),
         );
     }
     pub fn editing_modifiers(&self, key: K, mods: KeyModifiers) -> KeyModifiers {
@@ -408,7 +409,7 @@ impl Editor {
     pub fn format_buffer(&mut self, include_tables: bool) {
         let json = is_json(&self.path);
         let output = if json {
-            untitled_format::json(&self.path, &self.buffer.text)
+            untitled_format::json(&self.path, self.buffer.text())
         } else {
             self.formatted_markdown(include_tables)
         };
@@ -426,7 +427,7 @@ impl Editor {
         if user_dictionary_path().is_ok_and(|path| path == self.path) {
             return Ok(None);
         }
-        markdown(&self.buffer.text, include_tables)
+        markdown(self.buffer.text(), include_tables)
     }
     pub fn apply_format(&mut self, output: &str) {
         let doc = self.buffer.document();
@@ -465,9 +466,9 @@ impl Editor {
             &tx,
             Placement::Transaction,
             form,
-            (UndoStep::New(Uuid::now_v7(), None), None, jiff::Timestamp::now().as_millisecond()),
+            (UndoStep::New(Uuid::now_v7(), None), None, Timestamp::now().as_millisecond()),
         );
-        self.buffer.baseline = Some(self.buffer.text.clone());
+        self.buffer.baseline = Some(self.buffer.snapshot());
         self.mark_disk_revision();
         self.buffer.dirty = false;
         self.disk_conflict = false;
@@ -477,7 +478,7 @@ impl Editor {
     pub fn external_selection(&self) -> ops::Range<usize> {
         let range = self.buffer.primary_range();
         if self.mode() == Mode::Normal
-            && self.buffer.text[range.clone()].graphemes(true).count() == 1
+            && self.buffer.text()[range.clone()].graphemes(true).count() == 1
         {
             self.buffer.head..self.buffer.head
         } else {
@@ -610,7 +611,7 @@ impl Editor {
         if self.mode() != Mode::Normal
             || edits
                 .iter()
-                .any(|(r, before, _)| self.buffer.text.get(r.clone()) != Some(*before))
+                .any(|(r, before, _)| self.buffer.text().get(r.clone()) != Some(*before))
             || edits.array_windows().any(|[a, b]| a.0.end > b.0.start)
         {
             return false;
@@ -701,7 +702,7 @@ impl Editor {
         if selection
             && count == 1
             && (self.path.as_os_str().is_empty() || is_markdown(&self.path))
-            && let Some(url) = paste_destination(&self.buffer.text, &doc, &sel, &value)
+            && let Some(url) = paste_destination(self.buffer.text(), &doc, &sel, &value)
         {
             // Insert around the label so it keeps its original input provenance.
             let tx = Transaction::change(
@@ -1722,18 +1723,13 @@ mod line_command_tests {
     use super::*;
 
     fn editor(text: &str, ranges: &[(usize, usize)], primary: usize) -> Editor {
-        Editor {
-            buffer: Buffer {
-                text: text.to_owned().into(),
-                spans: Spans {
-                    ranges: ranges.to_vec(),
-                    primary,
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
+        let mut buffer = Buffer::new(text.to_owned().into());
+        buffer.spans = Spans {
+            ranges: ranges.to_vec(),
+            primary,
             ..Default::default()
-        }
+        };
+        Editor { buffer, ..Default::default() }
     }
 
     fn keys(e: &mut Editor, sequence: &str) {
@@ -1757,7 +1753,7 @@ mod line_command_tests {
             e.buffer
                 .track_ranges(vec![Some(4..6), Some(2..5), Some(1..3), Some(3..3), Some(4..4)]);
         e.run_action(ReplaceWithYanked, &mut vec!["猫".into()]);
-        assert_eq!(e.buffer.text.as_str(), "猫  猫  猫");
+        assert_eq!(e.buffer.text(), "猫  猫  猫");
         assert_eq!(*tracked.borrow(), [Some(8..10), None, Some(3..5), None, Some(8..8)]);
         keys(&mut e, "u");
         assert_eq!(*tracked.borrow(), [Some(4..6), None, Some(1..3), None, Some(4..4)]);
@@ -1768,10 +1764,10 @@ mod line_command_tests {
         let mut e = editor("a猫b", &[(1, 4)], 0);
         keys(&mut e, "r");
         e.key(K::Enter);
-        assert_eq!(e.buffer.text.as_str(), "a\nb");
+        assert_eq!(e.buffer.text(), "a\nb");
         assert!(e.mode() == Mode::Normal);
         keys(&mut e, "u");
-        assert_eq!(e.buffer.text.as_str(), "a猫b");
+        assert_eq!(e.buffer.text(), "a猫b");
     }
 
     #[test]
@@ -1779,7 +1775,7 @@ mod line_command_tests {
         let mut e = editor("ae\u{301}x b\r\n", &[(1, 5), (6, 7)], 0);
         keys(&mut e, "r");
         e.key(K::Enter);
-        assert_eq!(e.buffer.text.as_str(), "a\r\n\r\n \r\n\r\n");
+        assert_eq!(e.buffer.text(), "a\r\n\r\n \r\n\r\n");
     }
 
     #[test]
@@ -1788,7 +1784,7 @@ mod line_command_tests {
             let mut e = editor("a猫b", &[(4, 0)], 0);
             keys(&mut e, "vr");
             e.key(key);
-            assert_eq!(e.buffer.text.as_str(), "\t\tb");
+            assert_eq!(e.buffer.text(), "\t\tb");
             assert!(e.mode() == Mode::Normal);
         }
     }
@@ -1803,7 +1799,7 @@ mod line_command_tests {
             assert_eq!(e.buffer.spans.ranges, [(0, 1), (3, 3)]);
         }
         keys(&mut e, "r猫");
-        assert_eq!(e.buffer.text.as_str(), "猫bc");
+        assert_eq!(e.buffer.text(), "猫bc");
     }
 
     #[test]
@@ -1811,10 +1807,7 @@ mod line_command_tests {
         let mut e = editor("a b c\r\n", &[(0, 1), (2, 3), (4, 5)], 1);
         keys(&mut e, "2");
         e.run_action(ReplaceWithYanked, &mut vec!["猫\r".into(), "x\r\ny\n".into()]);
-        assert_eq!(
-            e.buffer.text.as_str(),
-            "猫\r\n猫\r\n x\r\ny\r\nx\r\ny\r\n x\r\ny\r\nx\r\ny\r\n\r\n"
-        );
+        assert_eq!(e.buffer.text(), "猫\r\n猫\r\n x\r\ny\r\nx\r\ny\r\n x\r\ny\r\nx\r\ny\r\n\r\n");
     }
 
     #[test]
@@ -1823,10 +1816,10 @@ mod line_command_tests {
         let mut e = editor("a b", &[(0, 1), (3, 2)], 1);
         keys(&mut e, "|grep a && printf changed");
         e.key(K::Enter);
-        assert_eq!(e.buffer.text.as_str(), "a b");
+        assert_eq!(e.buffer.text(), "a b");
         keys(&mut e, "!printf 猫");
         e.key(K::Enter);
-        assert_eq!(e.buffer.text.as_str(), "猫a 猫b");
+        assert_eq!(e.buffer.text(), "猫a 猫b");
         assert_eq!(e.buffer.spans.ranges, [(0, 3), (8, 5)]);
         assert_eq!(e.buffer.spans.primary, 1);
     }
@@ -1848,7 +1841,7 @@ mod line_command_tests {
         keys(&mut e, r#"test -f "cwd marker" && "#);
         keys(&mut e, r#"printf '%s\n' "a & b" 'literal $HOME' && LC_ALL=C sort -u"#);
         e.key(K::Enter);
-        assert_eq!(e.buffer.text.as_str(), "a & b\nliteral $HOME\nitest\ntest\n猫\n", "{}", e.msg);
+        assert_eq!(e.buffer.text(), "a & b\nliteral $HOME\nitest\ntest\n猫\n", "{}", e.msg);
 
         let mut e = editor("keep", &[(0, 4)], 0);
         keys(
@@ -1856,11 +1849,11 @@ mod line_command_tests {
             r#"!if read -r line || [ -n "$line" ]; then exit 8; fi; printf '%s' "two words: \"quoted\" ""#,
         );
         e.key(K::Enter);
-        assert_eq!(e.buffer.text.as_str(), "two words: \"quoted\" keep", "{}", e.msg);
+        assert_eq!(e.buffer.text(), "two words: \"quoted\" keep", "{}", e.msg);
 
         keys(&mut e, r"|printf 'discard this'; printf '%s' '失敗: bad argument' >&2; exit 7");
         e.key(K::Enter);
-        assert_eq!(e.buffer.text.as_str(), "two words: \"quoted\" keep");
+        assert_eq!(e.buffer.text(), "two words: \"quoted\" keep");
         assert!(e.msg.contains("exit status: 7") || e.msg.contains("exit code: 7"), "{}", e.msg);
         assert!(e.msg.ends_with("失敗: bad argument"), "{}", e.msg);
 
@@ -1871,7 +1864,7 @@ mod line_command_tests {
             keys(&mut e, "|echo unexpected");
             e.key(K::Enter);
             assert!(e.msg.starts_with("Shell:") && e.msg.contains("WSL"), "{}", e.msg);
-            assert_eq!(e.buffer.text.as_str(), "two words: \"quoted\" keep");
+            assert_eq!(e.buffer.text(), "two words: \"quoted\" keep");
         }
     }
 
@@ -1924,17 +1917,14 @@ mod line_command_tests {
         let mut e = editor(text, &[(start + 1, start + 2)], 0);
         keys(&mut e, "i");
         e.key(K::Tab);
-        assert_eq!(
-            e.buffer.text.as_str(),
-            "10. 親\r\n\r\n    11. 子\r\n        - 孫\r\n12. 隣\r\n"
-        );
+        assert_eq!(e.buffer.text(), "10. 親\r\n\r\n    11. 子\r\n        - 孫\r\n12. 隣\r\n");
         assert_eq!(e.buffer.head, start + 7);
         e.key(K::BackTab);
-        assert_eq!(e.buffer.text.as_str(), text.replacen("\r\n", "\r\n\r\n", 1));
+        assert_eq!(e.buffer.text(), text.replacen("\r\n", "\r\n\r\n", 1));
         assert_eq!(e.buffer.head, start + 3);
         e.key(K::Esc);
         keys(&mut e, "u");
-        assert_eq!(e.buffer.text.as_str(), text);
+        assert_eq!(e.buffer.text(), text);
     }
 
     #[test]
@@ -1950,7 +1940,7 @@ mod line_command_tests {
             let mut e = editor(text, &[(at, at)], 0);
             keys(&mut e, "i");
             e.key(K::Tab);
-            assert_eq!(e.buffer.text.as_str(), expected, "{text:?} at {at}");
+            assert_eq!(e.buffer.text(), expected, "{text:?} at {at}");
         }
     }
 
@@ -1965,14 +1955,14 @@ mod line_command_tests {
             e.key(K::Tab);
             assert_eq!(e.buffer.head, text.find(marker).unwrap());
             assert_eq!(&text[e.buffer.primary_range()], marker);
-            assert_eq!(e.buffer.text.as_str(), text);
+            assert_eq!(e.buffer.text(), text);
         }
         e.key(K::Tab);
         keys(&mut e, "白");
         e.key(K::Tab);
         keys(&mut e, "黒");
         e.key(K::BackTab);
-        assert_eq!(&e.buffer.text[e.buffer.head..], "白 | 黒 |\r\n");
+        assert_eq!(&e.buffer.text()[e.buffer.head..], "白 | 黒 |\r\n");
         for marker in ["-:", ":-"] {
             e.key(K::BackTab);
             assert_eq!(e.buffer.head, text.find(marker).unwrap());
@@ -1992,14 +1982,14 @@ mod line_command_tests {
         let primary = e.buffer.primary_range();
         assert_eq!(&text[primary.clone()], "草稿");
         e.replace(primary.start, primary.end, "完了");
-        assert!(e.buffer.text.ends_with("| 1 |  完了  |\n| 2 |  完了 |"));
+        assert!(e.buffer.text().ends_with("| 1 |  完了  |\n| 2 |  完了 |"));
         e.key(K::BackTab);
         e.key(K::Right);
         keys(&mut e, "a");
         e.key(K::Tab);
         e.key(K::Left);
         keys(&mut e, "b");
-        assert!(e.buffer.text.ends_with("| 1a |  b完了  |\n| 2a |  b完了 |"));
+        assert!(e.buffer.text().ends_with("| 1a |  b完了  |\n| 2a |  b完了 |"));
     }
 
     #[test]
@@ -2007,23 +1997,23 @@ mod line_command_tests {
         let text = "- [ ] 猫\n> - [X] 犬\n```\n- [ ] code\n```\n[ ] link";
         let mut e = editor(text, &[(0, text.len())], 0);
         e.buffer_builtin(Builtin::ToggleTask, "");
-        assert_eq!(&*e.buffer.text, "- [x] 猫\n> - [ ] 犬\n```\n- [ ] code\n```\n[ ] link");
+        assert_eq!(e.buffer.text(), "- [x] 猫\n> - [ ] 犬\n```\n- [ ] code\n```\n[ ] link");
         keys(&mut e, "u");
-        assert_eq!(&*e.buffer.text, text);
+        assert_eq!(e.buffer.text(), text);
         e.wrap_cols = 80;
         e.press_text(0, 2, 1); // Bracket, not the checkbox interior.
         e.release_text(true);
-        assert_eq!(&*e.buffer.text, text);
+        assert_eq!(e.buffer.text(), text);
         e.press_text(0, 3, 1);
         e.release_text(true);
-        assert!(e.buffer.text.starts_with("- [x]"));
+        assert!(e.buffer.text().starts_with("- [x]"));
         e.key(K::Enter);
-        assert_eq!(&*e.buffer.text, text);
+        assert_eq!(e.buffer.text(), text);
         keys(&mut e, "i");
         e.key(K::Enter);
-        assert!(e.buffer.text.starts_with("- [x]"));
+        assert!(e.buffer.text().starts_with("- [x]"));
         e.key(K::Enter);
-        assert_eq!(&*e.buffer.text, text);
+        assert_eq!(e.buffer.text(), text);
     }
 
     #[test]
@@ -2103,10 +2093,10 @@ mod line_command_tests {
         e.key(K::Enter);
         let first =
             "9. 猫\r\n10. \r\n\r\n> - [X] 犬\r\n> - [ ] \r\n\r\n```md\r\n- [x] literal\r\n\r\n```";
-        assert_eq!(e.buffer.text.as_str(), first);
+        assert_eq!(e.buffer.text(), first);
         assert!(e.modified_key(K::Char('j'), KeyModifiers::CONTROL));
         assert_eq!(
-            e.buffer.text.as_str(),
+            e.buffer.text(),
             first
                 .replace("10. ", "")
                 .replace("> - [ ] ", "> ")
@@ -2114,7 +2104,7 @@ mod line_command_tests {
         );
         e.key(K::Esc);
         keys(&mut e, "u");
-        assert_eq!(e.buffer.text.as_str(), text);
+        assert_eq!(e.buffer.text(), text);
     }
 
     #[test]
@@ -2123,10 +2113,10 @@ mod line_command_tests {
         let mut e = editor(text, &[(3, 3), (4, 4), (8, 8)], 0);
         e.set_mode(Mode::Insert);
         e.key(K::Enter);
-        assert_eq!(e.buffer.text.as_str(), "  \r\n  \r\n  本文");
+        assert_eq!(e.buffer.text(), "  \r\n  \r\n  本文");
         e.key(K::Esc);
         keys(&mut e, "u");
-        assert_eq!(e.buffer.text.as_str(), text);
+        assert_eq!(e.buffer.text(), text);
     }
 
     #[test]
@@ -2149,7 +2139,7 @@ mod line_command_tests {
             let mut e = editor(text, &[(text.len(), text.len())], 0);
             e.set_mode(Mode::Insert);
             e.key(K::Enter);
-            assert_eq!(e.buffer.text.as_str(), expected, "{text:?}");
+            assert_eq!(e.buffer.text(), expected, "{text:?}");
         }
     }
 
@@ -2158,17 +2148,17 @@ mod line_command_tests {
         let mut e = editor("ab\r\nc", &[(1, 1)], 0);
         let mut register = Vec::new();
         e.run_action(InsertNewline, &mut register);
-        assert_eq!(e.buffer.text.as_str(), "a\r\nb\r\nc");
+        assert_eq!(e.buffer.text(), "a\r\nb\r\nc");
         assert!(e.mode() == Mode::Normal);
         e.run_action(Undo, &mut register);
-        assert_eq!(e.buffer.text.as_str(), "ab\r\nc");
+        assert_eq!(e.buffer.text(), "ab\r\nc");
     }
 
     #[test]
     fn align_uses_unwrapped_columns_with_tabs_and_wide_text() {
         let mut e = editor("\t猫:x\na:y", &[(4, 5), (8, 9)], 0);
         keys(&mut e, "&");
-        assert_eq!(e.buffer.text.as_str(), "\t猫:x\na   :y");
+        assert_eq!(e.buffer.text(), "\t猫:x\na   :y");
     }
 
     #[test]
@@ -2186,7 +2176,7 @@ mod line_command_tests {
         let text = "猫かな犬\r\ne\u{301}nd";
         let mut e = editor(text, &[(0, 0)], 0);
         e.wrap_cols = 4;
-        let selected = |e: &Editor| e.buffer.text[e.buffer.primary_range()].to_owned();
+        let selected = |e: &Editor| e.buffer.text()[e.buffer.primary_range()].to_owned();
         e.press_text(1, 0, 2);
         assert_eq!(selected(&e), "かな");
         e.press_text(1, 0, 3);
@@ -2208,7 +2198,7 @@ mod line_command_tests {
             e.key(key);
         }
         keys(&mut e, "!");
-        assert_eq!(e.buffer.text.as_str(), "猫e\u{301}!犬\n犬abc");
+        assert_eq!(e.buffer.text(), "猫e\u{301}!犬\n犬abc");
     }
 
     #[test]
@@ -2232,11 +2222,11 @@ mod line_command_tests {
             let mut e = editor(original, &ranges, 1);
             keys(&mut e, cmd);
             assert!(e.mode() == Mode::Insert);
-            assert_eq!(e.buffer.text.as_str(), expected);
+            assert_eq!(e.buffer.text(), expected);
             assert_eq!(e.buffer.spans.primary, 1);
             e.key(K::Esc);
             keys(&mut e, "u");
-            assert_eq!(e.buffer.text.as_str(), original);
+            assert_eq!(e.buffer.text(), original);
             assert_eq!(e.buffer.spans.ranges, ranges);
             assert_eq!(e.buffer.spans.primary, 1);
         }
@@ -2248,7 +2238,7 @@ mod line_command_tests {
         {
             let mut e = editor("  ab\r\n  \r\n\t猫", &[(0, 4), (7, 6), (11, 14)], 2);
             keys(&mut e, cmd);
-            assert_eq!(e.buffer.text.as_str(), expected);
+            assert_eq!(e.buffer.text(), expected);
             assert_eq!(e.buffer.spans.primary, 2);
         }
     }
@@ -2270,7 +2260,7 @@ mod line_command_tests {
         ] {
             let mut e = editor(text, &[(0, 1)], 0);
             keys(&mut e, sequence);
-            assert_eq!(e.buffer.text.as_str(), expected, "{sequence}");
+            assert_eq!(e.buffer.text(), expected, "{sequence}");
         }
     }
 
