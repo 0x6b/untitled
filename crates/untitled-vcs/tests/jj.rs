@@ -15,7 +15,9 @@ use jj_lib::{
     workspace::Workspace,
 };
 use tempfile::tempdir;
-use untitled_vcs::{Error, Review, file_history, inspect, markers, read_version, review};
+use untitled_vcs::{
+    Error, JjProposal, Review, file_history, inspect, markers, read_version, review,
+};
 
 #[test]
 fn approval_covers_the_exact_jj_change() {
@@ -104,6 +106,35 @@ fn approval_covers_the_exact_jj_change() {
             fs::write(&other, "changed\n").unwrap();
             assert!(p.record(&manuscript, "second").is_err());
             assert_eq!(git(&["show", ":notes.md"]), b"staged\n");
+            git(&["reset", "HEAD", "--", "notes.md"]);
+        }
+        let visible = |path: &Path| path.file_name().map(Into::into);
+        let restricted = |path: &Path| (path != other).then(|| visible(path)).flatten();
+        fs::remove_file(&other).unwrap();
+        let deleted = JjProposal::inspect_project(&manuscript, &visible).unwrap();
+        assert!(deleted.preview_only.is_some());
+        assert_eq!(deleted.diff, p.diff);
+        fs::write(&other, "new notes\n").unwrap();
+        let private = JjProposal::inspect_project(&manuscript, &restricted).unwrap();
+        assert!(private.preview_only.is_some());
+        assert_eq!(private.diff, p.diff);
+        let full = JjProposal::inspect_project(&manuscript, &visible).unwrap();
+        assert_eq!(full.preview_only, None);
+        assert!(full.diff.contains("notes.md") && full.diff.contains("-changed\n+new notes"));
+        assert!(full.diff.contains("原稿.md") && full.diff.contains("+revised"));
+        assert!(full.record_project(&manuscript, "second", &restricted).is_err());
+        fs::write(&other, "unreviewed\n").unwrap();
+        assert!(full.record_project(&manuscript, "second", &visible).is_err());
+        assert_eq!(block_on(ws.load_at_head()).unwrap().op_id(), updated.op_id());
+        fs::write(&other, "new notes\n").unwrap();
+        let extra = root.join("extra.md");
+        fs::write(&extra, "new file\n").unwrap();
+        assert!(full.record_project(&manuscript, "second", &visible).is_err());
+        let full = JjProposal::inspect_project(&manuscript, &visible).unwrap();
+        assert!(full.diff.contains("A  \"extra.md\"") && full.diff.contains("+new file"));
+        full.record_project(&manuscript, "second", &visible).unwrap();
+        for file in [&manuscript, &other, &extra] {
+            assert!(matches!(review(file, false), Err(Error::Unchanged)));
         }
     }
 }

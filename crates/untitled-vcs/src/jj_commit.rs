@@ -10,7 +10,7 @@ use dirs::home_dir;
 use futures::{AsyncReadExt, StreamExt, executor::block_on};
 use gix::{Id, Repository};
 use jj_lib::{
-    backend::{Signature, TreeId, TreeValue},
+    backend::{CopyId, Signature, TreeId, TreeValue},
     commit::Commit,
     config::{ConfigGetResultExt, ConfigLayer, ConfigSource, StackedConfig},
     file_util::expand_home_path,
@@ -43,7 +43,10 @@ fn jj_error<E: ToString>(variant: fn(String) -> Error) -> impl FnOnce(E) -> Erro
     move |e| variant(e.to_string())
 }
 
-/// Only the manuscript diff is shared. The approval covers the entire snapshot.
+type Visible<'a> = &'a dyn Fn(&Path) -> Option<PathBuf>;
+
+/// The approval covers the entire snapshot. Only `diff`, never the workspace
+/// paths in `files`, may be shared by a project review.
 #[derive(Debug, PartialEq, Eq)]
 pub struct JjProposal {
     pub path: PathBuf,
@@ -63,7 +66,12 @@ pub struct JjProposal {
 
 impl JjProposal {
     pub(super) fn inspect(file: &Path) -> Result<Self, Error> {
-        block_on(prepare(file, None))
+        block_on(prepare(file, None, None))
+    }
+
+    /// `visible` maps a saved, shareable file to its project-relative name.
+    pub fn inspect_project(file: &Path, visible: Visible<'_>) -> Result<Self, Error> {
+        block_on(prepare(file, Some(visible), None))
     }
 
     pub fn matches_text(&self, text: &str) -> bool {
@@ -71,16 +79,38 @@ impl JjProposal {
     }
 
     pub fn record(&self, file: &Path, message: &str) -> Result<(), Error> {
+        self.record_checked(file, message, None)
+    }
+
+    pub fn record_project(
+        &self,
+        file: &Path,
+        message: &str,
+        visible: Visible<'_>,
+    ) -> Result<(), Error> {
+        self.record_checked(file, message, Some(visible))
+    }
+
+    fn record_checked(
+        &self,
+        file: &Path,
+        message: &str,
+        visible: Option<Visible<'_>>,
+    ) -> Result<(), Error> {
         let message = message.trim();
         if message.is_empty() || message.contains('\0') {
             return Err(Error::InvalidInput);
         }
-        block_on(prepare(file, Some((self, message))))?;
+        block_on(prepare(file, visible, Some((self, message))))?;
         Ok(())
     }
 }
 
-async fn prepare(file: &Path, approval: Option<(&JjProposal, &str)>) -> Result<JjProposal, Error> {
+async fn prepare(
+    file: &Path,
+    visible: Option<Visible<'_>>,
+    approval: Option<(&JjProposal, &str)>,
+) -> Result<JjProposal, Error> {
     if !file.symlink_metadata()?.is_file() {
         return Err(Error::NotFile);
     }
@@ -157,13 +187,23 @@ async fn prepare(file: &Path, approval: Option<(&JjProposal, &str)>) -> Result<J
         return Err(problem("check tracking and file conversions with jj status"));
     }
     let before = blob(&parent, &key).await?.unwrap_or_default();
-    let diff = unified(text(&before)?, text(&saved)?)?;
+    let mut diff = unified(text(&before)?, text(&saved)?)?;
     let files = changed_paths(&parent, &tree).await?;
+    let mut incomplete = false;
+    if let Some(visible) = visible {
+        visible(&file).ok_or(Error::Changed)?;
+        match project_diff(root, &parent, &tree, visible).await {
+            Ok(full) => diff = full,
+            Err(_) => incomplete = true,
+        }
+    }
     let mut tx = repo.start_transaction();
     tx.set_workspace_name(&name);
     let builder = tx.repo_mut().rewrite_commit(&commit).await.set_tree(tree.clone());
     let identity = |s: &Signature| format!("{} <{}>", s.name, s.email);
-    let preview_only = if [builder.author(), builder.committer()].iter().any(|s| {
+    let preview_only = if incomplete {
+        Some("Use jj locally. The entire change could not be reviewed in this project.")
+    } else if [builder.author(), builder.committer()].iter().any(|s| {
         [&s.name, &s.email].iter().any(|v| {
             v.trim().is_empty() || v.contains(['<', '>']) || v.chars().any(char::is_control)
         })
@@ -278,6 +318,48 @@ async fn changed_paths(parent: &MergedTree, tree: &MergedTree) -> Result<Vec<Str
         files.push(format!("{kind}  {:?}", entry.path.as_internal_file_string()));
     }
     Ok(files)
+}
+
+// Build the entire display or discard it. A deletion, metadata change or
+// non-file cannot be verified as a saved manuscript with a text diff.
+async fn project_diff(
+    root: &Path,
+    parent: &MergedTree,
+    tree: &MergedTree,
+    visible: Visible<'_>,
+) -> Result<String, Error> {
+    use std::fmt::Write;
+
+    let plain = |v: &TreeValue| {
+        matches!(v, TreeValue::File { executable: false, copy_id, .. }
+            if *copy_id == CopyId::placeholder())
+    };
+    let mut display = String::new();
+    let mut changes = parent.diff(tree, &EverythingMatcher);
+    while let Some(entry) = changes.next().await {
+        let values = entry.values.map_err(jj_error(Error::Jj))?;
+        let kind = match values.before.as_resolved() {
+            Some(None) => "A",
+            Some(Some(v)) if plain(v) => "M",
+            _ => return Err(Error::PreviewOnly),
+        };
+        if !matches!(values.after.as_resolved(), Some(Some(v)) if plain(v)) {
+            return Err(Error::PreviewOnly);
+        }
+        let path = entry.path.to_fs_path(root).map_err(jj_error(Error::Jj))?;
+        let name = visible(&path).ok_or(Error::PreviewOnly)?;
+        let after = blob(tree, &entry.path).await?.ok_or(Error::Changed)?;
+        if read(&path)? != after {
+            return Err(Error::Changed);
+        }
+        let before = blob(parent, &entry.path).await?.unwrap_or_default();
+        let diff = unified(text(&before)?, text(&after)?)?;
+        writeln!(display, "{kind}  {name:?}\n{diff}").unwrap();
+        if display.len() > 2 * 1024 * 1024 {
+            return Err(Error::PreviewOnly);
+        }
+    }
+    Ok(display)
 }
 
 async fn blob(tree: &MergedTree, key: &RepoPath) -> Result<Option<Vec<u8>>, Error> {
