@@ -2,7 +2,12 @@ mod project;
 
 #[cfg(feature = "textlint")]
 use std::thread::spawn;
-use std::{borrow::Cow, fmt::Write as _, ops::Range};
+use std::{
+    borrow::Cow,
+    fmt::Write as _,
+    io::{ErrorKind, Result},
+    ops::Range,
+};
 
 pub use project::ProjectReview;
 use rune::{
@@ -15,9 +20,11 @@ use rune_kit::{Kit, ScrollBar, SidebarHeader};
 #[cfg(feature = "textlint")]
 use tokio::runtime::Builder;
 use unicode_segmentation::UnicodeSegmentation;
+pub(crate) use untitled_assistant::ed::{Review, ReviewForm};
 use untitled_core::editor::{Editor, named::GuiCommand};
-use untitled_review::{Fix, Status, changes};
+use untitled_review::{ChangeSet, Fix, Status, changes};
 use untitled_store::chat::Decision;
+use untitled_workspace::ReviewBatch;
 
 #[cfg(feature = "textlint")]
 use crate::textlint::lint;
@@ -27,39 +34,95 @@ use crate::{
     view::Metrics,
 };
 
-pub(crate) use untitled_assistant::ed::Review;
-use untitled_workspace::ReviewBatch;
-
-pub(crate) fn open_form(review: &mut Review) -> std::io::Result<()> {
+pub(crate) fn open_form(review: &mut Review) -> Result<()> {
     if review.batch.is_none() && review.pending_count() != 0 {
         let form = ReviewBatch::open(review.pending_items())?;
-        review.batch = Some(form);
+        review.batch = Some(ReviewForm { batch: form, manuscript: None });
     }
     Ok(())
 }
 
-fn answer(review: &mut Review, accept: bool) -> std::io::Result<()> {
-    let item = review.active_id().ok_or(std::io::ErrorKind::InvalidInput)?;
+fn answer(review: &mut Review, accept: bool) -> Result<()> {
+    let item = review.active_id().ok_or(ErrorKind::InvalidInput)?;
     open_form(review)?;
     let mut form = review.batch.take().unwrap();
-    form.decide(item, accept, review.pending_items().map(|(id, _)| id))?;
+    let result = form
+        .batch
+        .decide(item, accept, review.pending_items().map(|(id, _)| id));
+    if result.is_err() {
+        form.batch = ReviewBatch::open(review.pending_items())?;
+    }
     review.batch = Some(form);
-    Ok(())
+    result
 }
 
 fn cancel_form(review: &mut Review) {
     if let Some(form) = review.batch.take() {
         // Closing the private session also discards the request if delivery fails.
-        let _ = form.cancel();
+        let _ = form.batch.cancel();
     }
 }
 
+pub(super) fn manuscript(review: &Review) -> bool {
+    review.batch.as_ref().is_some_and(|form| form.manuscript.is_some())
+}
+
 impl Workspace {
+    pub(super) fn attach_manuscript_review(&mut self) {
+        let session = self.session.get_mut();
+        let Some((approval, changes, batch)) = session.take_manuscript_review() else {
+            return;
+        };
+        let ed = session.active();
+        let id = ed.buffer.document_id().clone();
+        let reviews = self.reviews.get_mut();
+        if reviews.get(&id).is_some_and(Review::busy) {
+            let _ = batch.cancel();
+            ed.msg = "Finish the current review and ask again".into();
+            return;
+        }
+        let items = changes
+            .into_iter()
+            .map(|change| {
+                (change.item, ChangeSet { reason: change.reason, edits: change.edits }.into())
+            })
+            .collect();
+        let mut review = Review::indexed_proposal(&mut ed.buffer, items, None);
+        review.batch = Some(ReviewForm { batch, manuscript: Some(approval) });
+        review.step(ed, true);
+        reviews.insert(id, review);
+    }
+
+    pub(super) fn accept_manuscript_batch(&mut self) {
+        let id = self.session.get_mut().active().buffer.document_id().clone();
+        let mut previous = usize::MAX;
+        while let Some(review) = self.reviews.get_mut().get_mut(&id).filter(|r| manuscript(r)) {
+            let remaining = review.pending_count();
+            if remaining == 0 || remaining >= previous {
+                break;
+            }
+            previous = remaining;
+            review.visible = true;
+            review.select_pending();
+            self.decide_review(true);
+        }
+    }
+
     pub fn decide_review(&mut self, accept: bool) {
         let session = self.session.get_mut();
         let id = session.active().buffer.document_id();
-        let Some(review) = self.reviews.get_mut().get_mut(id) else { return };
-        let Some(marker) = review.active_marker() else { return };
+        let Some(review) = self.reviews.get_mut().get_mut(id) else {
+            return;
+        };
+        if let Some(approval) = review.batch.as_ref().and_then(|form| form.manuscript.as_ref())
+            && !approval.current(session)
+        {
+            session.active().msg = "Document changed; cancel and review again".into();
+            return;
+        }
+        let Some(marker) = review.active_marker() else {
+            return;
+        };
         if accept && review.preview().fixes.is_empty() {
             return;
         }
@@ -93,6 +156,9 @@ impl Workspace {
         {
             ed.msg = "Review decision not saved. Check chat.sqlite.".into();
         }
+        if let Some(approval) = review.batch.as_mut().and_then(|form| form.manuscript.as_mut()) {
+            approval.record(session, decision.item, decision.accepted);
+        }
         if review.pending_count() == 0 {
             review.visible = false;
             review.batch = None;
@@ -102,7 +168,7 @@ impl Workspace {
         {
             project.step(session, self.reviews.get_mut(), true);
         } else if review.visible && review.active_marker().is_none() {
-            review.step(ed, true);
+            review.step(session.active(), true);
         }
     }
 
@@ -117,13 +183,17 @@ impl Workspace {
             GuiCommand::StopLint => {
                 self.lint_run = None;
                 self.project_lint = None;
-                self.reviews.get_mut().retain(|_, review| {
-                    if review.context.is_some() {
-                        return true;
+                let reviews = self.reviews.get_mut();
+                for ed in &self.session.get_mut().tabs {
+                    let id = ed.buffer.document_id();
+                    if let Some(review) = reviews.get_mut(id)
+                        && review.context.is_none()
+                        && !manuscript(review)
+                    {
+                        cancel_form(review);
+                        reviews.remove(id);
                     }
-                    cancel_form(review);
-                    false
-                });
+                }
                 self.session.get_mut().active().msg = "Lint stopped".into();
             }
             #[cfg(not(feature = "textlint"))]
@@ -187,7 +257,7 @@ impl Workspace {
     fn start_lint(&mut self) {
         let editor = self.session.get_mut().active();
         if let Some(review) = self.reviews.get_mut().get(editor.buffer.document_id())
-            && review.context.is_some()
+            && (review.context.is_some() || manuscript(review))
             && review.busy()
         {
             editor.msg = "Finish reviewing Ed’s proposals before running :lint".into();
@@ -390,7 +460,8 @@ impl ReviewCard for Review {
         let preview = self.preview();
         let fixes = preview.fixes;
         let pending = self.pending_count();
-        let mut title = if self.context.is_some() { "Review" } else { "Lint" }.to_owned();
+        let mut title =
+            if self.context.is_some() || manuscript(self) { "Review" } else { "Lint" }.to_owned();
         if let Some(i) = preview.active {
             let _ = write!(title, " · {}/{}", i + 1, preview.total);
         }

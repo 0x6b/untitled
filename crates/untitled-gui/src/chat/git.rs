@@ -1,8 +1,11 @@
-use std::{path::PathBuf, sync::mpsc::Sender};
+use std::{
+    path::PathBuf,
+    sync::mpsc::{Receiver, Sender, TryRecvError},
+};
 
 use ed::{Receipt, ToolResult};
 use rune_kit::{Button, ControlSize};
-use untitled_core::editor::DocumentId;
+use untitled_core::editor::{DocumentId, remote::OwnerReview};
 use untitled_vcs::{Error, Identity, Requirement, Review, review};
 
 use super::*;
@@ -10,6 +13,9 @@ use crate::{ed::stop, review::change_colors};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Step {
+    Message,
+    Fetching,
+    Owner,
     Save,
     Waiting,
     Review,
@@ -23,9 +29,74 @@ pub(crate) struct Commit {
     proposal: Option<Review>,
     step: Step,
     message: Option<Box<Editor>>,
+    pending: Option<Receiver<io::Result<OwnerReview>>>,
+    owner: Option<OwnerReview>,
+    initial: String,
 }
 
 impl Commit {
+    pub(super) fn remote(&self) -> bool {
+        matches!(self.step, Step::Message | Step::Fetching | Step::Owner)
+    }
+
+    pub(super) fn manual(session: &mut Session, message: &str) -> io::Result<Self> {
+        if !matches!(session.workspace_id(), WorkspaceId::Remote { .. }) {
+            let mut card = Self::start(session.active(), None).map_err(io::Error::other)?;
+            if card.step == Step::Save {
+                card.initial = message.into();
+            } else if !message.is_empty() {
+                card.suggest(message);
+            }
+            return Ok(card);
+        }
+        let ed = session.active();
+        let path = ed
+            .remote_file_path()
+            .ok_or_else(|| io::Error::other("No remote manuscript"))?;
+        let mut input = Box::<Editor>::default();
+        input.set_mode(Mode::Files);
+        input.prompt_replace(0..0, message);
+        let mut card = Self {
+            document: ed.buffer.document_id().clone(),
+            path: path.into(),
+            reply: None,
+            proposal: None,
+            step: Step::Message,
+            message: Some(input),
+            pending: None,
+            owner: None,
+            initial: String::new(),
+        };
+        if !message.is_empty() {
+            card.fetch(session)?;
+        }
+        Ok(card)
+    }
+
+    fn fetch(&mut self, session: &mut Session) -> io::Result<()> {
+        let ed = session.active();
+        if ed.buffer.document_id() != &self.document || ed.remote_file_path() != self.path.to_str()
+        {
+            return Err(io::Error::other("Manuscript changed; review again"));
+        }
+        self.pending = Some(session.owner_review(&self.input().unwrap().cmd)?);
+        self.message = None;
+        self.step = Step::Fetching;
+        Ok(())
+    }
+
+    pub(super) fn receive_owner(&mut self) -> io::Result<()> {
+        let Some(rx) = &self.pending else { return Ok(()) };
+        match rx.try_recv() {
+            Ok(reply) => self.owner = Some(reply?),
+            Err(TryRecvError::Empty) => return Ok(()),
+            Err(_) => return Err(io::Error::other("Owner unavailable")),
+        }
+        self.pending = None;
+        self.step = Step::Owner;
+        Ok(())
+    }
+
     pub fn start(
         editor: &Editor,
         reply: Option<Sender<ToolResult<Receipt>>>,
@@ -40,6 +111,9 @@ impl Commit {
             proposal: None,
             step: Step::Save,
             message: None,
+            pending: None,
+            owner: None,
+            initial: String::new(),
         };
         if !editor.buffer.is_dirty() {
             commit.preview(editor)?;
@@ -60,7 +134,8 @@ impl Commit {
             self.step = Step::Waiting;
         } else {
             self.proposal = Some(proposal);
-            self.suggest("");
+            let message = take(&mut self.initial);
+            self.suggest(&message);
         }
         Ok(())
     }
@@ -144,6 +219,12 @@ impl Commit {
             .key("git-preview")
             .gap(6.)
             .scroll(ScrollSpec { stick_bottom: false });
+        if let Some(owner) = &self.owner {
+            return Self::diff(body, kit, font, &owner.display);
+        }
+        if matches!(self.step, Step::Message | Step::Fetching) {
+            return body.child(label(self.path.display().to_string()));
+        }
         let Some(proposal) = &self.proposal else {
             return body
                 .child(label(self.path.display().to_string()).font(kit.ty.ui.mono()))
@@ -221,9 +302,13 @@ impl Commit {
                 }
             }
         }
+        Self::diff(body, kit, font, proposal.diff())
+    }
+
+    fn diff(body: El, kit: &Kit, font: f32, preview: &str) -> El {
         let (removed, added) = change_colors(kit);
         let mut diff = col().w_full().padding(6.).radius(5.).fill(kit.c.layer_02);
-        for line in proposal.diff().lines() {
+        for line in preview.lines() {
             let color = match line.as_bytes().first() {
                 Some(b'-') => removed,
                 Some(b'+') => added,
@@ -247,15 +332,30 @@ impl Commit {
             Button::new("Cancel")
                 .control_size(ControlSize::Small)
                 .on_press(|s: &mut Workspace, tx: &mut Tx| {
-                    if let Some(side) = &mut s.chat.0 {
-                        stop(&mut side.chats.active, &mut side.chats.store);
-                    }
+                    s.cancel_commit();
                     s.changed(tx);
                 })
                 .build(kit)
                 .key("git-cancel"),
         );
         let action = match self.step {
+            Step::Message => {
+                if let Some(prompt) = prompt {
+                    footer = footer.child(note("Message".into())).child(prompt);
+                }
+                self.input()
+                    .is_some_and(|e| !e.cmd.trim().is_empty())
+                    .then_some("View diff")
+            }
+            Step::Fetching => {
+                footer = footer.child(note("Waiting for owner…".into()));
+                None
+            }
+            Step::Owner => self
+                .owner
+                .as_ref()
+                .is_some_and(OwnerReview::ready)
+                .then_some("Commit"),
             Step::Save => Some("Save and view diff"),
             Step::Waiting => {
                 footer = footer.child(note("Ed is reading the diff…".into()));
@@ -286,6 +386,17 @@ impl Commit {
 }
 
 impl Workspace {
+    fn cancel_commit(&mut self) {
+        if let Some(side) = &mut self.chat.0 {
+            if let Some(owner) = side.chats.active.view.commit.as_mut().and_then(|c| c.owner.take())
+                && owner.ready()
+            {
+                let _ = owner.answer(self.session.get_mut(), false);
+            }
+            stop(&mut side.chats.active, &mut side.chats.store);
+        }
+    }
+
     fn git_step(&mut self, step: Step, tx: &mut Tx) {
         if self.composing() {
             return;
@@ -294,6 +405,22 @@ impl Workspace {
         let chat = &mut side.chats.active;
         let Some(commit) = &mut chat.view.commit else { return };
         if commit.step != step || commit.input().is_some_and(Editor::has_japanese_preedit) {
+            return;
+        }
+        if step == Step::Message {
+            if let Err(e) = commit.fetch(self.session.get_mut()) {
+                chat.notice = e.to_string();
+            }
+            self.changed(tx);
+            return;
+        }
+        if step == Step::Owner {
+            let Some(owner) = commit.owner.take() else { return };
+            chat.view.commit = None;
+            if let Err(e) = owner.answer(self.session.get_mut(), true) {
+                chat.notice = e.to_string();
+            }
+            self.changed(tx);
             return;
         }
         match commit.advance(self.session.get_mut().active()) {
@@ -323,8 +450,9 @@ impl Workspace {
         }
         match (key, mods) {
             (K::Esc, _) | (K::Char('c'), Mods::CONTROL) => {
-                stop(&mut side.chats.active, &mut side.chats.store);
+                self.cancel_commit();
             }
+            (K::Enter, _) if commit.step == Step::Message => self.git_step(Step::Message, tx),
             (K::Char('v'), Mods::CONTROL | Mods::SUPER) => {
                 tx.read_clipboard(|s: &mut Workspace, value, _| {
                     if let Some(commit) = s

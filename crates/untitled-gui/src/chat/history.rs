@@ -1,9 +1,18 @@
-use std::{sync::Arc, thread::spawn};
+use std::{
+    sync::{
+        Arc,
+        mpsc::{Receiver, TryRecvError},
+    },
+    thread::spawn,
+};
 
 use btw::marker;
+use io::Result;
+use owner::Owner;
 use rune::{AppHandle, TextEdit};
 use rune_kit::{Tree, TreeItem, TreeModel, TreeStyle};
 use untitled_assistant::ed::suggest_title;
+use untitled_workspace::EdReply;
 
 use super::*;
 use crate::OS_IME;
@@ -17,8 +26,13 @@ enum Row {
 pub(super) struct History {
     tree: TreeModel<Row>,
     automatic: HashMap<i64, Arc<()>>,
-    waiting: Option<Arc<()>>,
+    waiting: Option<Suggestion>,
     rename: Option<Box<Rename>>,
+}
+
+enum Suggestion {
+    Local(Arc<()>),
+    Owner(i64, Receiver<Result<EdReply>>),
 }
 
 #[derive(Default)]
@@ -101,17 +115,19 @@ impl History {
         self.tree.is_empty()
     }
 
-    pub(super) fn hint(&self) -> &'static str {
+    pub(super) fn hint(&self, owner: &Owner) -> &'static str {
         if self.waiting.is_some() {
             "Suggesting a title… · Esc cancel"
         } else if self.rename.is_some() {
             "Enter save · Esc cancel"
+        } else if owner.remote() {
+            owner.hint()
         } else {
             "← → lineage · Enter open · r rename · R suggest"
         }
     }
 
-    fn selected(&self) -> Option<&ThreadSummary> {
+    pub(super) fn selected(&self) -> Option<&ThreadSummary> {
         let Row::Thread(thread, ..) = self.tree.get(self.tree.cursor()?)? else { return None };
         Some(thread)
     }
@@ -166,8 +182,7 @@ impl History {
         }
     }
 
-    fn edit(&mut self, id: i64, title: String) {
-        self.automatic.remove(&id);
+    fn edit(&mut self, title: String) {
         self.waiting = None;
         if let Some(key) = self.tree.cursor().map(str::to_owned)
             && self.tree.begin_edit(&key, title)
@@ -285,9 +300,30 @@ impl Sidebar {
         let Some(thread) = self.history.selected() else { return };
         let id = thread.id;
         match key {
-            K::Char('r') if mods.is_empty() => self.history.edit(id, thread.title.clone()),
+            K::Enter if self.owner.remote() => self.owner_resume(session, id, None),
+            K::Char('r') if mods.is_empty() => {
+                let title = thread.title.clone();
+                if self.owner.remote() {
+                    if !self.owner.can_rename(session, id) {
+                        return;
+                    }
+                } else {
+                    self.history.automatic.remove(&id);
+                }
+                self.chats.active.notice.clear();
+                self.history.edit(title);
+            }
             K::Char('R' | 'r') if !tx.key_repeat() && (mods == Mods::SHIFT || mods.is_empty()) => {
-                self.generate(id, Some(thread.title.clone()), handle);
+                if self.owner.remote() {
+                    if self.history.waiting.is_none() && self.owner.can_rename(session, id) {
+                        match session.suggest_manuscript_title(id) {
+                            Ok(rx) => self.history.waiting = Some(Suggestion::Owner(id, rx)),
+                            Err(e) => self.chats.active.notice = e.to_string(),
+                        }
+                    }
+                } else {
+                    self.generate(id, Some(thread.title.clone()), handle);
+                }
             }
             _ if self.history.waiting.is_some() => (),
             K::Char('j') | K::Down => self.history.step(1, tx),
@@ -309,7 +345,7 @@ impl Sidebar {
         let token = Arc::new(());
         if explicit {
             self.history.automatic.remove(&id);
-            self.history.waiting = Some(token.clone());
+            self.history.waiting = Some(Suggestion::Local(token.clone()));
         } else {
             self.history.automatic.insert(id, token.clone());
         }
@@ -328,27 +364,45 @@ impl Sidebar {
         });
     }
 
+    pub(super) fn receive_suggestion(&mut self) {
+        let Some(Suggestion::Owner(id, rx)) = &self.history.waiting else { return };
+        let title = match rx.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Ok(Ok(EdReply::Title(title)))
+                if !title.trim().is_empty() && !title.contains(char::is_control) =>
+            {
+                Some(title)
+            }
+            _ => None,
+        };
+        self.suggested(*id, title);
+    }
+
+    fn suggested(&mut self, id: i64, title: Option<String>) {
+        self.history.waiting = None;
+        if !matches!(self.screen, Screen::History)
+            || self.history.selected().is_none_or(|t| t.id != id)
+        {
+            return;
+        }
+        if let Some(title) = title {
+            self.history.edit(title);
+        } else {
+            self.chats.active.notice = "Could not suggest a title".into();
+        }
+    }
+
     fn generated(&mut self, id: i64, token: &Arc<()>, explicit: bool, title: Option<String>) {
         let h = &mut self.history;
         if explicit {
-            if !matches!(self.screen, Screen::History)
-                || !h.waiting.as_ref().is_some_and(|t| Arc::ptr_eq(t, token))
-            {
-                return;
-            }
-            h.waiting = None;
-            if h.selected().is_none_or(|t| t.id != id) {
-                return;
-            }
-            if let Some(title) = title {
-                h.edit(id, title);
-            } else {
-                self.chats.active.notice = "Could not suggest a title".into();
+            if matches!(&h.waiting, Some(Suggestion::Local(t)) if Arc::ptr_eq(t, token)) {
+                self.suggested(id, title);
             }
         } else if h.automatic.get(&id).is_some_and(|t| Arc::ptr_eq(t, token)) {
             h.automatic.remove(&id);
             if let Some(title) = title
                 && self.chats.store.set_title(id, &title, false).unwrap_or(false)
+                && !self.owner.remote()
             {
                 h.retitle(id, &title);
             }
@@ -409,20 +463,23 @@ pub(super) fn tree(state: &Workspace, kit: &Kit, metrics: Metrics) -> El {
             return;
         }
         let Some(Row::Thread(thread, ..)) = side.history.tree.get(key) else { return };
+        let id = thread.id;
         let title = value.trim();
-        if side.chats.store.set_title(thread.id, title, true).unwrap_or(false) {
-            side.history.retitle(thread.id, title);
-            side.refresh_links();
-            side.chats.active.notice.clear();
-        } else {
-            let id = thread.id;
-            side.chats.active.notice = if title.is_empty() || title.contains(['\n', '\r']) {
-                "Enter a non-empty, single-line title"
-            } else {
-                "Could not save title"
+        side.chats.active.notice.clear();
+        if title.is_empty() || title.contains(['\n', '\r']) {
+            side.chats.active.notice = "Enter a non-empty, single-line title".into();
+            side.history.edit(value.into());
+        } else if side.owner.remote() {
+            if let Err(e) = side.owner.rename(s.session.get_mut(), id, title) {
+                side.chats.active.notice = e.to_string();
             }
-            .into();
-            side.history.edit(id, value.into());
+            s.changed(tx);
+        } else if side.chats.store.set_title(id, title, true).unwrap_or(false) {
+            side.history.retitle(id, title);
+            side.refresh_links();
+        } else {
+            side.chats.active.notice = "Could not save title".into();
+            side.history.edit(value.into());
         }
         tx.instant();
     })
@@ -434,8 +491,13 @@ pub(super) fn tree(state: &Workspace, kit: &Kit, metrics: Metrics) -> El {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(test)]
+    use std::sync::mpsc::channel;
+
     use rune::{Ime, Key, KeyEvent, Runtime};
     use tempfile::{TempDir, tempdir};
+    #[cfg(test)]
+    use untitled_workspace::EdReply;
 
     use super::*;
     #[cfg(test)]
@@ -553,6 +615,20 @@ mod tests {
     }
 
     #[test]
+    fn cancelling_an_owner_suggestion_drops_the_reply_even_on_the_same_row() {
+        let (_dir, mut rt) = history();
+        let (send, reply) = channel();
+        let side = rt.state.chat.0.as_mut().unwrap();
+        side.history.waiting = Some(Suggestion::Owner(1, reply));
+        press(&mut rt, Key::Escape);
+        let title = EdReply::Title("遅い提案".into());
+        assert!(send.send(Ok(title)).is_err());
+        let side = rt.state.chat.0.as_mut().unwrap();
+        assert_eq!(side.history.selected().unwrap().id, 1);
+        assert!(side.history.rename.is_none());
+    }
+
+    #[test]
     fn a_background_title_follows_its_thread_and_a_suggestion_needs_confirmation() {
         let (_dir, mut rt) = history();
         let side = rt.state.chat.0.as_mut().unwrap();
@@ -560,13 +636,13 @@ mod tests {
         side.history.automatic.insert(2, token.clone());
         side.generated(2, &token, false, Some("自動".into()));
         assert_eq!(side.history.selected().unwrap().title, "最初の依頼");
-        side.history.waiting = Some(token.clone());
+        side.history.waiting = Some(Suggestion::Local(token.clone()));
         side.generated(2, &token, true, Some("別の行への提案".into()));
         assert!(side.history.rename.is_none());
         press(&mut rt, Key::Up);
         let side = rt.state.chat.0.as_mut().unwrap();
         assert_eq!(side.history.selected().unwrap().title, "自動");
-        side.history.waiting = Some(token.clone());
+        side.history.waiting = Some(Suggestion::Local(token.clone()));
         press(&mut rt, Key::Escape);
         let side = rt.state.chat.0.as_mut().unwrap();
         side.generated(2, &token, true, Some("取消済み".into()));
@@ -574,7 +650,7 @@ mod tests {
         for key in [Key::Escape, Key::Enter] {
             rt.update(|s, tx| {
                 let side = s.chat.0.as_mut().unwrap();
-                side.history.waiting = Some(token.clone());
+                side.history.waiting = Some(Suggestion::Local(token.clone()));
                 side.generated(2, &token, true, Some("新しい案".into()));
                 tx.instant();
             });

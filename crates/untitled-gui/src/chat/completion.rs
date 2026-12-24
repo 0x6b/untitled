@@ -1,3 +1,5 @@
+use owner::Owner;
+
 use super::*;
 
 pub(super) const COMMANDS: &[(&str, &str)] = &[
@@ -9,7 +11,7 @@ pub(super) const COMMANDS: &[(&str, &str)] = &[
     ("/web", "Search the web with the first line only"),
     ("/copy", "Copy chat as Markdown"),
     ("/quote", "Quote selection"),
-    ("/commit", "Review this file locally before committing"),
+    ("/commit", "Review this file before committing on its owner"),
     ("/ed", "Manage Ed"),
 ];
 
@@ -38,7 +40,13 @@ impl Completion {
         self.selected = None;
     }
 
-    pub(super) fn update(&mut self, input: &Editor, definitions: Option<&Definitions>, btw: bool) {
+    pub(super) fn update(
+        &mut self,
+        input: &Editor,
+        definitions: Option<&Definitions>,
+        btw: bool,
+        owner: &Owner,
+    ) {
         let cmd = input.buffer.text();
         if input.mode() != Mode::Insert
             || !cmd.starts_with(['/', '$'])
@@ -84,7 +92,16 @@ impl Completion {
             }
         } else if btw {
         } else if cmd.starts_with('$') || web_skill.is_some() {
-            if let Some(definitions) = definitions {
+            if owner.remote() {
+                for (name, description, hint) in &owner.skills {
+                    add(
+                        if web_skill.is_some() { "/web $" } else { "$" },
+                        name,
+                        description,
+                        hint.as_deref(),
+                    );
+                }
+            } else if let Some(definitions) = definitions {
                 for (name, description, hint) in definitions.skill_descriptions() {
                     add(if web_skill.is_some() { "/web $" } else { "$" }, name, description, hint);
                 }
@@ -93,6 +110,9 @@ impl Completion {
             let (prefix, commands) =
                 if management { ("/ed ", MANAGEMENT) } else { ("/", COMMANDS) };
             for &(name, description) in commands {
+                if owner.remote() && (name == "/handoff" || management && name != "/ed skills") {
+                    continue;
+                }
                 add(prefix, &name[prefix.len()..], description, None);
             }
         }
@@ -131,7 +151,7 @@ impl Completion {
                 let mut prefix = self.items[0].name.as_str();
                 for item in &self.items[1..] {
                     while !item.name.starts_with(prefix) {
-                        prefix = &prefix[..prefix.len() - 1];
+                        prefix = &prefix[..prefix.char_indices().next_back().unwrap().0];
                     }
                 }
                 if prefix.starts_with(input.buffer.text()) {

@@ -16,7 +16,11 @@ use rune::{
 use rune_kit::{IconButton, IconButtonVariant, Kit, MissingImage, ScrollBar, SidebarHeader, shell};
 use untitled_assistant::definitions::Definitions;
 use untitled_core::{
-    editor::{Editor, Mode, Pending as EditorPending, action::Action, session::Session},
+    editor::{
+        Editor, Mode, Pending as EditorPending,
+        action::Action,
+        session::{Session, WorkspaceId},
+    },
     theme::{Theme, highlight_scopes},
     uri::Uri,
 };
@@ -42,6 +46,7 @@ pub(crate) mod file;
 pub(crate) mod git;
 mod handoff;
 mod history;
+mod owner;
 mod project;
 mod skills;
 mod usage;
@@ -54,6 +59,7 @@ use git::Commit;
 use handoff::{Link, Pending};
 use history::{History, tree};
 use rune::text::measure_byte_x_with;
+use rune_kit::markdown;
 use skills::{links, reference_links};
 use untitled_assistant::ed;
 use untitled_host::open_external;
@@ -84,6 +90,21 @@ fn manual_skill(input: &str) -> Option<&str> {
     let input = ed::web_prompt(input).unwrap_or(input);
     let name = input.strip_prefix('$')?.split(char::is_whitespace).next()?;
     (!name.is_empty()).then_some(name)
+}
+
+fn manuscript_command(input: &str, remote: bool) -> Result<Option<&str>, &'static str> {
+    match local_command(input) {
+        Some(("resume" | "btw" | "back", _)) if remote => Ok(Some(input)),
+        None if remote => {
+            let prompt = input.trim();
+            if prompt.is_empty() {
+                return Err("Enter a manuscript question");
+            }
+            ed::web_query(prompt)?;
+            Ok(Some(prompt))
+        }
+        _ => Ok(None),
+    }
 }
 
 fn manage(definitions: &mut Definitions, arg: &str) -> Result<String, String> {
@@ -137,6 +158,7 @@ struct Reference {
 
 struct Sidebar {
     chats: Conversations,
+    owner: owner::Owner,
     reference: Option<Reference>,
     history: History,
     handoff: Option<Arc<Pending>>,
@@ -274,7 +296,7 @@ impl Sidebar {
         search.query.clone_from(&search.input.cmd);
         let query = &search.query;
         let thread = &self.chats.active.thread;
-        search.hits = if query.is_empty() {
+        search.hits = if query.is_empty() || self.owner.remote() {
             Vec::new()
         } else if search.all {
             self.chats.store.find(query).unwrap_or_else(|_| {
@@ -332,6 +354,9 @@ impl Sidebar {
         let Screen::Find(search) = &self.screen else { return };
         let Some(hit) = search.hits.get(search.selected) else { return };
         let (id, position) = (hit.thread, hit.position);
+        if self.owner.remote() {
+            return self.owner_resume(session, id, position);
+        }
         let Ok(other) = self.result_thread(id) else { return };
         let Screen::Find(find) = take(&mut self.screen) else { unreachable!() };
         if let Some(thread) = other {
@@ -443,6 +468,7 @@ impl Workspace {
             };
             let mut chat = Sidebar {
                 chats,
+                owner: Default::default(),
                 reference: None,
                 history: History::default(),
                 handoff: None,
@@ -470,6 +496,12 @@ impl Workspace {
     pub fn chat_follow(&mut self) {
         let Some(chat) = &mut self.chat.0 else { return };
         let session = self.session.get_mut();
+        if chat.owner.follow(session) {
+            if chat.chats.active.view.commit.as_ref().is_some_and(Commit::remote) {
+                chat.chats.active.view.commit = None;
+            }
+            chat.reset_prompt();
+        }
         if session.tabs.is_empty() && session.project_root().is_none() {
             chat.handoff = None;
             return;
@@ -502,18 +534,33 @@ impl Workspace {
             chat.handoff = None;
             chat.reference = None;
         }
-        let btw = chat.chats.active.thread.btw.is_some();
-        chat.completion.update(&chat.prompt, self.definitions.as_ref(), btw);
-        // Enter submits even when the slash menu is still open. Esc must stop the worker.
-        if chat.handoff.is_some() {
-            chat.completion.dismiss();
-        }
         // Modifier-only IME commits can update the prompt outside chat_key.
         chat.history.sync_input();
         if let Screen::Find(search) = &chat.screen
             && search.input.cmd != search.query
         {
             chat.refresh_results();
+        }
+        let remote = chat.owner.remote();
+        if remote {
+            chat.owner_follow(session);
+            if let Some(commit) = &mut chat.chats.active.view.commit
+                && let Err(error) = commit.receive_owner()
+            {
+                chat.chats.active.notice = error.to_string();
+                chat.chats.active.view.commit = None;
+            }
+        }
+        let btw = if remote {
+            session.manuscript_aside()
+        } else {
+            chat.chats.active.thread.btw.is_some()
+        };
+        chat.completion
+            .update(&chat.prompt, self.definitions.as_ref(), btw, &chat.owner);
+        // Enter submits even when the slash menu is still open. Esc must stop the worker.
+        if chat.handoff.is_some() {
+            chat.completion.dismiss();
         }
     }
 
@@ -708,6 +755,27 @@ impl Workspace {
         if chat.handoff.is_some() {
             return;
         }
+        let session = self.session.get_mut();
+        let remote = matches!(session.workspace_id(), WorkspaceId::Remote { .. });
+        let proposal = match manuscript_command(chat.prompt.buffer.text(), remote) {
+            Ok(command) => command,
+            Err(message) => {
+                chat.chats.active.notice = message.into();
+                return;
+            }
+        };
+        if let Some(arg) = proposal {
+            if chat.chats.active.running() || chat.chats.active.thread.btw.is_some() {
+                chat.chats.active.notice = "Finish the current conversation first".into();
+            } else if let Err(err) = session.ask_from_sidebar(arg) {
+                chat.chats.active.notice = err.to_string();
+            } else {
+                chat.clear_command();
+                chat.chats.active.notice.clear();
+                self.changed(tx);
+            }
+            return;
+        }
         if let Some(("btw", question)) = local_command(chat.prompt.buffer.text()) {
             let question = question.to_owned();
             if !chat.begin_btw(question) {
@@ -722,9 +790,19 @@ impl Workspace {
                 "back" if arg.is_empty() && chat.chats.active.thread.btw.is_some() => {
                     return chat.back_to_main(None);
                 }
-                "handoff" | "commit" | "ed" if chat.chats.active.thread.btw.is_some() => {
+                "handoff" | "commit" | "ed"
+                    if chat.chats.active.thread.btw.is_some()
+                        || remote && session.manuscript_aside() =>
+                {
                     Err("Return to the main chat first".into())
                 }
+                "ed" if remote && arg == "skills" => {
+                    chat.prompt = Sidebar::draft_editor("$".into());
+                    chat.completion = Default::default();
+                    chat.owner_follow(session);
+                    return;
+                }
+                "ed" | "handoff" if remote => Err("Manage Ed on the owner device".into()),
                 "" => Ok(COMMANDS.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(" · ")),
                 "ed" if arg == "restore-defaults" => return self.preview_ed_restore(),
                 "ed" if arg == "skills" => return self.list_skills(),
@@ -743,14 +821,17 @@ impl Workspace {
                     chat.refresh_results();
                     return;
                 }
-                _ if !arg.is_empty() => Err(format!("/{name} takes no arguments")),
+                _ if !arg.is_empty() && name != "commit" => {
+                    Err(format!("/{name} takes no arguments"))
+                }
                 "new" | "history" | "handoff" | "commit" if chat.chats.active.running() => {
                     Err("Reply in progress".into())
                 }
                 "commit" => {
+                    let message = arg.to_owned();
                     chat.clear_command();
                     chat.chats.active.notice.clear();
-                    match Commit::start(self.session.get_mut().active(), None) {
+                    match Commit::manual(session, &message) {
                         Ok(commit) => chat.chats.active.view.commit = Some(commit),
                         Err(error) => chat.chats.active.notice = error.to_string(),
                     }
@@ -891,6 +972,7 @@ impl Workspace {
 
     pub(super) fn chat_command(&mut self, command: GuiCommand, tx: &mut Tx) {
         use GuiCommand::*;
+        self.chat_follow();
         let Some(chat) = &mut self.chat.0 else { return };
         if chat.chats.active.view.confirming() && !matches!(command, StopChat) {
             return;
@@ -905,7 +987,19 @@ impl Workspace {
                 self.copy_chat(id, Some(i), tx);
             }
             ReadChat => chat.read(latest),
+            ListChats if chat.owner.remote() => {
+                chat.history.close();
+                chat.screen = Screen::History;
+                chat.owner.refresh();
+                self.changed(tx);
+            }
             FindChat | FindChats => chat.find(command == FindChats),
+            StopChat if self.session.get_mut().manuscript_running() => {
+                if let Err(err) = self.session.get_mut().stop_manuscript() {
+                    chat.chats.active.notice = err.to_string();
+                }
+                self.changed(tx);
+            }
             StopChat if chat.handoff.take().is_some() => {
                 chat.chats.active.notice = "Stopped".into();
             }
@@ -913,6 +1007,17 @@ impl Workspace {
             SendChat => {
                 chat.screen = Screen::Compose;
                 self.send(tx);
+            }
+            NewChat
+                if matches!(self.session.get_mut().workspace_id(), WorkspaceId::Remote { .. }) =>
+            {
+                match self.session.get_mut().new_manuscript_conversation() {
+                    Ok(()) => {
+                        chat.clear_command();
+                        chat.chats.active.notice.clear();
+                    }
+                    Err(e) => chat.chats.active.notice = e.to_string(),
+                }
             }
             NewChat | ListChats => {
                 if chat.chats.active.running() {
@@ -997,6 +1102,13 @@ impl Workspace {
         }
         if matches!(key, K::Char('j' | 'k') | K::Down | K::Up) {
             chat.scroll_top = None;
+        }
+        if chat.owner.remote()
+            && matches!(chat.screen, Screen::History | Screen::Find(_))
+            && matches!(key, K::PageUp | K::PageDown)
+        {
+            chat.owner_page(key);
+            return true;
         }
         match &mut chat.screen {
             Screen::Find(search) => match (key, mods) {
@@ -1330,7 +1442,7 @@ pub(super) fn search_preview(
     key: &str,
 ) -> Option<El> {
     use rune::TextHighlight;
-    use rune_kit::{Markdown, markdown::Highlight};
+    use rune_kit::Markdown;
 
     let (_, position) = ed.search_chat()?;
     let messages = ed.search_messages()?;
@@ -1353,7 +1465,7 @@ pub(super) fn search_preview(
             Markdown::new(content)
                 .selectable(true)
                 .missing_image(MissingImage::AltText)
-                .highlights(hits.map(|range| (range, Highlight::new().bg(mark))))
+                .highlights(hits.map(|range| (range, markdown::Highlight::new().bg(mark))))
                 .render(&markdown.style)
         };
         if current {
@@ -1558,8 +1670,9 @@ impl Workspace {
         width: f32,
         height: f32,
         metrics: Metrics,
-        marked: &str,
+        session: &Session,
     ) -> El {
+        let marked = self.preedit.as_str();
         let kit = &metrics.panel_kit(kit);
         let header = |header| metrics.panel_header(kit, Panel::Ed, header);
         let metrics = metrics.compact();
@@ -1685,7 +1798,11 @@ impl Workspace {
                 }
             }
             Screen::Find(search) => {
-                let scope = if search.all { "All chats" } else { "This chat" };
+                let scope = match (search.all, side.owner.remote()) {
+                    (false, _) => "This chat",
+                    (true, true) => "This manuscript",
+                    (true, false) => "All chats",
+                };
                 let count = search.hits.len();
                 panel = panel.header(header(
                     SidebarHeader::new(format!("{scope} · {count}")).action(
@@ -1694,14 +1811,17 @@ impl Workspace {
                             .child(action(&CLOSE, "Close search", K::Esc, Mods::NONE)),
                     ),
                 ));
-                if count == 0 && !search.input.cmd.is_empty() {
+                if count == 0 && !search.input.cmd.is_empty() && !side.owner.loading() {
                     body = body.child(title("No matches".into()));
                 }
                 let first;
                 (body, first) = viewport(body, search.selected, count);
                 for (i, hit) in search.hits.iter().enumerate().skip(first).take(rows) {
-                    let position =
-                        hit.position.map_or_else(|| "draft".into(), |p| (p + 1).to_string());
+                    // Remote positions are the exact handles accepted by /resume.
+                    let position = hit.position.map_or_else(
+                        || "draft".into(),
+                        |p| if side.owner.remote() { p } else { p + 1 }.to_string(),
+                    );
                     let preview = hit.preview.replace(['\r', '\n'], " ");
                     body = body.child(
                         choice(
@@ -1728,22 +1848,32 @@ impl Workspace {
                     );
                 }
                 if notice.is_empty() {
-                    notice = "Tab scope · ↑↓ select · Enter open".into();
+                    notice = if side.owner.remote() {
+                        format!("Tab scope · {}", side.owner.hint())
+                    } else {
+                        "Tab scope · ↑↓ select · Enter open".into()
+                    };
                 }
             }
             Screen::History => {
                 panel = panel.header(header(SidebarHeader::new("History").action(action(
                     &SEARCH,
-                    "Search all chats (/)",
+                    if side.owner.remote() {
+                        "Search manuscript chats (/)"
+                    } else {
+                        "Search all chats (/)"
+                    },
                     K::Char('/'),
                     Mods::NONE,
                 ))));
                 if side.history.empty() {
-                    body = body.child(title("No conversations yet".into()));
+                    let message =
+                        if side.owner.loading() { "Loading…" } else { "No conversations yet" };
+                    body = body.child(title(message.into()));
                 } else {
                     body = body.child(tree(self, kit, metrics));
                     if notice.is_empty() {
-                        notice = side.history.hint().into();
+                        notice = side.history.hint(&side.owner).into();
                     }
                 }
             }
@@ -1868,6 +1998,25 @@ impl Workspace {
                             ),
                     );
                 }
+                if matches!(session.workspace_id(), WorkspaceId::Remote { .. }) {
+                    let markdown = MarkdownView::compact(kit, width - 24., font);
+                    let mut pairs = session.manuscript_messages().peekable();
+                    while let Some((prompt, reply)) = pairs.next() {
+                        let streaming = session.manuscript_running() && pairs.peek().is_none();
+                        body = body.child(
+                            user_bubble(kit, width)
+                                .child(label(prompt.into()).wrap_anywhere().selectable(true))
+                                .self_end(),
+                        );
+                        body = body.child(markdown.render(
+                            col().w_full(),
+                            &reply_sections(reply),
+                            |md, last| {
+                                md.missing_image(MissingImage::AltText).streaming(streaming && last)
+                            },
+                        ));
+                    }
+                }
                 body = body.scroll_bar(kit);
             }
         }
@@ -1915,7 +2064,7 @@ impl Workspace {
             let mut prompt = col()
                 .key("prompt")
                 .label(if chat.view.commit.is_some() {
-                    "Local commit field"
+                    "Commit message"
                 } else if finding {
                     "Search chats"
                 } else if btw {
@@ -2016,7 +2165,7 @@ impl Workspace {
                 }
                 let mut compose =
                     row().w_full().items_center().gap(4.).child(prompt.min_w(0.).shrink());
-                if chat.running() {
+                if chat.running() || session.manuscript_running() {
                     compose = compose.child(spinner(kit).key("ed-spinner"));
                 }
                 bottom = Some(field.child(compose.child(usage.view(kit))));
@@ -2299,6 +2448,24 @@ mod tests {
         rt.frame(0.02);
         let Screen::Find(search) = &rt.state.chat.0.as_ref().unwrap().screen else { panic!() };
         assert_eq!(search.query, "確認");
+    }
+
+    #[test]
+    fn manuscript_requests_follow_the_workspace_without_running_local_chat_tools() {
+        for remote in [false, true] {
+            for input in ["/commit 初稿", "/commit", "/history", "/search 季節"] {
+                assert_eq!(manuscript_command(input, remote), Ok(None));
+            }
+            assert_eq!(
+                manuscript_command("/resume 5:3", remote),
+                Ok(remote.then_some("/resume 5:3"))
+            );
+        }
+        assert_eq!(manuscript_command("推敲", true), Ok(Some("推敲")));
+        assert_eq!(manuscript_command("  /commit 初稿", false), Ok(None));
+        for input in ["/web query", "$help", "/btw 質問", "/back"] {
+            assert_eq!(manuscript_command(input, true), Ok(Some(input)));
+        }
     }
 
     #[test]

@@ -209,6 +209,10 @@ impl Workspace {
         tx.instant();
         if !self.composing() {
             self.session.get_mut().poll_network(&mut self.network);
+            while let Some(index) = self.session.get_mut().take_saved_tab() {
+                self.close(index, untitled_core::editor::session::LastTab::NewScratch, tx);
+            }
+            self.attach_manuscript_review();
         }
         let session = self.session.get_mut();
         if session.tabs.is_empty() && !session.in_project() {

@@ -726,7 +726,7 @@ mod tests {
             // A mismatched form cannot authorize an edit, even on the original tab.
             let review = s.reviews.get_mut().get_mut(&id).unwrap();
             assert!(review.batch.is_some());
-            review.batch = Some(untitled_workspace::ReviewBatch::open([(99, true)].into_iter()).unwrap());
+            review.batch.as_mut().unwrap().batch = untitled_workspace::ReviewBatch::open([(99, true)].into_iter()).unwrap();
             s.decide_review(true);
             assert_eq!(s.session.get_mut().active().buffer.text(), "abcdefgh\n");
             assert_eq!(s.reviews.get_mut()[&id].pending_count(), 2);

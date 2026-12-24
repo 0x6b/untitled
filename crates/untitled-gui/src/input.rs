@@ -759,6 +759,32 @@ impl Workspace {
                 return;
             }
             if key == K::Enter
+                && ed.cmd.trim() == "accept all"
+                && self
+                    .reviews
+                    .get_mut()
+                    .get(ed.buffer.document_id())
+                    .is_some_and(crate::review::manuscript)
+            {
+                ed.finish_command();
+                return self.accept_manuscript_batch();
+            }
+            if key == K::Enter
+                && self
+                    .reviews
+                    .get_mut()
+                    .get(ed.buffer.document_id())
+                    .is_some_and(crate::review::manuscript)
+                && let Some(cmd @ (Builtin::Accept | Builtin::Decline | Builtin::Cancel)) =
+                    Builtin::lookup(ed.cmd.trim())
+            {
+                ed.finish_command();
+                if cmd == Builtin::Cancel {
+                    return self.review_command(GuiCommand::CancelReview);
+                }
+                return self.decide_review(cmd == Builtin::Accept);
+            }
+            if key == K::Enter
                 && let Some(cmd) = GuiCommand::lookup(ed.cmd.trim())
             {
                 ed.finish_command();
@@ -814,7 +840,7 @@ impl Workspace {
                 let index = self.session.get_mut().panes.active();
                 self.close(index, LastTab::NewScratch, tx);
             }
-            Outcome::ShowNetwork => self.session.get_mut().active().msg = self.network.status(),
+            Outcome::ShowNetwork => self.session.get_mut().show_network(&self.network),
             Outcome::LoginNetwork => {
                 self.session
                     .get_mut()

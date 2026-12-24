@@ -11,17 +11,24 @@ use agents::{Agents, NAMESPACE, namespace};
 use serde::Serialize;
 #[cfg(test)]
 use serde_json::Value;
-use serde_json::{to_string, value::{RawValue, to_raw_value}};
-use untitled_core::editor::{DocumentId, archive::describe, session::Session};
+use serde_json::{
+    to_string,
+    value::{RawValue, to_raw_value},
+};
+use untitled_core::editor::{
+    DocumentId, archive::describe, remote::manuscripts::Approval, session::Session,
+};
 use untitled_markdown::link_destinations;
-use untitled_workspace::{Arguments, TurnTools};
 pub use untitled_openai::Message;
-use untitled_openai::{Role, ToolDefinition, chat as stream, chat_instructions, strict};
+use untitled_openai::{
+    Role, ToolDefinition, ToolDefinition::Function, chat as stream, chat_instructions, strict,
+};
 use untitled_store::{chat, chat::Thread};
-use untitled_tools::Tool;
 pub use untitled_tools::{
     Action, Document, Receipt, Target, ToolResult, project_markdown, valid_project_file, worker,
 };
+use untitled_tools::{Tool, agent_tools};
+use untitled_workspace::{Arguments, ReviewBatch, TurnTools};
 
 use crate::definitions::Turn;
 
@@ -33,7 +40,12 @@ pub(crate) fn tool_error(error: &str) -> Box<RawValue> {
     to_raw_value(&Failure { error }).unwrap()
 }
 
-pub type Review = untitled_review::Review<(i64, usize), untitled_workspace::ReviewBatch>;
+pub struct ReviewForm {
+    pub batch: ReviewBatch,
+    pub manuscript: Option<Approval>,
+}
+
+pub type Review = untitled_review::Review<(i64, usize), ReviewForm>;
 
 pub fn review_snapshot(review: &Review) -> Vec<chat::ReviewItem> {
     review
@@ -213,19 +225,24 @@ fn function(tool: Tool) -> ToolDefinition {
     let name = tool.name.into_owned();
     let mut schemas = SCHEMAS.lock().unwrap();
     let parameters = match schemas.get(&name) {
-        Some(schema) if Arc::ptr_eq(&schema.source, &tool.input_schema) => schema.parameters.clone(),
+        Some(schema) if Arc::ptr_eq(&schema.source, &tool.input_schema) => {
+            schema.parameters.clone()
+        }
         _ => {
             let mut parameters = (*tool.input_schema).clone();
             strict(&mut parameters);
             let parameters = Arc::new(parameters);
             schemas.insert(
                 name.clone(),
-                Schema { source: tool.input_schema, parameters: parameters.clone() },
+                Schema {
+                    source: tool.input_schema,
+                    parameters: parameters.clone(),
+                },
             );
             parameters
         }
     };
-    ToolDefinition::Function {
+    Function {
         name,
         description: tool.description.map(Cow::into_owned),
         strict: true,
@@ -243,13 +260,15 @@ impl Functions {
     fn new(tools: Vec<Tool>) -> Self {
         Self {
             document: TurnTools::new(tools),
-            agents: Some(TurnTools::new(untitled_tools::agent_tools())),
+            agents: Some(TurnTools::new(agent_tools())),
         }
     }
 
     fn research(doc: &Document) -> Self {
         Self {
-            document: TurnTools::new(doc.tools().into_iter().filter(|t| Document::is_read(&t.name))),
+            document: TurnTools::new(
+                doc.tools().into_iter().filter(|t| Document::is_read(&t.name)),
+            ),
             agents: None,
         }
     }
@@ -272,7 +291,8 @@ impl Functions {
                 (Some(NAMESPACE), Some(agents)) => agents,
                 _ => return tool_error("Unknown namespace"),
             };
-            router.call(name, args, |input| dispatch(namespace, name, input))
+            router
+                .call(name, args, |input| dispatch(namespace, name, input))
                 .unwrap_or_else(|err| tool_error(&err.to_string()))
         }
     }
@@ -424,7 +444,10 @@ mod tests {
     use std::fs;
     #[cfg(test)]
     use std::fs::create_dir;
-    use std::path::{Path, PathBuf};
+    use std::{
+        cell::Cell,
+        path::{Path, PathBuf},
+    };
 
     use crossterm::event::KeyCode;
     use serde_json::{from_str, json};
@@ -433,7 +456,11 @@ mod tests {
     use untitled_core::editor::GhostTextSource;
     use untitled_core::editor::{Editor, Mode};
     #[cfg(test)]
+    use untitled_network::Network;
+    #[cfg(test)]
     use untitled_store::chat::Store;
+    #[cfg(test)]
+    use untitled_tools::agent_tools;
 
     use super::*;
 
@@ -443,7 +470,7 @@ mod tests {
 
     fn traced(doc: &mut Document, name: &str, args: &Value) -> (Value, Option<String>) {
         let tools = Functions::new(doc.tools());
-        let source = std::cell::Cell::new(None);
+        let source = Cell::new(None);
         let result = tools.handler(|_, name, args| {
             doc.run_tool(
                 name,
@@ -610,7 +637,7 @@ mod tests {
         let name = "read_network_status";
         assert!(!doc.tools().iter().any(|tool| tool.name == name));
         // Discovery is already live, even before the first editor poll.
-        let (network, _peer) = untitled_network::Network::pair();
+        let (network, _peer) = Network::pair();
         let mut doc = doc.with_network_report(session.network_report(&network));
         let report = call(&mut doc, name, &json!({}));
         assert_eq!(report["connection"], "connected");
@@ -620,7 +647,8 @@ mod tests {
         let child = Functions::research(&doc);
         let mut denied = child.handler(|_, _, _| panic!("unexpected dispatch"));
         assert!(json!(denied(None, name, "{}"))["error"].is_string());
-        let mut remote = Document::manuscript(Path::new(""), Path::new(""), String::new(), vec![]).unwrap();
+        let mut remote =
+            Document::manuscript(Path::new(""), Path::new(""), String::new(), vec![]).unwrap();
         assert!(!remote.tools().iter().any(|t| t.name == name));
         assert!(remote.invoke(name, &json!({}), |_| unreachable!())["error"].is_string());
     }
@@ -664,11 +692,18 @@ mod tests {
     fn turns_share_strict_schemas_but_keep_their_own_edit_scope() {
         let edits = |selected| {
             let tools = Functions::new(untitled_tools::tools(selected));
-            tools.definitions().into_iter().find_map(|tool| match tool {
-                ToolDefinition::Function { name, parameters, description, .. }
-                    if name == "propose_edits" => Some((parameters, description.unwrap())),
-                _ => None,
-            }).unwrap()
+            tools
+                .definitions()
+                .into_iter()
+                .find_map(|tool| match tool {
+                    ToolDefinition::Function { name, parameters, description, .. }
+                        if name == "propose_edits" =>
+                    {
+                        Some((parameters, description.unwrap()))
+                    }
+                    _ => None,
+                })
+                .unwrap()
         };
         let (tab, tab_description) = edits(false);
         let (selection, selection_description) = edits(true);
@@ -687,7 +722,7 @@ mod tests {
         assert_eq!(agents["name"], NAMESPACE);
         let tools = agents["tools"].as_array().unwrap();
         assert_eq!(tools.len(), 3);
-        for tool in untitled_tools::agent_tools() {
+        for tool in agent_tools() {
             assert!(tools.contains(&json!({
                 "type": "function", "name": tool.name, "description": tool.description,
                 "strict": false, "parameters": tool.schema_as_json_value(),
@@ -739,10 +774,16 @@ mod tests {
         let mut reviews = HashMap::new();
         let tools = Functions::new(doc.tools());
         let result = tools.handler(|_, name, args| {
-            doc.run_tool(name, args, || true, |_| {}, |action| {
-                apply(action, &target, &mut session, &mut reviews, (1, 1)).map(|r| r.0)
-            })
-        })(None, "propose_edits", &json!({"changes":[before,after]}).to_string());
+            doc.run_tool(
+                name,
+                args,
+                || true,
+                |_| {},
+                |action| apply(action, &target, &mut session, &mut reviews, (1, 1)).map(|r| r.0),
+            )
+        })(
+            None, "propose_edits", &json!({"changes":[before,after]}).to_string()
+        );
         assert_eq!(json!(result), json!({"proposed":2}));
         let editor = session.active();
         assert_eq!(editor.buffer.text(), "雨と雨");

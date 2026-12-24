@@ -40,6 +40,181 @@ use crate::{
 #[cfg(feature = "ime")]
 use crate::{K, Mods};
 
+#[test]
+fn remote_ed_streams_into_the_sidebar_and_reviews_without_saving() {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    use serde_json::json;
+    use untitled_core::editor::remote::register_assistant;
+    use untitled_network::Network;
+    use untitled_workspace::{AssistantReply, EdReply, EdSuggestion, EdUpdate};
+    register_assistant(|_, _, _, _, request| {
+        let tool = request.name();
+        let args = json!(request);
+        let reply = match args["operation"].as_str() {
+            None if tool == "review" => {
+                assert_eq!(args["message"], "季節");
+                return Ok(AssistantReply::Repository(untitled_workspace::RepositoryReply {
+                    display: "Git · chapter.md\n-春\n+夏".into(), token: Some("review-state".into()),
+                }));
+            }
+            None if tool == "commit" => {
+                assert_eq!(args["decision"], "cancel");
+                return Ok(AssistantReply::Repository(untitled_workspace::RepositoryReply {
+                    display: "Cancelled".into(), token: None,
+                }));
+            }
+            Some("skills") => EdReply::Skills(vec![("owner-only".into(), "Season".into(), None)]),
+            Some("browse") => {
+                assert!(args.get("text").is_none());
+                if args["query"] != "" {
+                    assert_eq!(args["query"], "春");
+                    assert_eq!(args["thread"], 17);
+                }
+                EdReply::Page(vec![(17, 3, "春".into(), "夏".into())])
+            }
+            Some("suggest") => {
+                assert_eq!(args["thread"], 17);
+                assert_eq!(args["path"], "chapter.md");
+                assert!(args.get("text").is_none() && args.get("title").is_none());
+                EdReply::Title("季節の推敲".into())
+            }
+            Some("rename") => {
+                assert_eq!(args["thread"], 17);
+                assert_eq!(args["title"], "季節の推敲");
+                EdReply::Page(vec![(17, 3, "季節の推敲".into(), "夏".into())])
+            }
+            Some("resume") => {
+                assert_eq!(args["selected"], json!([17, 3]));
+                EdReply::Update(Box::new(EdUpdate {
+                    done: true, thread: Some(17), prompt: Some("春".into()),
+                    delta: "夏".into(), previous: Some(vec![]), ..Default::default()
+                }))
+            }
+            Some("start") => EdReply::Update(Box::new(EdUpdate {
+                delta: "季節を".into(), ..Default::default()
+            })),
+            Some("read") => EdReply::Update(Box::new(EdUpdate {
+                done: true, delta: "そろえます。".into(),
+                changes: Some(vec![
+                    EdSuggestion {
+                        item: 0, reason: "冒頭の季節を変更".into(), edits: vec![(0..3, "初夏".into())],
+                    },
+                    EdSuggestion {
+                        item: 0, reason: "結びも同じ季節に".into(), edits: vec![(17..20, "夏".into())],
+                    },
+                ]),
+                ..Default::default()
+            })),
+            Some("decide") => EdReply::Empty,
+            _ => return Err(std::io::Error::other("Unexpected request")),
+        };
+        Ok(AssistantReply::Ed(reply))
+    });
+    let dir = temp_project().unwrap();
+    let root = dir.path().join("Book");
+    create_dir(&root).unwrap();
+    let file = root.join("chapter.md");
+    let original = "春の朝だ。\n\n春の雲。\n";
+    write(&file, original).unwrap();
+    let db = dir.path().join("client.sqlite");
+    let mut client = Session::open_locked(&db, vec![], |_| {}).unwrap();
+    let mut owner = Session::open_locked(&dir.path().join("owner.sqlite"), vec![root], |_| {}).unwrap();
+    let (mut net, mut peer) = Network::pair();
+    client.enable_test_peer();
+    owner.enable_test_peer();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut wait = |client: &mut Session, ready: fn(&mut Session) -> bool| {
+        while !ready(client) {
+            assert!(Instant::now() < deadline, "{}", client.active().msg);
+            owner.poll_network(&mut peer);
+            client.poll_network(&mut net);
+            sleep(Duration::from_millis(2));
+        }
+    };
+    wait(&mut client, |s| s.workspace_choices().len() > 1);
+    client.select_workspace(1).unwrap();
+    wait(&mut client, |s| s.active().select_picker_row(0));
+    client.workspace_key(KeyCode::Enter, KeyModifiers::NONE);
+    wait(&mut client, |s| !s.active().buffer.text().is_empty());
+    let mut rt = app(client, db, None).headless_runtime((980., 520.), Env::new(false, 1.));
+    rt.state.network = net;
+    rt.frame(0.);
+    let mut wait_for = |rt: &mut Runtime<Workspace>, key: &str| {
+        loop {
+            assert!(Instant::now() < deadline, "{key}: {}", rt.state.session.get_mut().active().msg);
+            owner.poll_network(&mut peer);
+            rt.update(|s, tx| s.changed(tx));
+            rt.frame(0.05);
+            if rt.find(key).is_some() { break; }
+            sleep(Duration::from_millis(2));
+        }
+    };
+    rt.update(|s, tx| {
+        s.show_ed(tx);
+        s.gui(GuiCommand::ListChats, tx);
+    });
+    wait_for(&mut rt, "history");
+    rt.update(|s, tx| { s.chat_key(KeyCode::Char('R'), KeyModifiers::SHIFT, tx); });
+    wait_for(&mut rt, "history-edit");
+    rt.key(KeyEvent { key: Key::Enter, mods: rune::Mods::NONE });
+    loop {
+        wait_for(&mut rt, "history");
+        if rt.find("history-edit").is_none()
+            && rt.elements().iter().any(|e| e.text.as_deref() == Some("季節の推敲"))
+        {
+            break;
+        }
+    }
+    rt.update(|s, tx| { s.chat_key(KeyCode::Enter, KeyModifiers::NONE, tx); });
+    while rt.state.session.get_mut().manuscript_running() {
+        wait_for(&mut rt, "prompt");
+    }
+    assert_eq!(rt.state.session.get_mut().manuscript_messages().last(), Some(("春", "夏")));
+    rt.update(|s, tx| {
+        s.gui(GuiCommand::FindChat, tx);
+        s.chat_paste("春");
+    });
+    wait_for(&mut rt, "hit-0");
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("17:3  春 · 夏")));
+    for command in ["/commit", "/commit 季節"] {
+        rt.update(|s, tx| {
+            s.chat_key(KeyCode::Esc, KeyModifiers::NONE, tx);
+            s.chat_paste(command);
+            s.gui(GuiCommand::SendChat, tx);
+            if command == "/commit" {
+                s.chat_paste("季節");
+                s.chat_key(KeyCode::Enter, KeyModifiers::NONE, tx);
+            }
+        });
+        wait_for(&mut rt, "Commit");
+    }
+    rt.update(|s, tx| {
+        s.chat_key(KeyCode::Esc, KeyModifiers::NONE, tx);
+        s.chat_paste("$owner");
+    });
+    wait_for(&mut rt, "ed-completion");
+    rt.update(|s, tx| {
+        s.chat_key(KeyCode::Tab, KeyModifiers::NONE, tx);
+        assert_eq!(s.chat.prompt().unwrap().buffer.text(), "$owner-only ");
+        s.chat_paste("夏の風景に変えて");
+        s.gui(GuiCommand::SendChat, tx);
+    });
+    assert!(rt.state.session.get_mut().manuscript_running());
+    while rt.state.session.get_mut().manuscript_running() {
+        assert!(Instant::now() < deadline);
+        owner.poll_network(&mut peer);
+        rt.update(|s, tx| s.changed(tx));
+        rt.frame(0.05);
+        sleep(Duration::from_millis(2));
+    }
+    assert_eq!(rt.state.session.get_mut().manuscript_messages().last().unwrap().1, "季節をそろえます。");
+    assert!(rt.find("accept").is_some(), "{}", rt.state.session.get_mut().active().msg);
+    rt.state.decide_review(true);
+    rt.state.review_command(GuiCommand::CancelReview);
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), "初夏の朝だ。\n\n春の雲。\n");
+    assert_eq!(std::fs::read_to_string(file).unwrap(), original);
+}
+
 #[cfg(windows)]
 #[test]
 fn caption_symbols_follow_the_app_theme() {

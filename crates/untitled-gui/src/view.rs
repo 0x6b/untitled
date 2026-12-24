@@ -703,7 +703,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 });
         }
         if widths.ed > 0. {
-            let chat = s.chat_panel(cx, &kit, widths.ed, h, m, &s.preedit);
+            let chat = s.chat_panel(cx, &kit, widths.ed, h, m, &session);
             split = split
                 .inspector(
                     &s.panels.right.borrow(),
