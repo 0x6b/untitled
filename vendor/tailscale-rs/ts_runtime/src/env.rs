@@ -31,6 +31,23 @@ pub struct Env {
     notifier: ts_kv_store_kameo::Notifier<kv::KvStore>,
 }
 
+#[tokio::test]
+async fn registry_shutdown_returns_actor_gone() {
+    let env = Env::new(ts_keys::NodeState::generate());
+    env.registry.stop_gracefully().await.unwrap();
+    env.registry.wait_for_shutdown().await;
+    for wait in [false, true] {
+        let result = env
+            .ask::<crate::dataplane::DataplaneActor, _>(
+                None,
+                crate::dataplane::NewOverlayTransport,
+                wait,
+            )
+            .await;
+        assert_eq!(result.err().unwrap().kind, ErrorKind::ActorGone);
+    }
+}
+
 impl Env {
     pub fn new(keys: ts_keys::NodeState) -> Self {
         let notifier = ts_kv_store_kameo::Notifier::new();
@@ -194,14 +211,9 @@ impl Env {
 
             match result {
                 Ok(x) => return Ok(x),
-                Err(e) => match e.unwrap_err() {
-                    SendError::ActorNotRunning(m) if wait => {
-                        msg = m;
-                    }
-                    e => {
-                        return Err(e).with_actor_info(&self.registry);
-                    }
-                },
+                Err(SendError::HandlerError(SendError::ActorNotRunning(m))) if wait => msg = m,
+                Err(SendError::HandlerError(e)) => return Err(e).with_actor_info(&self.registry),
+                Err(e) => return Err(e).with_actor_info(&self.registry),
             }
 
             tracing::trace!("in ask: actor not available, wait until register");
