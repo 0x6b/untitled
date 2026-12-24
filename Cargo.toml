@@ -14,6 +14,7 @@ members = [
     "crates/untitled-text",
     "crates/untitled-layout",
     "crates/untitled-markdown",
+    "crates/untitled-sync",
     "crates/untitled-search",
     "crates/untitled-format",
     "crates/untitled-vcs",

@@ -8833,6 +8833,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "untitled-sync"
+version = "0.14.0"
+dependencies = [
+ "base64 0.23.1",
+ "blake3",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "untitled-history",
+ "uuid",
+]
+
+[[package]]
 name = "untitled-syntax"
 version = "0.14.0"
 dependencies = [

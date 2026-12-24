@@ -108,6 +108,10 @@ impl Revision {
         }
     }
 
+    pub fn is_legacy(&self) -> bool {
+        self.text.is_some()
+    }
+
     pub fn record(&mut self, at: usize, removed: &str, inserted: &str) {
         let edits = Arc::make_mut(&mut self.edits);
         self.edit_bytes += removed.len() + inserted.len();

@@ -235,7 +235,7 @@ pub struct Checkpoint<T> {
     pub saved_blobs: Vec<Arc<SavedBlob>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct HistoryRow {
     pub revision: i64,
     pub parent: i64,
@@ -383,6 +383,22 @@ pub fn checkpoint(path: &Path, id: &str) -> Result<Document> {
         let mut db = connect(path).await?;
         Document::get_by_id(&mut db, id).await.map_err(Error::other)
     })
+}
+
+impl Document {
+    /// Check for an existing identity, including closed and unloaded documents.
+    pub fn exists(path: &Path, id: &str) -> Result<bool> {
+        run(async {
+            let mut db = connect(path).await?;
+            let rows = query("SELECT count(*) FROM documents WHERE id = ?1")
+                .bind(id)
+                .exec(&mut db)
+                .await
+                .map_err(Error::other)?;
+            let count: i64 = scalar(rows).map_err(Error::other)?;
+            Ok(count != 0)
+        })
+    }
 }
 
 pub fn document(path: &Path, id: &str) -> Result<(Document, Graph)> {
