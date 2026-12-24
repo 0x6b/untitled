@@ -1,0 +1,14 @@
+#!/bin/bash
+set -eu
+
+# psm ships GNU assembly on non-Windows hosts, but omits its preprocessor
+# flags when cc detects the MSVC driver.
+for arg in "$@"; do
+    if [[ $arg == src/arch/aarch_aapcs64.s ]]; then
+        while [[ $1 != -o ]]; do shift; done
+        exec "$LLVM_BIN/clang" --target=aarch64-pc-windows-msvc -x assembler-with-cpp \
+            -DCFG_TARGET_OS_windows -DCFG_TARGET_ARCH_aarch64 -DCFG_TARGET_ENV_msvc \
+            -c "$arg" -o "$2"
+    fi
+done
+exec "$LLVM_BIN/clang-cl" "$@"

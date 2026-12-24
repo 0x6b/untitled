@@ -1,0 +1,3 @@
+#!/bin/bash
+# Some build scripts invoke the GNU driver with cargo-xwin's MSVC include flags.
+exec "$LLVM_BIN/clang" "${@/#\/imsvc/-isystem}"
