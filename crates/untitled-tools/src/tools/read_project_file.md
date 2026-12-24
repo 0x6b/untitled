@@ -1,1 +1,1 @@
-Read an inclusive line range without opening a tab. Use the exact relative `path` from `search_project`. Returns `{output}` including a `file_id` valid for this turn. Open files reflect send time; others reflect the first read this turn.
+Read an inclusive line range without opening a tab. Use the exact relative `path` from `search_project`. Returns `{output}` including a `file_id` valid for this turn. Files outside the supplied tab snapshots reflect their first read this turn.
