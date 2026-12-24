@@ -44,7 +44,8 @@ impl Editor {
             return Ok(changed);
         }
         let project = self
-            .workspace_root
+            .context
+            .root
             .as_ref()
             .is_some_and(|root| self.path.starts_with(root));
         CheckedSave {

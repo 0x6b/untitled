@@ -27,7 +27,7 @@ use untitled_workspace::local_document;
 use uuid::Uuid;
 
 use super::{
-    Buffer, Editor, HistoryDirection, InputState, InsertState, Mode, Revision, TextVersion,
+    Buffer, Editor, HistoryDirection, Mode, Revision, TextVersion,
     session::{CheckpointKind, CheckpointView, Session, TabPosition},
 };
 
@@ -223,13 +223,11 @@ impl Editor {
     }
 
     pub(super) fn mark_disk_revision(&mut self) {
-        if (!self.path.as_os_str().is_empty() || self.remote.is_some())
+        if (!self.path.as_os_str().is_empty() || self.context.remote.is_some())
             && let Some(journal) = &mut self.buffer.journal
         {
             // A write to the source file seals its revision; a SQLite checkpoint does not.
-            if let InputState::Insert(state @ InsertState::Grouped) = &mut self.input {
-                *state = InsertState::Fresh;
-            }
+            self.interaction.finish_group();
             journal.disk = journal.current;
             journal.disk_undo_len = self.buffer.undo.len();
             journal.invalidate_checkpoint();

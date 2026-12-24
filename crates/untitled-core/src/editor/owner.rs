@@ -89,13 +89,13 @@ pub(super) fn project_id(root: &Path) -> String {
 fn draft_id(editor: &Editor) -> Option<String> {
     // ':' is forbidden in real project paths, so this namespace cannot shadow files.
     (editor.path.as_os_str().is_empty()
-        && editor.remote.is_none()
+        && editor.context.remote.is_none()
         && !editor.ghosttext_connected
         && editor.ghosttext_source.is_none())
     .then(|| {
         let id = editor
             .persistent_document_id()
-            .map_or_else(|| editor.scratch_number.to_string(), str::to_owned);
+            .map_or_else(|| editor.context.scratch_number.to_string(), str::to_owned);
         format!("draft:{id}.md")
     })
 }

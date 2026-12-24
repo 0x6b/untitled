@@ -407,22 +407,12 @@ pub struct Buffer {
     head: usize,
     dirty: bool,
 }
+
+/// Input and navigation belong to the tab even when its workspace disconnects.
 #[derive(Default, Serialize, Deserialize)]
-pub struct Editor {
-    #[serde(flatten)]
-    pub buffer: Buffer,
-    #[serde(skip)]
-    pub rows: usize,
+struct Interaction {
     #[serde(skip)]
     mouse_anchor: Option<(usize, bool)>, // byte offset, dragged
-    #[serde(skip)]
-    pasted_image: Option<PastedImage>,
-    #[serde(skip)]
-    pending_image: Option<Box<Paste>>,
-    #[serde(skip)]
-    image_label: Option<Box<Label>>,
-    #[serde(skip)]
-    unlinked_image: Option<String>,
     #[serde(rename = "mode")]
     input: InputState,
     #[cfg(feature = "ime")]
@@ -431,27 +421,70 @@ pub struct Editor {
     #[cfg(feature = "ime")]
     #[serde(skip)]
     previous_commit: Option<PreviousCommit>,
-    pub path: PathBuf,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    remote: Option<remote::Binding>,
-    #[serde(skip)]
-    image_reader: Option<ImageReader>,
-    #[serde(skip)]
-    workspace_root: Option<PathBuf>,
-    #[serde(skip)]
-    pub ghosttext_connected: bool,
-    #[serde(default, skip_serializing)]
-    pub ghosttext_source: Option<GhostTextSource>,
-    #[serde(default)]
-    scratch_number: usize,
-    #[serde(skip)]
-    pub disk_conflict: bool,
     #[serde(skip)]
     completion: Option<Completion>,
     #[serde(skip)]
     search_regex: Option<(String, Regex)>,
     #[serde(skip)]
     last_search: String,
+}
+
+impl Interaction {
+    // An edit after a checkpoint must not extend the undo group we just shared.
+    fn finish_group(&mut self) {
+        if let InputState::Insert(state @ InsertState::Grouped) = &mut self.input {
+            *state = InsertState::Fresh;
+        }
+    }
+
+    fn transition(&mut self, next: InputState) {
+        #[cfg(feature = "ime")]
+        if next.mode() != Mode::Insert {
+            self.japanese = None;
+        }
+        self.input = next;
+    }
+}
+
+/// Only the binding and scratch number survive session restore. The active
+/// workspace supplies the checkout root and live image access again.
+#[derive(Default, Serialize, Deserialize)]
+struct WorkspaceContext {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    remote: Option<remote::Binding>,
+    #[serde(default)]
+    scratch_number: usize,
+    #[serde(skip)]
+    image_reader: Option<ImageReader>,
+    #[serde(skip)]
+    root: Option<PathBuf>,
+    #[serde(skip)]
+    pasted_image: Option<PastedImage>,
+    #[serde(skip)]
+    pending_image: Option<Box<Paste>>,
+    #[serde(skip)]
+    image_label: Option<Box<Label>>,
+    #[serde(skip)]
+    unlinked_image: Option<String>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+pub struct Editor {
+    #[serde(flatten)]
+    pub buffer: Buffer,
+    #[serde(flatten)]
+    interaction: Interaction,
+    #[serde(flatten)]
+    context: WorkspaceContext,
+    #[serde(skip)]
+    pub rows: usize,
+    pub path: PathBuf,
+    #[serde(skip)]
+    pub ghosttext_connected: bool,
+    #[serde(default, skip_serializing)]
+    pub ghosttext_source: Option<GhostTextSource>,
+    #[serde(skip)]
+    pub disk_conflict: bool,
     pub cmd: String,
     #[serde(skip)]
     pub prompt_cursor: Option<usize>, // None follows the end, including path completions.
@@ -485,7 +518,7 @@ impl Editor {
     }
 
     pub fn mode(&self) -> Mode {
-        self.input.mode()
+        self.interaction.input.mode()
     }
     pub fn set_mode(&mut self, mode: Mode) {
         let mut input = InputState::from(mode);
@@ -496,20 +529,16 @@ impl Editor {
     }
     fn set_input(&mut self, input: InputState) {
         self.finish_image_label(false);
-        #[cfg(feature = "ime")]
-        if input.mode() != Mode::Insert {
-            self.japanese = None;
-        }
-        self.input = input;
+        self.interaction.transition(input);
     }
     pub(crate) fn navigation(&mut self) -> Option<&mut Navigation> {
-        match &mut self.input {
+        match &mut self.interaction.input {
             InputState::Normal(n) | InputState::Select(n) => Some(n),
             _ => None,
         }
     }
     pub fn pending(&self) -> Pending {
-        match self.input {
+        match self.interaction.input {
             InputState::Normal(n) | InputState::Select(n) => n.pending,
             _ => Pending::None,
         }
@@ -525,7 +554,7 @@ impl Editor {
 
     /// Prompt text and the byte offset of its caret, without mode or cursor glyphs.
     pub fn prompt_display(&self, marked: &str) -> (String, usize) {
-        let prefix = match &self.input {
+        let prefix = match &self.interaction.input {
             InputState::Picker(picker) => picker.prefix(),
             InputState::TextPrompt => "Files: ",
             InputState::Shell(true) => "insert output: ",
@@ -546,15 +575,15 @@ impl Editor {
     pub fn regex_placeholder(&self) -> Option<&str> {
         (matches!(self.mode(), Mode::Pattern | Mode::Keep | Mode::Remove)
             && self.cmd.is_empty()
-            && !self.last_search.is_empty()
+            && !self.interaction.last_search.is_empty()
             && !self.has_japanese_preedit())
-        .then_some(self.last_search.as_str())
+        .then_some(self.interaction.last_search.as_str())
     }
     pub fn conversion_rows(&self, rows: usize) -> Vec<MenuRow> {
         #[cfg(not(feature = "ime"))]
         let _ = rows;
         #[cfg(feature = "ime")]
-        if let Some(ime) = &self.japanese
+        if let Some(ime) = &self.interaction.japanese
             && ime.active_clause().is_some()
         {
             let mut lines = Vec::new();
@@ -582,7 +611,10 @@ impl Editor {
         Vec::new()
     }
     pub fn completing_command(&self) -> bool {
-        self.completion.as_ref().is_some_and(|menu| menu.start == 0)
+        self.interaction
+            .completion
+            .as_ref()
+            .is_some_and(|menu| menu.start == 0)
             && self.japanese_active_clause().is_none()
     }
     pub fn menu_rows(&mut self, rows: usize) -> Vec<MenuRow> {
@@ -617,7 +649,7 @@ impl Editor {
     }
     pub fn key_with_register(&mut self, k: K, register: &mut Vec<String>) -> bool {
         self.msg.clear();
-        let mode = match &mut self.input {
+        let mode = match &mut self.interaction.input {
             InputState::Insert(state) => {
                 let grouped = matches!(state, InsertState::Grouped);
                 self.insert_key(k, grouped);
@@ -642,7 +674,7 @@ impl Editor {
             | InputState::Search(_)
             | InputState::Shell(_) => self.mode(),
         };
-        if matches!(self.input, InputState::Picker(_)) {
+        if matches!(self.interaction.input, InputState::Picker(_)) {
             match k {
                 K::Esc => {
                     self.close_picker();
@@ -666,7 +698,7 @@ impl Editor {
         if self.completion_key(k, &[]) {
             return true;
         }
-        self.completion = None;
+        self.interaction.completion = None;
         if self.prompt_key(k, KeyModifiers::NONE) {
             return true;
         }

@@ -30,7 +30,7 @@ impl Approval {
         };
         self.workspace == *session.workspace_id()
             && ed.buffer.text() == *self.original
-            && match (&self.workspace, &ed.remote) {
+            && match (&self.workspace, &ed.context.remote) {
                 (Remote { .. }, Some(b)) => b.workspace == self.workspace && b.path == self.path,
                 (Remote { .. }, _) | (_, Some(_)) => false,
                 (WorkspaceId::Project(root), _) if owner::valid_path(&self.path) => {
@@ -77,7 +77,7 @@ impl Manuscripts {
     }
 
     pub fn binding<'a>(&self, ed: &'a Editor) -> Option<(&'a str, &'a str)> {
-        let binding = ed.remote.as_ref()?;
+        let binding = ed.context.remote.as_ref()?;
         (binding.workspace == self.workspace).then_some((&binding.path, &binding.base))
     }
 
@@ -128,7 +128,7 @@ impl Manuscript {
             || session
                 .tabs
                 .iter()
-                .any(|e| e.remote.as_ref().is_some_and(|b| b.path == self.binding.path))
+                .any(|e| e.context.remote.as_ref().is_some_and(|b| b.path == self.binding.path))
         {
             return Err(Error::other("Project or tab changed"));
         }

@@ -31,7 +31,7 @@ impl Session {
                 && self
                     .tabs
                     .get(self.panes.active())
-                    .and_then(|e| e.remote.as_ref())
+                    .and_then(|e| e.context.remote.as_ref())
                     .is_some_and(|b| b.workspace == *target && ed.file.path == b.path)
                 && tx.send(result).is_ok();
         }

@@ -87,7 +87,7 @@ impl Editor {
     }
 
     pub(in crate::editor) fn project_completion_dir(&self, dir: &str) -> Option<PathBuf> {
-        let root = self.workspace_root.as_ref()?;
+        let root = self.context.root.as_ref()?;
         if dir.is_empty() {
             return (root.canonicalize().ok()? == *root).then(|| root.clone());
         }

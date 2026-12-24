@@ -66,10 +66,10 @@ impl Editor {
                     .filter(|&i| i < self.cmd.len())
             }
         };
-        if let InputState::Picker(files) = &mut self.input {
+        if let InputState::Picker(files) = &mut self.interaction.input {
             files.filter(&self.cmd);
         }
-        self.completion = None;
+        self.interaction.completion = None;
         if self.mode() == Mode::Search {
             self.preview_search();
         }
@@ -118,7 +118,7 @@ impl Editor {
             self.prompt_replace(pos.min(dest)..pos.max(dest), "");
         } else {
             self.prompt_cursor = (dest < self.cmd.len()).then_some(dest);
-            self.completion = None;
+            self.interaction.completion = None;
         }
         true
     }

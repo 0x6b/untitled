@@ -59,11 +59,11 @@ impl Editor {
             .with_selection(Selection::point(r.from() + 2));
         self.set_mode(Mode::Insert);
         self.apply_sourced(doc, sel, &tx, Placement::Transaction, Some(InputOrigin::Paste));
-        self.pasted_image = Some(PastedImage { start: self.buffer.head, name, digest });
+        self.context.pasted_image = Some(PastedImage { start: self.buffer.head, name, digest });
     }
 
     pub fn check_image_label(&mut self) {
-        let Some(image) = &self.pasted_image else { return };
+        let Some(image) = &self.context.pasted_image else { return };
         let before = self.buffer.text.get(image.start..self.buffer.head);
         if before.is_none_or(|s| s.contains([']', '\n', '\r'])) {
             self.finish_image_label(false);
@@ -71,7 +71,7 @@ impl Editor {
     }
 
     pub fn finish_image_label(&mut self, advance: bool) -> bool {
-        let Some(PastedImage { start, name, digest }) = self.pasted_image.take() else {
+        let Some(PastedImage { start, name, digest }) = self.context.pasted_image.take() else {
             return false;
         };
         let text = &self.buffer.text;
@@ -90,11 +90,13 @@ impl Editor {
             .collect();
         let suffix = suffix.trim_matches('-');
         let mut end = at + name.len() + 1;
-        if !suffix.is_empty() && matches!(self.input, InputState::Insert(InsertState::Grouped)) {
+        if !suffix.is_empty()
+            && matches!(self.interaction.input, InputState::Insert(InsertState::Grouped))
+        {
             let stem = format!("{}-{suffix}", name.trim_end_matches(".png"));
             if let Some(digest) = digest {
                 self.queue_image_label(at, name, stem, digest);
-            } else if self.remote.is_none() {
+            } else if self.context.remote.is_none() {
                 let path = self.path.with_file_name("images").join(&name);
                 let result = TempPath::try_from_path(path).and_then(|mut file| {
                     // A failed rename must leave the original PNG and its link intact.
@@ -127,7 +129,7 @@ impl Editor {
             self.set_external_selection(end..end);
         }
         self.buffer.finish_undo_group();
-        self.input = InputState::Insert(InsertState::Fresh);
+        self.interaction.input = InputState::Insert(InsertState::Fresh);
         true
     }
 

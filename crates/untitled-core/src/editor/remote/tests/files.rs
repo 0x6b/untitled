@@ -460,7 +460,7 @@ fn compare_owner_rejects_stale_results_and_restores_offline_without_writing() ->
     exchange(&mut a, &mut b, &mut net);
     assert!(a.active().picker_page().is_some());
     a.active().key(K::Esc);
-    assert!(a.active().remote.as_ref().unwrap().needs_check);
+    assert!(a.active().context.remote.as_ref().unwrap().needs_check);
     assert_eq!(a.active().buffer.text(), "new draft\n");
     a.builtin(Builtin::CompareOwner, "");
     exchange(&mut a, &mut b, &mut net);
@@ -468,7 +468,7 @@ fn compare_owner_rejects_stale_results_and_restores_offline_without_writing() ->
     write(&file, "changed after review\n")?;
     assert!(a.workspace_key(K::Char('r'), KeyModifiers::CONTROL).is_some());
     assert_eq!(a.active().buffer.text(), "owner\tcopy\n");
-    assert!(!a.active().remote.as_ref().unwrap().needs_check);
+    assert!(!a.active().context.remote.as_ref().unwrap().needs_check);
     assert!(a.active().buffer.history(HistoryDirection::Undo));
     assert_eq!(a.active().buffer.text(), "new draft\n");
     assert!(a.active().buffer.dirty);
@@ -529,7 +529,7 @@ fn lost_file_replies_reconcile_after_both_sessions_restart() -> Result<()> {
         exchange(&mut a, &mut b, &mut net);
         assert!(a.operations.pending.is_empty());
         let editor = a.active();
-        assert_eq!(editor.remote.as_ref().unwrap().path, destination, "{}", editor.msg);
+        assert_eq!(editor.context.remote.as_ref().unwrap().path, destination, "{}", editor.msg);
         assert_eq!(fs::read_to_string(root.join(destination))?, "");
     }
     assert_eq!(a.active().buffer.text(), "未保存");
@@ -602,7 +602,7 @@ fn remote_files_keep_edits_follow_links_and_read_images_from_owner() -> Result<(
     a.builtin(Builtin::NewFile, "draft.md");
     exchange(&mut a, &mut b, &mut net);
     let draft = a.active();
-    assert_eq!(draft.remote.as_ref().unwrap().path, "draft.md", "{}", draft.msg);
+    assert_eq!(draft.context.remote.as_ref().unwrap().path, "draft.md", "{}", draft.msg);
     let id = a.active().persistent_document_id().unwrap().to_owned();
     a.active().replace(0, 0, "local edits");
     for (command, path) in
@@ -611,7 +611,7 @@ fn remote_files_keep_edits_follow_links_and_read_images_from_owner() -> Result<(
         a.builtin(command, path);
         exchange(&mut a, &mut b, &mut net);
         let e = a.active();
-        assert_eq!(e.remote.as_ref().unwrap().path, path, "{}", e.msg);
+        assert_eq!(e.context.remote.as_ref().unwrap().path, path, "{}", e.msg);
         assert_eq!(e.persistent_document_id(), Some(id.as_str()));
         assert!(e.path.as_os_str().is_empty() && e.buffer.dirty);
         assert_eq!(e.buffer.text(), "local edits");

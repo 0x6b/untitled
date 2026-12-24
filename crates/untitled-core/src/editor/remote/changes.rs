@@ -135,7 +135,7 @@ impl Session {
             });
         }
         for e in self.all_tabs() {
-            let Some(binding) = &e.remote else { continue };
+            let Some(binding) = &e.context.remote else { continue };
             let Remote { peer: key, .. } = &binding.workspace else { continue };
             let Some(id) = e.persistent_document_id() else { continue };
             if key != peer || binding.base.is_empty() || e.buffer.dirty || !e.mode().is_editing() {
@@ -174,7 +174,7 @@ impl Session {
         else {
             return Ok(false);
         };
-        let Some(binding) = &e.remote else { return Ok(false) };
+        let Some(binding) = &e.context.remote else { return Ok(false) };
         let Args::Reload { path, known, .. } = call.args else { unreachable!() };
         if e.buffer.dirty
             || !e.mode().is_editing()

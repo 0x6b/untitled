@@ -114,7 +114,7 @@ fn remote_project_draft_survives_offline_restart_and_first_write() -> Result<()>
     }
     assert_eq!(a.workspace_id(), &target);
     assert!(a.active().mode() == Mode::Insert);
-    assert!(a.active().remote.as_ref().unwrap().is_draft());
+    assert!(a.active().context.remote.as_ref().unwrap().is_draft());
     let id = a.active().persistent_document_id().unwrap().to_owned();
     a.active().replace(0, 0, "offline\n");
     a.persist(&client)?;

@@ -354,6 +354,18 @@ pub(super) fn user_dictionary_path() -> Result<PathBuf> {
     let dir = data_local_dir().ok_or_else(|| Error::other("No user data directory"))?;
     absolute(&dir.join("untitled/ime-dictionary.tsv"))
 }
+impl WorkspaceContext {
+    fn activate(&mut self, workspace: Option<&WorkspaceId>) {
+        let root = match workspace {
+            Some(WorkspaceId::Project(path)) => Some(path),
+            _ => None,
+        };
+        if self.root.as_ref() != root {
+            self.root = root.cloned();
+        }
+    }
+}
+
 impl Editor {
     pub fn reload_from_disk(&mut self) {
         match read_document(&self.path) {
@@ -382,7 +394,7 @@ impl Editor {
         }
     }
     pub fn title(&self) -> String {
-        if let Some(binding) = &self.remote
+        if let Some(binding) = &self.context.remote
             && !binding.is_draft()
         {
             return binding.path.clone();
@@ -394,7 +406,7 @@ impl Editor {
                 .map_or_else(|| "👻".into(), |host| format!("👻{host}"));
         }
         self.path.file_name().map_or_else(
-            || match self.scratch_number {
+            || match self.context.scratch_number {
                 0 | 1 => "[scratch]".into(),
                 n => format!("[scratch {n}]"),
             },
@@ -477,7 +489,7 @@ impl Editor {
         Ok(())
     }
     pub(super) fn command_path(&self, arg: &str) -> PathBuf {
-        match &self.workspace_root {
+        match &self.context.root {
             Some(root) => root.join(arg),
             None => PathBuf::from(arg),
         }
@@ -490,10 +502,7 @@ impl Editor {
         } else {
             self.path.clone()
         };
-        let project = self
-            .workspace_root
-            .as_ref()
-            .is_some_and(|root| path.starts_with(root));
+        let project = self.context.root.as_ref().is_some_and(|root| path.starts_with(root));
         self.save_to(path, project)
     }
 }
@@ -652,8 +661,8 @@ impl CheckpointKind {
     pub(super) fn capture(&self, e: &Editor) -> CheckpointTab {
         let mut tab = CheckpointTab { text: e.buffer.text.clone(), ..Default::default() };
         let view = Arc::get_mut(&mut tab.view).unwrap();
-        view.scratch_number = e.scratch_number;
-        view.remote.clone_from(&e.remote);
+        view.scratch_number = e.context.scratch_number;
+        view.remote.clone_from(&e.context.remote);
         if e.ghosttext_connected {
             // Recover browser text as an unnamed draft without connection state.
             view.dirty = !tab.text.is_empty();
@@ -1020,16 +1029,16 @@ impl Session {
                     } else {
                         let old = e.path.display().to_string();
                         e.path.clear();
-                        e.scratch_number = 0;
+                        e.context.scratch_number = 0;
                         e.buffer.baseline = None;
                         e.buffer.dirty = true;
                         e.msg = format!("Recovered from {old}; disk version changed");
                     }
                 }
             }
-            if e.path.as_os_str().is_empty() && e.scratch_number == 0 {
+            if e.path.as_os_str().is_empty() && e.context.scratch_number == 0 {
                 number += 1;
-                e.scratch_number = number;
+                e.context.scratch_number = number;
             }
             e.set_mode(Mode::Normal);
             e.cmd.clear();
@@ -1094,13 +1103,7 @@ impl Session {
         } else {
             &mut self.tabs[self.panes.active()]
         };
-        match &self.workspace {
-            Some(WorkspaceId::Project(path)) if editor.workspace_root.as_ref() != Some(path) => {
-                editor.workspace_root = Some(path.clone());
-            }
-            Some(WorkspaceId::Project(_)) => (),
-            _ => editor.workspace_root = None,
-        }
+        editor.context.activate(self.workspace.as_ref());
         editor
     }
     #[cfg(feature = "ime")]
@@ -1180,7 +1183,7 @@ impl Session {
         if editor.path.as_os_str().is_empty() {
             let recovered = recover_document(db, id)?;
             check(&recovered)?;
-            if let Some(binding) = &recovered.remote {
+            if let Some(binding) = &recovered.context.remote {
                 self.switch_to_workspace(binding.workspace.clone());
             } else {
                 self.restore_scratch_workspace(id)?;
@@ -1246,7 +1249,10 @@ impl Session {
         } else {
             self.last_scratch_number += 1;
             self.tabs.push(Editor {
-                scratch_number: self.last_scratch_number,
+                context: WorkspaceContext {
+                    scratch_number: self.last_scratch_number,
+                    ..Default::default()
+                },
                 buffer: Buffer {
                     journal: self.sqlite_history.as_deref().map(Journal::new),
                     ..Default::default()
@@ -1273,7 +1279,7 @@ impl Session {
                 return Ok(false);
             };
             let editor = recover_document(db, &id)?;
-            if let Some(binding) = &editor.remote {
+            if let Some(binding) = &editor.context.remote {
                 self.switch_to_workspace(binding.workspace.clone());
                 self.add_recovered_tab(editor);
             } else if editor.path.as_os_str().is_empty() {
@@ -1305,7 +1311,7 @@ impl Session {
             self.closed_remote.remove(id);
         }
         self.last_scratch_number += 1;
-        editor.scratch_number = self.last_scratch_number;
+        editor.context.scratch_number = self.last_scratch_number;
         self.panes.select(self.tabs.len());
         self.tabs.push(editor);
     }
@@ -1384,7 +1390,7 @@ impl PendingClose<'_> {
                 && let Some(id) = document_id(editor)
             {
                 session.closed_ids.push(id.to_owned());
-                if let Some(binding) = &editor.remote {
+                if let Some(binding) = &editor.context.remote {
                     let location = (binding.workspace.clone(), binding.path.clone());
                     session.closed_remote.insert(id.to_owned(), location);
                 }
@@ -1854,11 +1860,8 @@ fn fuzzy_path_completion_keeps_matches_alongside_a_prefix() -> Result<()> {
     }
     for command in ["open", "w"] {
         let input = |name: &str| format!("{command} {}", dir.path().join(name).display());
-        let mut e = Editor {
-            input: Mode::Command.into(),
-            cmd: input("tsm"),
-            ..Default::default()
-        };
+        let mut e = Editor { cmd: input("tsm"), ..Default::default() };
+        e.set_mode(Mode::Command);
         e.key(K::Tab);
         assert_eq!(e.candidates(8).collect::<Vec<_>>(), [("tsm.md", true), ("test.md", false)]);
         e.key(K::Down);
@@ -1877,11 +1880,8 @@ fn path_completion_keeps_directory_and_cycles_unicode_names() -> Result<()> {
     }
     for command in ["open", "w"] {
         let prefix = format!("{command} {}{MAIN_SEPARATOR}", dir.path().display());
-        let mut e = Editor {
-            input: Mode::Command.into(),
-            cmd: prefix.clone(),
-            ..Default::default()
-        };
+        let mut e = Editor { cmd: prefix.clone(), ..Default::default() };
+        e.set_mode(Mode::Command);
         e.key(K::Tab);
         assert_eq!(e.cmd, format!("{prefix}犬.md"));
         assert_eq!(e.candidates(8).find(|(_, selected)| *selected), Some(("犬.md", true)));

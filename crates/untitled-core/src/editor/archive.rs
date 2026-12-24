@@ -200,7 +200,7 @@ impl ProjectHistory {
 pub fn cached_history_files(db: &Path, workspace: &WorkspaceId) -> Result<Vec<HistoryFile>> {
     let files = store::documents(db, |doc| {
         let editor = decode_editor(&doc.state)?;
-        let Some(binding) = editor.remote.filter(|b| &b.workspace == workspace) else {
+        let Some(binding) = editor.context.remote.filter(|b| &b.workspace == workspace) else {
             return Ok(None);
         };
         Ok(Some(HistoryFile {

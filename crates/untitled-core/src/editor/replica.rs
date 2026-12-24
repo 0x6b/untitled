@@ -20,7 +20,7 @@ use uuid::{Uuid, Variant};
 use super::{
     Buffer, Editor,
     HistoryDirection::{Redo, Undo},
-    InputState, InsertState, Journal, Revision,
+    Journal, Revision,
     owner::save::snapshot as freeze,
     revision_sqlite::{ClosedTab, decode_editor, recover_document, save_session},
     session::{LastTab, Session, WorkspaceId::Scratch},
@@ -76,7 +76,7 @@ fn journal(e: &Editor) -> Result<&Journal> {
 
 fn scratch(e: &Editor) -> bool {
     e.path.as_os_str().is_empty()
-        && e.remote.is_none()
+        && e.context.remote.is_none()
         && !e.ghosttext_connected
         && e.ghosttext_source.is_none()
         && e.buffer.baseline.is_none()
@@ -164,9 +164,7 @@ impl Editor {
             .as_mut()
             .unwrap()
             .import(merge.last, merge.archived, &merge.redo);
-        if let InputState::Insert(state @ InsertState::Grouped) = &mut self.input {
-            *state = InsertState::Fresh;
-        }
+        self.interaction.finish_group();
         if !merge.redo.is_empty() {
             b.history_bytes += merge.redo.iter().map(Revision::bytes).sum::<usize>();
             b.redo = merge.redo;
@@ -243,9 +241,7 @@ impl Editor {
         }
         let b = &mut self.buffer;
         b.journal.as_mut().unwrap().replace_branch(last, graph);
-        if let InputState::Insert(state @ InsertState::Grouped) = &mut self.input {
-            *state = InsertState::Fresh;
-        }
+        self.interaction.finish_group();
         local.make_contiguous().reverse();
         b.undo = local;
         b.redo.clear();
@@ -607,7 +603,7 @@ impl Session {
             for buffer in additions {
                 let mut e = Editor { buffer: buffer(), ..Default::default() };
                 self.last_scratch_number += 1;
-                e.scratch_number = self.last_scratch_number;
+                e.context.scratch_number = self.last_scratch_number;
                 self.tabs.push(e);
             }
             if let Some(id) = previous {

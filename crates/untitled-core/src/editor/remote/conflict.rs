@@ -18,7 +18,7 @@ impl Session {
             editor.navigation().unwrap().pending = Pending::Reload;
             return;
         }
-        if let Some(binding) = &editor.remote {
+        if let Some(binding) = &editor.context.remote {
             let args = Args::Compare {
                 path: binding.path.clone(),
                 base: binding.base.clone(),
@@ -33,7 +33,7 @@ impl Session {
 
     pub(in crate::editor) fn compare_owner(&mut self) -> Result<()> {
         let editor = self.active();
-        let Some(binding) = &editor.remote else {
+        let Some(binding) = &editor.context.remote else {
             return Err(Error::other("Open a remote manuscript first"));
         };
         let args = Args::Compare {
@@ -71,7 +71,7 @@ impl Session {
         // A create, move or export destination is not the original manuscript.
         // Show the read-back, but never offer to restore it into the source tab.
         let comparison = if let Some(previous) = previous {
-            let Some(binding) = &editor.remote else {
+            let Some(binding) = &editor.context.remote else {
                 return Err(Error::other("Remote manuscript closed"));
             };
             if binding.workspace != call.target || binding.path != path || binding.base != *previous
@@ -104,7 +104,7 @@ impl Session {
 impl Comparison {
     pub(in crate::editor) fn restore(self, editor: &mut Editor) {
         if editor.buffer.text_version != self.version
-            || editor.remote.as_ref().is_none_or(|binding| {
+            || editor.context.remote.as_ref().is_none_or(|binding| {
                 binding.workspace != self.binding.workspace
                     || binding.path != self.binding.path
                     || binding.base != self.binding.base
@@ -116,7 +116,7 @@ impl Comparison {
         // Unlike install_remote, this leaves the local draft one undo away.
         // A later explicit write still has to match the reviewed owner's base.
         editor.apply_format(&self.text);
-        let binding = editor.remote.as_mut().unwrap();
+        let binding = editor.context.remote.as_mut().unwrap();
         binding.base = self.base;
         binding.needs_check = false;
         editor.buffer.baseline = Some(editor.buffer.snapshot());

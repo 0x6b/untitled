@@ -93,7 +93,8 @@ fn key_help_tracks_nested_match_prefixes_and_unbound_instructions() {
 
 #[test]
 fn command_completion_returns_unformatted_visible_names() {
-    let mut e = Editor { input: Mode::Command.into(), ..Default::default() };
+    let mut e = Editor::default();
+    e.set_mode(Mode::Command);
     e.apply_candidates(
         0,
         ["open-preview", "toggle-task", "toggle-input-origins", "copy-selection-on-next-line"]

@@ -123,6 +123,7 @@ impl OwnerReview {
             && ed.current_revision() == self.call.revision
             && !ed.buffer.dirty
             && ed
+                .context
                 .remote
                 .as_ref()
                 .is_some_and(|b| b.workspace == self.call.target && self.call.args.path() == b.path)
@@ -216,7 +217,7 @@ impl Session {
         let binding = self
             .tabs
             .get(self.panes.active())
-            .and_then(|ed| ed.remote.as_ref())
+            .and_then(|ed| ed.context.remote.as_ref())
             .filter(|b| {
                 b.workspace == target && self.network.projects.iter().any(|p| p.id == target)
             })

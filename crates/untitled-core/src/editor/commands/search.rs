@@ -28,13 +28,13 @@ impl Editor {
                 alternatives.push(pattern);
             }
         }
-        self.last_search = alternatives.join("|");
-        self.msg = format!("Search: {}", self.last_search);
+        self.interaction.last_search = alternatives.join("|");
+        self.msg = format!("Search: {}", self.interaction.last_search);
     }
     /// Counts above 1,000 are capped so common patterns need not scan every match.
     pub fn search_count(&self) -> Option<usize> {
-        let InputState::Search(preview) = &self.input else { return None };
-        let (query, regex) = self.search_regex.as_ref()?;
+        let InputState::Search(preview) = &self.interaction.input else { return None };
+        let (query, regex) = self.interaction.search_regex.as_ref()?;
         if query != &self.cmd || query.is_empty() {
             return None;
         }
@@ -47,7 +47,7 @@ impl Editor {
     }
 
     pub fn preview_search(&mut self) {
-        let InputState::Search(preview) = &mut self.input else {
+        let InputState::Search(preview) = &mut self.interaction.input else {
             return;
         };
         preview.matches.take();
@@ -60,7 +60,7 @@ impl Editor {
     }
 
     pub fn step_search(&mut self, forward: bool) {
-        let InputState::Search(preview) = &mut self.input else { return };
+        let InputState::Search(preview) = &mut self.interaction.input else { return };
         let extend = preview.mode == Mode::Select;
         preview.stepped = true;
         self.search_matches(!forward, extend, 1);
@@ -68,16 +68,16 @@ impl Editor {
 
     pub fn finish_search(&mut self, accept: bool) {
         if accept && self.cmd.is_empty() {
-            self.cmd = self.last_search.clone();
+            self.cmd = self.interaction.last_search.clone();
         }
-        if !matches!(&self.input, InputState::Search(s) if s.stepped) {
+        if !matches!(&self.interaction.input, InputState::Search(s) if s.stepped) {
             self.preview_search();
         }
-        if let InputState::Search(preview) = &mut self.input {
+        if let InputState::Search(preview) = &mut self.interaction.input {
             let SearchPreview { mode, origin, .. } = take(preview);
             self.set_mode(mode);
             if accept && self.msg.is_empty() {
-                self.last_search = self.cmd.clone();
+                self.interaction.last_search = self.cmd.clone();
             } else {
                 self.buffer.spans = origin;
                 self.buffer.normalize();
@@ -89,18 +89,19 @@ impl Editor {
     }
 
     pub(super) fn search_matches(&mut self, reverse: bool, extend: bool, count: usize) {
-        let query = if self.mode() == Mode::Search { &self.cmd } else { &self.last_search };
+        let query =
+            if self.mode() == Mode::Search { &self.cmd } else { &self.interaction.last_search };
         if query.is_empty() {
             return;
         }
-        let re = match &self.search_regex {
+        let re = match &self.interaction.search_regex {
             Some((pattern, re)) if pattern == query => re,
             _ => {
                 let config = Config::new()
                     .multi_line(true)
                     .case_insensitive(!query.chars().any(char::is_uppercase));
                 match Regex::builder().syntax(config).build(query) {
-                    Ok(re) => &self.search_regex.insert((query.clone(), re)).1,
+                    Ok(re) => &self.interaction.search_regex.insert((query.clone(), re)).1,
                     Err(err) => {
                         self.msg = format!("Invalid regex: {err}");
                         return;

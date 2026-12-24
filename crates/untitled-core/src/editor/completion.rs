@@ -27,7 +27,10 @@ impl Session {
             return false;
         }
         let e = self.active();
-        if e.mode() != Mode::Command || e.completion.is_some() || e.has_japanese_preedit() {
+        if e.mode() != Mode::Command
+            || e.interaction.completion.is_some()
+            || e.has_japanese_preedit()
+        {
             return false;
         }
         let Some((verb, _)) = e.cmd.split_once(' ') else { return false };
@@ -53,11 +56,11 @@ impl Editor {
             return false;
         }
         let Some(step) = Step::from_key(key) else { return false };
-        if self.completion.is_none() && !matches!(key, K::Tab | K::BackTab) {
+        if self.interaction.completion.is_none() && !matches!(key, K::Tab | K::BackTab) {
             return false;
         }
         self.prompt_cursor = None;
-        if let Some(menu) = &mut self.completion {
+        if let Some(menu) = &mut self.interaction.completion {
             let i = step.index(menu.selected, menu.names.len());
             self.cmd.replace_range(menu.start.., &menu.names[i]);
             menu.selected = Some(i);
@@ -90,7 +93,7 @@ impl Editor {
     /// Preview names without changing the prompt. Once Tab starts a completion,
     /// keep its original matches even as the selected name replaces the query.
     pub fn palette_candidates(&self, extra: &[&'static str]) -> (Vec<Cow<'_, str>>, Option<usize>) {
-        if let Some(menu) = &self.completion {
+        if let Some(menu) = &self.interaction.completion {
             (menu.names.iter().map(|s| Cow::Borrowed(s.as_ref())).collect(), menu.selected)
         } else if self.cmd.contains(' ') {
             (Vec::new(), None)
@@ -105,7 +108,7 @@ impl Editor {
     pub fn palette_key(&mut self, key: K, extra: &[&'static str]) -> bool {
         if self.mode() == Mode::Command
             && matches!(key, K::Up | K::Down)
-            && self.completion.is_none()
+            && self.interaction.completion.is_none()
             && !self.cmd.contains(' ')
         {
             let names = self.command_matches(extra);
@@ -113,13 +116,13 @@ impl Editor {
                 return true;
             }
             let selected = (names[0] == self.cmd).then_some(0);
-            self.completion = Some(Completion { start: 0, selected, names });
+            self.interaction.completion = Some(Completion { start: 0, selected, names });
         }
         self.completion_key(key, extra)
     }
 
     pub fn choose_completion(&mut self, name: &str) {
-        let start = self.completion.as_ref().map_or(0, |menu| menu.start);
+        let start = self.interaction.completion.as_ref().map_or(0, |menu| menu.start);
         self.prompt_replace(start..self.cmd.len(), name);
     }
 
@@ -230,11 +233,11 @@ impl Editor {
         self.cmd.replace_range(start.., candidate);
         if start == 0 || names.len() > 1 {
             let selected = names.iter().position(|name| name == &self.cmd[start..]);
-            self.completion = Some(Completion { start, selected, names });
+            self.interaction.completion = Some(Completion { start, selected, names });
         }
     }
     pub(super) fn candidates(&self, limit: usize) -> impl Iterator<Item = (&str, bool)> {
-        self.completion.iter().flat_map(move |menu| {
+        self.interaction.completion.iter().flat_map(move |menu| {
             let start = menu.selected.unwrap_or(0) / limit.max(1) * limit;
             menu.names
                 .iter()

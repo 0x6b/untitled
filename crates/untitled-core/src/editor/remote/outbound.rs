@@ -79,7 +79,8 @@ impl Session {
             };
             let history = if let Args::Save { base, .. } = &args {
                 text = Some(ed.buffer.snapshot());
-                ed.remote
+                ed.context
+                    .remote
                     .as_ref()
                     .map(|binding| {
                         if base.is_some() {
@@ -119,7 +120,7 @@ impl Session {
         if let Args::Read { path, heads, .. } = &mut args
             && let Some(binding) = self
                 .all_tabs()
-                .filter_map(|e| e.remote.as_ref())
+                .filter_map(|e| e.context.remote.as_ref())
                 .find(|b| b.workspace == target && *path == b.path)
         {
             *heads = Some(binding.read_heads());

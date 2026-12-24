@@ -145,7 +145,7 @@ impl Editor {
         placement: Placement,
         origin: Option<InputOrigin>,
     ) {
-        let (form, step) = match &mut self.input {
+        let (form, step) = match &mut self.interaction.input {
             InputState::Insert(state) => {
                 let step = if tx.changes().is_empty() {
                     UndoStep::New(None)
@@ -180,7 +180,7 @@ impl Editor {
     }
     pub fn modified_key(&mut self, k: K, mods: KeyModifiers) -> bool {
         use KeyModifiers as M;
-        let grouped = match &self.input {
+        let grouped = match &self.interaction.input {
             InputState::Insert(state) => matches!(state, InsertState::Grouped),
             InputState::Normal(_) | InputState::Select(_) if mods == M::ALT => {
                 let binding = match k {
@@ -238,7 +238,7 @@ impl Editor {
         display_at: impl Fn(usize) -> usize,
         source_at: impl Fn(usize) -> usize,
     ) -> bool {
-        let InputState::Normal(nav) = &mut self.input else { return false };
+        let InputState::Normal(nav) = &mut self.interaction.input else { return false };
         if nav.pending != Pending::None {
             return false;
         }
@@ -326,7 +326,7 @@ impl Editor {
     }
     pub fn press_text(&mut self, row: usize, col: usize, clicks: usize) {
         self.cancel_japanese();
-        self.mouse_anchor = None;
+        self.interaction.mouse_anchor = None;
         if !self.mode().is_editing() {
             return;
         }
@@ -348,15 +348,15 @@ impl Editor {
             self.set_mode(Mode::Normal);
             self.buffer.set_selection(&doc, sel);
         }
-        self.mouse_anchor = (clicks == 1).then_some((at, false));
+        self.interaction.mouse_anchor = (clicks == 1).then_some((at, false));
     }
     pub fn drag_text(&mut self, row: usize, col: usize) -> bool {
-        let Some((anchor, dragged)) = self.mouse_anchor else { return false };
+        let Some((anchor, dragged)) = self.interaction.mouse_anchor else { return false };
         let at = self.mouse_position(row, col);
         if !dragged && at == anchor {
             return false;
         }
-        self.mouse_anchor = Some((anchor, true));
+        self.interaction.mouse_anchor = Some((anchor, true));
         let doc = self.buffer.document();
         let pos = doc.byte_to_char(at);
         let range = Range::point(doc.byte_to_char(anchor.min(doc.len_bytes()))).put_cursor(
@@ -370,7 +370,7 @@ impl Editor {
         true
     }
     pub fn release_text(&mut self, inside: bool) {
-        if let Some((at, false)) = self.mouse_anchor.take()
+        if let Some((at, false)) = self.interaction.mouse_anchor.take()
             && inside
             && at == self.buffer.head
         {
@@ -443,7 +443,7 @@ impl Editor {
         let doc = self.buffer.document();
         let sel = self.buffer.selection(&doc);
         let tx = compare_ropes(&doc, &Rope::from_str(text));
-        let form = match &mut self.input {
+        let form = match &mut self.interaction.input {
             InputState::Insert(state) => {
                 *state = InsertState::Fresh;
                 SelectionForm::Carets
@@ -510,7 +510,7 @@ impl Editor {
     }
     pub fn select_matches(&mut self, mode: Mode) {
         let doc = self.buffer.document();
-        let pattern = if self.cmd.is_empty() { &self.last_search } else { &self.cmd };
+        let pattern = if self.cmd.is_empty() { &self.interaction.last_search } else { &self.cmd };
         match Regex::builder().syntax(Config::new().multi_line(true)).build(pattern) {
             Ok(re) => {
                 let sel = self.buffer.selection(&doc);
@@ -624,7 +624,7 @@ impl Editor {
     }
     pub fn can_suggest(&self) -> bool {
         self.mode() == Mode::Insert
-            && self.pasted_image.is_none()
+            && self.context.pasted_image.is_none()
             && !self.has_japanese_preedit()
             && self.buffer.spans.ranges.len() <= 1
             && !self.buffer.has_selected_text()
@@ -632,10 +632,10 @@ impl Editor {
     }
     pub fn accept_suggestion(&mut self, text: &str) {
         debug_assert!(self.can_suggest());
-        self.input = InputState::Insert(InsertState::Fresh);
+        self.interaction.input = InputState::Insert(InsertState::Fresh);
         let at = self.buffer.head;
         self.replace_with_origin(at, at, text, Some(InputOrigin::Review));
-        self.input = InputState::Insert(InsertState::Fresh);
+        self.interaction.input = InputState::Insert(InsertState::Fresh);
     }
     #[cfg(feature = "ime")]
     pub(super) fn insert_committed_text(&mut self, text: &str) {
@@ -648,16 +648,14 @@ impl Editor {
             return;
         }
         // Keep image labels in the paste undo group, including IME commits.
-        if self.pasted_image.is_none()
-            && matches!(self.input, InputState::Insert(InsertState::Grouped))
-        {
-            self.input = InputState::Insert(InsertState::Fresh);
+        if self.context.pasted_image.is_none() {
+            self.interaction.finish_group();
         }
         let doc = self.buffer.document();
         let targets = self.buffer.selection(&doc);
         self.type_at(doc, targets, text);
-        if self.pasted_image.is_none() {
-            self.input = InputState::Insert(InsertState::Fresh);
+        if self.context.pasted_image.is_none() {
+            self.interaction.input = InputState::Insert(InsertState::Fresh);
         }
     }
     pub fn clipboard_paste(&mut self, value: String) {
@@ -665,8 +663,11 @@ impl Editor {
             return;
         }
         #[cfg(feature = "ime")]
-        if let Some(accepted) =
-            self.japanese.as_mut().and_then(|ime| ime.paste_registration(&value))
+        if let Some(accepted) = self
+            .interaction
+            .japanese
+            .as_mut()
+            .and_then(|ime| ime.paste_registration(&value))
         {
             self.msg = if accepted { String::new() } else { "Paste a single-line spelling".into() };
             return;
@@ -674,7 +675,7 @@ impl Editor {
         self.cancel_japanese();
         let selection = matches!(self.mode(), Mode::Normal | Mode::Select)
             && !self.external_selection().is_empty();
-        let (at, after, count) = match &mut self.input {
+        let (at, after, count) = match &mut self.interaction.input {
             InputState::Normal(nav) => {
                 (PasteAt::Before, PasteResult::Select, take(&mut nav.count).max(1))
             }
@@ -796,7 +797,8 @@ impl Editor {
             (pos, pos, Some(unit.repeat(count).into()))
         })
         .with_selection(Selection::new(ranges, sel.primary_index()));
-        self.input = InputState::Insert(InsertState::Before(Spans::capture(&doc, &sel)));
+        self.interaction.input =
+            InputState::Insert(InsertState::Before(Spans::capture(&doc, &sel)));
         self.apply(doc, sel, &tx, Placement::Transaction);
     }
     // Helix C uses unwrapped visual columns, not screen rows or inline decorations.
@@ -1097,7 +1099,8 @@ impl Editor {
     ) {
         let wait = |e: &mut Editor, pending, count| {
             let n = Navigation { pending, count };
-            e.input = if extend { InputState::Select(n) } else { InputState::Normal(n) };
+            e.interaction.input =
+                if extend { InputState::Select(n) } else { InputState::Normal(n) };
         };
         if let Pending::Match(pending) = nav.pending
             && !matches!(pending, MatchKey::Menu | MatchKey::Paragraph(_))
@@ -1186,7 +1189,7 @@ impl Editor {
     }
     /// Execute a named or bound action. The colon caller dismisses its prompt first.
     pub fn run_action(&mut self, action: Action, register: &mut Vec<String>) {
-        if let InputState::Insert(state) = &self.input {
+        if let InputState::Insert(state) = &self.interaction.input {
             if matches!(
                 action,
                 NormalMode
@@ -1370,7 +1373,8 @@ impl Editor {
                 return;
             }
             InsertAtLineStart | InsertAtLineEnd => {
-                self.input = InputState::Insert(InsertState::Before(Spans::capture(&doc, &sel)));
+                self.interaction.input =
+                    InputState::Insert(InsertState::Before(Spans::capture(&doc, &sel)));
                 sel = sel.transform(|r| {
                     let line = r.cursor_line(t);
                     let pos = if action == InsertAtLineStart {
@@ -1593,7 +1597,8 @@ impl Editor {
             }
             NormalMode => self.set_mode(Mode::Normal),
             InsertMode | AppendMode => {
-                self.input = InputState::Insert(InsertState::Before(Spans::capture(&doc, &sel)));
+                self.interaction.input =
+                    InputState::Insert(InsertState::Before(Spans::capture(&doc, &sel)));
                 sel = sel.transform(|r| {
                     Range::point(if action == InsertMode { r.from() } else { r.to() })
                 });

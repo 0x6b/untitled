@@ -698,7 +698,7 @@ impl Session {
             .tabs
             .get(self.panes.active())
             .or(self.project_prompt.as_deref())?;
-        let InputState::Picker(p) = &tab.input else { return None };
+        let InputState::Picker(p) = &tab.interaction.input else { return None };
         let Source::Remote(id, _) = &p.source else { return None };
         Some(id)
     }
@@ -712,7 +712,7 @@ impl Session {
             return false;
         }
         let e = self.active();
-        let InputState::Picker(p) = &mut e.input else { return false };
+        let InputState::Picker(p) = &mut e.interaction.input else { return false };
         let Source::Remote(_, items) = &p.source else { return false };
         if items == &rows {
             return false;
@@ -775,7 +775,7 @@ impl Session {
 
     pub(super) fn restore_reviewed_copy(&mut self) -> bool {
         let editor = self.active();
-        let InputState::Picker(picker) = &mut editor.input else { return false };
+        let InputState::Picker(picker) = &mut editor.interaction.input else { return false };
         let Source::Review(comparison) = &mut picker.source else { return false };
         let Some(comparison) = comparison.take() else { return false };
         editor.close_picker();
@@ -844,7 +844,7 @@ impl Session {
             self.active().msg.clear();
             return Some(self.run_workspace(command));
         } else if key == K::Enter
-            && let InputState::Picker(p) = &self.active().input
+            && let InputState::Picker(p) = &self.active().interaction.input
         {
             match &p.source {
                 Source::Files(_) => {
@@ -898,7 +898,7 @@ impl Session {
                 Source::Search(search) => {
                     if let Some(result) = search.results.get(p.selected).cloned() {
                         if matches!(result.target, project_search::Target::Chat(..)) {
-                            let InputState::Picker(p) = &mut self.active().input else {
+                            let InputState::Picker(p) = &mut self.active().interaction.input else {
                                 unreachable!()
                             };
                             let Source::Search(search) = &mut p.source else { unreachable!() };
@@ -923,7 +923,7 @@ impl Session {
     pub fn suspend_search(&mut self) -> String {
         let workspace = self.workspace_id().clone();
         let ed = self.active();
-        let InputState::Picker(p) = &mut ed.input else { unreachable!() };
+        let InputState::Picker(p) = &mut ed.interaction.input else { unreachable!() };
         let Source::Search(search) = replace(&mut p.source, Source::Buffers) else {
             unreachable!()
         };
@@ -949,7 +949,7 @@ impl Session {
         let message = messages.first().ok_or_else(|| Error::other("Message not found"))?;
         self.previous_search = None;
         self.start_global_search()?;
-        let InputState::Picker(p) = &mut self.active().input else { unreachable!() };
+        let InputState::Picker(p) = &mut self.active().interaction.input else { unreachable!() };
         let Source::Search(search) = &mut p.source else { unreachable!() };
         search.show_message(db, id, pos, &message.text);
         Ok(())
@@ -967,7 +967,7 @@ impl Session {
         self.previous_search = None;
         self.start_global_search()?;
         let ed = self.active();
-        let InputState::Picker(p) = &mut ed.input else { unreachable!() };
+        let InputState::Picker(p) = &mut ed.interaction.input else { unreachable!() };
         let Source::Search(search) = &mut p.source else { unreachable!() };
         search.request = Some((query.to_owned(), thread, position));
         ed.prompt_replace(0..0, query);
@@ -1008,7 +1008,7 @@ impl Session {
 
     pub fn project_search_running(&self) -> bool {
         self.tabs.iter().chain(self.project_prompt.as_deref()).any(|tab| {
-            let InputState::Picker(picker) = &tab.input else {
+            let InputState::Picker(picker) = &tab.interaction.input else {
                 return false;
             };
             matches!(&picker.source, Source::Search(search) if search.running(picker.selected))
@@ -1028,7 +1028,7 @@ impl Session {
                 (search.start(self, &tab.cmd), self.sqlite_history.clone().unwrap_or_default())
             });
             let tab = if self.tabs.is_empty() { self.active() } else { &mut self.tabs[i] };
-            let InputState::Picker(picker) = &mut tab.input else {
+            let InputState::Picker(picker) = &mut tab.interaction.input else {
                 continue;
             };
             let Source::Search(search) = &mut picker.source else {
@@ -1061,7 +1061,7 @@ impl Session {
             .chain(self.project_prompt.as_deref_mut())
             .chain(self.parked.iter_mut().flat_map(|w| &mut w.tabs))
             .find_map(|tab| {
-                let InputState::Picker(p) = &mut tab.input else { return None };
+                let InputState::Picker(p) = &mut tab.interaction.input else { return None };
                 let Source::Search(s) = &mut p.source else { return None };
                 matches(s).then_some(s.as_mut())
             })
@@ -1070,7 +1070,7 @@ impl Session {
 
 impl Editor {
     fn search_picker(&self) -> Option<(&Search, usize)> {
-        let InputState::Picker(p) = &self.input else {
+        let InputState::Picker(p) = &self.interaction.input else {
             return None;
         };
         let Source::Search(s) = &p.source else {
@@ -1090,7 +1090,7 @@ impl Editor {
         self.search_picker().map_or(SearchFilter::All, |(s, _)| s.filter)
     }
     pub fn cycle_search_filter(&mut self, backwards: bool) {
-        let InputState::Picker(p) = &mut self.input else {
+        let InputState::Picker(p) = &mut self.interaction.input else {
             return;
         };
         let Source::Search(s) = &mut p.source else {
@@ -1132,7 +1132,7 @@ impl Editor {
         if self.japanese_active_clause().is_some() {
             return None;
         }
-        let InputState::Picker(p) = &mut self.input else {
+        let InputState::Picker(p) = &mut self.interaction.input else {
             return None;
         };
         let limit = self.rows.clamp(1, 8);
@@ -1187,7 +1187,7 @@ impl Editor {
     }
 
     pub fn select_picker_row(&mut self, index: usize) -> bool {
-        let InputState::Picker(p) = &mut self.input else {
+        let InputState::Picker(p) = &mut self.interaction.input else {
             return false;
         };
         if index >= p.len() {
@@ -1205,7 +1205,7 @@ impl Editor {
     }
 
     pub fn focus_search_input(&mut self) {
-        if let InputState::Picker(p) = &mut self.input
+        if let InputState::Picker(p) = &mut self.interaction.input
             && let Source::Search(s) = &mut p.source
         {
             s.results_focused = false;
@@ -1226,7 +1226,7 @@ impl Editor {
                 _ => (),
             }
         }
-        let InputState::Picker(picker) = &mut self.input else {
+        let InputState::Picker(picker) = &mut self.interaction.input else {
             return false;
         };
         let moved = picker.navigate(k, self.rows.clamp(1, 8));
@@ -1236,7 +1236,7 @@ impl Editor {
         moved
     }
     pub fn toggle_preview(&mut self) {
-        if let InputState::Picker(picker) = &mut self.input {
+        if let InputState::Picker(picker) = &mut self.interaction.input {
             match &mut picker.source {
                 Source::Files(files) => files.preview = !files.preview,
                 Source::Search(s) => {
@@ -1254,7 +1254,7 @@ impl Editor {
         Ok(())
     }
     pub fn project_root<'a>(&'a self, current: &'a Path) -> &'a Path {
-        if let Some(root) = &self.workspace_root {
+        if let Some(root) = &self.context.root {
             return root;
         }
         let base = self.path.parent().filter(|p| p.is_absolute()).unwrap_or(current);
@@ -1271,7 +1271,7 @@ impl Editor {
         self.set_input(InputState::Picker(Box::new(picker)));
     }
     pub(super) fn picked_path(&mut self) -> Option<PathBuf> {
-        let InputState::Picker(f) = &mut self.input else {
+        let InputState::Picker(f) = &mut self.interaction.input else {
             return None;
         };
         f.fill(f.selected + 1);
@@ -1282,7 +1282,7 @@ impl Editor {
         Some(files.root.join(&f.names[i]))
     }
     pub(super) fn jump_to_heading(&mut self) {
-        let InputState::Picker(f) = &self.input else {
+        let InputState::Picker(f) = &self.interaction.input else {
             return;
         };
         let Source::Headings { offsets, version, .. } = &f.source else {
@@ -1303,7 +1303,7 @@ impl Editor {
         self.buffer.set_selection(&doc, Selection::single(pos, pos));
     }
     pub(super) fn close_picker(&mut self) {
-        let InputState::Picker(picker) = &self.input else {
+        let InputState::Picker(picker) = &self.interaction.input else {
             return;
         };
         self.set_mode(picker.previous);

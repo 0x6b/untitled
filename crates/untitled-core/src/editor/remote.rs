@@ -374,6 +374,18 @@ impl State {
     }
 }
 
+impl WorkspaceContext {
+    fn refresh_reader(&mut self, network: &Network) -> bool {
+        let reader = match &self.remote {
+            Some(Binding { workspace: Remote { peer, .. }, .. }) => network.image_reader(peer),
+            _ => None,
+        };
+        let changed = self.image_reader != reader;
+        self.image_reader = reader;
+        changed
+    }
+}
+
 impl Session {
     fn workspace_assistant(
         &self,
@@ -412,7 +424,7 @@ impl Session {
                     });
             return Some(if writing { RemoteStatus::Saving } else { RemoteStatus::Unconfirmed });
         }
-        let binding = editor.remote.as_ref()?;
+        let binding = editor.context.remote.as_ref()?;
         if binding.needs_check {
             return Some(RemoteStatus::NeedsCheck);
         }
@@ -536,11 +548,7 @@ impl Session {
             ));
         }
         for editor in &mut self.tabs {
-            if let Some(Binding { workspace: Remote { peer, .. }, .. }) = &editor.remote {
-                let reader = network.image_reader(peer);
-                changed |= editor.image_reader != reader;
-                editor.image_reader = reader;
-            }
+            changed |= editor.context.refresh_reader(network);
         }
         changed
     }
@@ -560,7 +568,7 @@ impl Session {
             let id = e
                 .persistent_document_id()
                 .map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
-            e.remote = Some(Binding {
+            e.context.remote = Some(Binding {
                 workspace,
                 path: format!("draft:{id}.md"),
                 base: String::new(),
@@ -573,7 +581,7 @@ impl Session {
     fn queue_history(&mut self) {
         let mut queue = Vec::new();
         for editor in self.all_tabs() {
-            let Some(binding) = &editor.remote else { continue };
+            let Some(binding) = &editor.context.remote else { continue };
             let Remote { peer, project, .. } = &binding.workspace else { continue };
             let Some(id) = editor.persistent_document_id() else { continue };
             let publish = if binding.is_draft() {
@@ -693,7 +701,7 @@ impl Session {
             if !matches!(command, Write | WriteQuit) {
                 return None;
             }
-            let binding = self.active().remote.clone()?;
+            let binding = self.active().context.remote.clone()?;
             if binding.is_draft() && arg.is_empty() {
                 self.prompt_file_command(command, "");
                 return Some(Ok(()));
@@ -719,7 +727,7 @@ impl Session {
         }
         let target = self.workspace_id().clone();
         let ed = self.active();
-        let path = match (&target, &ed.remote) {
+        let path = match (&target, &ed.context.remote) {
             (Remote { .. }, Some(binding)) if binding.workspace == target => binding.path.clone(),
             (Remote { .. }, _) | (_, Some(_)) => {
                 return Err(Error::other("Document owner changed"));
@@ -736,7 +744,7 @@ impl Session {
                 Ok(())
             }
             Ask => self.ask_manuscript(target, path, arg),
-            Review if ed.remote.is_none() && ed.path.as_os_str().is_empty() => {
+            Review if ed.context.remote.is_none() && ed.path.as_os_str().is_empty() => {
                 Err(Error::other("Save the manuscript to a file before review"))
             }
             Review if !ed.buffer.dirty => {
@@ -839,7 +847,11 @@ impl Session {
 
     fn select_cached_file(&mut self, id: &WorkspaceId, path: &str) -> Result<bool> {
         let matches = |b: &Binding| &b.workspace == id && b.path == path;
-        if let Some(index) = self.tabs.iter().position(|e| e.remote.as_ref().is_some_and(matches)) {
+        if let Some(index) = self
+            .tabs
+            .iter()
+            .position(|e| e.context.remote.as_ref().is_some_and(matches))
+        {
             self.panes.select(index);
         } else if let Some(key) = self
             .closed_ids
@@ -877,7 +889,7 @@ impl Session {
         let Some(e) = self.all_tabs().find(|e| e.buffer.document_id() == id) else {
             return Ok(false);
         };
-        let Some(binding) = &e.remote else { return Ok(false) };
+        let Some(binding) = &e.context.remote else { return Ok(false) };
         if !e.buffer.dirty || e.has_japanese_preedit() || !valid_path(&binding.path) {
             return Ok(false);
         }

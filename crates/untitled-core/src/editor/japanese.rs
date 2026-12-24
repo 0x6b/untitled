@@ -56,6 +56,7 @@ impl Session {
         if (key, mods) == (KeyCode::Enter, KeyModifiers::NONE)
             && let Some((reading, spelling)) = self
                 .active()
+                .interaction
                 .japanese
                 .as_ref()
                 .and_then(JapaneseInput::registration_entry)
@@ -66,7 +67,7 @@ impl Session {
             let editor = self.active();
             match result {
                 Ok(()) => {
-                    editor.japanese.as_mut().unwrap().finish_registration();
+                    editor.interaction.japanese.as_mut().unwrap().finish_registration();
                     editor.msg.clear();
                 }
                 Err(err) => editor.msg = format!("Dictionary: {err}"),
@@ -88,7 +89,7 @@ impl Editor {
         if !learn || version == *self.buffer.text_version() {
             return;
         }
-        let previous = self.previous_commit.take();
+        let previous = self.interaction.previous_commit.take();
         let buffer = &self.buffer;
         let Some(text) = buffer.text().get(head..buffer.head()) else { return };
         if text.is_empty()
@@ -113,7 +114,7 @@ impl Editor {
             clauses.push((reading.clone(), text.clone()));
         }
         remember_phrases(clauses);
-        self.previous_commit = Some(PreviousCommit {
+        self.interaction.previous_commit = Some(PreviousCommit {
             version: buffer.text_version().clone(),
             head: buffer.head(),
             reading,
@@ -167,14 +168,14 @@ impl Editor {
 
     pub fn japanese_reading(&self) -> Option<&str> {
         #[cfg(feature = "ime")]
-        return self.japanese.as_ref()?.phrase_reading();
+        return self.interaction.japanese.as_ref()?.phrase_reading();
         #[cfg(not(feature = "ime"))]
         None
     }
 
     pub fn japanese_prediction_prefix(&self) -> Option<&str> {
         #[cfg(feature = "ime")]
-        return self.japanese.as_ref()?.prediction_prefix();
+        return self.interaction.japanese.as_ref()?.prediction_prefix();
         #[cfg(not(feature = "ime"))]
         None
     }
@@ -210,14 +211,18 @@ impl Editor {
 
     pub fn japanese_shift_released(&mut self) -> bool {
         #[cfg(feature = "ime")]
-        return self.japanese.as_mut().is_some_and(JapaneseInput::shift_released);
+        return self
+            .interaction
+            .japanese
+            .as_mut()
+            .is_some_and(JapaneseInput::shift_released);
         #[cfg(not(feature = "ime"))]
         false
     }
 
     /// A searchable palette accepts Japanese before the first command argument.
     pub fn enable_palette_ime(&mut self) {
-        if let super::InputState::Command { palette, .. } = &mut self.input {
+        if let super::InputState::Command { palette, .. } = &mut self.interaction.input {
             *palette = true;
         }
     }
@@ -228,7 +233,10 @@ impl Editor {
         match self.mode() {
             Mode::Pattern | Mode::Keep | Mode::Remove | Mode::Search | Mode::Files => true,
             Mode::Command
-                if matches!(self.input, super::InputState::Command { palette: true, .. }) =>
+                if matches!(
+                    self.interaction.input,
+                    super::InputState::Command { palette: true, .. }
+                ) =>
             {
                 true
             }
@@ -321,25 +329,25 @@ impl Editor {
         }
         let mode = self.mode();
         if mode != Mode::Insert && !self.japanese_prompt() {
-            self.japanese = None;
+            self.interaction.japanese = None;
             return false;
         }
         if mods.is_empty()
             && let KeyCode::F(f @ (2 | 13 | 14)) = key
         {
             self.msg.clear();
-            if f == 13 || (f == 2 && self.japanese.is_some()) {
-                if let Some(mut ime) = self.japanese.take()
+            if f == 13 || (f == 2 && self.interaction.japanese.is_some()) {
+                if let Some(mut ime) = self.interaction.japanese.take()
                     && !ime.registering()
                 {
                     self.insert_japanese(ime.commit(), document);
                 }
             } else {
-                self.japanese.get_or_insert_with(Default::default);
+                self.interaction.japanese.get_or_insert_with(Default::default);
             }
             return true;
         }
-        let Some(ime) = &mut self.japanese else {
+        let Some(ime) = &mut self.interaction.japanese else {
             return false;
         };
         if mode == Mode::Insert
@@ -368,27 +376,30 @@ impl Editor {
     }
 
     pub fn cancel_japanese(&mut self) {
-        if let Some(ime) = &mut self.japanese {
+        if let Some(ime) = &mut self.interaction.japanese {
             *ime = Default::default();
         }
     }
 
     pub fn japanese_enabled(&self) -> bool {
-        self.japanese.is_some()
+        self.interaction.japanese.is_some()
     }
 
     pub fn has_japanese_preedit(&self) -> bool {
-        self.japanese.as_ref().is_some_and(JapaneseInput::has_preedit)
+        self.interaction
+            .japanese
+            .as_ref()
+            .is_some_and(JapaneseInput::has_preedit)
     }
 
     /// Display-only text. Never part of the document or Undo.
     pub fn japanese_preedit(&self) -> Option<Cow<'_, str>> {
-        self.japanese.as_ref()?.preedit()
+        self.interaction.japanese.as_ref()?.preedit()
     }
 
     /// Byte range in the preedit, not in the document.
     pub fn japanese_active_clause(&self) -> Option<Range<usize>> {
-        self.japanese.as_ref()?.active_clause()
+        self.interaction.japanese.as_ref()?.active_clause()
     }
 }
 

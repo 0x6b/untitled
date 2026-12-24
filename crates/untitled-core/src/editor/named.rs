@@ -553,7 +553,8 @@ impl Session {
         let input = take(&mut e.cmd);
         let name = input.trim();
         let (verb, arg) = name.split_once(' ').unwrap_or((name, ""));
-        let from_select = matches!(e.input, InputState::Command { from_select: true, .. });
+        let from_select =
+            matches!(e.interaction.input, InputState::Command { from_select: true, .. });
         e.finish_command();
         if empty
             && Builtin::parse(name).is_none()
@@ -682,7 +683,7 @@ pub enum Outcome {
 impl Editor {
     pub fn finish_command(&mut self) {
         self.cmd.clear();
-        self.completion = None;
+        self.interaction.completion = None;
         self.prompt_cursor = None;
         self.msg.clear();
         self.set_mode(Mode::Normal);

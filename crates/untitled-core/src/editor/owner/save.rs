@@ -293,7 +293,7 @@ impl Guard {
                 *handle.borrow_mut() = ranges;
             }
             e.buffer = next;
-            if let InputState::Insert(state) = &mut e.input {
+            if let InputState::Insert(state) = &mut e.interaction.input {
                 *state = InsertState::Fresh;
             }
         } else {

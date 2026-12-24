@@ -122,7 +122,7 @@ impl Session {
         }
         let target = self.workspace_id().clone();
         let ed = self.active();
-        let path = match (&target, &ed.remote) {
+        let path = match (&target, &ed.context.remote) {
             (Remote { .. }, Some(b)) if b.workspace == target => b.path.clone(),
             (WorkspaceId::Project(root), None) => {
                 let Ok(relative) = ed.path.strip_prefix(root) else {
@@ -175,7 +175,9 @@ impl Session {
         changes: Vec<Suggestion>,
     ) -> Result<()> {
         let ed = self.active();
-        if ed.path != turn.local_path || ed.remote.as_ref().is_some_and(|b| b.path != turn.path) {
+        if ed.path != turn.local_path
+            || ed.context.remote.as_ref().is_some_and(|b| b.path != turn.path)
+        {
             ed.msg = "Manuscript moved; review skipped".into();
             return Ok(());
         }

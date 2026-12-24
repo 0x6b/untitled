@@ -15,7 +15,7 @@ use untitled_store::{checkpoint, revision_uuid};
 use url::Url;
 
 use super::{
-    Editor, InputState, InsertState,
+    Editor,
     archive::check_editor,
     named::Outcome,
     owner::valid_path,
@@ -274,9 +274,7 @@ impl Session {
         self.persist(db)?;
         let uuid = revision_uuid(db, &id, revision)?;
         let ed = self.all_tabs_mut().nth(index).unwrap();
-        if let InputState::Insert(state @ InsertState::Grouped) = &mut ed.input {
-            *state = InsertState::Fresh;
-        }
+        ed.interaction.finish_group();
         Ok(Uri::Doc(id, Some(RevisionRef::Uuid(uuid))))
     }
 
@@ -339,7 +337,7 @@ impl Session {
     }
 
     pub fn open_destination(&mut self, raw: &str) -> Result<Outcome> {
-        if self.active().remote.is_some() {
+        if self.active().context.remote.is_some() {
             // Never interpret an owner's paths or file URIs on this machine.
             if raw.starts_with("untitled:") {
                 let uri = raw.parse()?;

@@ -110,7 +110,7 @@ impl Session {
                 && let Some(binding) = self
                     .all_tabs_mut()
                     .find(|e| e.persistent_document_id() == Some(id))
-                    .and_then(|e| e.remote.as_mut())
+                    .and_then(|e| e.context.remote.as_mut())
                 && binding.workspace == call.target
                 && binding.path == recovery.path
             {
@@ -284,7 +284,7 @@ impl Session {
             let binding = self
                 .all_tabs_mut()
                 .find(|e| e.persistent_document_id() == Some(&id))
-                .and_then(|e| e.remote.as_mut());
+                .and_then(|e| e.context.remote.as_mut());
             if let Some(b) = binding
                 && b.workspace == call.target
                 && b.base == previous
@@ -338,7 +338,8 @@ impl Session {
         let existing = self
             .all_tabs()
             .find(|e| {
-                e.remote
+                e.context
+                    .remote
                     .as_ref()
                     .is_some_and(|r| r.workspace == binding.workspace && r.path == binding.path)
             })
@@ -413,7 +414,7 @@ impl Session {
         let unchanged = e.current_revision() == call.revision
             && hash(e.buffer.text().as_bytes()).to_hex().as_str() == digest;
         if base.is_none() && draft.is_none() && original.is_none() {
-            if unchanged && e.remote.is_none() && e.path.as_os_str().is_empty() {
+            if unchanged && e.context.remote.is_none() && e.path.as_os_str().is_empty() {
                 self.retire_scratch(&id)?;
                 self.active().msg = "Saved on owner".into();
             } else {
@@ -422,6 +423,7 @@ impl Session {
             return Ok(true);
         }
         let mut binding = e
+            .context
             .remote
             .clone()
             .ok_or_else(|| Error::other("Remote binding changed"))?;
@@ -446,7 +448,7 @@ impl Session {
                 self.network.saved_tabs.push_back(id);
             }
         } else {
-            e.remote = Some(binding);
+            e.context.remote = Some(binding);
             e.buffer.baseline = Some(Arc::new(doc.text));
             e.buffer.dirty = true;
             e.msg = "Saved earlier revision; newer edits pending".into();
@@ -464,7 +466,7 @@ impl Editor {
     ) -> Result<()> {
         binding.shared = self.adopt_peer_history(history, text)?;
         binding.needs_check = false;
-        self.remote = Some(binding);
+        self.context.remote = Some(binding);
         self.buffer.baseline = Some(self.buffer.text.clone());
         self.buffer.dirty = false;
         self.mark_disk_revision();

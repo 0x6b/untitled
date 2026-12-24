@@ -98,9 +98,9 @@ fn remote_image_paste_inserts_only_after_confirmation_in_the_original_selection(
             stale,
             Ok(Response::ImageName(format!("{}.png", args["stem"].as_str().unwrap())))
         ));
-        assert!(a.active().image_label.is_some());
+        assert!(a.active().context.image_label.is_some());
         a.finish_call(call, result);
-        assert!(a.active().image_label.is_none());
+        assert!(a.active().context.image_label.is_none());
         assert_eq!(a.active().buffer.text(), fallback);
         assert!(
             notes

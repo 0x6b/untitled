@@ -51,14 +51,14 @@ impl Hash for ProjectImages {
 
 impl Editor {
     pub fn remote_file_path(&self) -> Option<&str> {
-        let path = &self.remote.as_ref()?.path;
+        let path = &self.context.remote.as_ref()?.path;
         valid_path(path).then_some(path)
     }
 
     pub fn project_images(&self) -> Option<ProjectImages> {
-        let binding = self.remote.as_ref()?;
+        let binding = self.context.remote.as_ref()?;
         Some(ProjectImages {
-            reader: self.image_reader.clone()?,
+            reader: self.context.image_reader.clone()?,
             workspace: binding.workspace.clone(),
             document: binding.path.clone(),
         })
@@ -82,7 +82,7 @@ impl Session {
         let mut paths: Vec<_> = self
             .tabs
             .iter()
-            .filter_map(|e| e.remote.as_ref())
+            .filter_map(|e| e.context.remote.as_ref())
             .map(|b| (&b.workspace, &b.path))
             .chain(self.closed_remote.values().map(|(id, path)| (id, path)))
             .filter(|(id, _)| *id == target)
@@ -312,13 +312,14 @@ impl Session {
                 .active()
                 .jump_to_fragment(fragment.as_deref().unwrap_or_default());
         }
-        let binding = self.active().remote.as_ref().unwrap().clone();
+        let binding = self.active().context.remote.as_ref().unwrap().clone();
         let path = relative(&binding.path, &decode(path)?)?;
         if !valid_path(&path) {
             return Err(Error::other("Expected a remote Markdown file"));
         }
         if let Some(index) = self.tabs.iter().position(|e| {
-            e.remote
+            e.context
+                .remote
                 .as_ref()
                 .is_some_and(|r| r.workspace == binding.workspace && r.path == path)
         }) {
@@ -337,7 +338,8 @@ impl Session {
             return Err(Error::other("Expected a project-relative Markdown path"));
         }
         if self.all_tabs().any(|e| {
-            e.remote
+            e.context
+                .remote
                 .as_ref()
                 .is_some_and(|r| r.workspace == workspace && r.path == path)
         }) {
@@ -346,7 +348,7 @@ impl Session {
         if command == Builtin::NewFile {
             return self.request(workspace, Op::Create, Args::Create { path: path.into() });
         }
-        let Some(binding) = self.active().remote.clone() else {
+        let Some(binding) = self.active().context.remote.clone() else {
             return Err(Error::other("No document open"));
         };
         if binding.workspace != workspace || !valid_path(&binding.path) {
@@ -376,7 +378,7 @@ impl Session {
             .chain(&mut self.closed_tabs)
         {
             if e.persistent_document_id() == call.source.as_deref()
-                && let Some(binding) = &mut e.remote
+                && let Some(binding) = &mut e.context.remote
                 && binding.workspace == call.target
                 && binding.path == recovery.path
                 && binding.base == *previous
