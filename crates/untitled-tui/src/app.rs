@@ -26,6 +26,7 @@ use untitled_host::{
     startup::{Weather, fetch_weather},
     watch::DiskWatch,
 };
+use untitled_network::Network;
 
 use crate::{
     checkpoint::Checkpoint,
@@ -37,6 +38,7 @@ use crate::{
 pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
     let (mut session, file, _lock) =
         Session::open(paths, debug).inspect_err(|err| failure("session.open_failed", err))?;
+    let mut network = Network::resume(&file);
     let system_dark = matches!(
         terminal_colorsaurus::theme_mode(Default::default()),
         Ok(terminal_colorsaurus::ThemeMode::Dark)
@@ -54,7 +56,29 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
         let _ = tx.send(paths);
     });
     runtime_log::event("ut.terminal_ready");
+    let mut previous = session.active().buffer.document_id().clone();
     'screen: loop {
+        if session.poll_network(&mut network) {
+            checkpoint.schedule();
+        }
+        while let Some(index) = session.take_saved_tab() {
+            let id = session.tabs[index].buffer.document_id().clone();
+            if let Err(err) = session.close_tab_at(index, &file, LastTab::Exit) {
+                session.active().msg = format!("Close failed: {err}");
+                continue;
+            }
+            input.tab_order.forget(&id);
+            checkpoint.clear_deadline();
+            if session.tabs.is_empty() {
+                break 'screen;
+            }
+            renderer.invalidate_layout();
+        }
+        // A remote read can select a tab after the input event has returned.
+        if session.active().buffer.document_id() != &previous {
+            save_on_leave(&mut session, &previous, failure);
+            previous = session.active().buffer.document_id().clone();
+        }
         if &workspace != session.workspace_id() {
             inactive_orders.insert(workspace, take(&mut input.tab_order));
             workspace = session.workspace_id().clone();
@@ -93,6 +117,10 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
                     break event;
                 }
             }
+            if session.poll_network(&mut network) {
+                checkpoint.schedule();
+                continue 'screen;
+            }
             if session.poll_project_search() {
                 continue 'screen;
             }
@@ -114,11 +142,7 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
                 continue 'screen;
             }
         };
-        let previous = session.active().buffer.document_id().clone();
         let action = input.handle(event, &mut session, frame, &mut out, &mut checkpoint);
-        if session.active().buffer.document_id() != &previous {
-            save_on_leave(session.all_tabs_mut(), &previous, failure);
-        }
         match action {
             Action::None | Action::Command(Outcome::Done | Outcome::Gui(_)) => (),
             Action::Command(Outcome::Tab(..) | Outcome::CycleTab { .. }) => {
@@ -134,6 +158,9 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
                     session.active().msg = err.to_string();
                 }
             }
+            Action::Command(Outcome::ShowNetwork) => session.show_network(&network),
+            Action::Command(Outcome::LoginNetwork) => session.login_network(&mut network, &file),
+            Action::Command(Outcome::LogoutNetwork) => session.logout_network(&mut network, &file),
             Action::Command(Outcome::CloseFolder) => {
                 if let Err(err) = session.close_folder() {
                     session.active().msg = format!("Close failed: {err}");

@@ -29,7 +29,92 @@ use super::{
 };
 use crate::uri::{RevisionRef, Uri, document_label, quoted};
 
-const PAGE: usize = 32;
+pub(super) const PAGE: usize = 32;
+
+use std::{
+    io::ErrorKind,
+    iter::from_fn,
+    sync::{Weak, mpsc::RecvTimeoutError},
+    thread::scope,
+};
+
+use untitled_store::revision_uuid;
+use untitled_workspace::{Project, Request, local_read};
+pub(super) use untitled_workspace::{RemoteHit, RemotePage};
+use uuid::Uuid;
+
+use super::owner::{project_id, valid_path};
+
+#[derive(Default)]
+pub(super) struct RemoteSearch {
+    pub pending: Option<String>,
+    lifetime: Arc<()>,
+    more: bool,
+}
+
+// Keep the scan cursor and live buffers private to one picker. Each MCP call
+// pulls one bounded page; closing the picker releases a blocked scanner.
+fn local_scan(
+    root: &Path,
+    query: &str,
+    paths: &HashMap<PathBuf, Arc<String>>,
+    stop: &AtomicBool,
+    mut send: impl FnMut(Hit) -> bool,
+) -> Result<()> {
+    let args = untitled_workspace::Search {
+        project: Project { project: project_id(root) },
+        query: query.into(),
+        offset: None,
+        picker: None,
+        cancel: None,
+    };
+    scope(|scope| {
+        let (tx, rx) = sync_channel(PAGE);
+        let mut start = Some(tx);
+        loop {
+            let (done, rows) = local_read("search", &args, |input| {
+                let Request::Search(input) = input else {
+                    return Err(ErrorKind::InvalidData.into());
+                };
+                if let Some(tx) = start.take() {
+                    Builder::new().spawn_scoped(scope, move || {
+                        let result =
+                            scan(root, &input.query, paths, stop, |hit| tx.send(Ok(hit)).is_ok());
+                        if let Err(err) = result {
+                            let _ = tx.send(Err(err));
+                        }
+                    })?;
+                }
+                // Return sparse hits promptly even on a slow filesystem.
+                let mut page = Vec::new();
+                let mut done = false;
+                let first = rx.recv().ok();
+                let end = Instant::now() + Duration::from_millis(1);
+                let rest = from_fn(|| match rx.recv_timeout(end - Instant::now()) {
+                    Ok(hit) => Some(hit),
+                    Err(err) => {
+                        done = err == RecvTimeoutError::Disconnected;
+                        None
+                    }
+                });
+                for hit in first.into_iter().chain(rest).take(PAGE) {
+                    let Hit { path, line, column, snippet, highlight } = hit?;
+                    page.push((path.as_os_str().to_owned(), line, column, snippet, highlight));
+                }
+                Ok((done, page))
+            })?;
+            for (path, line, column, snippet, highlight) in rows {
+                let path = PathBuf::from(path).into();
+                if !send(Hit { path, line, column, snippet, highlight }) {
+                    return Ok(());
+                }
+            }
+            if done || stop.load(Relaxed) {
+                return Ok(());
+            }
+        }
+    })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SearchFilter {
@@ -72,6 +157,7 @@ struct Scope {
 #[derive(Clone)]
 pub(super) enum Target {
     File,
+    Remote(String, usize),
     Live(Option<String>, usize, Arc<String>),
     Closed(String),
     Revision(String, i64),
@@ -112,6 +198,36 @@ impl Entry {
             .as_deref()
             .ok_or_else(|| Error::other("No history"));
         let (base, path, text) = match &self.target {
+            Target::Remote(preview, focus) => {
+                let path = self.hit.path.as_ref();
+                let name = path.to_str().filter(|p| valid_path(p)).ok_or_else(stale)?;
+                let WorkspaceId::Remote { project, .. } = session.workspace_id() else {
+                    return Err(stale());
+                };
+                let line = self.hit.line + 1;
+                let content = preview.lines().nth(*focus - 1).ok_or_else(stale)?;
+                let mut uri =
+                    Uri::Project(project.get(..24).ok_or_else(stale)?.into(), path.to_owned());
+                if permanent {
+                    if let Some(i) =
+                        session.tabs.iter().position(|e| e.remote_file_path() == Some(name))
+                    {
+                        let e = &session.tabs[i];
+                        revalidate(&self.hit, &Literal::new(&query)?, e.buffer.text())?;
+                        if !quote || e.can_permalink() {
+                            uri = session.tab_uri(i, true)?;
+                        }
+                    } else if !quote {
+                        return Err(Error::other(
+                            "Open the file and search again to create a permalink",
+                        ));
+                    }
+                }
+                let label =
+                    document_label(path.file_name().and_then(|s| s.to_str()), "", Some(line));
+                let link = Uri::Lines(Box::new(uri), line, line).markdown(&label);
+                return Ok(if quote { quoted(&link, content) } else { link });
+            }
             Target::Chat(id, pos) => {
                 let title = chat::link_title(db?, *id)?;
                 let link = Uri::Chat(*id, Some(*pos)).markdown(&format!("Ed › {title}"));
@@ -167,7 +283,7 @@ impl Entry {
                     (false, _) => Uri::Doc(id.clone(), None),
                     (true, Some(index)) => session.tab_uri(index, true)?,
                     (true, None) => {
-                        let uuid = untitled_store::revision_uuid(&db, id, rev)?;
+                        let uuid = revision_uuid(&db, id, rev)?;
                         Uri::Doc(id.clone(), Some(RevisionRef::Uuid(uuid)))
                     }
                 };
@@ -198,6 +314,7 @@ impl Entry {
 
     fn preview(&self, db: &Path) -> Result<Preview> {
         let text = match &self.target {
+            Target::Remote(..) => unreachable!("remote pages include previews"),
             Target::Live(_, _, text) => text.clone(),
             Target::File => Arc::new(read_to_string(&self.hit.path)?),
             Target::Closed(id) => decode_editor(&checkpoint(db, id)?.state)?.buffer.snapshot(),
@@ -235,6 +352,13 @@ impl Entry {
         let literal = Literal::new(query)?;
         let locate = |text: &str| revalidate(&self.hit, &literal, text).map(|(_, pos)| pos);
         match self.target {
+            Target::Remote(..) => {
+                return session.remote_read(
+                    session.workspace_id().clone(),
+                    self.hit.path.to_str().ok_or_else(stale)?,
+                    self.hit.line + 1,
+                );
+            }
             Target::File => {
                 let path = self.hit.path.as_ref();
                 if let Some(tab) = session.all_tabs().find(|e| e.path == path) {
@@ -328,8 +452,29 @@ pub(super) struct Previous {
     pub search: Box<Search>,
 }
 
+impl Previous {
+    pub fn remote_position(
+        &self,
+        workspace: &WorkspaceId,
+        path: &str,
+        line: usize,
+        text: &str,
+    ) -> Result<Position> {
+        let entry = self.search.results.get(self.selected).ok_or_else(stale)?;
+        if &self.workspace != workspace
+            || entry.hit.path.as_ref() != Path::new(path)
+            || entry.hit.line + 1 != line
+            || !matches!(entry.target, Target::Remote(..))
+        {
+            return Err(stale());
+        }
+        revalidate(&entry.hit, &Literal::new(&self.query)?, text).map(|(_, pos)| pos)
+    }
+}
+
 pub(super) struct Search {
     pub root: PathBuf,
+    pub remote: Option<RemoteSearch>,
     pub request: Option<(String, i64, usize)>,
     pub filter: SearchFilter,
     pub results: Vec<Entry>,
@@ -364,6 +509,7 @@ impl Search {
     pub fn new(root: PathBuf) -> Self {
         Self {
             root,
+            remote: None,
             request: None,
             filter: SearchFilter::All,
             results: vec![],
@@ -382,6 +528,9 @@ impl Search {
 
     pub fn query(&mut self, text: &str) {
         // Each query owns its receivers. Dropping them also releases blocked senders.
+        if let Some(remote) = &mut self.remote {
+            *remote = RemoteSearch::default();
+        }
         self.workers = Workers::default();
         self.results.clear();
         self.requested = None;
@@ -483,7 +632,7 @@ impl Search {
             let root = self.root.clone();
             let q = query.to_owned();
             workers.spawn(SearchSource::Files, move |stop, send| {
-                scan(&root, &q, &paths, stop, |hit| {
+                local_scan(&root, &q, &paths, stop, |hit| {
                     let path = hit.path.as_ref();
                     let target = if let Some(text) = paths.get(path) {
                         let (index, id) = &indices[path];
@@ -553,7 +702,59 @@ impl Search {
         selected + 8 >= self.results.len()
     }
 
+    pub fn request_page(&mut self, selected: usize) -> Option<(String, Weak<()>)> {
+        let ready = self.ready();
+        let near = self.near_end(selected);
+        let remote = self.remote.as_mut()?;
+        if !(ready || near && remote.more) {
+            return None;
+        }
+        self.due = None;
+        remote.more = false;
+        let token = Uuid::now_v7().to_string();
+        remote.pending = Some(token.clone());
+        Some((token, Arc::downgrade(&remote.lifetime)))
+    }
+
+    pub fn receive_page(&mut self, page: Result<RemotePage>) {
+        let remote = self.remote.as_mut().unwrap();
+        remote.pending = None;
+        let Ok(page) = page else {
+            self.workers.failed.push(SearchSource::Files);
+            return;
+        };
+        if page.hits.len() > PAGE
+            || (page.more && page.hits.is_empty())
+            || page.hits.iter().any(|h| {
+                h.snippet.get(h.highlight.clone()).is_none()
+                    || h.path.contains(char::is_control)
+                    || h.line >= 2 * 1024 * 1024
+                    || h.column >= 2 * 1024 * 1024
+                    || !(1..=17).contains(&h.focus)
+            })
+        {
+            self.workers.failed.push(SearchSource::Files);
+            return;
+        }
+        remote.more = page.more;
+        self.results.extend(page.hits.into_iter().map(|h| Entry {
+            hit: Hit {
+                path: PathBuf::from(h.path).into(),
+                line: h.line,
+                column: h.column,
+                snippet: h.snippet,
+                highlight: h.highlight,
+            },
+            target: Target::Remote(h.preview, h.focus),
+        }));
+    }
+
     pub fn running(&self, selected: usize) -> bool {
+        if let Some(remote) = &self.remote {
+            return self.due.is_some()
+                || remote.pending.is_some()
+                || (remote.more && self.near_end(selected));
+        }
         self.due.is_some()
             || self
                 .workers
@@ -568,7 +769,10 @@ impl Search {
     pub fn status(&self) -> PickerStatus {
         if !self.workers.failed.is_empty() {
             PickerStatus::Incomplete
-        } else if self.due.is_some() || !self.workers.streams.is_empty() {
+        } else if self.due.is_some()
+            || !self.workers.streams.is_empty()
+            || self.remote.as_ref().is_some_and(|r| r.pending.is_some() || r.more)
+        {
             PickerStatus::Searching
         } else if self.empty {
             PickerStatus::EmptyQuery
@@ -582,11 +786,21 @@ impl Search {
             matches: self.results.len(),
             status: self.status(),
             streams: &self.workers.streams,
+            remote: self
+                .remote
+                .as_ref()
+                .filter(|r| r.pending.is_some() || r.more)
+                .map(|r| r.more),
             failed: &self.workers.failed,
         }
     }
 
     pub fn context(&self, selected: usize) -> Option<(&str, &str, usize)> {
+        if self.preview
+            && let Entry { hit, target: Target::Remote(text, line) } = self.results.get(selected)?
+        {
+            return Some((hit.path.to_str()?, text, *line));
+        }
         if !self.preview || self.requested != Some(selected) {
             return None;
         }
@@ -669,6 +883,7 @@ impl Search {
 pub struct SearchProgress<'a> {
     pub matches: usize,
     pub status: PickerStatus,
+    remote: Option<bool>,
     streams: &'a [Stream],
     pub failed: &'a [SearchSource],
 }
@@ -676,7 +891,10 @@ pub struct SearchProgress<'a> {
 impl SearchProgress<'_> {
     /// A paused source resumes when the selection approaches the last loaded row.
     pub fn pending(&self) -> impl Iterator<Item = (SearchSource, bool)> {
-        self.streams.iter().map(|s| (s.source, s.remaining == 0))
+        self.streams
+            .iter()
+            .map(|s| (s.source, s.remaining == 0))
+            .chain(self.remote.map(|paused| (SearchSource::Files, paused)))
     }
 }
 
@@ -693,6 +911,26 @@ mod tests {
         editor::{K, KeyModifiers, named::ClipboardRequest, session::LastTab},
         test_support::tempdir,
     };
+
+    #[test]
+    fn local_search_pages_live_unicode_hits_and_stops_on_close() -> Result<()> {
+        let dir = tempdir()?;
+        let path = dir.path().join("原稿.md");
+        write(&path, "stale")?;
+        let paths = HashMap::from([(path.clone(), Arc::new("春の猫\n".repeat(257)))]);
+        for limit in [1, 257] {
+            let mut count = 0;
+            local_scan(dir.path(), "猫", &paths, &AtomicBool::new(false), |hit| {
+                assert_eq!(hit.path.as_ref(), path);
+                assert_eq!((hit.line, hit.column), (count, 2));
+                assert_eq!(&hit.snippet[hit.highlight], "猫");
+                count += 1;
+                count < limit
+            })?;
+            assert_eq!(count, limit);
+        }
+        Ok(())
+    }
 
     fn finish(session: &mut Session) {
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -740,8 +978,8 @@ mod tests {
         let line = format!("{}rain fell", "猫".repeat(140));
         s.active().replace(0, 0, &format!("# 草稿\n## 天気\n{line}"));
         let id = s.active().persistent_document_id().unwrap().to_owned();
-        s.start_global_search()?;
-        s.active().prompt_replace(0..0, "rain");
+        s.active().cmd = "global-search rain".into();
+        s.submit_command(&mut vec![], |_| unreachable!());
         finish(&mut s);
         let uuid = s.active().buffer.undo.back().unwrap().uuid;
         let link = format!("[草稿 › 天気](untitled://doc/{id}/rev/{uuid}#L3)");

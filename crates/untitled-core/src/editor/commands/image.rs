@@ -4,6 +4,7 @@ use std::fs::create_dir;
 use std::fs::write;
 use std::{io::ErrorKind, iter::once};
 
+use blake3::Hash;
 #[cfg(test)]
 use tempfile::NamedTempFile;
 use tempfile::TempPath;
@@ -15,6 +16,7 @@ use super::*;
 pub(in crate::editor) struct PastedImage {
     start: usize,
     name: String,
+    digest: Option<Hash>,
 }
 
 fn persist(mut file: TempPath, stem: &str) -> Result<String> {
@@ -38,12 +40,17 @@ impl Editor {
     pub fn paste_image(&mut self, file: TempPath, stamp: &str) -> Result<()> {
         self.finish_image_label(true);
         let name = persist(file, stamp)?;
+        self.insert_image_link(name, None);
+        Ok(())
+    }
+
+    pub(in crate::editor) fn insert_image_link(&mut self, name: String, digest: Option<Hash>) {
         let link = format!("![](./images/{name})");
         let doc = self.buffer.document();
         let sel = self.buffer.selection(&doc);
         if sel.len() != 1 {
             self.clipboard_paste(link);
-            return Ok(());
+            return;
         }
         self.cancel_japanese();
         let r = sel.primary();
@@ -52,8 +59,7 @@ impl Editor {
             .with_selection(Selection::point(r.from() + 2));
         self.set_mode(Mode::Insert);
         self.apply_sourced(doc, sel, &tx, Placement::Transaction, Some(InputOrigin::Paste));
-        self.pasted_image = Some(PastedImage { start: self.buffer.head, name });
-        Ok(())
+        self.pasted_image = Some(PastedImage { start: self.buffer.head, name, digest });
     }
 
     pub fn check_image_label(&mut self) {
@@ -65,7 +71,9 @@ impl Editor {
     }
 
     pub fn finish_image_label(&mut self, advance: bool) -> bool {
-        let Some(PastedImage { start, name }) = self.pasted_image.take() else { return false };
+        let Some(PastedImage { start, name, digest }) = self.pasted_image.take() else {
+            return false;
+        };
         let text = &self.buffer.text;
         let Some(tail) = text.get(start..) else { return false };
         let Some((label, _)) = tail.split_once(&format!("](./images/{name})")) else {
@@ -84,31 +92,35 @@ impl Editor {
         let mut end = at + name.len() + 1;
         if !suffix.is_empty() && matches!(self.input, InputState::Insert(InsertState::Grouped)) {
             let stem = format!("{}-{suffix}", name.trim_end_matches(".png"));
-            let path = self.path.with_file_name("images").join(&name);
-            let result = TempPath::try_from_path(path).and_then(|mut file| {
-                // A failed rename must leave the original PNG and its link intact.
-                file.disable_cleanup(true);
-                persist(file, &stem)
-            });
-            match result {
-                Ok(new) => {
-                    end = at + new.len() + 1;
-                    let doc = self.buffer.document();
-                    let sel = self.buffer.selection(&doc);
-                    let from = doc.byte_to_char(at);
-                    let tx = Transaction::change(
-                        &doc,
-                        once((from, from + name.len(), Some(new.into()))),
-                    );
-                    self.apply_sourced(
-                        doc,
-                        sel,
-                        &tx,
-                        Placement::Transaction,
-                        Some(InputOrigin::Paste),
-                    );
+            if let Some(digest) = digest {
+                self.queue_image_label(at, name, stem, digest);
+            } else if self.remote.is_none() {
+                let path = self.path.with_file_name("images").join(&name);
+                let result = TempPath::try_from_path(path).and_then(|mut file| {
+                    // A failed rename must leave the original PNG and its link intact.
+                    file.disable_cleanup(true);
+                    persist(file, &stem)
+                });
+                match result {
+                    Ok(new) => {
+                        end = at + new.len() + 1;
+                        let doc = self.buffer.document();
+                        let sel = self.buffer.selection(&doc);
+                        let from = doc.byte_to_char(at);
+                        let tx = Transaction::change(
+                            &doc,
+                            once((from, from + name.len(), Some(new.into()))),
+                        );
+                        self.apply_sourced(
+                            doc,
+                            sel,
+                            &tx,
+                            Placement::Transaction,
+                            Some(InputOrigin::Paste),
+                        );
+                    }
+                    Err(err) => self.msg = format!("Rename image: {err}"),
                 }
-                Err(err) => self.msg = format!("Rename image: {err}"),
             }
         }
         if advance {
@@ -117,6 +129,34 @@ impl Editor {
         self.buffer.finish_undo_group();
         self.input = InputState::Insert(InsertState::Fresh);
         true
+    }
+
+    pub(in crate::editor) fn apply_image_label(&mut self, at: usize, name: &str, new: String) {
+        // The reply must still belong to the unpublished paste undo group.
+        if self.buffer.undo.is_empty()
+            || self
+                .buffer
+                .journal
+                .as_ref()
+                .is_some_and(|j| j.published.get() == j.current)
+            || self.buffer.text.get(at..at + name.len()) != Some(name)
+        {
+            return;
+        }
+        let doc = self.buffer.document();
+        let sel = self.buffer.selection(&doc);
+        let from = doc.byte_to_char(at);
+        let tx = Transaction::change(&doc, once((from, from + name.len(), Some(new.into()))));
+        let form =
+            if self.mode() == Mode::Insert { SelectionForm::Carets } else { SelectionForm::Ranges };
+        self.buffer.apply(
+            doc,
+            sel,
+            &tx,
+            Placement::Transaction,
+            form,
+            (UndoStep::Continue, Some(InputOrigin::Paste)),
+        );
     }
 }
 

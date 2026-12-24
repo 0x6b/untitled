@@ -9,10 +9,35 @@ use std::{
 };
 
 use ignore::{DirEntry, WalkBuilder};
-use untitled_store::{self as store, Document, invalid_graph};
+use untitled_store::{self as store, Document, HistoryRow, invalid_graph};
+use untitled_workspace::{LocalHistory, LocalHistory::Rows, Request, local_document};
 
-pub use super::revision_sqlite::read;
-use super::{Editor, HistoryDirection, Revision, revision_sqlite::decode_editor, session::Session};
+use super::{
+    Editor, HistoryDirection, Revision,
+    revision_sqlite::{self, decode_editor},
+    session::{Session, WorkspaceId},
+};
+
+/// Read one archived version without changing the live undo branch.
+pub fn read(db: &Path, id: &str, target: i64) -> Result<String> {
+    let args = LocalHistory::Revision { document: id.into(), revision: target };
+    local_document("history", args, |input| {
+        let Request::LocalHistory(LocalHistory::Revision { document, revision }) = input else {
+            return Err(ErrorKind::InvalidData.into());
+        };
+        revision_sqlite::read(db, &document, revision)
+    })
+}
+
+pub fn history_rows(db: &Path, id: &str, path: &Path) -> Result<Vec<HistoryRow>> {
+    let args = Rows { document: id.into() };
+    local_document("history", args, |input| {
+        let Request::LocalHistory(LocalHistory::Rows { document }) = input else {
+            return Err(ErrorKind::InvalidData.into());
+        };
+        store::history_rows(db, &document, path)
+    })
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -49,13 +74,16 @@ impl Session {
 }
 
 pub fn project_files(root: &Path) -> HashSet<PathBuf> {
+    walk_files(root).collect()
+}
+
+pub(super) fn walk_files(root: &Path) -> impl Iterator<Item = PathBuf> + use<> {
     WalkBuilder::new(root)
         .require_git(false)
         .build()
         .flatten()
         .filter(|entry| entry.file_type().is_some_and(|ty| ty.is_file()))
         .map(DirEntry::into_path)
-        .collect()
 }
 
 #[derive(Default, Debug)]
@@ -63,6 +91,21 @@ pub struct HistoryFile {
     pub document: String,
     pub path: PathBuf,
     pub title: String,
+}
+
+pub fn cached_history_files(db: &Path, workspace: &WorkspaceId) -> Result<Vec<HistoryFile>> {
+    let files = store::documents(db, |doc| {
+        let editor = decode_editor(&doc.state)?;
+        let Some(binding) = editor.remote.filter(|b| &b.workspace == workspace) else {
+            return Ok(None);
+        };
+        Ok(Some(HistoryFile {
+            document: doc.id,
+            path: PathBuf::new(),
+            title: binding.path,
+        }))
+    })?;
+    Ok(files.into_iter().flatten().collect())
 }
 
 pub fn history_files(db: &Path, root: &Path, drafts: &HashSet<String>) -> Result<Vec<HistoryFile>> {

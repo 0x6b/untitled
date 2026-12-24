@@ -8,11 +8,14 @@ mod japanese;
 mod link;
 pub mod markdown;
 pub mod named;
+mod owner;
 pub mod panes;
 use panes::{Axis, Panes};
 mod picker;
 mod project_search;
 mod prompt;
+pub mod remote;
+pub mod replica;
 mod revision_sqlite;
 pub mod session;
 #[cfg(test)]
@@ -403,6 +406,12 @@ pub struct Editor {
     mouse_anchor: Option<(usize, bool)>, // byte offset, dragged
     #[serde(skip)]
     pasted_image: Option<PastedImage>,
+    #[serde(skip)]
+    pending_image: Option<Box<remote::image::Paste>>,
+    #[serde(skip)]
+    image_label: Option<Box<remote::image::Label>>,
+    #[serde(skip)]
+    unlinked_image: Option<String>,
     #[serde(rename = "mode")]
     input: InputState,
     #[cfg(feature = "ime")]
@@ -412,6 +421,10 @@ pub struct Editor {
     #[serde(skip)]
     previous_commit: Option<PreviousCommit>,
     pub path: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    remote: Option<remote::Binding>,
+    #[serde(skip)]
+    image_reader: Option<untitled_network::ImageReader>,
     #[serde(skip)]
     workspace_root: Option<PathBuf>,
     #[serde(skip)]

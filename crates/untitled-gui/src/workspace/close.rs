@@ -1,9 +1,8 @@
-use crate::review::Review;
 use rune::{QuitResponse, Tx};
-use untitled_core::editor::session::LastTab;
+use untitled_core::editor::session::{LastTab, WorkspaceId};
 
 use super::Workspace;
-use crate::context::Menu;
+use crate::{context::Menu, review::Review};
 
 impl Workspace {
     fn flush_before_close(&mut self) -> bool {
@@ -15,7 +14,9 @@ impl Workspace {
     }
 
     pub(crate) fn close_project(&mut self, confirmed: bool, tx: &mut Tx) {
-        if self.session.get_mut().project_root().is_none() {
+        if self.session.get_mut().project_root().is_none()
+            && !matches!(self.current, WorkspaceId::Remote { .. })
+        {
             self.session.get_mut().active().msg = "No folder open".into();
             return;
         }

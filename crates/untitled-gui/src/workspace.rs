@@ -93,6 +93,7 @@ pub(super) struct Workspace {
     pub(super) session: RefCell<Session>,
     last_focus: (DocumentId, bool),
     pub(super) file: PathBuf,
+    pub(super) network: untitled_network::Network,
     pub(super) font: Font,
     pub(super) handle: AppHandle<Self>,
     pub(super) register: Vec<String>,
@@ -192,10 +193,23 @@ impl Workspace {
         self.start_ghosttext();
         self.changed(tx);
         self.poll_git();
+        let handle = self.handle.clone();
+        self.network.set_waker(move || {
+            handle.update_if(|s, tx| {
+                if s.composing() || !s.session.get_mut().poll_network(&mut s.network) {
+                    return false;
+                }
+                s.changed(tx);
+                true
+            });
+        });
     }
 
     pub(super) fn changed(&mut self, tx: &mut Tx) {
         tx.instant();
+        if !self.composing() {
+            self.session.get_mut().poll_network(&mut self.network);
+        }
         let session = self.session.get_mut();
         if session.tabs.is_empty() && session.project_root().is_none() {
             return;
@@ -356,6 +370,7 @@ pub(super) fn app(
             },
             last_focus: (session.active().buffer.document_id().clone(), false),
             session: RefCell::new(session),
+            network: untitled_network::Network::resume(&file),
             file,
             font,
             handle,

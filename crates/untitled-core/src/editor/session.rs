@@ -71,6 +71,21 @@ fn disk(path: &Path) -> Result<Option<Arc<String>>> {
         Err(e) => Err(e),
     }
 }
+
+// Bind the native path to this one call. Never reconstruct a filesystem path
+// from the display name (which may not round-trip through UTF-8).
+fn local_file(path: &Path) -> untitled_workspace::File {
+    let parent = path.parent().unwrap_or(path);
+    untitled_workspace::File {
+        project: untitled_workspace::Project { project: owner::project_id(parent) },
+        path: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+    }
+}
+
+fn read_document(path: &Path) -> Result<String> {
+    untitled_workspace::local_document("read", local_file(path), |_| fs::read_to_string(path))
+}
+
 pub fn absolute(path: &Path) -> Result<PathBuf> {
     let p = std::path::absolute(path)?;
     if let Ok(canonical) = p.canonicalize() {
@@ -101,8 +116,45 @@ fn atomic(path: &Path, data: &impl Serialize) -> Result<()> {
     Ok(())
 }
 fn persist_document(path: &Path, text: &str, expected: Option<&String>) -> Result<()> {
+    save_document(path, text, expected, |temp| commit_document(temp, path, expected))
+}
+
+pub(super) fn stage_remote_document(
+    path: &Path,
+    text: &str,
+    expected: Option<&String>,
+) -> Result<NamedTempFile> {
+    save_document(path, text, expected, Ok)
+}
+
+fn save_document<T>(
+    path: &Path,
+    text: &str,
+    expected: Option<&String>,
+    finish: impl FnOnce(NamedTempFile) -> Result<T>,
+) -> Result<T> {
+    let base = expected.map(|original| hash(original.as_bytes()).to_string());
+    let args = untitled_workspace::Save {
+        file: local_file(path), base: base.clone(), text: text.into(),
+        history: None, draft: None, receipt: None,
+    };
+    let mut result = None;
+    untitled_workspace::local_document("save", args, |input| {
+        let untitled_workspace::Request::Save(input) = input else {
+            return Err(ErrorKind::InvalidData.into());
+        };
+        if input.base != base {
+            return Err(Error::other("Save baseline changed"));
+        }
+        let temp = stage_document(path, &input.text, expected.is_some())?;
+        result = Some(finish(temp)?);
+        Ok(true)
+    })?;
+    result.ok_or_else(|| Error::other("Missing save result"))
+}
+
+fn stage_document(path: &Path, text: &str, existed: bool) -> Result<NamedTempFile> {
     let dir = path.parent().unwrap();
-    let existed = expected.is_some();
     #[cfg(unix)]
     let mut temp = if !existed {
         use std::os::unix::fs::PermissionsExt;
@@ -126,9 +178,41 @@ fn persist_document(path: &Path, text: &str, expected: Option<&String>) -> Resul
         temp.as_file().set_permissions(target.metadata()?.permissions())?;
     }
     temp.as_file().sync_all()?;
+    Ok(temp)
+}
+
+// The final check must observe edits made while staging. Compare bytes directly
+// without allocating or decoding a second manuscript on the input thread.
+pub(super) fn disk_matches(path: &Path, expected: &str) -> Result<bool> {
+    use std::io::Read;
+    let mut file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    let mut remaining = expected.as_bytes();
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        let n = match file.read(&mut buffer) {
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            result => result?,
+        };
+        if n == 0 {
+            return Ok(remaining.is_empty());
+        }
+        let Some(rest) = remaining.strip_prefix(&buffer[..n]) else { return Ok(false) };
+        remaining = rest;
+    }
+}
+
+pub(super) fn commit_document(
+    temp: NamedTempFile,
+    path: &Path,
+    expected: Option<&String>,
+) -> Result<()> {
     if let Some(original) = expected {
         // Formatting and flushing the temporary file can outlast an external save.
-        if disk(path)?.as_deref() != Some(original) {
+        if !disk_matches(path, original)? {
             return Err(Error::other("File changed during save; buffer kept"));
         }
         #[cfg(windows)]
@@ -140,6 +224,48 @@ fn persist_document(path: &Path, text: &str, expected: Option<&String>) -> Resul
     }
     Ok(())
 }
+
+#[test]
+fn final_check_rejects_shorter_longer_and_same_size_external_edits() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("chapter.md");
+    let prefix = "a".repeat(64 * 1024 - 1);
+    let expected = format!("{prefix}春");
+    for suffix in ["", "春\n", "夏"] {
+        let external = format!("{prefix}{suffix}");
+        fs::write(&path, &external)?;
+        let temp = stage_document(&path, "new", true)?;
+        assert!(commit_document(temp, &path, Some(&expected)).is_err());
+        assert_eq!(fs::read_to_string(&path)?, external);
+    }
+    fs::write(&path, &expected)?;
+    commit_document(stage_document(&path, "new", true)?, &path, Some(&expected))?;
+    assert_eq!(fs::read_to_string(path)?, "new");
+    Ok(())
+}
+
+#[test]
+#[ignore = "manual save finalization latency measurement"]
+fn document_commit_latency() -> Result<()> {
+    use std::time::Instant;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("chapter.md");
+    for kib in [512, 1536] {
+        let text = "原稿です\n".repeat(kib * 1024 / 13);
+        fs::write(&path, &text)?;
+        let mut samples = Vec::new();
+        for _ in 0..101 {
+            let temp = stage_document(&path, &text, true)?;
+            let start = Instant::now();
+            commit_document(temp, &path, Some(&text))?;
+            samples.push(start.elapsed());
+        }
+        samples.sort();
+        eprintln!("{kib} KiB final check + replace: median={:?} p95={:?}", samples[50], samples[95]);
+    }
+    Ok(())
+}
+
 #[cfg(windows)]
 fn is_wsl_share(path: &Path) -> bool {
     use std::path::{Component, Prefix};
@@ -190,6 +316,8 @@ fn load<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     disk(path)?.map(|s| from_str(&s).map_err(Error::other)).transpose()
 }
 fn cache_path(path: &Path, version: &str) -> Option<PathBuf> {
+    // The optional JSON cache cannot represent a non-UTF-8 native path.
+    path.to_str()?;
     Some(
         cache_dir()?
             .join("untitled")
@@ -210,7 +338,7 @@ pub(super) fn user_dictionary_path() -> Result<PathBuf> {
 }
 impl Editor {
     pub fn reload_from_disk(&mut self) {
-        match fs::read_to_string(&self.path) {
+        match read_document(&self.path) {
             Ok(text) => self.accept_disk_text(&text),
             Err(e) => self.msg = format!("Not reloaded: {e}"),
         }
@@ -236,6 +364,9 @@ impl Editor {
         }
     }
     pub fn title(&self) -> String {
+        if let Some(binding) = &self.remote && !binding.is_draft() {
+            return binding.path.clone();
+        }
         if let Some(source) = &self.ghosttext_source {
             return source
                 .host
@@ -351,7 +482,11 @@ pub fn open_file(path: &Path) -> Result<Editor> {
 }
 fn open_document(path: &Path, use_cache: bool) -> Result<Editor> {
     let path = absolute(path)?;
-    let baseline = disk(&path)?;
+    let baseline = match read_document(&path) {
+        Ok(text) => Some(Arc::new(text)),
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
     if use_cache
         && let Some(mut e) =
             cache_path(&path, "files-v2").and_then(|p| load::<Editor>(&p).ok().flatten())
@@ -394,6 +529,14 @@ pub struct DisplaySettings {
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct Session<T = Editor> {
+    #[serde(skip)]
+    pub(super) network: remote::State,
+    #[serde(default)]
+    pub(super) operations: remote::Operations,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) sharing: Option<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(super) retired: std::collections::BTreeMap<String, Vec<Uuid>>,
     #[serde(default)]
     pub last_scratch_number: usize,
     #[serde(default)]
@@ -424,6 +567,10 @@ pub struct Session<T = Editor> {
     pub(super) closed_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub(super) closed_projects: HashMap<String, PathBuf>,
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub(super) closed_remote: HashMap<String, (WorkspaceId, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) remote_folders: Vec<(WorkspaceId, Vec<String>)>,
     #[serde(skip)]
     pub(super) previous_search: Option<Previous>,
     #[serde(skip)]
@@ -463,6 +610,8 @@ impl TabPosition {
 
 #[derive(Default, PartialEq, Serialize)]
 pub(super) struct CheckpointView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remote: Option<remote::Binding>,
     mode: Mode,
     path: PathBuf,
     scratch_number: usize,
@@ -482,6 +631,7 @@ impl CheckpointKind {
         let mut tab = CheckpointTab { text: e.buffer.text.clone(), ..Default::default() };
         let view = Arc::get_mut(&mut tab.view).unwrap();
         view.scratch_number = e.scratch_number;
+        view.remote.clone_from(&e.remote);
         if e.ghosttext_connected {
             // Recover browser text as an unnamed draft without connection state.
             view.dirty = !tab.text.is_empty();
@@ -554,7 +704,7 @@ impl Session {
         for path in paths {
             session.open_argument(path)?;
         }
-        if session.tabs.is_empty() && session.project_root().is_none() {
+        if session.tabs.is_empty() && !session.in_project() {
             session.add(None)?;
             session.active().set_mode(Mode::Insert);
         }
@@ -605,6 +755,10 @@ impl<T> Session<T> {
     pub(super) fn with_tabs<U>(&self, mut tabs: Vec<U>) -> Session<U> {
         let mut tail = tabs.split_off(self.tabs.len()).into_iter();
         Session {
+            network: Default::default(),
+            operations: self.operations.clone(),
+            sharing: self.sharing.clone(),
+            retired: self.retired.clone(),
             workspace: self.workspace.clone(),
             parked: self
                 .parked
@@ -630,6 +784,8 @@ impl<T> Session<T> {
             closed_tabs: Vec::new(),
             closed_ids: self.closed_ids.clone(),
             closed_projects: self.closed_projects.clone(),
+            closed_remote: self.closed_remote.clone(),
+            remote_folders: self.remote_folders.clone(),
             previous_search: None,
             sqlite_history: self.sqlite_history.clone(),
             sqlite_writer: Default::default(),
@@ -638,8 +794,14 @@ impl<T> Session<T> {
 }
 impl Session {
     pub fn workspace_key(&mut self, key: K, mods: KeyModifiers) -> Option<Outcome> {
+        if matches!(key, K::Tab | K::BackTab)
+            && (mods.is_empty() || mods == KeyModifiers::SHIFT)
+            && self.complete_project_path(key == K::BackTab || mods == KeyModifiers::SHIFT)
+        {
+            return Some(Outcome::Done);
+        }
         if self.tabs.is_empty() {
-            if self.project_root().is_none() {
+            if !self.in_project() {
                 return Some(Outcome::Done);
             }
             if PrefixCommand::shortcut(key, mods) == Some(PrefixCommand::Builtin(Builtin::New)) {
@@ -670,6 +832,9 @@ impl Session {
                 }
             }
         }
+        if key == K::Char('r') && mods == KeyModifiers::CONTROL && self.restore_reviewed_copy() {
+            return Some(Outcome::Done);
+        }
         if matches!(key, K::Tab | K::BackTab)
             && (mods.is_empty() || mods == KeyModifiers::SHIFT)
             && self.active().global_search()
@@ -692,7 +857,9 @@ impl Session {
         match shortcut {
             PrefixCommand::Workspace(command) => Some(self.run_workspace(command)),
             PrefixCommand::TabNumber(number) => {
-                let Some(last) = self.tabs.len().checked_sub(1) else { return Some(Outcome::Done) };
+                let Some(last) = self.tabs.len().checked_sub(1) else {
+                    return Some(Outcome::Done);
+                };
                 if let Some(nav) = self.active().navigation() {
                     *nav = Navigation::default();
                 }
@@ -858,6 +1025,7 @@ impl Session {
             b.normalize();
         }
         s.last_scratch_number = number;
+        s.restore_operations();
         Ok(s)
     }
     pub fn persist(&self, path: &Path) -> Result<()> {
@@ -897,7 +1065,7 @@ impl Session {
         Ok(())
     }
     pub fn active(&mut self) -> &mut Editor {
-        let editor = if self.tabs.is_empty() && self.project_root().is_some() {
+        let editor = if self.tabs.is_empty() && self.in_project() {
             self.project_prompt.get_or_insert_with(Default::default).as_mut()
         } else {
             &mut self.tabs[self.panes.active()]
@@ -988,7 +1156,11 @@ impl Session {
         if editor.path.as_os_str().is_empty() {
             let recovered = recover_document(db, id)?;
             check(&recovered)?;
-            self.restore_scratch_workspace(id)?;
+            if let Some(binding) = &recovered.remote {
+                self.switch_to_workspace(binding.workspace.clone());
+            } else {
+                self.restore_scratch_workspace(id)?;
+            }
             self.add_recovered_tab(recovered);
             return Ok(());
         }
@@ -1077,7 +1249,10 @@ impl Session {
                 return Ok(false);
             };
             let editor = recover_document(db, &id)?;
-            if editor.path.as_os_str().is_empty() {
+            if let Some(binding) = &editor.remote {
+                self.switch_to_workspace(binding.workspace.clone());
+                self.add_recovered_tab(editor);
+            } else if editor.path.as_os_str().is_empty() {
                 self.restore_scratch_workspace(&id)?;
                 self.add_recovered_tab(editor);
             } else {
@@ -1103,6 +1278,7 @@ impl Session {
         if let Some(id) = document_id(&editor) {
             self.closed_ids.retain(|closed| closed != id);
             self.closed_projects.remove(id);
+            self.closed_remote.remove(id);
         }
         self.last_scratch_number += 1;
         editor.scratch_number = self.last_scratch_number;
@@ -1115,8 +1291,10 @@ impl Session {
     pub fn close_tab_at(&mut self, index: usize, file: &Path, last: LastTab) -> Result<()> {
         self.tabs[index].cache()?;
         let panes = self.panes;
-        let action = if matches!(self.workspace, Some(WorkspaceId::Files | WorkspaceId::GhostText))
-        {
+        let action = if matches!(
+            self.workspace,
+            Some(WorkspaceId::Files | WorkspaceId::GhostText | WorkspaceId::Remote { .. })
+        ) {
             LastTab::Exit
         } else {
             last
@@ -1140,7 +1318,7 @@ impl Session {
         }
         Ok(())
     }
-    fn close(&mut self, index: usize) -> Editor {
+    pub(super) fn close(&mut self, index: usize) -> Editor {
         let closed = self.tabs.remove(index);
         self.panes.closed(index, self.tabs.len());
         closed
@@ -1182,6 +1360,10 @@ impl PendingClose<'_> {
                 && let Some(id) = document_id(editor)
             {
                 session.closed_ids.push(id.to_owned());
+                if let Some(binding) = &editor.remote {
+                    let location = (binding.workspace.clone(), binding.path.clone());
+                    session.closed_remote.insert(id.to_owned(), location);
+                }
                 if editor.path.as_os_str().is_empty()
                     && let Some(root) = session.project_root()
                 {
@@ -1205,6 +1387,7 @@ impl Drop for PendingClose<'_> {
         };
         for id in self.session.closed_ids.drain(self.archived..) {
             self.session.closed_projects.remove(&id);
+            self.session.closed_remote.remove(&id);
         }
         self.session.tabs.truncate(self.remaining);
         self.session.tabs.insert(self.index, closed);
@@ -1528,20 +1711,25 @@ fn command_completion_ranks_prefix_then_substring_then_fuzzy() {
     use named::GuiCommand;
 
     let mut e = Editor::default();
-    for c in ":review".chars() {
+    for c in ":revie".chars() {
         e.key(K::Char(c));
     }
     let (names, selected) = e.palette_candidates(GuiCommand::NAMES);
     assert_eq!(
-        &names[..5],
-        &["cancel-review", "open-preview", "toggle-file-preview", "toggle-preview", "toggle-review"]
+        &names[..6],
+        &[
+            "review", "cancel-review", "open-preview", "toggle-file-preview",
+            "toggle-preview", "toggle-review",
+        ]
     );
     assert_eq!(selected, None);
     assert!(e.completion_key(K::Tab, GuiCommand::NAMES));
-    assert_eq!(e.cmd, "cancel-review");
+    assert_eq!(e.cmd, "review");
     let (names, selected) = e.palette_candidates(GuiCommand::NAMES);
-    assert_eq!(names[0], "cancel-review");
+    assert_eq!(names[0], "review");
     assert_eq!(selected, Some(0));
+    assert!(e.completion_key(K::Down, GuiCommand::NAMES));
+    assert_eq!(e.cmd, "cancel-review");
     assert!(e.completion_key(K::Down, GuiCommand::NAMES));
     assert_eq!(e.cmd, "open-preview");
     assert!(e.completion_key(K::Down, GuiCommand::NAMES));
@@ -1782,6 +1970,26 @@ fn explicit_table_commands_are_unsaved_and_reversible() -> Result<()> {
     assert!(e.buffer.text.contains("日本語 Rust"));
     assert!(e.buffer.text.contains("> | A"));
     assert_eq!(fs::read_to_string(path)?, original);
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn local_document_calls_keep_distinct_paths_with_the_same_display_name() -> Result<()> {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    let dir = tempdir()?;
+    let path = dir.path().join(OsStr::from_bytes(b"\xff.md"));
+    let other = dir.path().join("�.md");
+    assert_eq!(path.to_string_lossy(), other.to_string_lossy());
+    write(&path, "春\n")?;
+    write(&other, "秋\n")?;
+    let mut editor = open_file(&path)?;
+    assert_eq!(editor.buffer.text(), "春\n");
+    editor.apply_format("夏\n");
+    editor.save_file("")?;
+    assert_eq!(fs::read_to_string(path)?, "夏\n");
+    assert_eq!(fs::read_to_string(other)?, "秋\n");
     Ok(())
 }
 

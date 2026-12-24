@@ -153,6 +153,15 @@ impl Editor {
                     match mem::replace(state, InsertState::Grouped) {
                         InsertState::Fresh => UndoStep::New(None),
                         InsertState::Before(spans) => UndoStep::New(Some(spans)),
+                        InsertState::Grouped
+                            if self
+                                .buffer
+                                .journal
+                                .as_ref()
+                                .is_some_and(|j| j.published.get() == j.current) =>
+                        {
+                            UndoStep::New(None)
+                        }
                         InsertState::Grouped => UndoStep::Continue,
                     }
                 };

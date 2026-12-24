@@ -21,6 +21,13 @@ macro_rules! commands {
     };
 }
 commands!(Builtin {
+    Ask: "ask",
+    Review: "review",
+    CompareOwner: "compare-owner",
+    Accept: "accept",
+    Commit: "commit",
+    Decline: "decline",
+    Cancel: "cancel",
     Open: "open",
     OpenUri: "open-uri",
     OpenProject: "open-folder",
@@ -58,6 +65,9 @@ commands!(WorkspaceCommand {
     EqualizePanes: "equalize-panes",
     Buffers: "buffer-picker",
     Workspaces: "workspace-picker" | "switch-workspace",
+    ShowNetwork: "show-network",
+    LoginNetwork: "login-network",
+    LogoutNetwork: "logout-network",
     CloseFolder: "close-folder",
     GlobalSearch: "global-search",
     OpenLink: "open-link",
@@ -286,10 +296,13 @@ impl Builtin {
         }
         let command = Self::lookup(name)?;
         (arg.is_empty()
+            || (command == Self::Accept && arg.trim() == "all")
             || command.file_command_name().is_some()
             || matches!(
                 command,
                 Self::Open
+                    | Self::Ask
+                    | Self::Review
                     | Self::OpenUri
                     | Self::OpenProject
                     | Self::Write
@@ -323,7 +336,9 @@ pub fn command_bindings(
         .or_else(|| TabCommand::lookup(name).map(PrefixCommand::Tab))
         .or_else(|| SpaceCommand::lookup(name).map(PrefixCommand::Editor))
         .or_else(|| GuiCommand::lookup(name).map(PrefixCommand::Gui));
-    let Some(command) = command else { return CommandBindings::default() };
+    let Some(command) = command else {
+        return CommandBindings::default();
+    };
     let mut keys = Vec::new();
     for (prefix, label) in
         [(Pending::Space, "Space "), (Pending::Window, "Ctrl-w "), (Pending::Goto, "g")]
@@ -386,6 +401,7 @@ impl Session {
         register: &mut Vec<String>,
         mut clipboard: impl FnMut(ClipboardRequest) -> Result<String>,
     ) -> Option<Outcome> {
+        let remote = matches!(self.workspace_id(), session::WorkspaceId::Remote { .. });
         let ed = self.active();
         if !mods.is_empty() {
             if !ed.modified_key(key, mods)
@@ -414,6 +430,22 @@ impl Session {
             return Some(self.submit_command(register, clipboard));
         }
         let bound = PrefixCommand::bound(ed.pending(), key);
+        if remote
+            && (bound == Some(PrefixCommand::Editor(SpaceCommand::Reload))
+                || (ed.pending() == Pending::Reload && key == K::Char('y')))
+        {
+            let confirmed = ed.pending() == Pending::Reload;
+            ed.finish_command();
+            self.reload_project_file(confirmed);
+            return Some(Outcome::Done);
+        }
+        if bound == Some(PrefixCommand::Editor(SpaceCommand::Files)) && remote {
+            ed.finish_command();
+            if let Err(err) = self.browse_remote(self.workspace_id().clone()) {
+                self.active().msg = err.to_string();
+            }
+            return Some(Outcome::Done);
+        }
         if let Some(PrefixCommand::Builtin(
             cmd @ (Builtin::New | Builtin::NewInProject | Builtin::ForceQuit),
         )) = bound
@@ -427,17 +459,31 @@ impl Session {
     }
 
     pub fn new_scratch(&mut self) {
-        self.prepare_scratch();
+        if !matches!(self.workspace_id(), session::WorkspaceId::Remote { .. }) {
+            self.prepare_scratch();
+        }
         self.add(None).unwrap();
+        self.bind_remote_draft();
         self.active().set_mode(Mode::Insert);
     }
 
     /// The front end owns checkpointing and closing the window, not command parsing.
     pub fn builtin(&mut self, command: Builtin, arg: &str) -> Outcome {
         self.active().finish_command();
+        if let Some(result) = self.document_command(command, arg) {
+            if let Err(err) = result {
+                self.active().msg = err.to_string();
+            }
+            return Outcome::Done;
+        }
         match command {
             Builtin::New => self.new_in_scratch(),
             Builtin::NewInProject => self.new_scratch(),
+            Builtin::CompareOwner => {
+                if let Err(err) = self.compare_owner() {
+                    self.active().msg = err.to_string();
+                }
+            }
             Builtin::NewFile | Builtin::RenameFile | Builtin::MoveFile => {
                 if arg.is_empty() {
                     self.prompt_file_command(command, "");
@@ -502,6 +548,7 @@ impl Session {
         mut clipboard: impl FnMut(ClipboardRequest) -> Result<String>,
     ) -> Outcome {
         let empty = self.tabs.is_empty();
+        let remote = matches!(self.workspace_id(), session::WorkspaceId::Remote { .. });
         let e = self.active();
         let input = take(&mut e.cmd);
         let name = input.trim();
@@ -511,6 +558,7 @@ impl Session {
         if empty
             && Builtin::parse(name).is_none()
             && WorkspaceCommand::lookup(name).is_none()
+            && WorkspaceCommand::lookup(verb) != Some(WorkspaceCommand::GlobalSearch)
             && !matches!(
                 SpaceCommand::lookup(name),
                 Some(SpaceCommand::Files | SpaceCommand::CwdFiles)
@@ -520,10 +568,20 @@ impl Session {
             e.msg = "No document open".into();
         } else if let Some(action) = Action::parse(name) {
             e.run_action(action, register);
+        } else if WorkspaceCommand::lookup(verb) == Some(WorkspaceCommand::GlobalSearch) {
+            self.search_project(arg.trim());
         } else if let Some(command) = WorkspaceCommand::lookup(name) {
             return self.run_workspace(command);
         } else if let Some(command) = SpaceCommand::lookup(name) {
-            e.run_space(command, clipboard);
+            if command == SpaceCommand::Reload && remote {
+                self.reload_project_file(false);
+            } else if command == SpaceCommand::Files && remote {
+                if let Err(err) = self.browse_remote(self.workspace_id().clone()) {
+                    self.active().msg = err.to_string();
+                }
+            } else {
+                e.run_space(command, clipboard);
+            }
         } else if let Some(result) = LinkCommand::lookup(name)
             .map(|cmd| {
                 // A one-character Select range and a Normal block cursor look alike after `:`.
@@ -533,7 +591,13 @@ impl Session {
                 self.copy_link(self.panes.active(), true, cmd == LinkCommand::Permalink)
             })
             .or_else(|| {
-                CopyCommand::lookup(name).map(|cmd| cmd.text(self.active()).map_err(Error::other))
+                CopyCommand::lookup(name).map(|cmd| match (cmd, self.explorer_active_path()) {
+                    (CopyCommand::CopyRelative, Some(path)) => Ok(path.to_owned()),
+                    (CopyCommand::CopyPath, Some(path)) => self
+                        .owner_path_label(path)
+                        .ok_or_else(|| Error::other("Project path unavailable")),
+                    _ => cmd.text(self.active()).map_err(Error::other),
+                })
             })
         {
             self.active().msg = match result {
@@ -567,6 +631,9 @@ impl Session {
     pub fn run_workspace(&mut self, command: WorkspaceCommand) -> Outcome {
         use WorkspaceCommand::*;
         match command {
+            ShowNetwork => return Outcome::ShowNetwork,
+            LoginNetwork => return Outcome::LoginNetwork,
+            LogoutNetwork => return Outcome::LogoutNetwork,
             _ if self.tabs.is_empty()
                 && !matches!(command, Workspaces | CloseFolder | GlobalSearch) =>
             {
@@ -586,11 +653,7 @@ impl Session {
             Buffers => self.start_buffer_picker(),
             Workspaces => self.start_workspace_picker(),
             CloseFolder => return Outcome::CloseFolder,
-            GlobalSearch => {
-                if let Err(err) = self.start_global_search() {
-                    self.active().msg = err.to_string();
-                }
-            }
+            GlobalSearch => self.search_project(""),
             OpenLink => match self.open_link() {
                 Ok(outcome) => return outcome,
                 Err(err) => self.active().msg = err.to_string(),
@@ -607,6 +670,9 @@ pub enum Outcome {
     CycleTab { forward: bool, count: usize },
     OpenExternal(OsString),
     OpenChat(i64, Option<usize>),
+    ShowNetwork,
+    LoginNetwork,
+    LogoutNetwork,
     Done,
     Close(LastTab),
     CloseFolder,
@@ -652,7 +718,8 @@ impl Editor {
             }
             #[cfg(feature = "ime")]
             UserDictionary => self.msg = "Command requires a workspace".into(),
-            New | NewInProject | QuitAll | Only | Theme | OpenProject | OpenUri | NewFile
+            Ask | Review | CompareOwner | Accept | Commit | Decline | Cancel | New
+            | NewInProject | QuitAll | Only | Theme | OpenProject | OpenUri | NewFile
             | RenameFile | MoveFile => {
                 self.msg = "Command requires a workspace".into();
             }

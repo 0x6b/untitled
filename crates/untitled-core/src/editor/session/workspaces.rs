@@ -1,8 +1,9 @@
-use std::{collections::HashSet, fmt::Write as _};
+use std::{collections::HashSet, fmt::Write as _, iter::once};
 
 use WorkspaceId::*;
 use fs::read_dir;
 use revision_sqlite::load_recent;
+use untitled_workspace::local_read;
 
 use super::*;
 
@@ -12,6 +13,7 @@ pub enum WorkspaceId {
     Files,
     GhostText,
     Project(PathBuf),
+    Remote { peer: String, project: String, name: String },
 }
 
 impl WorkspaceId {
@@ -20,6 +22,7 @@ impl WorkspaceId {
             Scratch => "Scratch".into(),
             Files => "Files".into(),
             GhostText => "GhostText".into(),
+            Remote { name, .. } => name.clone(),
             Project(root) => root
                 .file_name()
                 .unwrap_or(root.as_os_str())
@@ -57,7 +60,7 @@ pub(in crate::editor) struct Parked<T> {
     pub(in crate::editor) id: WorkspaceId,
     pub(in crate::editor) tabs: Vec<T>,
     pub(super) panes: Panes,
-    pub(super) closed: bool,
+    pub(in crate::editor) closed: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(in crate::editor) saved: Vec<SavedTab>,
 }
@@ -99,6 +102,10 @@ impl Session {
 
     pub fn workspace_name(&self) -> String {
         self.workspace_id().label()
+    }
+
+    pub fn in_project(&self) -> bool {
+        matches!(self.workspace_id(), Project(_) | Remote { .. })
     }
 
     pub fn project_root(&self) -> Option<&Path> {
@@ -168,28 +175,60 @@ impl Session {
         self.leave_empty_workspace();
     }
 
-    fn choices(&self) -> Vec<WorkspaceId> {
+    pub(in crate::editor) fn choices(&self) -> Vec<WorkspaceId> {
         let mut ids = vec![Scratch];
         for id in [GhostText, Files] {
             if self.workspace_id() == &id || self.parked.iter().any(|w| w.id == id) {
                 ids.push(id);
             }
         }
-        if let Some(root) = self.project_root() {
-            ids.push(Project(root.to_owned()));
+        if self.in_project() {
+            ids.push(self.workspace_id().clone());
         }
         for closed in [false, true] {
             ids.extend(
                 self.parked
                     .iter()
-                    .filter(|w| matches!(w.id, Project(_)) && w.closed == closed)
+                    .filter(|w| matches!(w.id, Project(_) | Remote { .. }) && w.closed == closed)
                     .map(|w| w.id.clone()),
             );
+            ids.extend(
+                self.network
+                    .projects
+                    .iter()
+                    .filter(|p| {
+                        p.recent == closed
+                            && &p.id != self.workspace_id()
+                            && !self.parked.iter().any(|w| w.id == p.id)
+                    })
+                    .map(|p| p.id.clone()),
+            );
+        }
+        let cached = self
+            .closed_ids
+            .iter()
+            .rev()
+            .filter_map(|key| self.closed_remote.get(key).map(|(id, _)| id));
+        for id in once(self.workspace_id())
+            .chain(self.parked.iter().map(|w| &w.id))
+            .chain(cached)
+        {
+            if matches!(id, Remote { .. }) && !ids.contains(id) {
+                ids.push(id.clone());
+            }
         }
         ids
     }
 
     pub fn workspace_choices(&self) -> Vec<(String, String)> {
+        // Keep the workspace switcher available if the local transport fails.
+        #[derive(serde::Serialize, serde::Deserialize)]
+        struct Projects {}
+        local_read("projects", Projects {}, |_| Ok(self.workspace_rows()))
+            .unwrap_or_else(|_| self.workspace_rows())
+    }
+
+    fn workspace_rows(&self) -> Vec<(String, String)> {
         self.choices()
             .into_iter()
             .map(|id| {
@@ -208,6 +247,11 @@ impl Session {
                 };
                 if let Project(path) = &id {
                     write!(detail, " · {}", path.display()).unwrap();
+                } else if let Remote { peer, .. } = &id {
+                    let closed = parked
+                        .map(|w| w.closed)
+                        .or_else(|| (&id == self.workspace_id()).then_some(false));
+                    detail = self.network.project_label(&id, peer, closed);
                 }
                 (id.label(), detail)
             })
@@ -230,7 +274,18 @@ impl Session {
         self.activate_workspace(id)
     }
 
-    fn activate_workspace(&mut self, id: WorkspaceId) -> Result<()> {
+    pub(in crate::editor) fn activate_workspace(&mut self, id: WorkspaceId) -> Result<()> {
+        if matches!(id, Remote { .. }) {
+            if self
+                .parked
+                .iter()
+                .any(|w| w.id == id && w.closed && !w.tabs.is_empty())
+            {
+                self.switch_to_workspace(id);
+                return Ok(());
+            }
+            return self.browse_remote(id);
+        }
         if let Project(root) = id {
             return self.open_folder(&root);
         }
@@ -248,7 +303,7 @@ impl Session {
         e.prompt_cursor = None;
     }
 
-    fn switch_to_workspace(&mut self, id: WorkspaceId) {
+    pub(in crate::editor) fn switch_to_workspace(&mut self, id: WorkspaceId) {
         if self.workspace.as_ref() == Some(&id) {
             return;
         }
@@ -259,7 +314,7 @@ impl Session {
             .map(|i| self.parked.remove(i));
         let previous = self.workspace.replace(id).unwrap_or(Scratch);
         self.project_prompt = None;
-        if !self.tabs.is_empty() || matches!(previous, Project(_)) {
+        if !self.tabs.is_empty() || matches!(previous, Project(_) | Remote { .. }) {
             self.parked.insert(
                 0,
                 Parked {
@@ -347,6 +402,11 @@ impl Session {
     }
 
     pub fn close_folder(&mut self) -> Result<()> {
+        if matches!(self.workspace_id(), Remote { .. }) {
+            self.activate_workspace(Scratch)?;
+            self.parked[0].closed = true;
+            return Ok(());
+        }
         if self.project_root().is_none() {
             return Err(Error::other("No folder open"));
         }
@@ -384,7 +444,9 @@ impl Session {
     // Stage every read before changing the current workspace. Opening a single
     // chapter must leave the rest of its closed project unloaded.
     pub(super) fn resume_saved(&mut self, path: &Path, folder: bool) -> Result<()> {
-        let Some(db) = &self.sqlite_history else { return Ok(()) };
+        let Some(db) = &self.sqlite_history else {
+            return Ok(());
+        };
         let mut selected = Vec::new();
         let mut ids = Vec::new();
         for (wi, w) in self.parked.iter().enumerate() {
@@ -508,7 +570,7 @@ impl Session {
     }
 
     pub(in crate::editor) fn prepare_scratch(&mut self) {
-        if matches!(self.workspace_id(), Files | GhostText) {
+        if matches!(self.workspace_id(), Files | GhostText | Remote { .. }) {
             self.switch_to_workspace(Scratch);
         }
     }

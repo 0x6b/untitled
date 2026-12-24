@@ -692,7 +692,8 @@ fn disk_saves_capture_formatted_bytes_and_survive_overlapping_checkpoints() -> R
     assert!(s.active().sync_with_disk(true)?);
     keys(s.active(), "B ");
     first()?;
-    let rows = store::history_rows(&db, &id, &path)?;
+    let rows = archive::history_rows(&db, &id, &path)?;
+    assert_eq!(rows, store::history_rows(&db, &id, &path)?);
     assert_eq!(rows.len(), 2);
     // git hash-object --stdin for the formatted UTF-8 bytes, including the newline.
     let blob = rows[0].blob.as_ref().unwrap();

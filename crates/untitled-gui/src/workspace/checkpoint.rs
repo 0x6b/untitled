@@ -44,8 +44,8 @@ impl Workspace {
                 };
                 let handle = s.handle.clone();
                 let session = s.session.get_mut();
-                s.checkpoint.stamp = (session.project_root().is_some() && !session.tabs.is_empty())
-                    .then(|| {
+                s.checkpoint.stamp =
+                    (session.in_project() && !session.tabs.is_empty()).then(|| {
                         let buffer = &session.active().buffer;
                         (buffer.text_version().clone(), buffer.is_dirty())
                     });

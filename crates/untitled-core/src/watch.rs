@@ -1,6 +1,6 @@
 use std::{collections::HashSet, io::Error, path::PathBuf};
 
-use crate::editor::{DocumentId, Editor};
+use crate::editor::{DocumentId, Editor, session::Session};
 
 #[derive(Default)]
 pub struct SyncResult {
@@ -31,15 +31,50 @@ pub fn sync<'a>(
     result
 }
 
-pub fn save_on_leave<'a>(
-    tabs: impl IntoIterator<Item = &'a mut Editor>,
+pub fn sync_on_focus(
+    session: &mut Session,
+    composing: Option<usize>,
+    save: bool,
+    failure: fn(&'static str, &Error),
+) -> SyncResult {
+    let mut result = SyncResult::default();
+    for i in 0..session.tabs.len() {
+        if Some(i) == composing {
+            continue;
+        }
+        let ed = &mut session.tabs[i];
+        let change = if save && ed.path.as_os_str().is_empty() && ed.buffer.is_dirty() {
+            let id = ed.buffer.document_id().clone();
+            save_on_leave(session, &id, failure)
+        } else {
+            sync([ed], save, failure)
+        };
+        result.changed |= change.changed;
+        result.failed |= change.failed;
+    }
+    result
+}
+
+pub fn save_on_leave(
+    session: &mut Session,
     id: &DocumentId,
     failure: fn(&'static str, &Error),
-) {
-    if let Some(ed) = tabs.into_iter().find(|ed| ed.buffer.document_id() == id)
-        && ed.buffer.is_dirty()
-    {
-        sync([ed], true, failure);
+) -> SyncResult {
+    if let Some(ed) = session.all_tabs_mut().find(|ed| ed.buffer.document_id() == id) {
+        if !ed.buffer.is_dirty() {
+            return SyncResult::default();
+        }
+        if !ed.path.as_os_str().is_empty() {
+            return sync([ed], true, failure);
+        }
+    }
+    match session.autosave_remote(id) {
+        Ok(changed) => SyncResult { changed, failed: false },
+        Err(err) => {
+            failure("remote.autosave_failed", &err);
+            session.active().msg = format!("Autosave failed: {err}");
+            SyncResult { changed: false, failed: true }
+        }
     }
 }
 

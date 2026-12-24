@@ -15,8 +15,12 @@ use untitled_store::{checkpoint, revision_uuid};
 use url::Url;
 
 use super::{
-    Editor, InputState, InsertState, archive::check_editor, named::Outcome,
-    revision_sqlite::decode_editor, session::Session,
+    Editor, InputState, InsertState,
+    archive::check_editor,
+    named::Outcome,
+    owner::valid_path,
+    revision_sqlite::decode_editor,
+    session::{Session, WorkspaceId},
 };
 #[cfg(test)]
 use crate::test_support::tempdir;
@@ -235,7 +239,7 @@ impl Editor {
             })
     }
 
-    fn jump_to_fragment(&mut self, fragment: &str) -> Result<()> {
+    pub(super) fn jump_to_fragment(&mut self, fragment: &str) -> Result<()> {
         let text = &self.buffer.text;
         let byte = if fragment.is_empty() {
             0
@@ -276,12 +280,40 @@ impl Session {
         Ok(Uri::Doc(id, Some(RevisionRef::Uuid(uuid))))
     }
 
+    fn project_link(project: &str, path: &Path) -> Result<String> {
+        let key = project.get(..24).ok_or_else(|| Error::other("Invalid project ID"))?;
+        let name = path.file_name().ok_or_else(|| Error::other("No file selected"))?;
+        Ok(Uri::Project(key.into(), path.to_owned()).markdown(&name.to_string_lossy()))
+    }
+
     pub fn copy_link(&mut self, index: usize, selection: bool, permanent: bool) -> Result<String> {
+        if !permanent
+            && !selection
+            && let WorkspaceId::Remote { project, .. } = self.workspace_id()
+            && let Some(path) = self.tabs.get(index).and_then(Editor::remote_file_path)
+        {
+            return Self::project_link(project, Path::new(path));
+        }
         let uri = self.tab_uri(index, permanent)?;
         Ok(self.all_tabs().nth(index).unwrap().markdown_link(uri, selection))
     }
 
     pub fn link_file(&mut self, path: &Path, permanent: bool) -> Result<String> {
+        if let WorkspaceId::Remote { project, .. } = self.workspace_id() {
+            let relative = path.to_str().ok_or_else(|| Error::other("Expected a UTF-8 path"))?;
+            if !valid_path(relative) {
+                return Err(Error::other("Expected a project-relative Markdown file"));
+            }
+            if permanent {
+                let index = self
+                    .tabs
+                    .iter()
+                    .position(|ed| ed.remote_file_path() == Some(relative))
+                    .ok_or_else(|| Error::other("Open the file first to create a permalink"))?;
+                return self.copy_link(index, false, true);
+            }
+            return Self::project_link(project, path);
+        }
         let index = self.all_tabs().position(|ed| ed.path == path);
         if let Some(index) = index {
             return self.copy_link(index, false, permanent);
@@ -307,6 +339,41 @@ impl Session {
     }
 
     pub fn open_destination(&mut self, raw: &str) -> Result<Outcome> {
+        if self.active().remote.is_some() {
+            // Never interpret an owner's paths or file URIs on this machine.
+            if raw.starts_with("untitled:") {
+                let uri = raw.parse()?;
+                match match &uri {
+                    Uri::Lines(base, ..) => base.as_ref(),
+                    other => other,
+                } {
+                    Uri::Project(..) => return self.open_uri(uri),
+                    Uri::Doc(id, _)
+                        if self.tabs.iter().any(|e| {
+                            e.persistent_document_id() == Some(id) && e.remote_file_path().is_some()
+                        }) || self
+                            .closed_remote
+                            .get(id)
+                            .is_some_and(|(workspace, _)| workspace == self.workspace_id()) =>
+                    {
+                        return self.open_uri(uri);
+                    }
+                    _ => return Err(Error::other("Link outside the current project")),
+                }
+            }
+            if raw.starts_with("//")
+                || raw.split_once(':').is_some_and(|(s, _)| {
+                    ["http", "https", "mailto"]
+                        .iter()
+                        .any(|scheme| s.eq_ignore_ascii_case(scheme))
+                })
+            {
+                let url = if raw.starts_with("//") { format!("https:{raw}") } else { raw.into() };
+                return Ok(Outcome::OpenExternal(url.into()));
+            }
+            self.remote_link(raw)?;
+            return Ok(Outcome::Done);
+        }
         if raw.starts_with("untitled:") || raw.starts_with("file:") {
             return self.open_uri(raw.parse()?);
         }
@@ -357,6 +424,13 @@ impl Session {
                 self.active().replace_with_origin(0, 0, &text, None);
             }
             Uri::Project(key, relative) => {
+                if let WorkspaceId::Remote { project, .. } = self.workspace_id() {
+                    if !project.starts_with(&key) {
+                        return Err(Error::other("Expected a file in the current project"));
+                    }
+                    self.open_project_link(&relative.to_string_lossy(), lines)?;
+                    return Ok(Outcome::Done);
+                }
                 let root = self
                     .project_root()
                     .filter(|root| Uri::project_key(root) == key)
@@ -377,16 +451,22 @@ impl Session {
             Uri::Lines(..) => unreachable!(),
         }
         if let Some((first, last)) = lines {
-            let ed = self.active();
-            let doc = ed.buffer.document();
-            if last > doc.len_lines() {
-                return Err(Error::other("Linked line no longer exists"));
-            }
-            let start = doc.line_to_char(first - 1);
-            let end = if first == last { start } else { doc.line_to_char(last) };
-            ed.buffer.set_selection(&doc, Selection::single(start, end));
+            self.active().select_linked_lines(first, last)?;
         }
         Ok(Outcome::Done)
+    }
+}
+
+impl Editor {
+    pub(super) fn select_linked_lines(&mut self, first: usize, last: usize) -> Result<()> {
+        let doc = self.buffer.document();
+        if last > doc.len_lines() {
+            return Err(Error::other("Linked line no longer exists"));
+        }
+        let start = doc.line_to_char(first - 1);
+        let end = if first == last { start } else { doc.line_to_char(last) };
+        self.buffer.set_selection(&doc, Selection::single(start, end));
+        Ok(())
     }
 }
 
@@ -433,10 +513,9 @@ fn link_commands_distinguish_selected_grapheme_from_block_cursor() -> Result<()>
     let db = dir.path().join("session.sqlite");
     let mut s = Session::open_locked(&db, vec![file], |_| {})?;
     let id = s.active().persistent_document_id().unwrap().to_owned();
-    for (mode, name, quote) in [
-        (Mode::Normal, "copy-link", ""),
-        (Mode::Select, "copy-permalink", "\n\n> 鳥"),
-    ] {
+    for (mode, name, quote) in
+        [(Mode::Normal, "copy-link", ""), (Mode::Select, "copy-permalink", "\n\n> 鳥")]
+    {
         let ed = s.active();
         let start = ed.buffer.text().find('鳥').unwrap();
         ed.set_external_selection(start..start + 3);

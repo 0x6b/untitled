@@ -2,8 +2,10 @@
 use std::os::unix::fs::MetadataExt;
 #[cfg(all(all(test, unix), test))]
 use std::os::unix::fs::symlink;
-use std::path::MAIN_SEPARATOR;
+use std::{ffi::OsStr, path::MAIN_SEPARATOR};
 
+#[cfg(unix)]
+use fs::File;
 #[cfg(test)]
 use fs::create_dir;
 #[cfg(all(all(test, unix), test))]
@@ -113,6 +115,7 @@ impl Session {
     pub fn prompt_file_command(&mut self, command: Builtin, relative: &str) {
         let name = match command {
             Builtin::Write => "w",
+            Builtin::WriteQuit => "wq",
             _ => match command.file_command_name() {
                 Some(name) => name,
                 None => return,
@@ -122,6 +125,16 @@ impl Session {
         e.finish_command();
         e.set_mode(Mode::Command);
         e.cmd = format!("{name} {relative}");
+        if matches!(command, Builtin::RenameFile | Builtin::MoveFile)
+            && let Some(file) = Path::new(relative).file_name()
+        {
+            let offset = if command == Builtin::RenameFile {
+                Path::new(file).file_stem().map_or(0, OsStr::len)
+            } else {
+                0
+            };
+            e.prompt_cursor = Some(e.cmd.len() - file.len() + offset);
+        }
     }
 
     pub(in crate::editor) fn file_command(&mut self, command: Builtin, arg: &str) -> Result<()> {
@@ -303,10 +316,14 @@ struct MoveJournal {
 
 fn journal_move(db: &Path, from: &Path, to: &Path, original: &[u8]) -> Result<PathBuf> {
     let path = db.with_extension("move.json");
-    let entry = MoveJournal { from: from.into(), to: to.into(), digest: hash(original).into() };
+    let entry = MoveJournal {
+        from: from.into(),
+        to: to.into(),
+        digest: hash(original).into(),
+    };
     stage_json(&path, &entry)?.persist_noclobber(&path)?;
     #[cfg(unix)]
-    fs::File::open(path.parent().unwrap())?.sync_all()?;
+    File::open(path.parent().unwrap())?.sync_all()?;
     Ok(path)
 }
 

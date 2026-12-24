@@ -1,7 +1,7 @@
 //! Session checkpoints and persistent revision history.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, VecDeque},
     io::{Error, Result},
     mem::replace,
@@ -22,6 +22,7 @@ use untitled_store::{
     self as store, Checkpoint, Document, Graph, bound_document, has_binding, invalid_graph, load,
     save,
 };
+use untitled_sync::path_to;
 use uuid::Uuid;
 
 use super::{
@@ -50,20 +51,51 @@ pub(super) struct Journal {
     database: PathBuf,
     document: String,
     pub(super) current: i64,
+    // A published Insert group must not grow under an already shared UUID.
+    pub(super) published: Cell<i64>,
     disk: i64,
     disk_undo_len: usize,
-    last: i64,
+    pub(super) last: i64,
     saved: Arc<AtomicI64>,
     prepared: RefCell<Option<PreparedTab>>,
     discarded: Arc<Mutex<Vec<Revision>>>,
     pending_blobs: Arc<Mutex<Vec<Arc<store::SavedBlob>>>>,
 }
 impl Journal {
+    // A speculative save must not mutate the live branch queues or capture
+    // PreparedTab's UI-only identity. The SQLite watermark remains shared.
+    pub(super) fn save_snapshot(&self) -> impl FnOnce() -> Self + Send + 'static + use<> {
+        let database = self.database.clone();
+        let document = self.document.clone();
+        let current = self.current;
+        let published = self.published.clone();
+        let disk = self.disk;
+        let disk_undo_len = self.disk_undo_len;
+        let last = self.last;
+        let saved = self.saved.clone();
+        let discarded = self.discarded.lock().unwrap().clone();
+        let pending_blobs = self.pending_blobs.lock().unwrap().clone();
+        move || Self {
+            database,
+            document,
+            current,
+            published,
+            disk,
+            disk_undo_len,
+            last,
+            saved,
+            prepared: RefCell::default(),
+            discarded: Arc::new(Mutex::new(discarded)),
+            pending_blobs: Arc::new(Mutex::new(pending_blobs)),
+        }
+    }
+
     pub(super) fn new(database: &Path) -> Self {
         Self {
             database: database.to_owned(),
             document: Uuid::new_v4().to_string(),
             current: 0,
+            published: Cell::new(0),
             disk: 0,
             disk_undo_len: 0,
             last: 0,
@@ -114,6 +146,56 @@ impl Journal {
         (self.last, replace(&mut self.current, self.last))
     }
 
+    pub(super) fn scratch(database: &Path, document: Uuid) -> Self {
+        Self { document: document.to_string(), ..Self::new(database) }
+    }
+
+    pub(super) fn prepare_graph(
+        &self,
+        buffer: &Buffer,
+    ) -> impl FnOnce() -> Result<Graph> + Send + 'static + use<> {
+        // An autosave drains discarded only after committing. Read that queue
+        // first so a concurrent commit cannot hide a branch from both reads.
+        let mut live = self.discarded.lock().unwrap().clone();
+        live.extend(buffer.undo.iter().chain(&buffer.redo).cloned());
+        let saved = self.saved.load(Relaxed);
+        let database = self.database.clone();
+        let document = self.document.clone();
+        move || {
+            let mut graph = if saved == 0 {
+                Graph::new()
+            } else {
+                let mut graph = store::revisions(&database, &document)?;
+                // A later checkpoint might have landed while the job waited.
+                graph.retain(|&id, _| id <= saved);
+                graph
+            };
+            graph.extend(live.into_iter().map(|r| (r.ids.0, r)));
+            Ok(graph)
+        }
+    }
+
+    pub(super) fn replace_branch(&mut self, last: i64, inactive: Graph) {
+        self.invalidate_checkpoint();
+        self.last = last;
+        let saved = self.saved.load(Relaxed);
+        *self.discarded.lock().unwrap() =
+            inactive.into_values().filter(|r| r.ids.0 >= saved).collect();
+    }
+
+    pub(super) fn import(&mut self, last: i64, archived: Vec<Revision>, redo: &VecDeque<Revision>) {
+        self.invalidate_checkpoint();
+        let mut discarded = self.discarded.lock().unwrap();
+        // A branch received before a checkpoint can later become part of the
+        // live stack. Save those revisions only once.
+        if !discarded.is_empty() && redo.iter().any(|r| r.ids.0 <= self.last) {
+            let live = redo.iter().map(|r| r.ids.0).collect::<std::collections::HashSet<_>>();
+            discarded.retain(|r| !live.contains(&r.ids.0));
+        }
+        self.last = last;
+        discarded.extend(archived);
+    }
+
     pub(super) fn invalidate_checkpoint(&mut self) {
         self.prepared.get_mut().take();
     }
@@ -137,7 +219,7 @@ impl Editor {
     }
 
     pub(super) fn mark_disk_revision(&mut self) {
-        if !self.path.as_os_str().is_empty()
+        if (!self.path.as_os_str().is_empty() || self.remote.is_some())
             && let Some(journal) = &mut self.buffer.journal
         {
             // A write to the source file seals its revision; a SQLite checkpoint does not.
@@ -312,7 +394,9 @@ pub(super) fn prepare_session(
     let ticket = sequence.get() + 1;
     sequence.set(ticket);
     let writer = writer.clone();
-    Ok(move || {
+    // The ticket identifies this one immutable snapshot. Keep native paths,
+    // shared text and commit watermarks in the worker rather than copying them into JSON.
+    let checkpoint = move || -> Result<()> {
         let mut latest = writer
             .lock()
             .map_err(|_| Error::other("SQLite checkpoint worker stopped"))?;
@@ -337,17 +421,18 @@ pub(super) fn prepare_session(
         }
         committed.store(true, Relaxed);
         Ok(())
+    };
+    Ok(move || {
+        let args = untitled_workspace::LocalHistory::Checkpoint { ticket };
+        untitled_workspace::local_document("history", args, |input| {
+            if !matches!(input, untitled_workspace::Request::LocalHistory(untitled_workspace::LocalHistory::Checkpoint { ticket: id }) if id == ticket) {
+                return Err(Error::other("Wrong checkpoint ticket"));
+            }
+            checkpoint()?;
+            Ok(true)
+        })?;
+        Ok(())
     })
-}
-
-fn path_to(graph: &Graph, mut from: i64, to: i64) -> Result<VecDeque<Revision>> {
-    let mut path = VecDeque::new();
-    while from != to {
-        let revision = graph.get(&from).ok_or_else(invalid_graph)?;
-        path.push_back(revision.clone());
-        from = revision.ids.1;
-    }
-    Ok(path)
 }
 
 pub(super) fn decode_editor(state: &[u8]) -> Result<Editor> {
@@ -401,6 +486,7 @@ impl Editor {
             database: database.to_owned(),
             document: doc.id,
             current: doc.current,
+            published: Cell::new(0),
             disk: doc.disk,
             disk_undo_len: doc.disk_undo_len as usize,
             last: doc.last,

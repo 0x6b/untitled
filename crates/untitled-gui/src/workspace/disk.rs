@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use rune::Tx;
 use untitled_core::{
     editor::DocumentId,
-    watch::{refresh, save_on_leave, sync},
+    watch::{refresh, save_on_leave, sync, sync_on_focus},
 };
 use untitled_host::{runtime_log::failure, watch::DiskWatch};
 
@@ -57,14 +57,7 @@ impl Workspace {
         if let Some(index) = composing {
             self.defer_sync(index, !active);
         }
-        let tabs = self
-            .session
-            .get_mut()
-            .tabs
-            .iter_mut()
-            .enumerate()
-            .filter_map(|(i, ed)| (Some(i) != composing).then_some(ed));
-        let result = sync(tabs, !active, failure);
+        let result = sync_on_focus(self.session.get_mut(), composing, !active, failure);
         if result.changed || result.failed {
             self.changed(tx);
         }
@@ -74,9 +67,11 @@ impl Workspace {
         let session = self.session.get_mut();
         let current = session.active().buffer.document_id().clone();
         let (previous, was_in_chat) = &self.last_focus;
-        if self.preedit.is_empty() && (previous != &current || (self.chat_focused && !was_in_chat))
+        if self.preedit.is_empty()
+            && (previous != &current || (self.chat_focused && !was_in_chat))
+            && save_on_leave(session, previous, failure).changed
         {
-            save_on_leave(session.all_tabs_mut(), previous, failure);
+            self.network.waker().wake();
         }
         self.last_focus = (current, self.chat_focused);
     }
@@ -89,12 +84,17 @@ impl Workspace {
         if self.preedit.is_empty()
             && let Some(pending) = self.deferred_disk.take()
         {
-            let tab = self
-                .session
-                .get_mut()
-                .all_tabs_mut()
-                .find(|ed| ed.buffer.document_id() == &pending.document);
-            sync(tab, pending.save, failure);
+            let session = self.session.get_mut();
+            if pending.save {
+                if save_on_leave(session, &pending.document, failure).changed {
+                    self.network.waker().wake();
+                }
+            } else {
+                let tab = session
+                    .all_tabs_mut()
+                    .find(|ed| ed.buffer.document_id() == &pending.document);
+                sync(tab, false, failure);
+            }
         }
     }
 

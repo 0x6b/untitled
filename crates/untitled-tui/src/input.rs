@@ -22,7 +22,7 @@ use untitled_core::{
         named::{ClipboardRequest, Outcome},
         session::Session,
     },
-    watch::sync,
+    watch::sync_on_focus,
 };
 use untitled_host::{clipboard::RichClipboard, runtime_log::failure};
 use untitled_presentation::TabOrder;
@@ -216,7 +216,7 @@ impl Input {
         *last_click = None;
         if matches!(event, Event::FocusLost | Event::FocusGained) {
             *shifts_held = [false; 2];
-            let result = sync(&mut session.tabs, event == Event::FocusLost, failure);
+            let result = sync_on_focus(session, None, event == Event::FocusLost, failure);
             if result.changed || result.failed {
                 checkpoint.schedule();
             }

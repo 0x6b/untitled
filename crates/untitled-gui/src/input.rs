@@ -775,9 +775,9 @@ impl Workspace {
                 Ok(String::new())
             }
             ClipboardRequest::ReadMarkdown => self.clipboard.markdown(),
-            ClipboardRequest::ReadText => {
-                Clipboard::new().and_then(|mut c| c.get_text()).map_err(Error::other)
-            }
+            ClipboardRequest::ReadText => Clipboard::new()
+                .and_then(|mut c| c.get_text())
+                .map_err(Error::other),
         };
         if let Some(outcome) = session.editor_key(key, mods, &mut self.register, clipboard) {
             return self.finish(outcome, tx);
@@ -813,6 +813,17 @@ impl Workspace {
             Outcome::Close(_) => {
                 let index = self.session.get_mut().panes.active();
                 self.close(index, LastTab::NewScratch, tx);
+            }
+            Outcome::ShowNetwork => self.session.get_mut().active().msg = self.network.status(),
+            Outcome::LoginNetwork => {
+                self.session
+                    .get_mut()
+                    .login_network(&mut self.network, &self.file);
+            }
+            Outcome::LogoutNetwork => {
+                self.session
+                    .get_mut()
+                    .logout_network(&mut self.network, &self.file);
             }
             Outcome::CloseFolder => self.close_project(false, tx),
             Outcome::QuitAll => tx.request_quit(),

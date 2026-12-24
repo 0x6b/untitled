@@ -17,8 +17,12 @@ use nucleo_matcher::{
     Config, Matcher, Utf32Str,
     pattern::{CaseMatching, Normalization, Pattern},
 };
+use owner::project_id;
 use project_search::{Entry, Previous};
+use remote::{NetworkAction, conflict::Comparison};
+use untitled_network::Network;
 use untitled_store::chat::{Excerpt, context};
+use untitled_workspace::{Project, local_read};
 
 use super::{named::Outcome, project_search::Search, session::Session, *};
 #[cfg(test)]
@@ -59,7 +63,11 @@ struct Files {
 enum Source {
     Files(Files),
     Buffers,
-    Workspaces,
+    Workspaces(Vec<session::WorkspaceId>),
+    Remote(session::WorkspaceId, Vec<String>),
+    Export(Vec<session::WorkspaceId>, String),
+    Network(Vec<Option<NetworkAction>>),
+    Review(Option<Box<Comparison>>),
     Headings { offsets: Vec<Heading>, version: TextVersion, top: usize },
     Search(Box<Search>),
 }
@@ -129,16 +137,16 @@ pub struct Picker {
 }
 
 impl Picker {
-    fn files(root: PathBuf, previous: Mode) -> Result<Self> {
-        read_dir(&root)?;
+    fn file_names(root: &Path) -> Result<Vec<String>> {
+        read_dir(root)?;
         let mut names = Vec::new();
-        for entry in WalkBuilder::new(&root).require_git(false).build().flatten() {
+        for entry in WalkBuilder::new(root).require_git(false).build().flatten() {
             if !entry.file_type().is_some_and(|t| t.is_file()) {
                 continue;
             }
             if let Some(name) = entry
                 .path()
-                .strip_prefix(&root)
+                .strip_prefix(root)
                 .ok()
                 .and_then(|p| p.to_str())
                 .filter(|p| !p.chars().any(char::is_control))
@@ -147,6 +155,16 @@ impl Picker {
             }
         }
         names.sort_unstable();
+        Ok(names)
+    }
+
+    fn local_files(root: &Path) -> Result<Vec<String>> {
+        let args = Project { project: project_id(root) };
+        local_read("files", args, |_| Self::file_names(root))
+    }
+
+    fn files(root: PathBuf, previous: Mode) -> Result<Self> {
+        let names = Self::local_files(&root)?;
         let files = Files { root, ..Default::default() };
         Ok(Self::new(Source::Files(files), names, previous, 0, Config::DEFAULT.match_paths()))
     }
@@ -258,9 +276,13 @@ impl Picker {
     }
     pub(super) fn prefix(&self) -> &'static str {
         match self.source {
-            Source::Files(_) => "Files: ",
+            Source::Files(_) | Source::Remote(..) => "Files: ",
             Source::Buffers => "Buffers: ",
-            Source::Workspaces => "Workspaces: ",
+            Source::Workspaces(_) => "Workspaces: ",
+            Source::Export(..) => "Save to: ",
+            Source::Network(_) => "Network (Esc to return): ",
+            Source::Review(Some(_)) => "Ctrl-R restore owner copy · Esc keep draft: ",
+            Source::Review(None) => "Review (Esc to return): ",
             Source::Headings { .. } => "TOC: ",
             Source::Search(_) => "Search: ",
         }
@@ -274,7 +296,13 @@ impl Picker {
                 files.next = 0;
                 &mut files.ranked
             }
-            Source::Workspaces | Source::Buffers | Source::Headings { .. } => &mut self.hits,
+            Source::Workspaces(_)
+            | Source::Remote(..)
+            | Source::Export(..)
+            | Source::Network(_)
+            | Source::Review(_)
+            | Source::Buffers
+            | Source::Headings { .. } => &mut self.hits,
         };
         let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
         ranked.clear();
@@ -285,9 +313,13 @@ impl Picker {
         ranked.sort_unstable();
     }
     fn fill(&mut self, count: usize) {
-        let Source::Files(files) = &mut self.source else { return };
+        let Source::Files(files) = &mut self.source else {
+            return;
+        };
         while self.hits.len() < count {
-            let Some(hit @ (_, i)) = files.ranked.get(files.next).copied() else { break };
+            let Some(hit @ (_, i)) = files.ranked.get(files.next).copied() else {
+                break;
+            };
             files.next += 1;
             if self
                 .labels
@@ -303,7 +335,9 @@ impl Picker {
         if matches!(&self.source, Source::Files(files) if files.preview) {
             self.fill(self.selected + 1);
         }
-        let Source::Files(files) = &mut self.source else { return "".lines().take(4) };
+        let Source::Files(files) = &mut self.source else {
+            return "".lines().take(4);
+        };
         let id = self
             .hits
             .get(self.selected)
@@ -374,9 +408,10 @@ impl Picker {
     }
     fn status(&self) -> PickerStatus {
         match &self.source {
-            Source::Files(_) => PickerStatus::NoFiles,
+            Source::Files(_) | Source::Remote(..) => PickerStatus::NoFiles,
             Source::Buffers => PickerStatus::NoBuffers,
-            Source::Workspaces => PickerStatus::NoWorkspaces,
+            Source::Workspaces(_) | Source::Export(..) => PickerStatus::NoWorkspaces,
+            Source::Network(_) | Source::Review(_) => PickerStatus::NoLines,
             Source::Headings { .. } => PickerStatus::NoHeadings,
             Source::Search(search) => search.status(),
         }
@@ -626,23 +661,134 @@ fn buffer_labels_stay_distinct_when_filtering_by_a_hidden_parent() {
 }
 
 impl Session {
-    pub(super) fn start_workspace_picker(&mut self) {
-        let choices = self.workspace_choices();
+    fn show_choices(&mut self, source: Source, choices: Vec<(String, String)>, selected: usize) {
         let names = choices
             .iter()
             .map(|(label, detail)| format!("{label} {detail}"))
             .collect();
         let mut picker = Picker::new(
-            Source::Workspaces,
+            source,
             names,
             self.active().mode(),
-            self.active_workspace_index(),
+            selected,
             Config::DEFAULT.match_paths(),
         );
         for (index, pair) in choices.into_iter().enumerate() {
             picker.labels.insert(index, Some(pair));
         }
         self.active().show_picker(picker);
+    }
+
+    pub(super) fn remote_picker(&mut self, target: session::WorkspaceId, rows: Vec<String>) {
+        if rows.is_empty() {
+            self.switch_to_workspace(target);
+            self.prompt_file_command(Builtin::NewFile, "");
+            return;
+        }
+        let detail = target.label().replace(char::is_control, " ");
+        let choices = rows
+            .iter()
+            .map(|path| (path.replace(char::is_control, "◆"), detail.clone()))
+            .collect();
+        self.show_choices(Source::Remote(target, rows), choices, 0);
+    }
+
+    pub(super) fn remote_files_target(&self) -> Option<&session::WorkspaceId> {
+        let tab = self
+            .tabs
+            .get(self.panes.active())
+            .or(self.project_prompt.as_deref())?;
+        let InputState::Picker(p) = &tab.input else { return None };
+        let Source::Remote(id, _) = &p.source else { return None };
+        Some(id)
+    }
+
+    pub(super) fn refresh_remote_files(
+        &mut self,
+        target: session::WorkspaceId,
+        rows: Vec<String>,
+    ) -> bool {
+        if self.remote_files_target() != Some(&target) {
+            return false;
+        }
+        let e = self.active();
+        let InputState::Picker(p) = &mut e.input else { return false };
+        let Source::Remote(_, items) = &p.source else { return false };
+        if items == &rows {
+            return false;
+        }
+        let selected = p.hits.get(p.selected).map(|&(_, i)| items[i].clone());
+        let detail = target.label().replace(char::is_control, " ");
+        p.labels.clear();
+        p.names.clear();
+        for (i, name) in rows.iter().enumerate() {
+            let label = name.replace(char::is_control, "◆");
+            p.names.push(format!("{label} {detail}"));
+            p.labels.insert(i, Some((label, detail.clone())));
+        }
+        let index = rows.iter().position(|name| Some(name) == selected.as_ref());
+        p.source = Source::Remote(target, rows);
+        p.filter(&e.cmd);
+        p.selected = p.hits.iter().position(|&(_, i)| Some(i) == index).unwrap_or(0);
+        true
+    }
+
+    pub(super) fn export_picker(&mut self, path: &str) {
+        let (ids, choices) = self
+            .network
+            .projects
+            .iter()
+            .filter_map(|p| {
+                let session::WorkspaceId::Remote { peer, .. } = &p.id else {
+                    return None;
+                };
+                Some((p.id.clone(), (p.id.label(), self.network.project_label(&p.id, peer, None))))
+            })
+            .unzip();
+        self.show_choices(Source::Export(ids, path.to_owned()), choices, 0);
+    }
+
+    pub fn show_network(&mut self, network: &Network) {
+        let mut actions = Vec::new();
+        let mut rows = Vec::new();
+        for (label, detail, action) in self.network_rows(network) {
+            for line in detail.lines() {
+                let hint = action.as_ref().map_or_default(|a| format!("Enter: {}", a.label()));
+                rows.push((format!("{label}  {line}"), hint));
+                actions.push(action.clone());
+            }
+        }
+        self.show_choices(Source::Network(actions), rows, 0);
+    }
+
+    pub(super) fn show_review(&mut self, display: &str) {
+        self.show_comparison(display, None);
+    }
+
+    pub(super) fn show_comparison(&mut self, display: &str, comparison: Option<Box<Comparison>>) {
+        let choices = display
+            .lines()
+            .map(|line| (line.replace(char::is_control, " "), String::new()))
+            .collect();
+        self.show_choices(Source::Review(comparison), choices, 0);
+    }
+
+    pub(super) fn restore_reviewed_copy(&mut self) -> bool {
+        let editor = self.active();
+        let InputState::Picker(picker) = &mut editor.input else { return false };
+        let Source::Review(comparison) = &mut picker.source else { return false };
+        let Some(comparison) = comparison.take() else { return false };
+        editor.close_picker();
+        comparison.restore(editor);
+        true
+    }
+
+    pub(super) fn start_workspace_picker(&mut self) {
+        self.show_choices(
+            Source::Workspaces(self.choices()),
+            self.workspace_choices(),
+            self.active_workspace_index(),
+        );
     }
 
     pub(super) fn start_buffer_picker(&mut self) {
@@ -708,14 +854,41 @@ impl Session {
                         self.active().msg = err.to_string();
                     }
                 }
-                Source::Workspaces => {
+                Source::Workspaces(ids) => {
                     if let Some(&(_, i)) = p.hits.get(p.selected) {
+                        let id = ids[i].clone();
                         self.active().close_picker();
-                        if let Err(err) = self.select_workspace(i) {
+                        if let Err(err) = self.activate_workspace(id) {
                             self.active().msg = err.to_string();
                         }
                     }
                 }
+                Source::Remote(id, items) => {
+                    let &(_, i) = p.hits.get(p.selected)?;
+                    let path = items[i].clone();
+                    let target = id.clone();
+                    self.active().close_picker();
+                    if let Err(e) = self.remote_read(target, &path, 0) {
+                        self.active().msg = e.to_string();
+                    }
+                }
+                Source::Export(ids, path) => {
+                    let &(_, i) = p.hits.get(p.selected)?;
+                    let target = ids[i].clone();
+                    let path = path.clone();
+                    self.active().close_picker();
+                    if let Err(e) = self.save_remote(target, &path, None, Builtin::Write) {
+                        self.active().msg = e.to_string();
+                    }
+                }
+                Source::Network(actions) => {
+                    let action = p.hits.get(p.selected).and_then(|&(_, i)| actions[i].clone());
+                    self.active().close_picker();
+                    if let Some(action) = action {
+                        self.network_action(&action);
+                    }
+                }
+                Source::Review(_) => self.active().close_picker(),
                 Source::Buffers => {
                     if let Some(&(_, i)) = p.hits.get(p.selected) {
                         self.active().close_picker();
@@ -802,12 +975,24 @@ impl Session {
     }
 
     pub(super) fn start_global_search(&mut self) -> Result<()> {
-        let root = self.active().project_root(&current_dir()?).to_owned();
+        let remote = matches!(self.workspace_id(), session::WorkspaceId::Remote { .. });
+        let root = if remote {
+            PathBuf::new()
+        } else {
+            self.active().project_root(&current_dir()?).to_owned()
+        };
         let (search, selected, query) = match self.previous_search.take() {
             Some(prev) if &prev.workspace == self.workspace_id() && prev.search.root == root => {
                 (prev.search, prev.selected, prev.query)
             }
-            _ => (Box::new(Search::new(root)), 0, String::new()),
+            _ => {
+                let mut search = Search::new(root);
+                if remote {
+                    search.remote = Some(Default::default());
+                    search.filter = SearchFilter::Files;
+                }
+                (Box::new(search), 0, String::new())
+            }
         };
         let ed = self.active();
         ed.show_picker(Picker::new(
@@ -823,7 +1008,9 @@ impl Session {
 
     pub fn project_search_running(&self) -> bool {
         self.tabs.iter().chain(self.project_prompt.as_deref()).any(|tab| {
-            let InputState::Picker(picker) = &tab.input else { return false };
+            let InputState::Picker(picker) = &tab.input else {
+                return false;
+            };
             matches!(&picker.source, Source::Search(search) if search.running(picker.selected))
         })
     }
@@ -831,24 +1018,64 @@ impl Session {
     pub fn poll_project_search(&mut self) -> bool {
         let mut changed = false;
         for i in 0..self.tabs.len().max(1) {
-            let Some(tab) = self.tabs.get(i).or(self.project_prompt.as_deref()) else { break };
-            let Some((search, _)) = tab.search_picker() else { continue };
-            let start = search.ready().then(|| {
+            let Some(tab) = self.tabs.get(i).or(self.project_prompt.as_deref()) else {
+                break;
+            };
+            let Some((search, _)) = tab.search_picker() else {
+                continue;
+            };
+            let start = (search.remote.is_none() && search.ready()).then(|| {
                 (search.start(self, &tab.cmd), self.sqlite_history.clone().unwrap_or_default())
             });
             let tab = if self.tabs.is_empty() { self.active() } else { &mut self.tabs[i] };
-            let InputState::Picker(picker) = &mut tab.input else { continue };
-            let Source::Search(search) = &mut picker.source else { continue };
+            let InputState::Picker(picker) = &mut tab.input else {
+                continue;
+            };
+            let Source::Search(search) = &mut picker.source else {
+                continue;
+            };
+            if search.remote.is_some() {
+                if let Some((token, lifetime)) = search.request_page(picker.selected) {
+                    let offset = search.results.len();
+                    let query = tab.cmd.clone();
+                    self.queue_search(token, lifetime, query, offset);
+                    changed = true;
+                }
+                continue;
+            }
             changed |= search.poll(picker.selected, start);
         }
         changed
+    }
+
+    pub(super) fn pending_search(&mut self, token: &str) -> Option<&mut Search> {
+        let matches =
+            |s: &Search| s.remote.as_ref().and_then(|r| r.pending.as_deref()) == Some(token);
+        if let Some(prev) = &mut self.previous_search
+            && matches(&prev.search)
+        {
+            return Some(&mut prev.search);
+        }
+        self.tabs
+            .iter_mut()
+            .chain(self.project_prompt.as_deref_mut())
+            .chain(self.parked.iter_mut().flat_map(|w| &mut w.tabs))
+            .find_map(|tab| {
+                let InputState::Picker(p) = &mut tab.input else { return None };
+                let Source::Search(s) = &mut p.source else { return None };
+                matches(s).then_some(s.as_mut())
+            })
     }
 }
 
 impl Editor {
     fn search_picker(&self) -> Option<(&Search, usize)> {
-        let InputState::Picker(p) = &self.input else { return None };
-        let Source::Search(s) = &p.source else { return None };
+        let InputState::Picker(p) = &self.input else {
+            return None;
+        };
+        let Source::Search(s) = &p.source else {
+            return None;
+        };
         Some((s, p.selected))
     }
     pub fn global_search(&self) -> bool {
@@ -863,8 +1090,15 @@ impl Editor {
         self.search_picker().map_or(SearchFilter::All, |(s, _)| s.filter)
     }
     pub fn cycle_search_filter(&mut self, backwards: bool) {
-        let InputState::Picker(p) = &mut self.input else { return };
-        let Source::Search(s) = &mut p.source else { return };
+        let InputState::Picker(p) = &mut self.input else {
+            return;
+        };
+        let Source::Search(s) = &mut p.source else {
+            return;
+        };
+        if s.remote.is_some() {
+            return;
+        }
         s.filter = s.filter.cycle(backwards);
         p.filter(&self.cmd);
     }
@@ -898,7 +1132,9 @@ impl Editor {
         if self.japanese_active_clause().is_some() {
             return None;
         }
-        let InputState::Picker(p) = &mut self.input else { return None };
+        let InputState::Picker(p) = &mut self.input else {
+            return None;
+        };
         let limit = self.rows.clamp(1, 8);
         let preview = p.preview_lines().map(str::to_owned).collect();
         let start = p.page_start(limit);
@@ -928,7 +1164,13 @@ impl Editor {
                     parents.reverse();
                     PickerRow::Heading { parents, title: &h.title, line: h.line }
                 }
-                Source::Files(_) | Source::Buffers | Source::Workspaces => {
+                Source::Files(_)
+                | Source::Buffers
+                | Source::Workspaces(_)
+                | Source::Remote(..)
+                | Source::Export(..)
+                | Source::Network(_)
+                | Source::Review(_) => {
                     let (path, preview) = p.labels[&p.hits[i].1].as_ref().unwrap();
                     PickerRow::File { path, preview }
                 }
@@ -945,7 +1187,9 @@ impl Editor {
     }
 
     pub fn select_picker_row(&mut self, index: usize) -> bool {
-        let InputState::Picker(p) = &mut self.input else { return false };
+        let InputState::Picker(p) = &mut self.input else {
+            return false;
+        };
         if index >= p.len() {
             return false;
         }
@@ -982,7 +1226,9 @@ impl Editor {
                 _ => (),
             }
         }
-        let InputState::Picker(picker) = &mut self.input else { return false };
+        let InputState::Picker(picker) = &mut self.input else {
+            return false;
+        };
         let moved = picker.navigate(k, self.rows.clamp(1, 8));
         if moved && let Source::Search(s) = &mut picker.source {
             s.results_focused = !s.results.is_empty();
@@ -1025,21 +1271,31 @@ impl Editor {
         self.set_input(InputState::Picker(Box::new(picker)));
     }
     pub(super) fn picked_path(&mut self) -> Option<PathBuf> {
-        let InputState::Picker(f) = &mut self.input else { return None };
+        let InputState::Picker(f) = &mut self.input else {
+            return None;
+        };
         f.fill(f.selected + 1);
         let &(_, i) = f.hits.get(f.selected)?;
-        let Source::Files(files) = &f.source else { return None };
+        let Source::Files(files) = &f.source else {
+            return None;
+        };
         Some(files.root.join(&f.names[i]))
     }
     pub(super) fn jump_to_heading(&mut self) {
-        let InputState::Picker(f) = &self.input else { return };
-        let Source::Headings { offsets, version, .. } = &f.source else { return };
+        let InputState::Picker(f) = &self.input else {
+            return;
+        };
+        let Source::Headings { offsets, version, .. } = &f.source else {
+            return;
+        };
         if version != &self.buffer.text_version {
             self.close_picker();
             self.start_toc();
             return;
         }
-        let Some(&(_, i)) = f.hits.get(f.selected) else { return };
+        let Some(&(_, i)) = f.hits.get(f.selected) else {
+            return;
+        };
         let at = offsets[i].offset;
         self.close_picker();
         let doc = self.buffer.document();
@@ -1047,7 +1303,9 @@ impl Editor {
         self.buffer.set_selection(&doc, Selection::single(pos, pos));
     }
     pub(super) fn close_picker(&mut self) {
-        let InputState::Picker(picker) = &self.input else { return };
+        let InputState::Picker(picker) = &self.input else {
+            return;
+        };
         self.set_mode(picker.previous);
         self.cmd.clear();
         self.prompt_cursor = None;

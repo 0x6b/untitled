@@ -51,6 +51,7 @@ untitled-host = { path = "crates/untitled-host" }
 untitled-ime = { path = "crates/untitled-ime" }
 untitled-layout = { path = "crates/untitled-layout" }
 untitled-markdown = { path = "crates/untitled-markdown" }
+untitled-network = { path = "crates/untitled-network" }
 untitled-openai = { path = "crates/untitled-openai" }
 untitled-presentation = { path = "crates/untitled-presentation" }
 untitled-review = { path = "crates/untitled-review" }

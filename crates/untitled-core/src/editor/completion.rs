@@ -1,6 +1,7 @@
 use std::{
     borrow::Cow,
     cmp::Reverse,
+    collections::HashSet,
     ffi::OsString,
     fs::read_dir,
     path::{MAIN_SEPARATOR, is_separator},
@@ -12,9 +13,33 @@ use nucleo_matcher::{
     Config, Matcher, Utf32Str,
     pattern::{Atom, AtomKind, CaseMatching, Normalization},
 };
+use owner::visible_name;
 use picker::Step;
 
-use super::*;
+use super::{
+    session::{Session, WorkspaceId},
+    *,
+};
+
+impl Session {
+    pub(super) fn complete_project_path(&mut self, backward: bool) -> bool {
+        if !matches!(self.workspace_id(), WorkspaceId::Remote { .. }) {
+            return false;
+        }
+        let e = self.active();
+        if e.mode() != Mode::Command || e.completion.is_some() || e.has_japanese_preedit() {
+            return false;
+        }
+        let Some((verb, _)) = e.cmd.split_once(' ') else { return false };
+        if !matches!(verb, "open" | "w" | "wq")
+            && Builtin::lookup(verb).and_then(Builtin::file_command_name).is_none()
+        {
+            return false;
+        }
+        self.request_completion(backward);
+        true
+    }
+}
 
 pub(super) struct Completion {
     pub(super) start: usize,
@@ -38,7 +63,7 @@ impl Editor {
             menu.selected = Some(i);
             return true;
         }
-        self.start_completion(extra, step == Step::Previous);
+        self.start_completion(extra, step == Step::Previous, None);
         true
     }
     fn command_matches(&self, extra: &[&'static str]) -> Vec<Cow<'static, str>> {
@@ -98,7 +123,12 @@ impl Editor {
         self.prompt_replace(start..self.cmd.len(), name);
     }
 
-    fn start_completion(&mut self, extra: &[&'static str], backward: bool) {
+    pub(super) fn start_completion(
+        &mut self,
+        extra: &[&'static str],
+        backward: bool,
+        rows: Option<&[String]>,
+    ) {
         if !self.cmd.contains(' ') {
             let names = self.command_matches(extra);
             self.apply_candidates(0, names, backward);
@@ -107,14 +137,26 @@ impl Editor {
         let Some((verb, arg)) = self.cmd.split_once(' ') else {
             return;
         };
-        let project = Builtin::lookup(verb).and_then(Builtin::file_command_name).is_some();
+        let project =
+            rows.is_some() || Builtin::lookup(verb).and_then(Builtin::file_command_name).is_some();
         if !project && !matches!(verb, "open" | "open-folder" | "w" | "wq") {
             return;
         }
         let leaf = arg.rsplit(is_separator).next().unwrap();
         let dir = &arg[..arg.len() - leaf.len()];
         let start = self.cmd.len() - leaf.len();
-        let entries: Box<dyn Iterator<Item = (OsString, bool)>> = if project {
+        let entries: Box<dyn Iterator<Item = (OsString, bool)> + '_> = if let Some(rows) = rows {
+            let mut seen = HashSet::new();
+            Box::new(rows.iter().filter_map(move |path| {
+                if !visible_name(path.trim_end_matches('/')) {
+                    return None;
+                }
+                let tail = path.strip_prefix(dir)?;
+                let (name, folder) =
+                    tail.split_once('/').map_or((tail, false), |(name, _)| (name, true));
+                (!name.is_empty() && seen.insert((name, folder))).then(|| (name.into(), folder))
+            }))
+        } else if project {
             let Some(path) = self.project_completion_dir(dir) else {
                 return;
             };

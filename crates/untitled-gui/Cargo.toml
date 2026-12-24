@@ -46,6 +46,7 @@ untitled-ghosttext.workspace = true
 untitled-host.workspace = true
 untitled-layout.workspace = true
 untitled-markdown.workspace = true
+untitled-network.workspace = true
 untitled-workspace.workspace = true
 untitled-presentation.workspace = true
 untitled-review.workspace = true
@@ -57,6 +58,7 @@ uuid.workspace = true
 futures.workspace = true
 jj-lib.workspace = true
 untitled-core = { workspace = true, features = ["test-support"] }
+untitled-network = { workspace = true, features = ["test-support"] }
 
 [build-dependencies]
 ttf-parser.workspace = true
