@@ -12,9 +12,13 @@ use tokio::{
     task::spawn_blocking,
 };
 #[cfg(feature = "ime")]
-use untitled_ime::sync;
+use untitled_sync::ime;
 use untitled_sync::{Document, History, HistoryAck, ScratchReply};
 use untitled_workspace as rpc;
+use untitled_workspace::{
+    CommitReceipt, CommitReview, EdReply, ExplorerTree, Listing, Moved, Output, ProjectText,
+    RemotePage, RepositoryReply, Request, Text,
+};
 
 pub enum Event {
     /// A complete snapshot of (stable node ID, display label), excluding this editor.
@@ -23,7 +27,7 @@ pub enum Event {
     Changed(String),
     Request {
         peer: String,
-        request: Box<rpc::Request>,
+        request: Box<Request>,
         reply: Reply,
     },
     Response {
@@ -39,22 +43,22 @@ pub enum Response {
     Scratch(Option<ScratchReply>),
     ScratchMerged(String),
     Staged,
-    Published(Result<rpc::Output>),
+    Published(Result<Output>),
     Restored(History),
-    Ed(rpc::EdReply),
-    Projects(Vec<rpc::Listing>),
-    Tree(rpc::ExplorerTree),
-    Search(rpc::RemotePage),
+    Ed(EdReply),
+    Projects(Vec<Listing>),
+    Tree(ExplorerTree),
+    Search(RemotePage),
     #[cfg(feature = "ime")]
-    Ime(sync::Snapshot),
+    Ime(ime::Snapshot),
     Paths(Vec<String>),
-    Preview(rpc::Text),
-    Copy(rpc::ProjectText),
-    Moved(rpc::Moved),
+    Preview(Text),
+    Copy(ProjectText),
+    Moved(Moved),
     ImageName(String),
-    Review(rpc::CommitReview),
-    CommitStatus(rpc::CommitReceipt),
-    Repository(rpc::RepositoryReply),
+    Review(CommitReview),
+    CommitStatus(CommitReceipt),
+    Repository(RepositoryReply),
     DiskChanged(bool),
     #[cfg(feature = "ime")]
     ImeMerged(bool),
@@ -62,16 +66,13 @@ pub enum Response {
 }
 
 pub struct Reply {
-    response: oneshot::Sender<Result<rpc::Output>>,
+    response: oneshot::Sender<Result<Output>>,
     runtime: Handle,
     waiting: Arc<Semaphore>,
 }
 
 impl Reply {
-    pub(super) fn new(
-        response: oneshot::Sender<Result<rpc::Output>>,
-        waiting: &Arc<Semaphore>,
-    ) -> Self {
+    pub(super) fn new(response: oneshot::Sender<Result<Output>>, waiting: &Arc<Semaphore>) -> Self {
         Self {
             response,
             runtime: Handle::current(),
@@ -79,7 +80,7 @@ impl Reply {
         }
     }
 
-    pub fn send(self, result: Result<rpc::Output>) {
+    pub fn send(self, result: Result<Output>) {
         let _ = self.response.send(result);
     }
 
@@ -89,12 +90,12 @@ impl Reply {
 
     /// Run blocking owner work off the editor and network threads. A job that
     /// has already started cannot be interrupted by logout or a timeout.
-    pub fn run(self, work: impl FnOnce() -> Result<rpc::Output> + Send + 'static) {
+    pub fn run(self, work: impl FnOnce() -> Result<Output> + Send + 'static) {
         run_job(&self.runtime, self.waiting, self.response, work);
     }
 
     pub fn run_json<T: Serialize>(self, work: impl FnOnce() -> Result<T> + Send + 'static) {
-        run_job(&self.runtime, self.waiting, self.response, move || rpc::Output::json(work()?));
+        run_job(&self.runtime, self.waiting, self.response, move || Output::json(work()?));
     }
 }
 

@@ -10259,6 +10259,7 @@ dependencies = [
  "unicode-normalization",
  "unicode-segmentation",
  "untitled-store",
+ "untitled-sync",
  "uuid",
 ]
 
@@ -10295,7 +10296,6 @@ dependencies = [
  "tailscale",
  "tempfile",
  "tokio",
- "untitled-ime",
  "untitled-store",
  "untitled-sync",
  "untitled-workspace",

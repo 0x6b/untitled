@@ -16,4 +16,5 @@ tempfile.workspace = true
 unicode-normalization.workspace = true
 unicode-segmentation.workspace = true
 untitled-store.workspace = true
+untitled-sync.workspace = true
 uuid.workspace = true

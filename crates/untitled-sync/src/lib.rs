@@ -1,6 +1,7 @@
 //! Immutable history transfer and revision graph reconciliation, independent
 //! of the editor, storage backend and authenticated transport.
 mod history;
+pub mod ime;
 mod replica;
 mod wire;
 

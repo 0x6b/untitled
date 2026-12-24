@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{from_str, to_string};
 use tempfile::NamedTempFile;
 use untitled_store::ime::{LIMIT, PHRASE_LIMIT, Phrase, Rows, Store};
+pub use untitled_sync::ime::Snapshot;
+use untitled_sync::ime::{Entries, Learned, Stamp};
 use uuid::Uuid;
 
 use crate::{
@@ -57,7 +59,7 @@ pub fn prepare_snapshot() -> Result<impl FnOnce() -> Result<Snapshot> + Send + '
 pub fn prepare_merge(incoming: Snapshot) -> Result<impl FnOnce() -> Result<bool> + Send + 'static> {
     let (session, path) = paths()?;
     Ok(move || {
-        incoming.validate()?;
+        validate(&incoming)?;
         exchange(&session, &path, Some(incoming)).map(|(_, changed)| changed)
     })
 }
@@ -65,35 +67,6 @@ pub fn prepare_merge(incoming: Snapshot) -> Result<impl FnOnce() -> Result<bool>
 pub fn refresh() -> Result<()> {
     USER_DICTIONARY.with_borrow_mut(|d| d.stamp = None);
     history::refresh()
-}
-
-// A hybrid clock keeps local edits newer than everything already observed.
-// Concurrent edits use capture time, then replica id, not delivery order.
-type Stamp = (i64, String);
-type Entries<T> = BTreeMap<String, (Stamp, T)>;
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct Snapshot {
-    version: u8,
-    candidates: Entries<String>,
-    boundaries: Entries<bool>,
-    phrases: Entries<Learned>,
-    words: Entries<Option<String>>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-struct Learned {
-    reading: String,
-    last_confirmed: i64,
-    // A corrected reading starts a new set of counters, even if later reverted.
-    reset: Option<Stamp>,
-    counts: BTreeMap<String, i64>,
-}
-
-impl Learned {
-    fn total(&self) -> i64 {
-        self.counts.values().copied().fold(0, i64::saturating_add)
-    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -120,16 +93,16 @@ fn exchange(session: &Path, path: &Path, remote: Option<Snapshot>) -> Result<(Sn
         };
         let dictionary = read_dictionary(path)?;
         let state = &mut replica.state;
-        state.observe(&replica.id, pending, &dictionary)?;
+        observe(state, &replica.id, pending, &dictionary)?;
         let mut changes = None;
         if let Some(remote) = remote {
             let before = state.clone();
-            state.join(remote);
+            merge_snapshot(state, remote);
             if before.words != state.words {
                 write_dictionary(path, &dictionary, &state.words)?;
             }
             if before != *state {
-                changes = Some(state.changes(&before));
+                changes = Some(changed_rows(state, &before));
             }
         }
         let changed = changes.is_some();
@@ -137,157 +110,156 @@ fn exchange(session: &Path, path: &Path, remote: Option<Snapshot>) -> Result<(Sn
     })
 }
 
-impl Snapshot {
-    fn clock(&self) -> i64 {
-        self.candidates
-            .values()
-            .map(|(s, _)| s.0)
-            .chain(self.boundaries.values().map(|(s, _)| s.0))
-            .chain(self.phrases.values().map(|(s, _)| s.0))
-            .chain(self.words.values().map(|(s, _)| s.0))
-            .max()
-            .unwrap_or(0)
-    }
+fn clock(state: &Snapshot) -> i64 {
+    state
+        .candidates
+        .values()
+        .map(|(s, _)| s.0)
+        .chain(state.boundaries.values().map(|(s, _)| s.0))
+        .chain(state.phrases.values().map(|(s, _)| s.0))
+        .chain(state.words.values().map(|(s, _)| s.0))
+        .max()
+        .unwrap_or(0)
+}
 
-    fn validate(&self) -> Result<()> {
-        let invalid = || Error::new(ErrorKind::InvalidData, "Invalid IME snapshot");
-        let bad_text = |s: &str| s.is_empty() || s.chars().any(char::is_control);
-        if self.version != 1
-            || self.clock() > i64::MAX / 2
-            || self.candidates.len() > LIMIT
-            || self.boundaries.len() > LIMIT
-            || self.phrases.len() > PHRASE_LIMIT
-            || self.candidates.iter().any(|(r, (_, t))| bad_text(r) || bad_text(t))
-            || self
-                .boundaries
-                .keys()
-                .any(|k| k.split_once('\t').is_none_or(|(l, r)| bad_text(l) || bad_text(r)))
-            || self.phrases.iter().any(|(text, (_, p))| {
-                bad_text(text)
-                    || bad_text(&p.reading)
-                    || text.chars().count() > 80
-                    || p.reading.chars().count() < 3
-                    || p.counts.is_empty()
-                    || p.counts.values().any(|n| *n <= 0)
-            })
+fn validate(state: &Snapshot) -> Result<()> {
+    let invalid = || Error::new(ErrorKind::InvalidData, "Invalid IME snapshot");
+    let bad_text = |s: &str| s.is_empty() || s.chars().any(char::is_control);
+    if state.version != 1
+        || clock(state) > i64::MAX / 2
+        || state.candidates.len() > LIMIT
+        || state.boundaries.len() > LIMIT
+        || state.phrases.len() > PHRASE_LIMIT
+        || state.candidates.iter().any(|(r, (_, t))| bad_text(r) || bad_text(t))
+        || state
+            .boundaries
+            .keys()
+            .any(|k| k.split_once('\t').is_none_or(|(l, r)| bad_text(l) || bad_text(r)))
+        || state.phrases.iter().any(|(text, (_, p))| {
+            bad_text(text)
+                || bad_text(&p.reading)
+                || text.chars().count() > 80
+                || p.reading.chars().count() < 3
+                || p.counts.is_empty()
+                || p.counts.values().any(|n| *n <= 0)
+        })
+    {
+        return Err(invalid());
+    }
+    for (key, (_, line)) in &state.words {
+        if Hash::from_hex(key).is_err() {
+            return Err(invalid());
+        }
+        if let Some(line) = line
+            && (line.contains(['\r', '\n']) || word_key(line)?.as_ref() != Some(key))
         {
             return Err(invalid());
         }
-        for (key, (_, line)) in &self.words {
-            if Hash::from_hex(key).is_err() {
-                return Err(invalid());
-            }
-            if let Some(line) = line
-                && (line.contains(['\r', '\n']) || word_key(line)?.as_ref() != Some(key))
-            {
-                return Err(invalid());
-            }
-        }
-        Ok(())
     }
+    Ok(())
+}
 
-    fn observe(&mut self, id: &str, pending: Rows, dictionary: &str) -> Result<()> {
-        let mut clock = self.clock().max(Timestamp::now().as_microsecond());
-        let mut tick = || {
-            clock += 1;
-            (clock, id.to_owned())
+fn observe(state: &mut Snapshot, id: &str, pending: Rows, dictionary: &str) -> Result<()> {
+    let mut clock = clock(state).max(Timestamp::now().as_microsecond());
+    let mut tick = || {
+        clock += 1;
+        (clock, id.to_owned())
+    };
+    for (reading, spelling) in pending.candidates {
+        state.candidates.insert(reading, (tick(), spelling));
+    }
+    for (left, right, split) in pending.boundaries {
+        state.boundaries.insert(format!("{left}\t{right}"), (tick(), split));
+    }
+    for p in pending.phrases {
+        let stamp = tick();
+        let previous = state.phrases.remove(&p.text);
+        let mut learned = Learned {
+            reading: p.reading,
+            last_confirmed: p.last_confirmed,
+            reset: None,
+            counts: BTreeMap::new(),
         };
-        for (reading, spelling) in pending.candidates {
-            self.candidates.insert(reading, (tick(), spelling));
-        }
-        for (left, right, split) in pending.boundaries {
-            self.boundaries.insert(format!("{left}\t{right}"), (tick(), split));
-        }
-        for p in pending.phrases {
-            let stamp = tick();
-            let previous = self.phrases.remove(&p.text);
-            let mut learned = Learned {
-                reading: p.reading,
-                last_confirmed: p.last_confirmed,
-                reset: None,
-                counts: BTreeMap::new(),
-            };
-            if let Some((_, old)) = previous {
-                if old.reading == learned.reading && old.total() <= p.confirmations {
-                    learned.reset = old.reset;
-                    learned.counts = old.counts;
-                } else {
-                    learned.reset = Some(stamp.clone());
-                }
-            }
-            let delta = p.confirmations - learned.total();
-            if delta > 0 {
-                *learned.counts.entry(id.into()).or_default() += delta;
-            }
-            self.phrases.insert(p.text, (stamp, learned));
-        }
-        trim(&mut self.candidates, LIMIT);
-        trim(&mut self.boundaries, LIMIT);
-        trim(&mut self.phrases, PHRASE_LIMIT);
-
-        let mut present = BTreeMap::new();
-        for line in dictionary.trim_start_matches('\u{feff}').lines() {
-            if let Some(key) = word_key(line)? {
-                present.insert(key, line);
+        if let Some((_, old)) = previous {
+            if old.reading == learned.reading && old.total() <= p.confirmations {
+                learned.reset = old.reset;
+                learned.counts = old.counts;
+            } else {
+                learned.reset = Some(stamp.clone());
             }
         }
-        for (key, entry) in &mut self.words {
-            if entry.1.is_some() && !present.contains_key(key) {
-                *entry = (tick(), None);
-            }
+        let delta = p.confirmations - learned.total();
+        if delta > 0 {
+            *learned.counts.entry(id.into()).or_default() += delta;
         }
-        for (key, line) in present {
-            if !matches!(self.words.get(&key), Some((_, Some(_)))) {
-                self.words.insert(key, (tick(), Some(line.into())));
-            }
-        }
-        Ok(())
+        state.phrases.insert(p.text, (stamp, learned));
     }
+    trim(&mut state.candidates, LIMIT);
+    trim(&mut state.boundaries, LIMIT);
+    trim(&mut state.phrases, PHRASE_LIMIT);
 
-    fn join(&mut self, mut remote: Self) {
-        // Merge each origin by maximum, never by adding a peer's aggregate.
-        for (key, (stamp, incoming)) in &mut remote.phrases {
-            if let Some((local_stamp, local)) = self.phrases.get_mut(key)
-                && local.reading == incoming.reading
-                && local.reset == incoming.reset
-            {
-                let (winner, other) =
-                    if *stamp > *local_stamp { (incoming, local) } else { (local, incoming) };
-                for (id, count) in &other.counts {
-                    let n = winner.counts.entry(id.clone()).or_default();
-                    *n = (*n).max(*count);
-                }
-                winner.last_confirmed = winner.last_confirmed.max(other.last_confirmed);
+    let mut present = BTreeMap::new();
+    for line in dictionary.trim_start_matches('\u{feff}').lines() {
+        if let Some(key) = word_key(line)? {
+            present.insert(key, line);
+        }
+    }
+    for (key, entry) in &mut state.words {
+        if entry.1.is_some() && !present.contains_key(key) {
+            *entry = (tick(), None);
+        }
+    }
+    for (key, line) in present {
+        if !matches!(state.words.get(&key), Some((_, Some(_)))) {
+            state.words.insert(key, (tick(), Some(line.into())));
+        }
+    }
+    Ok(())
+}
+
+fn merge_snapshot(state: &mut Snapshot, mut remote: Snapshot) {
+    // Merge each origin by maximum, never by adding a peer's aggregate.
+    for (key, (stamp, incoming)) in &mut remote.phrases {
+        if let Some((local_stamp, local)) = state.phrases.get_mut(key)
+            && local.reading == incoming.reading
+            && local.reset == incoming.reset
+        {
+            let (winner, other) =
+                if *stamp > *local_stamp { (incoming, local) } else { (local, incoming) };
+            for (id, count) in &other.counts {
+                let n = winner.counts.entry(id.clone()).or_default();
+                *n = (*n).max(*count);
             }
+            winner.last_confirmed = winner.last_confirmed.max(other.last_confirmed);
         }
-        join(&mut self.candidates, remote.candidates);
-        join(&mut self.boundaries, remote.boundaries);
-        join(&mut self.phrases, remote.phrases);
-        join(&mut self.words, remote.words);
-        trim(&mut self.candidates, LIMIT);
-        trim(&mut self.boundaries, LIMIT);
-        trim(&mut self.phrases, PHRASE_LIMIT);
     }
+    join(&mut state.candidates, remote.candidates);
+    join(&mut state.boundaries, remote.boundaries);
+    join(&mut state.phrases, remote.phrases);
+    join(&mut state.words, remote.words);
+    trim(&mut state.candidates, LIMIT);
+    trim(&mut state.boundaries, LIMIT);
+    trim(&mut state.phrases, PHRASE_LIMIT);
+}
 
-    fn changes(&self, before: &Self) -> Rows {
-        let mut changes = Rows::default();
-        for (key, (_, text)) in suffix(&self.candidates, &before.candidates) {
-            changes.candidates.push_back((key.clone(), text.clone()));
-        }
-        for (key, (_, split)) in suffix(&self.boundaries, &before.boundaries) {
-            let (left, right) = key.split_once('\t').unwrap();
-            changes.boundaries.push_back((left.into(), right.into(), *split));
-        }
-        for (text, (_, p)) in suffix(&self.phrases, &before.phrases) {
-            changes.phrases.push_back(Phrase {
-                reading: p.reading.clone(),
-                text: text.clone(),
-                confirmations: p.total(),
-                last_confirmed: p.last_confirmed,
-            });
-        }
-        changes
+fn changed_rows(state: &Snapshot, before: &Snapshot) -> Rows {
+    let mut changes = Rows::default();
+    for (key, (_, text)) in suffix(&state.candidates, &before.candidates) {
+        changes.candidates.push_back((key.clone(), text.clone()));
     }
+    for (key, (_, split)) in suffix(&state.boundaries, &before.boundaries) {
+        let (left, right) = key.split_once('\t').unwrap();
+        changes.boundaries.push_back((left.into(), right.into(), *split));
+    }
+    for (text, (_, p)) in suffix(&state.phrases, &before.phrases) {
+        changes.phrases.push_back(Phrase {
+            reading: p.reading.clone(),
+            text: text.clone(),
+            confirmations: p.total(),
+            last_confirmed: p.last_confirmed,
+        });
+    }
+    changes
 }
 
 // REPLACE promotes a row to newest. Replay only from the earliest change to
