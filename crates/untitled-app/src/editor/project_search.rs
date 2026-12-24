@@ -1,5 +1,5 @@
 mod archive_search;
-
+mod files;
 use std::{
     collections::HashMap,
     fmt::Write,
@@ -17,8 +17,9 @@ use std::{
 };
 
 use archive_search::{archived, conversations};
+use files::scan;
 use helix_core::Position;
-use untitled_search::{Hit, Literal, scan};
+use untitled_search::{Hit, Literal};
 use untitled_store::{chat, checkpoint};
 
 use super::{

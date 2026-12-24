@@ -3,8 +3,7 @@ use std::fs::write;
 use std::{
     cell::LazyCell,
     collections::HashMap,
-    io::{Error, Result},
-    ops::Range,
+    io::Result,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -12,71 +11,15 @@ use std::{
     },
 };
 
-use grep_matcher::Matcher;
-use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::{BinaryDetection, SearcherBuilder, sinks::UTF8};
 use ignore::WalkBuilder;
 #[cfg(test)]
 use tempfile::tempdir;
-use unicode_segmentation::UnicodeSegmentation;
+use untitled_search::{Hit, Literal};
 
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
-/// Zero-based line and grapheme column in the searched text.
-#[derive(Clone)]
-pub struct Hit {
-    pub path: Arc<Path>,
-    pub line: usize,
-    pub column: usize,
-    pub snippet: String,
-    /// UTF-8 byte range after trimming, clipping and replacing control characters.
-    pub highlight: Range<usize>,
-}
-
-pub struct Literal(RegexMatcher);
-
-impl Literal {
-    pub fn new(query: &str) -> Result<Self> {
-        RegexMatcherBuilder::new()
-            .fixed_strings(true)
-            .case_smart(true)
-            .build(query)
-            .map(Self)
-            .map_err(Error::other)
-    }
-    pub fn find(&self, text: &str) -> Option<Range<usize>> {
-        self.0.find(text.as_bytes()).unwrap().map(|m| m.start()..m.end())
-    }
-}
-
-impl Hit {
-    pub fn matched(path: Arc<Path>, line: usize, content: &str, range: Range<usize>) -> Self {
-        let at = range.start;
-        let column = content
-            .grapheme_indices(true)
-            .take_while(|&(i, _)| i <= at)
-            .count()
-            .saturating_sub(1);
-        let context = content[content.floor_char_boundary(at.saturating_sub(48))..].trim_start();
-        let start = content.len() - context.len();
-        let context = context.trim_end();
-        const LIMIT: usize = 120;
-        let mut snippet = String::with_capacity(context.len().min(LIMIT));
-        let mut highlight = 0..0;
-        for (i, c) in context.char_indices().take(LIMIT) {
-            snippet.push(if c.is_control() { ' ' } else { c });
-            if start + i < at {
-                highlight.start = snippet.len();
-            }
-            if start + i < range.end {
-                highlight.end = snippet.len();
-            }
-        }
-        Self { path, line, column, snippet, highlight }
-    }
-}
-
-pub fn scan(
+pub(super) fn scan(
     root: &Path,
     query: &str,
     open: &HashMap<PathBuf, Arc<String>>,
@@ -118,9 +61,9 @@ pub fn scan(
         });
         if let Some(text) = open.get(path) {
             remaining.retain(|p| *p != path);
-            let _ = searcher.search_slice(&matcher.0, text.as_bytes(), sink);
+            let _ = searcher.search_slice(matcher.regex(), text.as_bytes(), sink);
         } else if entry.metadata().is_ok_and(|m| m.len() <= MAX_FILE_BYTES) {
-            let _ = searcher.search_path(&matcher.0, path, sink);
+            let _ = searcher.search_path(matcher.regex(), path, sink);
         }
     }
     // A new or ignored file can still have a live tab in this workspace.

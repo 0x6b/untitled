@@ -10057,6 +10057,7 @@ dependencies = [
  "blake3",
  "crossterm",
  "dirs",
+ "grep-searcher",
  "helix-core",
  "ignore",
  "image",
@@ -10350,9 +10351,6 @@ version = "0.14.0"
 dependencies = [
  "grep-matcher",
  "grep-regex",
- "grep-searcher",
- "ignore",
- "tempfile",
  "unicode-segmentation",
 ]
 

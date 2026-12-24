@@ -7,9 +7,4 @@ license.workspace = true
 [dependencies]
 grep-matcher.workspace = true
 grep-regex.workspace = true
-grep-searcher.workspace = true
-ignore.workspace = true
 unicode-segmentation.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true

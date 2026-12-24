@@ -1,3 +1,3 @@
-mod scan;
+mod matcher;
 
-pub use scan::{Hit, Literal, scan};
+pub use matcher::{Hit, Literal};

@@ -14,6 +14,7 @@ base64.workspace = true
 blake3.workspace = true
 crossterm = { workspace = true, default-features = true }
 dirs.workspace = true
+grep-searcher.workspace = true
 helix-core.workspace = true
 ignore.workspace = true
 image.workspace = true
