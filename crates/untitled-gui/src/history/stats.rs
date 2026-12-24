@@ -16,9 +16,9 @@ use imara_diff::{Algorithm, Diff, InternedInput, Token};
 use rune::AppHandle;
 use unicode_segmentation::UnicodeSegmentation;
 use untitled_core::editor::archive::read;
-use untitled_vcs::{read_parent, read_version};
+use untitled_network::ProjectReader;
 
-use super::{HistoryFile, Version, Workspace, line_diff};
+use super::{HistoryFile, Version, Workspace, commit_text, line_diff};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Counts {
@@ -104,7 +104,12 @@ fn excerpts_show_only_the_first_changed_span() {
 impl Stats {
     // Only virtual rows requested by the tree enqueue work. One reader per panel
     // keeps rapid scrolling from starting a thread for every revision.
-    pub(super) fn start(db: PathBuf, scan: &Arc<()>, handle: AppHandle<Workspace>) -> Self {
+    pub(super) fn start(
+        db: PathBuf,
+        scan: &Arc<()>,
+        handle: AppHandle<Workspace>,
+        reader: Option<ProjectReader>,
+    ) -> Self {
         let (queue, requests) = channel::<StatsRequest>();
         let ticket = Arc::downgrade(scan);
         spawn(move || {
@@ -120,7 +125,10 @@ impl Stats {
                     let local_only = matches!(version, Version::Local(_));
                     let (before, after) = match version {
                         Version::Local(id) => (local(parent)?, local(id)?),
-                        Version::Commit(v) => (read_parent(path, &v)?, read_version(path, &v)?),
+                        Version::Commit(v) => (
+                            commit_text(reader.as_ref(), path, &v, true)?,
+                            commit_text(reader.as_ref(), path, &v, false)?,
+                        ),
                         Version::Current => unreachable!(),
                     };
                     let input = InternedInput::new(before.as_str(), after.as_str());

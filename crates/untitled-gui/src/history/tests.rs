@@ -1,3 +1,7 @@
+#[cfg(test)]
+use std::process::Command;
+#[cfg(test)]
+use std::thread::spawn;
 use std::{
     fs,
     sync::Arc,
@@ -10,6 +14,8 @@ use jiff::Timestamp;
 #[cfg(test)]
 use jiff::ZonedDateTime;
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
+#[cfg(test)]
+use tokio::runtime::Builder;
 use untitled_core::test_support::tempdir;
 
 #[cfg(test)]
@@ -235,6 +241,192 @@ fn wait(rt: &mut Runtime<Workspace>, ready: impl Fn(&mut Workspace) -> bool) {
         rt.drain_headless_handle_updates();
     }
     rt.frame(0.1);
+}
+
+#[test]
+fn peer_history_previews_only_visible_owner_versions() {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    use untitled_network::Network;
+
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("Spring Book");
+    fs::create_dir(&root).unwrap();
+    let git = |args: &[&str]| {
+        let result = Command::new("git")
+            .current_dir(&root)
+            .args([
+                "-c",
+                "user.name=Writer",
+                "-c",
+                "user.email=writer@example.com",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        String::from_utf8(result.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-b", "main", "--template="]);
+    let path = root.join("chapter.md");
+    let first = "# Spring\n\nThe river is quiet.\n";
+    let second = "# Spring\n\nThe river is quiet at dawn.\n";
+    fs::write(&path, first).unwrap();
+    for name in [".private.md", "ignored.md", "notes.txt"] {
+        fs::write(root.join(name), "not shared").unwrap();
+    }
+    git(&["add", "-f", "."]);
+    git(&["commit", "-m", "First draft"]);
+    fs::write(root.join(".gitignore"), "ignored.md\n").unwrap();
+    fs::write(&path, second).unwrap();
+    git(&["commit", "-am", "At dawn"]);
+    let head = git(&["rev-parse", "HEAD"]);
+    fs::write(&path, "# Spring\n\nThe river is bright at dawn.\n").unwrap();
+    let db = dir.path().join("client.sqlite");
+    let mut client = Session::open_locked(&db, vec![], |_| {}).unwrap();
+    let mut owner =
+        Session::open_locked(&dir.path().join("owner.sqlite"), vec![root.clone()], |_| {}).unwrap();
+    let (mut net, mut peer) = Network::pair();
+    client.enable_test_peer();
+    owner.enable_test_peer();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut poll = |client: &mut Session, ready: fn(&mut Session) -> bool| {
+        while !ready(client) {
+            assert!(Instant::now() < deadline, "{}", client.active().msg);
+            owner.poll_network(&mut peer);
+            client.poll_network(&mut net);
+            sleep(Duration::from_millis(2));
+        }
+    };
+    poll(&mut client, |s| s.workspace_choices().len() > 1);
+    client.select_workspace(1).unwrap();
+    poll(&mut client, |s| s.active().select_picker_row(0));
+    client.workspace_key(KeyCode::Enter, KeyModifiers::NONE);
+    poll(&mut client, |s| s.active().title() == "chapter.md");
+    client.display.files_width = Some(390.);
+    let mut rt = app(client, db, None).headless_runtime((1100., 640.), Env::new(true, 1.));
+    rt.state.network = net;
+    rt.frame(0.1);
+    panel_key(&mut rt, 'h');
+    let mut pump = |rt: &mut Runtime<Workspace>, ready: fn(&History) -> bool| {
+        while !ready(&rt.state.history) {
+            assert!(Instant::now() < deadline);
+            owner.poll_network(&mut peer);
+            rt.drain_headless_handle_updates();
+            sleep(Duration::from_millis(2));
+        }
+        rt.frame(0.1);
+    };
+    pump(&mut rt, |h| !h.scanning && !h.local.is_empty());
+    let h = &mut rt.state.history;
+    assert_eq!(h.commits.len(), 2, "{:?}", h.vcs_error);
+    assert!(h.commits.iter().all(|(p, _)| p == std::path::Path::new("chapter.md")));
+    let id = format!("git:{head}:\"chapter.md\"");
+    h.tree.select(&id);
+    for (key, expected) in [
+        ("p", second),
+        ("D", "+The river is bright at dawn."),
+        ("d", "-The river is quiet.\n+The river is quiet at dawn."),
+    ] {
+        rt.key(KeyEvent { key: Key::Text(key.into()), mods: Mods::NONE });
+        rt.frame(0.1);
+        pump(&mut rt, |h| h.content.is_some());
+        let text = rt.state.history.content.as_ref().unwrap().as_ref().unwrap();
+        assert!(text.contains(expected), "{text}");
+    }
+    // Even an existing commit containing this path isn't a version if unreachable.
+    let other = git(&["commit-tree", "HEAD^{tree}", "-m", "Unrelated history"]);
+    let reader = rt.state.history.reader.clone().unwrap();
+    let version = format!("git:{head}");
+    let denied = spawn(move || {
+        let runtime = Builder::new_current_thread().build().unwrap();
+        for (path, id) in [
+            ("chapter.md", format!("git:{other}")),
+            ("ignored.md", version.clone()),
+            ("../chapter.md", version),
+        ] {
+            assert!(runtime.block_on(reader.revision(path, &id, false)).is_err());
+        }
+    });
+    while !denied.is_finished() {
+        assert!(Instant::now() < deadline);
+        owner.poll_network(&mut peer);
+        sleep(Duration::from_millis(2));
+    }
+    denied.join().unwrap();
+    assert_eq!(git(&["rev-parse", "HEAD"]), head);
+}
+
+#[test]
+fn peer_history_restores_a_cached_revision_without_writing_the_owner() {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    use untitled_network::Network;
+
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("Spring Book");
+    fs::create_dir(&root).unwrap();
+    let path = root.join("chapter.md");
+    let first = "# Spring\n\nThe river is quiet.\n";
+    let second = "# Spring\n\nThe river is quiet at dawn.\n";
+    fs::write(&path, first).unwrap();
+    let db = dir.path().join("client.sqlite");
+    let mut client = Session::open_locked(&db, vec![], |_| {}).unwrap();
+    let mut owner =
+        Session::open_locked(&dir.path().join("owner.sqlite"), vec![root, path.clone()], |_| {})
+            .unwrap();
+    let (mut net, mut peer) = Network::pair();
+    client.enable_test_peer();
+    owner.enable_test_peer();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut poll = |client: &mut Session, ready: fn(&mut Session) -> bool| {
+        while !ready(client) {
+            assert!(Instant::now() < deadline, "{}", client.active().msg);
+            owner.poll_network(&mut peer);
+            client.poll_network(&mut net);
+            sleep(Duration::from_millis(2));
+        }
+    };
+    poll(&mut client, |s| s.workspace_choices().len() > 1);
+    client.select_workspace(1).unwrap();
+    poll(&mut client, |s| s.active().select_picker_row(0));
+    client.workspace_key(KeyCode::Enter, KeyModifiers::NONE);
+    poll(&mut client, |s| s.active().title() == "chapter.md");
+    drop((net, peer, owner));
+    fs::write(&path, "Owner changed independently").unwrap();
+    client.active().apply_format(second);
+    client.persist(&db).unwrap();
+    let mut rt = app(client, db, None).headless_runtime((1000., 650.), Env::new(true, 1.));
+    rt.frame(0.1);
+    panel_key(&mut rt, 'h');
+    wait(&mut rt, |s| s.history.local.len() == 2);
+    assert!(rt.find("history-panel").is_some());
+    assert!(rt.state.history.commits.is_empty());
+    for key in ["j", "j", "l", "j", "j", "D"] {
+        rt.key(KeyEvent { key: Key::Text(key.into()), mods: Mods::NONE });
+        rt.frame(0.1);
+    }
+    wait(&mut rt, |s| s.history.content.is_some());
+    assert!(
+        rt.state
+            .history
+            .content
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .contains("+The river is quiet at dawn.")
+    );
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods { shift: true, ..Mods::NONE },
+    });
+    rt.frame(0.1);
+    wait(&mut rt, |s| s.session.get_mut().active().buffer.text() == first);
+    assert_eq!(fs::read_to_string(path).unwrap(), "Owner changed independently");
+    rt.key(KeyEvent { key: Key::Text("u".into()), mods: Mods::NONE });
+    rt.frame(0.1);
+    assert_eq!(rt.state.session.get_mut().active().buffer.text(), second);
 }
 
 #[test]
