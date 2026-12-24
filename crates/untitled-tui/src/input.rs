@@ -20,12 +20,12 @@ use untitled_core::{
     editor::{
         DocumentId,
         named::{ClipboardRequest, Outcome},
+        presentation::TabOrder,
         session::Session,
     },
     watch::sync_on_focus,
 };
 use untitled_host::{clipboard::RichClipboard, runtime_log::failure};
-use untitled_presentation::TabOrder;
 
 use crate::{checkpoint::Checkpoint, render::Frame};
 

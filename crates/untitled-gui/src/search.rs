@@ -75,14 +75,16 @@ pub(super) fn panel(
             s.session.get_mut().active().focus_search_input();
             s.changed(tx);
         });
-    let filter = Button::new(search_filter(ed))
+    let filter = Button::new(search_filter(ed.search_filter()))
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Small)
         .on_press(|s: &mut Workspace, tx: &mut Tx| dispatch(s, Key::Tab, Mods::NONE, tx))
         .build(kit)
         .key("search-filter")
         .help("Change source (Tab / Shift+Tab)");
-    let mut status = search_status(ed);
+    let mut status = ed
+        .search_progress()
+        .map_or_else(String::new, |p| search_status(p.matches, p.pending(), p.failed, p.status));
     if ed.search_results_focused() {
         status.push_str(" · q Ed · y/Y links");
     }

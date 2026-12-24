@@ -27,6 +27,7 @@ use untitled_assistant::definitions::Definitions;
 use untitled_core::{
     editor::{
         DocumentId, Pending,
+        presentation::TabOrder,
         remote::SessionIdentity,
         session::{LastTab, Session, WorkspaceId},
     },
@@ -36,7 +37,6 @@ use untitled_host::{
     clipboard::RichClipboard, runtime_log::failure, startup::Weather, watch::DiskWatch,
 };
 use untitled_network::Network;
-use untitled_presentation::TabOrder;
 
 use crate::{
     chat::Chat,

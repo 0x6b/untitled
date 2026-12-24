@@ -2814,7 +2814,9 @@ mod tests {
         });
         rt.frame(0.1);
         assert_eq!(
-            untitled_presentation::search_filter(rt.state.session.get_mut().active()),
+            untitled_presentation::search_filter(
+                rt.state.session.get_mut().active().search_filter()
+            ),
             "Chat"
         );
         rt.key(KeyEvent {

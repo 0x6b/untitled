@@ -796,7 +796,8 @@ impl Workspace {
             );
         }
         if display.is_none()
-            && let Some(row) = startup_clock_row(ed, ed.wrap_cols, rows)
+            && ed.show_startup()
+            && let Some(row) = startup_clock_row(ed.wrap_cols, rows)
         {
             let (clock, next) = clock();
             cx.wake_at_wall_time(SystemTime::now() + next);

@@ -1,8 +1,18 @@
 use std::collections::HashMap;
 
-use untitled_core::editor::{
-    DocumentId, context::CloseTargets, named::TabCommand, session::Session,
+use super::{
+    DocumentId, Editor, Mode, Pending, context::CloseTargets, named::TabCommand, session::Session,
 };
+
+impl Editor {
+    pub fn show_startup(&self) -> bool {
+        self.ghosttext_source.is_none()
+            && self.path.as_os_str().is_empty()
+            && self.buffer.text().is_empty()
+            && matches!(self.mode(), Mode::Normal | Mode::Insert)
+            && self.pending() == Pending::None
+    }
+}
 
 /// Per-window order. Session indices can change when another document closes.
 #[derive(Default)]
@@ -78,4 +88,25 @@ impl TabOrder {
         }
         None
     }
+}
+
+#[test]
+fn startup_screen_appears_in_each_empty_scratch() -> std::io::Result<()> {
+    let mut s = Session::default();
+    s.add(None)?;
+    let first = s.active();
+    assert!(first.show_startup());
+    first.set_mode(Mode::Insert);
+    assert!(first.show_startup());
+    first.replace(0, 0, "x");
+    first.set_mode(Mode::Normal);
+    assert!(!first.show_startup());
+    s.add(None)?;
+    let numbered = s.active();
+    assert_eq!(numbered.title(), "[scratch 2]");
+    assert!(numbered.show_startup());
+    numbered.set_mode(Mode::Insert);
+    numbered.replace(0, 0, "x");
+    assert!(!numbered.show_startup());
+    Ok(())
 }

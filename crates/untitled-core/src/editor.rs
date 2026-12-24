@@ -13,6 +13,7 @@ mod owner;
 pub mod panes;
 use panes::{Axis, Panes};
 mod picker;
+pub mod presentation;
 mod project_search;
 mod prompt;
 pub mod remote;

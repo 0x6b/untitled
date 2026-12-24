@@ -1,4 +1,4 @@
-use untitled_core::editor::{Editor, PickerStatus, SearchFilter, SearchSource};
+use untitled_core::editor::{PickerStatus, SearchFilter, SearchSource};
 
 pub fn picker_message(status: PickerStatus) -> &'static str {
     match status {
@@ -13,8 +13,8 @@ pub fn picker_message(status: PickerStatus) -> &'static str {
     }
 }
 
-pub fn search_filter(ed: &Editor) -> &'static str {
-    match ed.search_filter() {
+pub fn search_filter(filter: SearchFilter) -> &'static str {
+    match filter {
         SearchFilter::All => "All",
         SearchFilter::Files => "Files",
         SearchFilter::Scratch => "Scratch",
@@ -34,21 +34,25 @@ fn source_name(source: SearchSource) -> &'static str {
     }
 }
 
-pub fn search_status(ed: &Editor) -> String {
-    let Some(progress) = ed.search_progress() else { return String::new() };
-    let mut text = match progress.matches {
+pub fn search_status(
+    matches: usize,
+    pending: impl Iterator<Item = (SearchSource, bool)>,
+    failed: &[SearchSource],
+    status: PickerStatus,
+) -> String {
+    let mut text = match matches {
         0 => String::new(),
         1 => "1 match".to_owned(),
         n => format!("{n} matches"),
     };
-    for (source, paused) in progress.pending() {
+    for (source, paused) in pending {
         if !text.is_empty() {
             text.push_str(" · ");
         }
         text.push_str(source_name(source));
         text.push(if paused { '+' } else { '…' });
     }
-    for (index, &source) in progress.failed.iter().enumerate() {
+    for (index, &source) in failed.iter().enumerate() {
         if index == 0 {
             text.push_str(if text.is_empty() { "Failed: " } else { " · Failed: " });
         } else {
@@ -56,5 +60,5 @@ pub fn search_status(ed: &Editor) -> String {
         }
         text.push_str(source_name(source));
     }
-    if text.is_empty() { picker_message(progress.status).into() } else { text }
+    if text.is_empty() { picker_message(status).into() } else { text }
 }

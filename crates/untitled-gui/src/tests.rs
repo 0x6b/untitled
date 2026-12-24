@@ -2142,7 +2142,10 @@ fn global_search_replaces_explorer_and_navigates_without_opening_on_single_click
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.1);
-    assert_eq!(untitled_presentation::search_filter(rt.state.session.get_mut().active()), "Files");
+    assert_eq!(
+        untitled_presentation::search_filter(rt.state.session.get_mut().active().search_filter()),
+        "Files"
+    );
     rt.key(KeyEvent {
         key: Key::Text("猫".into()),
         mods: rune::Mods::NONE,
@@ -2192,7 +2195,7 @@ fn global_search_replaces_explorer_and_navigates_without_opening_on_single_click
     });
     finish_search(&mut rt);
     let ed = rt.state.session.get_mut().active();
-    assert_eq!(untitled_presentation::search_filter(ed), "Files");
+    assert_eq!(untitled_presentation::search_filter(ed.search_filter()), "Files");
     assert_eq!(ed.cmd, "猫");
     assert_eq!(ed.picker_page().unwrap().count, 2);
     for key in [Key::Right, Key::Text("p".into())] {

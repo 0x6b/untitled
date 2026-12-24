@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use untitled_core::editor::{DocumentId, Editor, TextVersion, is_json};
+use untitled_core::editor::{DocumentId, TextVersion};
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct HighlightRequest {
@@ -11,11 +11,16 @@ pub struct HighlightRequest {
 }
 
 impl HighlightRequest {
-    pub fn new(editor: &Editor, visible: Range<usize>) -> Self {
+    pub fn new(
+        document: &DocumentId,
+        version: &TextVersion,
+        json: bool,
+        visible: Range<usize>,
+    ) -> Self {
         Self {
-            document: editor.buffer.document_id().clone(),
-            version: editor.buffer.text_version().clone(),
-            json: is_json(&editor.path),
+            document: document.clone(),
+            version: version.clone(),
+            json,
             visible,
         }
     }

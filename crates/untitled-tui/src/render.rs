@@ -27,9 +27,10 @@ use unicode_width::UnicodeWidthStr;
 use untitled_core::editor::PickerStatus;
 use untitled_core::{
     editor::{
-        Editor, KeyHelp, MenuRow, Mode, Pending, PickerPage, PickerRow,
+        Editor, KeyHelp, MenuRow, Mode, Pending, PickerPage, PickerRow, is_json,
         named::{PrefixCommand, command_bindings},
         panes::Panes,
+        presentation::TabOrder,
         session::Session,
     },
     theme::{HighlightCache, Theme},
@@ -37,8 +38,8 @@ use untitled_core::{
 use untitled_host::startup::clock;
 use untitled_layout::{candidate_panel, whitespace_mark};
 use untitled_presentation::{
-    HighlightRequest, TabOrder, cursor_details, menu_label, mode_badge, picker_message,
-    search_filter, search_status, startup_clock_row, tab_title,
+    HighlightRequest, cursor_details, menu_label, mode_badge, picker_message, search_filter,
+    search_status, startup_clock_row, tab_title,
 };
 
 #[derive(Default)]
@@ -109,7 +110,16 @@ fn tab_bar(session: &Session, order: &TabOrder, width: usize, theme: &Theme) -> 
         .unwrap_or_default();
     let labels: Vec<_> = tabs
         .iter()
-        .map(|&i| format!(" {} ", tab_title(session, &session.tabs[i])))
+        .map(|&i| {
+            let ed = &session.tabs[i];
+            let title = tab_title(
+                &ed.title(),
+                ed.buffer.is_dirty(),
+                ed.disk_conflict,
+                session.remote_status(ed),
+            );
+            format!(" {title} ")
+        })
         .collect();
     let mut start = active;
     let mut spare =
@@ -332,8 +342,10 @@ fn draw(
                 context.push(TerminalRow {
                     label: format!(
                         "{} (Tab) · {}{}",
-                        search_filter(ed),
-                        search_status(ed),
+                        search_filter(ed.search_filter()),
+                        ed.search_progress().map_or_else(String::new, |p| {
+                            search_status(p.matches, p.pending(), p.failed, p.status)
+                        }),
                         if ed.search_results_focused() {
                             " · p preview · y link · Y permalink"
                         } else {
@@ -396,7 +408,12 @@ fn draw(
     let source = |at| display.as_ref().map_or((at, None), |d| d.source(at));
     let visible = cells.visible_bytes(top, rows);
     let visible = source(visible.start).0..source(visible.end).0;
-    let request = HighlightRequest::new(ed, visible);
+    let request = HighlightRequest::new(
+        ed.buffer.document_id(),
+        ed.buffer.text_version(),
+        is_json(&ed.path),
+        visible,
+    );
     if colors.requested.as_ref() != Some(&request) {
         colors.spans =
             colors
@@ -531,7 +548,8 @@ fn draw(
     }
     let mut clock_deadline = None;
     if display.is_none()
-        && let Some(row) = startup_clock_row(ed, w - margin, menu_top)
+        && ed.show_startup()
+        && let Some(row) = startup_clock_row(w - margin, menu_top)
     {
         let (clock, next) = clock();
         clock_deadline = Some(Instant::now() + next);

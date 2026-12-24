@@ -176,7 +176,12 @@ impl Metrics {
             .key("new");
         let items = state.tab_order.displayed(session).into_iter().map(|i| {
             let ed = &session.tabs[i];
-            let mut title = tab_title(session, ed);
+            let mut title = tab_title(
+                &ed.title(),
+                ed.buffer.is_dirty(),
+                ed.disk_conflict,
+                session.remote_status(ed),
+            );
             let avatar = if ed.ghosttext_source.is_some() && !ed.ghosttext_connected {
                 title.drain(..title.len() - title.trim_start_matches('👻').len());
                 el().size(16., 16.)

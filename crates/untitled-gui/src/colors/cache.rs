@@ -1,6 +1,9 @@
 use std::{mem::take, ops::Range};
 
-use untitled_core::{editor::Editor, theme::HighlightCache};
+use untitled_core::{
+    editor::{Editor, is_json},
+    theme::HighlightCache,
+};
 use untitled_presentation::HighlightRequest;
 
 #[derive(Default)]
@@ -26,7 +29,12 @@ impl PaneColors {
         editor: &Editor,
         visible: Range<usize>,
     ) -> Option<HighlightRequest> {
-        let next = HighlightRequest::new(editor, visible.clone());
+        let next = HighlightRequest::new(
+            editor.buffer.document_id(),
+            editor.buffer.text_version(),
+            is_json(&editor.path),
+            visible.clone(),
+        );
         if self.requested.as_ref() != Some(&next) {
             let text = &editor.buffer.text()[visible.clone()];
             if let Some(old) = &self.requested
