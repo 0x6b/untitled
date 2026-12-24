@@ -20,9 +20,9 @@ use rune_kit::{Kit, ScrollBar, SidebarHeader};
 #[cfg(feature = "textlint")]
 use tokio::runtime::Builder;
 use unicode_segmentation::UnicodeSegmentation;
+use untitled_app::editor::{Editor, named::GuiCommand};
 use untitled_assistant::ed::decide_review;
 pub(crate) use untitled_assistant::ed::{Review, ReviewForm};
-use untitled_core::editor::{Editor, named::GuiCommand};
 use untitled_review::{ChangeSet, Fix, Status, changes};
 use untitled_store::chat::Decision;
 use untitled_workspace::ReviewBatch;

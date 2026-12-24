@@ -10050,6 +10050,50 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
 
 [[package]]
+name = "untitled-app"
+version = "0.14.0"
+dependencies = [
+ "base64 0.23.1",
+ "blake3",
+ "crossterm",
+ "dirs",
+ "helix-core",
+ "ignore",
+ "image",
+ "jiff 1.1.1",
+ "notify",
+ "nucleo-matcher",
+ "percent-encoding",
+ "pulldown-cmark 0.13.6",
+ "regex-cursor",
+ "rustix 1.1.7",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "sha1",
+ "tempfile",
+ "tokio",
+ "tree-sitter",
+ "unicode-segmentation",
+ "untitled-core",
+ "untitled-format",
+ "untitled-history",
+ "untitled-ime",
+ "untitled-layout",
+ "untitled-network",
+ "untitled-presentation",
+ "untitled-search",
+ "untitled-store",
+ "untitled-sync",
+ "untitled-syntax",
+ "untitled-text",
+ "untitled-vcs",
+ "untitled-workspace",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "untitled-assistant"
 version = "0.14.0"
 dependencies = [
@@ -10063,7 +10107,7 @@ dependencies = [
  "serde_yaml_ng",
  "tempfile",
  "unicode-segmentation",
- "untitled-core",
+ "untitled-app",
  "untitled-markdown",
  "untitled-network",
  "untitled-openai",
@@ -10092,7 +10136,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tower",
- "untitled-core",
+ "untitled-app",
  "untitled-markdown",
  "untitled-store",
  "uuid",
@@ -10103,42 +10147,15 @@ dependencies = [
 name = "untitled-core"
 version = "0.14.0"
 dependencies = [
- "base64 0.23.1",
- "blake3",
- "crossterm",
- "dirs",
  "helix-core",
- "ignore",
- "image",
- "jiff 1.1.1",
- "notify",
- "nucleo-matcher",
- "percent-encoding",
- "pulldown-cmark 0.13.6",
- "regex-cursor",
- "rustix 1.1.7",
- "schemars 1.2.3",
  "serde",
- "serde_json",
- "sha1",
- "tempfile",
- "tokio",
  "tree-sitter",
  "tree-sitter-md",
  "unicode-segmentation",
- "untitled-format",
  "untitled-history",
- "untitled-ime",
  "untitled-layout",
- "untitled-network",
- "untitled-search",
- "untitled-store",
- "untitled-sync",
  "untitled-syntax",
  "untitled-text",
- "untitled-vcs",
- "untitled-workspace",
- "url",
  "uuid",
 ]
 
@@ -10198,9 +10215,9 @@ dependencies = [
  "ttf-parser",
  "unicode-segmentation",
  "unicode-width 0.2.3",
+ "untitled-app",
  "untitled-assistant",
  "untitled-backup",
- "untitled-core",
  "untitled-ghosttext",
  "untitled-host",
  "untitled-layout",
@@ -10312,6 +10329,7 @@ dependencies = [
 name = "untitled-presentation"
 version = "0.14.0"
 dependencies = [
+ "serde",
  "untitled-core",
 ]
 
@@ -10322,6 +10340,7 @@ dependencies = [
  "crossterm",
  "imara-diff",
  "unicode-segmentation",
+ "untitled-app",
  "untitled-core",
 ]
 
@@ -10404,7 +10423,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "unicode-segmentation",
- "untitled-core",
+ "untitled-app",
  "untitled-markdown",
  "untitled-review",
  "untitled-store",
@@ -10419,9 +10438,9 @@ dependencies = [
  "terminal-colorsaurus",
  "unicode-segmentation",
  "unicode-width 0.2.3",
+ "untitled-app",
  "untitled-assistant",
  "untitled-backup",
- "untitled-core",
  "untitled-host",
  "untitled-layout",
  "untitled-network",

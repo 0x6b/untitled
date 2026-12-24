@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use untitled_core::editor::{Editor, TextVersion, markdown::MarkdownMap, remote::ProjectImages};
+use untitled_app::editor::{Editor, TextVersion, markdown::MarkdownMap, remote::ProjectImages};
 use untitled_layout::Layout;
 
 use crate::inline_images::ImageLinks;

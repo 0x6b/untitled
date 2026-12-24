@@ -16,7 +16,7 @@ use crossterm::{
     },
     execute,
 };
-use untitled_core::{
+use untitled_app::{
     editor::{
         DocumentId,
         named::{ClipboardRequest, Outcome},
@@ -436,7 +436,7 @@ fn enter_outdents_only_blank_lines_unless_shift_is_held() {
 #[test]
 fn commands_work_without_modified_keys_and_only_plain_y_discards() {
     use crossterm::event::KeyEvent;
-    use untitled_core::editor::named::WorkspaceCommand;
+    use untitled_app::editor::named::WorkspaceCommand;
 
     let mut input = Input::default();
     let mut session = Session::default();

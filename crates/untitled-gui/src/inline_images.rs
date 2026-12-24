@@ -14,7 +14,7 @@ use rune::{
 pub use shared::*;
 use shared::{IMAGE_RUNTIME, decode_clipboard, image_source, paste_image};
 use tokio::sync::Semaphore;
-use untitled_core::{
+use untitled_app::{
     editor::{Editor, session::Session},
     theme::Theme,
 };

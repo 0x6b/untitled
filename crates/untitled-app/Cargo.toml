@@ -1,0 +1,56 @@
+[package]
+name = "untitled-app"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+
+[features]
+default = ["ime"]
+ime = ["dep:untitled-ime", "untitled-network/ime"]
+test-support = []
+
+[dependencies]
+base64.workspace = true
+blake3.workspace = true
+crossterm = { workspace = true, default-features = true }
+dirs.workspace = true
+helix-core.workspace = true
+ignore.workspace = true
+image.workspace = true
+jiff.workspace = true
+notify.workspace = true
+nucleo-matcher.workspace = true
+percent-encoding.workspace = true
+pulldown-cmark.workspace = true
+regex-cursor.workspace = true
+schemars.workspace = true
+serde = { workspace = true, features = ["rc"] }
+serde_json.workspace = true
+sha1.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+tree-sitter.workspace = true
+unicode-segmentation.workspace = true
+untitled-core.workspace = true
+untitled-format.workspace = true
+untitled-history.workspace = true
+untitled-ime = { workspace = true, optional = true }
+untitled-layout.workspace = true
+untitled-network.workspace = true
+untitled-presentation.workspace = true
+untitled-workspace.workspace = true
+untitled-search.workspace = true
+untitled-store.workspace = true
+untitled-sync.workspace = true
+untitled-syntax.workspace = true
+untitled-text.workspace = true
+untitled-vcs.workspace = true
+url.workspace = true
+uuid = { workspace = true, features = ["serde"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+rustix.workspace = true
+
+[dev-dependencies]
+untitled-network = { workspace = true, features = ["test-support"] }
+untitled-store = { workspace = true, features = ["inspection"] }

@@ -14,7 +14,7 @@ serde_json = { workspace = true, features = ["raw_value"] }
 serde_yaml_ng.workspace = true
 tempfile.workspace = true
 unicode-segmentation.workspace = true
-untitled-core.workspace = true
+untitled-app.workspace = true
 untitled-markdown.workspace = true
 untitled-workspace.workspace = true
 untitled-openai.workspace = true
@@ -26,6 +26,6 @@ uuid.workspace = true
 
 [dev-dependencies]
 crossterm.workspace = true
-untitled-core = { workspace = true, features = ["ime", "test-support"] }
+untitled-app = { workspace = true, features = ["ime", "test-support"] }
 untitled-network = { workspace = true, features = ["test-support"] }
 untitled-tools = { workspace = true, features = ["test-support"] }

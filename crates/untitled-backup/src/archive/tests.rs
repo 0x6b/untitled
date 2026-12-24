@@ -8,7 +8,7 @@ use std::{fs, io, result::Result};
 use serde_json::to_vec;
 use tempfile::tempdir;
 #[cfg(test)]
-use untitled_core::editor;
+use untitled_app::editor;
 
 use super::*;
 

@@ -1,7 +1,7 @@
 use std::fs;
 
 use tempfile::tempdir;
-use untitled_core::editor::{Editor, session::Session};
+use untitled_app::editor::{Editor, session::Session};
 
 use super::*;
 

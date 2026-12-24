@@ -43,9 +43,7 @@ use cli::startup;
 use context::Menu;
 use crossterm::event::{KeyCode as K, KeyModifiers as Mods};
 use ipc::{Endpoint, forward};
-use untitled_assistant::{ed::worker, remote::handle};
-use untitled_backup::lock_editor;
-use untitled_core::{
+use untitled_app::{
     editor::{
         DocumentId, Mode,
         named::GuiCommand,
@@ -54,6 +52,8 @@ use untitled_core::{
     },
     watch::sync,
 };
+use untitled_assistant::{ed::worker, remote::handle};
+use untitled_backup::lock_editor;
 use untitled_host::runtime_log::{debug, failure};
 use workspace::{OS_IME, Panel, SidebarFocus, Workspace, app};
 

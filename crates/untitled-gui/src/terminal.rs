@@ -31,7 +31,7 @@ use rune::WheelEvent;
 use rune::{AppHandle, Color, El, Ime, ImePurpose, Tx, el, text};
 use rune_kit::{Kit, SidebarHeader};
 #[cfg(windows)]
-use untitled_core::wsl::directory_args;
+use untitled_app::wsl::directory_args;
 
 #[cfg(test)]
 use super::tests::editor;

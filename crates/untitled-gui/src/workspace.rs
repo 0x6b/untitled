@@ -23,8 +23,7 @@ use dirs::config_dir;
 use disk::DeferredSync;
 use rune::{App, AppHandle, AppSpec, KeyboardDispatch, Titlebar, Tx, text::set_language};
 use rune_kit::shell::TabDragState;
-use untitled_assistant::definitions::Definitions;
-use untitled_core::{
+use untitled_app::{
     editor::{
         DocumentId, Pending,
         presentation::TabOrder,
@@ -33,6 +32,7 @@ use untitled_core::{
     },
     watch::sync,
 };
+use untitled_assistant::definitions::Definitions;
 use untitled_host::{
     clipboard::RichClipboard, runtime_log::failure, startup::Weather, watch::DiskWatch,
 };

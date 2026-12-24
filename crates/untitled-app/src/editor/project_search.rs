@@ -116,34 +116,7 @@ fn local_scan(
     })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SearchFilter {
-    All,
-    Files,
-    Scratch,
-    AllScratch,
-    History,
-    Chat,
-}
-
-impl SearchFilter {
-    pub(super) fn cycle(self, backwards: bool) -> Self {
-        use SearchFilter::*;
-        const ORDER: [SearchFilter; 6] = [All, Files, Scratch, AllScratch, History, Chat];
-        let index = ORDER.iter().position(|&filter| filter == self).unwrap();
-        let step = if backwards { ORDER.len() - 1 } else { 1 };
-        ORDER[(index + step) % ORDER.len()]
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SearchSource {
-    Tabs,
-    Files,
-    Scratch,
-    History,
-    Chat,
-}
+pub use untitled_presentation::{SearchFilter, SearchSource};
 
 struct Scope {
     db: PathBuf,

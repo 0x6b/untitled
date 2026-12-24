@@ -8,9 +8,9 @@ use std::{io::Result, path::PathBuf};
 
 use app::run;
 use clap::Parser;
+use untitled_app::editor::{headless, remote::register_assistant};
 use untitled_assistant::remote::handle;
 use untitled_backup::{Options, lock_editor};
-use untitled_core::editor::{headless, remote::register_assistant};
 use untitled_host::runtime_log::{LogOptions, debug};
 
 #[derive(Parser)]

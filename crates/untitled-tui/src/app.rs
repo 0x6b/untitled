@@ -13,7 +13,7 @@ use crossterm::{
     execute,
     terminal::SetTitle,
 };
-use untitled_core::{
+use untitled_app::{
     editor::{
         named::Outcome,
         remote::SessionIdentity,

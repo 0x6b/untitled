@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+#[cfg(test)]
+use std::io::Result;
 
 use super::{
     DocumentId, Editor, Mode, Pending, context::CloseTargets, named::TabCommand, session::Session,
@@ -91,7 +93,7 @@ impl TabOrder {
 }
 
 #[test]
-fn startup_screen_appears_in_each_empty_scratch() -> std::io::Result<()> {
+fn startup_screen_appears_in_each_empty_scratch() -> Result<()> {
     let mut s = Session::default();
     s.add(None)?;
     let first = s.active();

@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use untitled_core::editor::{DocumentId, TextVersion};
+use untitled_core::{DocumentId, TextVersion};
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct HighlightRequest {

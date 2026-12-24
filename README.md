@@ -54,7 +54,7 @@ To edit browser text fields in the desktop editor, see the [GhostText build and 
 
 See the [usage guide](docs/USAGE.md) for commands, [tabs](docs/USAGE.md#tabs), and [mouse controls](docs/USAGE.md#mouse-controls). The [Helix keymap reference](docs/KEYMAP.md) lists supported keys and differences from Helix.
 
-For source builds, see the [terminal editor](crates/untitled-tui/README.md), [desktop editor](crates/untitled-gui/README.md), or [shared library](crates/untitled-core/README.md). Add `--no-default-features` to omit the built-in IME and its dictionary; in the desktop build this also disables textlint unless you add `--features textlint`.
+For source builds, see the [terminal editor](crates/untitled-tui/README.md), [desktop editor](crates/untitled-gui/README.md), or [shared application library](crates/untitled-app/README.md). Add `--no-default-features` to omit the built-in IME and its dictionary; in the desktop build this also disables textlint unless you add `--features textlint`.
 
 ## Back up and restore
 

@@ -7,7 +7,7 @@ use std::{
 };
 
 pub use decisions::Decision;
-use untitled_core::editor::{Buffer, DocumentId, TrackedRanges};
+use untitled_core::{Buffer, DocumentId, TrackedRanges};
 
 use crate::model::{ChangeSet, Finding, Proposal};
 

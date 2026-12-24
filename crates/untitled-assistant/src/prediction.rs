@@ -1,6 +1,6 @@
 use std::sync::{Arc, Weak};
 
-use untitled_core::editor::{DocumentId, Editor, TextVersion};
+use untitled_app::editor::{DocumentId, Editor, TextVersion};
 use untitled_openai::choose_phrase;
 
 #[derive(Clone)]
@@ -174,7 +174,7 @@ mod tests {
     #[cfg(test)]
     use crossterm::event::KeyModifiers;
     use tempfile::tempdir;
-    use untitled_core::editor::session::Session;
+    use untitled_app::editor::session::Session;
 
     use super::{Prediction, Suggestion, context};
 

@@ -5,9 +5,9 @@ use std::borrow::Cow;
 use named::command_bindings;
 use serde_json::from_str;
 use session::Session;
+use untitled_layout::RowIndex;
 #[cfg(test)]
 use untitled_text::ByteEdit;
-use untitled_layout::RowIndex;
 
 use super::*;
 

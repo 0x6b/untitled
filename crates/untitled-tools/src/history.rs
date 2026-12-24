@@ -4,7 +4,7 @@ use imara_diff::{Algorithm, BasicLineDiffPrinter, Diff, InternedInput};
 use jiff::Timestamp;
 use schemars::JsonSchema;
 use serde::Serialize;
-use untitled_core::{
+use untitled_app::{
     editor::archive::{Entry, Kind, read, revisions, visit, workspace_documents},
     uri::{RevisionRef, Uri},
 };

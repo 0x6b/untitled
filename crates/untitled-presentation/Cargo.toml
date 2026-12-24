@@ -5,4 +5,5 @@ edition = "2024"
 license.workspace = true
 
 [dependencies]
+serde.workspace = true
 untitled-core.workspace = true

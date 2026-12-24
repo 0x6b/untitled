@@ -15,7 +15,7 @@ use serde::Serialize;
 #[cfg(test)]
 use serde_json::{Value, json};
 use unicode_segmentation::GraphemeCursor;
-use untitled_core::{
+use untitled_app::{
     editor::{
         DocumentId, Editor, TrackedRanges,
         archive::{Kind, describe},
@@ -707,7 +707,7 @@ mod tests {
 
     #[cfg(test)]
     use tempfile::tempdir;
-    use untitled_core::editor::Mode;
+    use untitled_app::editor::Mode;
     #[cfg(test)]
     use untitled_store::chat::path;
     #[cfg(test)]
@@ -1250,7 +1250,7 @@ mod tests {
 
     #[test]
     fn guessed_document_and_chat_ids_cannot_escape_the_turn_scope() {
-        use untitled_core::uri::RevisionRef;
+        use untitled_app::uri::RevisionRef;
         use untitled_store::chat::{Message, Role, Store, Thread};
         let dir = tempdir().unwrap();
         let db = dir.path().join("session.sqlite");

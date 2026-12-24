@@ -13,7 +13,7 @@ use std::{
 use ignore::{DirEntry, WalkBuilder};
 use schemars::JsonSchema;
 use serde::Serialize;
-use untitled_core::{editor::is_markdown, uri::Uri};
+use untitled_app::{editor::is_markdown, uri::Uri};
 use untitled_review::ProjectEdits;
 
 use super::{

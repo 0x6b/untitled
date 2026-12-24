@@ -11,7 +11,7 @@ use std::{
 use imara_diff::{Algorithm, Diff, InternedInput};
 use rune::{Color, El, el};
 use rune_kit::Kit;
-use untitled_core::editor::{
+use untitled_app::editor::{
     Editor, TextVersion,
     repository::{Baseline, Status},
 };

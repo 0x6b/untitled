@@ -6,7 +6,7 @@ use std::{
 use rune::{El, Key, KeyEvent, Mods, TextHighlight, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SidebarHeader};
 use unicode_width::UnicodeWidthStr;
-use untitled_core::editor::{Editor, PickerRow};
+use untitled_app::editor::{Editor, PickerRow};
 use untitled_presentation::{search_filter, search_status};
 
 use crate::{

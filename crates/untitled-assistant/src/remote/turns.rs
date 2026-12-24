@@ -12,7 +12,7 @@ use std::{
 use blake3::hash;
 use dirs::config_dir;
 use serde_json::{from_str, to_string};
-use untitled_core::editor::remote::manuscripts::Manuscripts;
+use untitled_app::editor::remote::manuscripts::Manuscripts;
 use untitled_review::{ChangeSet, ProjectEdits};
 use untitled_store::chat::{self, Decision, Message, Role, Store, Thread};
 use untitled_workspace::{

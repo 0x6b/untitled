@@ -7,13 +7,13 @@ use std::{
 
 use rune::{El, PointerPress, Tx, col, el, row, text};
 use rune_kit::{Button, ControlSize, Dialog, Kit, MenuItem, PopupRowMetrics, context_menu};
-use untitled_assistant::definitions::Restore;
-use untitled_core::editor::{
+use untitled_app::editor::{
     action::Action,
     context::EditContext,
     named::{Builtin, TabCommand, WorkspaceCommand},
     session::{LastTab, absolute},
 };
+use untitled_assistant::definitions::Restore;
 #[cfg(not(any(target_os = "macos", windows)))]
 use untitled_host::open_external;
 

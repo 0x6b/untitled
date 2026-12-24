@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use rune::Tx;
-use untitled_core::{
+use untitled_app::{
     editor::DocumentId,
     watch::{refresh, save_on_leave, sync, sync_on_focus},
 };

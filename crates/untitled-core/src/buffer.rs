@@ -52,16 +52,16 @@ fn map_tracked_ranges(ranges: &mut [Option<ops::Range<usize>>], edits: &[ByteEdi
 }
 
 #[derive(Copy, Clone, PartialEq)]
-pub(super) enum SelectionForm {
+pub enum SelectionForm {
     Ranges,
     Carets,
 }
-pub(super) enum UndoStep {
+pub enum UndoStep {
     New(Uuid, Option<Spans>),
     Continue,
 }
 #[derive(Copy, Clone, PartialEq)]
-pub(super) enum Placement {
+pub enum Placement {
     Transaction,
     CellSelection,
     EndOfEdit,
@@ -166,7 +166,7 @@ impl Buffer {
         ranges
     }
 
-    pub(super) fn finish_undo_group(&mut self) {
+    pub fn finish_undo_group(&mut self) {
         if let Some(revision) = self.undo.back_mut() {
             if let Some(journal) = &mut self.revisions {
                 journal.invalidate_checkpoint();
@@ -177,7 +177,7 @@ impl Buffer {
             self.trim_history();
         }
     }
-    pub(in crate::editor) fn trim_history(&mut self) {
+    pub fn trim_history(&mut self) {
         while self.history_bytes > 16 * 1024 * 1024 && self.undo.len() + self.redo.len() > 1 {
             // On restore both stacks may be populated: discard the farthest step.
             let stack =
@@ -189,10 +189,10 @@ impl Buffer {
             }
         }
     }
-    pub(super) fn document(&self) -> Rope {
+    pub fn document(&self) -> Rope {
         self.rope.get_or_init(|| Rope::from_str(&self.text)).clone()
     }
-    pub(super) fn selection(&self, doc: &Rope) -> Selection {
+    pub fn selection(&self, doc: &Rope) -> Selection {
         let t = doc.slice(..);
         if self.spans.ranges.is_empty() {
             return Selection::single(0, next_grapheme_boundary(t, 0));
@@ -211,10 +211,10 @@ impl Buffer {
             self.spans.primary,
         )
     }
-    pub(super) fn set_selection(&mut self, doc: &Rope, sel: Selection) {
+    pub fn set_selection(&mut self, doc: &Rope, sel: Selection) {
         self.store_selection(doc, &sel.ensure_invariants(doc.slice(..)));
     }
-    pub(super) fn store_selection(&mut self, doc: &Rope, sel: &Selection) {
+    pub fn store_selection(&mut self, doc: &Rope, sel: &Selection) {
         if self.markdown.expansions.last().is_some_and(|last| last != sel) {
             self.markdown.expansions.clear();
         }
@@ -222,7 +222,7 @@ impl Buffer {
         self.head = doc.char_to_byte(r.cursor(doc.slice(..)));
         self.spans = Spans::capture(doc, sel);
     }
-    pub(super) fn normalize(&mut self) {
+    pub fn normalize(&mut self) {
         let doc = self.document();
         let sel = self.selection(&doc);
         self.set_selection(&doc, sel);
@@ -255,13 +255,13 @@ impl Buffer {
             .as_ref()
             .is_some_and(|j| j.published.get() == j.current)
     }
-    pub(super) fn place_selection(&mut self, doc: &Rope, sel: Selection, form: SelectionForm) {
+    pub fn place_selection(&mut self, doc: &Rope, sel: Selection, form: SelectionForm) {
         match form {
             SelectionForm::Ranges => self.set_selection(doc, sel),
             SelectionForm::Carets => self.store_selection(doc, &sel),
         }
     }
-    pub(super) fn apply(
+    pub fn apply(
         &mut self,
         mut doc: Rope,
         sel: Selection,
@@ -373,7 +373,7 @@ impl Buffer {
             self.text.clone_from(baseline);
         }
     }
-    pub(super) fn history(&mut self, direction: HistoryDirection) -> bool {
+    pub fn history(&mut self, direction: HistoryDirection) -> bool {
         let (source, destination) = match direction {
             HistoryDirection::Undo => (&mut self.undo, &mut self.redo),
             HistoryDirection::Redo => (&mut self.redo, &mut self.undo),

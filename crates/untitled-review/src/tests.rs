@@ -1,5 +1,5 @@
 use crossterm::event::KeyCode;
-use untitled_core::editor::Editor;
+use untitled_app::editor::Editor;
 
 use super::{Finding, Graphemes, Review, changes};
 

@@ -13,7 +13,7 @@ mod turns;
 use std::os::unix::fs::MetadataExt;
 
 use rmcp::model::ElicitationAction;
-use untitled_core::editor::{archive::project_files, is_markdown};
+use untitled_app::editor::{archive::project_files, is_markdown};
 use untitled_vcs::{JjProposal, Review, inspect};
 use untitled_workspace::{AssistantReply, RepositoryReply, Request};
 use uuid::Uuid;

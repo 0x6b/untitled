@@ -16,8 +16,10 @@ use jiff::ZonedDateTime;
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 #[cfg(test)]
 use tokio::runtime::Builder;
-use untitled_core::test_support::tempdir;
+use untitled_app::test_support::tempdir;
 
+#[cfg(test)]
+use super::ProjectHistory;
 #[cfg(test)]
 use super::stats::Counts;
 use super::{FileVersion, History, HistoryFile, HistoryRow, Version, timeline::day_label};
@@ -337,8 +339,7 @@ fn peer_history_previews_only_visible_owner_versions() {
     }
     // Even an existing commit containing this path isn't a version if unreachable.
     let other = git(&["commit-tree", "HEAD^{tree}", "-m", "Unrelated history"]);
-    let Some(super::ProjectHistory::Remote(_, Some(reader))) = rt.state.history.project.clone()
-    else {
+    let Some(ProjectHistory::Remote(_, Some(reader))) = rt.state.history.project.clone() else {
         panic!("expected connected history");
     };
     let version = format!("git:{head}");

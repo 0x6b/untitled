@@ -24,8 +24,8 @@ use crossterm::{
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 #[cfg(test)]
-use untitled_core::editor::PickerStatus;
-use untitled_core::{
+use untitled_app::editor::PickerStatus;
+use untitled_app::{
     editor::{
         Editor, KeyHelp, MenuRow, Mode, Pending, PickerPage, PickerRow, is_json,
         named::{PrefixCommand, command_bindings},

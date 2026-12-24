@@ -17,8 +17,8 @@ use rune_kit::{
 };
 use timing::{caret_remaining, scroll_remaining};
 use unicode_width::UnicodeWidthStr;
+use untitled_app::editor::{Editor, InputOrigin, MenuRow, Pending, TextVersion};
 use untitled_assistant::prediction::Suggestion;
-use untitled_core::editor::{Editor, InputOrigin, MenuRow, Pending, TextVersion};
 use untitled_host::{
     open_external,
     startup::{Weather, clock, fetch_weather},

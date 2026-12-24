@@ -3,6 +3,7 @@
 use std::{
     cmp::Reverse,
     collections::{HashMap, HashSet},
+    fs::read_to_string,
     io::{Error, ErrorKind, Result},
     path::{Path, PathBuf},
     slice::from_mut,
@@ -12,7 +13,7 @@ use ignore::{DirEntry, WalkBuilder};
 use tokio::runtime::Builder;
 use untitled_network::{Network, ProjectReader};
 pub use untitled_store::HistoryRow;
-use untitled_store::{self as store, Document, invalid_graph};
+use untitled_store::{self as store, Document, checkpoint, invalid_graph};
 pub use untitled_vcs::FileVersion;
 use untitled_vcs::{project_history, read_parent, read_version};
 use untitled_workspace::{LocalHistory, LocalHistory::Rows, Request, local_document};
@@ -180,9 +181,7 @@ impl ProjectHistory {
 
     pub fn current(&self, db: &Path, file: &HistoryFile) -> Result<String> {
         match self {
-            Self::Local(_) if !file.path.as_os_str().is_empty() => {
-                std::fs::read_to_string(&file.path)
-            }
+            Self::Local(_) if !file.path.as_os_str().is_empty() => read_to_string(&file.path),
             Self::Remote(_, reader)
                 if file.document.is_empty() && !file.path.as_os_str().is_empty() =>
             {
@@ -192,7 +191,7 @@ impl ProjectHistory {
                     .block_on(reader.read_text(&file.title))?
                     .text)
             }
-            _ => read(db, &file.document, store::checkpoint(db, &file.document)?.current),
+            _ => read(db, &file.document, checkpoint(db, &file.document)?.current),
         }
     }
 }

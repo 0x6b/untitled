@@ -33,12 +33,12 @@ use rune::WheelEvent;
 use rune::{AppHandle, Tx};
 #[cfg(test)]
 use tempfile::tempdir;
+use untitled_app::editor::{DocumentId, repository, session::Session};
 use untitled_assistant::{
     conversations,
     definitions::Turn,
     ed::{self, Action, Document, Receipt, Source, Target, ToolResult},
 };
-use untitled_core::editor::{DocumentId, repository, session::Session};
 use untitled_network::Network;
 use untitled_store::chat::{Edit, Message, ReviewItem, Role, SkillUse, Store};
 

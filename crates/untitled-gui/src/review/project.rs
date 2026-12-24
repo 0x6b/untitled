@@ -12,10 +12,10 @@ use std::{
 #[cfg(feature = "textlint")]
 use std::{collections::HashSet, fmt::Write as _};
 
+use untitled_app::editor::{DocumentId, Editor, Mode, session::Session};
 #[cfg(feature = "textlint")]
 use untitled_assistant::ed::project_markdown;
 use untitled_assistant::ed::valid_project_file;
-use untitled_core::editor::{DocumentId, Editor, Mode, session::Session};
 use untitled_review::{ProjectEdits, Proposal};
 
 use super::{Review, cancel_form, open_form};
@@ -469,7 +469,7 @@ impl Workspace {
 
     #[cfg(feature = "textlint")]
     pub(super) fn start_project_lint(&mut self) {
-        use untitled_core::editor::{is_markdown, session::WorkspaceId};
+        use untitled_app::editor::{is_markdown, session::WorkspaceId};
 
         let session = self.session.get_mut();
         let workspace = session.workspace_id().clone();
@@ -620,8 +620,10 @@ mod tests {
     use crossterm::event;
     use rune::Env;
     #[cfg(test)]
-    use untitled_core::editor::named;
-    use untitled_core::{editor::named::GuiCommand, test_support::temp_project};
+    use untitled_app::editor::named;
+    use untitled_app::{editor::named::GuiCommand, test_support::temp_project};
+    #[cfg(test)]
+    use untitled_assistant::ed::decide_review;
     use untitled_review::ChangeSet;
     #[cfg(test)]
     use untitled_workspace::ReviewBatch;
@@ -970,7 +972,7 @@ mod tests {
         assert_eq!(position(s), ("a.txt".into(), 1));
         let ed = s.session.get_mut().active();
         let review = s.reviews.get_mut().get_mut(ed.buffer.document_id()).unwrap();
-        let decision = untitled_assistant::ed::decide_review(review, ed, false).unwrap();
+        let decision = decide_review(review, ed, false).unwrap();
         assert_eq!((review.context, decision.item), (Some((12, 3)), 2));
         s.review_command(GuiCommand::NextReview);
         assert_eq!(position(s), ("a.txt".into(), 6));

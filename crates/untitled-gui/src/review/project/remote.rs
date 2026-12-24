@@ -4,7 +4,7 @@ use std::thread::spawn;
 
 use rune::AppHandle;
 use tokio::runtime::Builder;
-use untitled_core::editor::{TextVersion, remote::manuscripts::Manuscripts};
+use untitled_app::editor::{TextVersion, remote::manuscripts::Manuscripts};
 #[cfg(feature = "textlint")]
 use untitled_review::Finding;
 

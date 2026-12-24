@@ -4,7 +4,7 @@ use imara_diff::{Algorithm, Diff, InternedInput};
 use rune::{Color, El, Span, col, text};
 use rune_kit::{Kit, markdown::Rendered};
 use unicode_segmentation::UnicodeSegmentation;
-use untitled_core::editor::Editor;
+use untitled_app::editor::Editor;
 use untitled_markdown::{LocatedSection, Section, located_sections, sections};
 
 use super::Previews;

@@ -43,7 +43,7 @@ use rune_kit::{
     markdown::Highlight,
     shell::{Sidebar, SplitPane},
 };
-use untitled_core::editor::{
+use untitled_app::editor::{
     Editor, Heading, Mode, TextVersion, is_markdown,
     named::Builtin,
     remote::ExplorerMetadata,
@@ -51,7 +51,7 @@ use untitled_core::editor::{
     text_file_prefix,
 };
 #[cfg(test)]
-use untitled_core::test_support::tempdir;
+use untitled_app::test_support::tempdir;
 use untitled_host::open_external;
 use untitled_markdown::front_matter_table;
 use untitled_network::Network;
@@ -653,7 +653,7 @@ fn remote_explorer_opens_nested_owner_files_without_local_paths() {
         time::{Duration, Instant},
     };
 
-    use untitled_core::test_support::temp_project;
+    use untitled_app::test_support::temp_project;
     use untitled_network::Network;
 
     let dir = temp_project().unwrap();

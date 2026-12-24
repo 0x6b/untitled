@@ -116,7 +116,7 @@ mod tests {
 
     #[cfg(test)]
     use tempfile::tempdir;
-    use untitled_core::editor::session::Session;
+    use untitled_app::editor::session::Session;
     use untitled_markdown::{Section, reply_sections};
     use untitled_review::ChangeSet;
     use untitled_store::chat::{Message, Role};

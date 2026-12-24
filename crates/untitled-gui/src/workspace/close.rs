@@ -1,5 +1,5 @@
 use rune::{QuitResponse, Tx};
-use untitled_core::editor::session::{LastTab, WorkspaceId};
+use untitled_app::editor::session::{LastTab, WorkspaceId};
 
 use super::Workspace;
 use crate::{context::Menu, review::Review};

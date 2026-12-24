@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use untitled_core::editor::session::{CheckpointSchedule, Session};
+use untitled_app::editor::session::{CheckpointSchedule, Session};
 use untitled_host::runtime_log::failure;
 
 #[derive(Default)]

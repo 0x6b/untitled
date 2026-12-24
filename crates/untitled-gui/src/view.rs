@@ -14,7 +14,7 @@ use rune_kit::{
     },
 };
 use unicode_width::UnicodeWidthStr;
-use untitled_core::{
+use untitled_app::{
     editor::{Editor, Pending, session::LastTab},
     theme::{Appearance, Theme},
 };

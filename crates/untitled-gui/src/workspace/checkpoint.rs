@@ -3,7 +3,7 @@ use std::{
     time::Instant,
 };
 
-use untitled_core::editor::{TextVersion, session::CheckpointSchedule};
+use untitled_app::editor::{TextVersion, session::CheckpointSchedule};
 use untitled_host::runtime_log::failure;
 
 use super::Workspace;

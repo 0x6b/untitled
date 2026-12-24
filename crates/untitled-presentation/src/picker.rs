@@ -1,4 +1,4 @@
-use untitled_core::editor::{PickerStatus, SearchFilter, SearchSource};
+use crate::{PickerStatus, SearchFilter, SearchSource};
 
 pub fn picker_message(status: PickerStatus) -> &'static str {
     match status {

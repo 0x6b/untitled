@@ -10,4 +10,5 @@ unicode-segmentation.workspace = true
 untitled-core.workspace = true
 
 [dev-dependencies]
+untitled-app.workspace = true
 crossterm.workspace = true

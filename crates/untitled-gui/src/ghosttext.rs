@@ -18,7 +18,7 @@ use tokio::{
     runtime::{Builder, Runtime},
     sync::oneshot::channel,
 };
-use untitled_core::editor::{DocumentId, Editor, GhostTextSource, Mode};
+use untitled_app::editor::{DocumentId, Editor, GhostTextSource, Mode};
 use untitled_ghosttext::{
     Bridge, BrowserUpdate, Connection, EditorUpdate,
     EditorUpdate::{State, Submit},
@@ -395,7 +395,7 @@ impl Workspace {
 #[test]
 fn ghosttext_connect_and_resume_keep_scratch_drafts_separate() {
     use rune::Env;
-    use untitled_core::{editor::session::Session, test_support::tempdir};
+    use untitled_app::{editor::session::Session, test_support::tempdir};
 
     let dir = tempdir().unwrap();
     let db = dir.path().join("session.sqlite");
@@ -462,7 +462,7 @@ fn ghosttext_connect_and_resume_keep_scratch_drafts_separate() {
 #[test]
 fn activation_of_a_field_outside_ghosttext_keeps_the_current_tab() {
     use rune::{Env, Key, KeyEvent, Mods};
-    use untitled_core::{editor::session::Session, test_support::tempdir};
+    use untitled_app::{editor::session::Session, test_support::tempdir};
 
     let dir = tempdir().unwrap();
     let db = dir.path().join("session.sqlite");

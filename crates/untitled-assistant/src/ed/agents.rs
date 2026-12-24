@@ -334,7 +334,7 @@ mod tests {
     use std::sync::mpsc::channel;
 
     use serde_json::json;
-    use untitled_core::editor::session::Session;
+    use untitled_app::editor::session::Session;
 
     use super::*;
     use crate::ed::MAX_REQUESTS_PER_TURN;

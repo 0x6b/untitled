@@ -21,13 +21,13 @@ use rune::WheelEvent;
 use rune::{Env, Ime, Key, KeyEvent, PhysicalInput, PhysicalKeyCode, Runtime, Tx};
 #[cfg(test)]
 use rune_kit::Kit;
-use untitled_core::editor::Pending;
+use untitled_app::editor::Pending;
 #[cfg(test)]
-use untitled_core::editor::named::WorkspaceCommand;
+use untitled_app::editor::named::WorkspaceCommand;
 #[cfg(all(feature = "ime", test))]
-use untitled_core::editor::panes::Panes::Split;
+use untitled_app::editor::panes::Panes::Split;
 #[cfg(test)]
-use untitled_core::test_support::{temp_project, tempdir};
+use untitled_app::test_support::{temp_project, tempdir};
 #[cfg(test)]
 use untitled_network::Network;
 #[cfg(test)]
@@ -139,7 +139,7 @@ fn network_selector_updates_while_open_and_dismisses_on_outside_press() {
 fn remote_ed_streams_into_the_sidebar_and_reviews_without_saving() {
     use crossterm::event::{KeyCode, KeyModifiers};
     use serde_json::json;
-    use untitled_core::editor::remote::register_assistant;
+    use untitled_app::editor::remote::register_assistant;
     use untitled_network::Network;
     use untitled_workspace::{AssistantReply, EdReply, EdSuggestion, EdUpdate};
     register_assistant(|_, _, _, _, request| {
@@ -343,7 +343,7 @@ fn remote_ed_streams_into_the_sidebar_and_reviews_without_saving() {
 #[cfg(windows)]
 #[test]
 fn caption_symbols_follow_the_app_theme() {
-    use untitled_core::theme::Appearance::{Dark, Light, System};
+    use untitled_app::theme::Appearance::{Dark, Light, System};
 
     for system_dark in [false, true] {
         let dir = tempdir().unwrap();
@@ -1804,7 +1804,7 @@ fn moving_tabs_preserves_panes_and_changes_the_cycle_order() {
 
 #[test]
 fn window_prefix_takes_priority_over_paste_and_zoom() {
-    use untitled_core::editor::panes::{Axis, Panes};
+    use untitled_app::editor::panes::{Axis, Panes};
 
     let mut rt = editor("draft");
     rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
@@ -1832,7 +1832,7 @@ fn window_prefix_takes_priority_over_paste_and_zoom() {
 
 #[test]
 fn file_picker_shortcuts_take_priority_over_save_and_paste() {
-    use untitled_core::editor::panes::{Axis, Panes};
+    use untitled_app::editor::panes::{Axis, Panes};
 
     let dir = temp_project().unwrap();
     write(dir.path().join("paper.md"), "preview text").unwrap();
@@ -3082,7 +3082,7 @@ fn lint_without_findings_can_be_closed_in_place() {
 
 #[test]
 fn resizing_editor_panes_keeps_the_second_pane_hit_target() {
-    use untitled_core::editor::named::WorkspaceCommand::{Hsplit, Vsplit};
+    use untitled_app::editor::named::WorkspaceCommand::{Hsplit, Vsplit};
     for command in [Vsplit, Hsplit] {
         let mut rt = editor("- [ ] Walk\n");
         rt.state.session.get_mut().run_workspace(command);
@@ -3222,7 +3222,7 @@ fn kana_and_eisuu_route_to_the_active_prompt_and_click_confirms_only_conversion(
 #[cfg(feature = "ime")]
 #[test]
 fn conversion_survives_tab_and_pane_round_trips() {
-    use untitled_core::editor::panes::{Axis, Side};
+    use untitled_app::editor::panes::{Axis, Side};
 
     for split in [false, true] {
         let mut rt = editor("other");

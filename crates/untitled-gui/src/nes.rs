@@ -8,8 +8,8 @@ use std::{
 
 use jiff::Timestamp;
 use rune::task::spawn_after;
+use untitled_app::editor::session::Session;
 use untitled_assistant::nes::{Input, Response, Suggestions, Update};
-use untitled_core::editor::session::Session;
 use untitled_host::runtime_log::failure;
 use untitled_store::suggestions::{Event, record};
 
@@ -233,7 +233,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use rune::{Key, KeyEvent, Mods, PhysicalKeyCode};
-    use untitled_core::editor::Mode;
+    use untitled_app::editor::Mode;
 
     #[cfg(test)]
     use crate::tests::editor;

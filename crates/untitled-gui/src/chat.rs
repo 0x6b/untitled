@@ -14,8 +14,7 @@ use rune::{
     icon, row, text,
 };
 use rune_kit::{IconButton, IconButtonVariant, Kit, MissingImage, ScrollBar, SidebarHeader, shell};
-use untitled_assistant::definitions::Definitions;
-use untitled_core::{
+use untitled_app::{
     editor::{
         Editor, Mode, Pending as EditorPending,
         action::Action,
@@ -24,6 +23,7 @@ use untitled_core::{
     theme::{Theme, highlight_scopes},
     uri::Uri,
 };
+use untitled_assistant::definitions::Definitions;
 use untitled_layout::RowIndex;
 use untitled_markdown::{Section, reply_sections};
 use untitled_store::chat::{
@@ -2209,9 +2209,9 @@ mod tests {
     use rune::Runtime;
     #[cfg(test)]
     use rune::WheelEvent;
-    use untitled_core::editor::session::Session;
+    use untitled_app::editor::session::Session;
     #[cfg(test)]
-    use untitled_core::test_support::tempdir;
+    use untitled_app::test_support::tempdir;
     #[cfg(test)]
     use untitled_presentation::mode_badge;
 
@@ -3137,7 +3137,7 @@ mod tests {
 
     #[test]
     fn history_and_search_reopen_the_exact_scratch_and_leave_missing_documents_read_only() {
-        use untitled_core::editor::session::LastTab;
+        use untitled_app::editor::session::LastTab;
         let dir = tempdir().unwrap();
         let file = dir.path().join("session.sqlite");
         let mut session = Session::restore(&file).unwrap();

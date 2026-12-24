@@ -25,5 +25,5 @@ rustix.workspace = true
 
 [dev-dependencies]
 tower = { workspace = true, features = ["util"] }
-untitled-core.workspace = true
+untitled-app.workspace = true
 untitled-store.workspace = true

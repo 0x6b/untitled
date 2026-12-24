@@ -10,7 +10,7 @@ use serde_json::{
     Value, to_value,
     value::{RawValue, to_raw_value},
 };
-use untitled_core::editor::{archive::Kind, remote::NetworkReport};
+use untitled_app::editor::{archive::Kind, remote::NetworkReport};
 
 use super::{
     Action, Document, Receipt, ToolResult,

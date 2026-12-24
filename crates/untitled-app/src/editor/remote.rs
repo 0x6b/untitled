@@ -101,13 +101,7 @@ impl Binding {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum RemoteStatus {
-    Offline,
-    Saving,
-    Unconfirmed,
-    NeedsCheck,
-}
+pub use untitled_presentation::RemoteStatus;
 
 #[derive(Clone, PartialEq)]
 pub(super) struct Project {

@@ -15,7 +15,7 @@ use serde_json::{
     to_string,
     value::{RawValue, to_raw_value},
 };
-use untitled_core::editor::{
+use untitled_app::editor::{
     DocumentId, Editor, archive::describe, remote::manuscripts::Approval, session::Session,
 };
 use untitled_markdown::link_destinations;
@@ -459,8 +459,8 @@ mod tests {
     use serde_json::{from_str, json};
     use tempfile::tempdir;
     #[cfg(test)]
-    use untitled_core::editor::GhostTextSource;
-    use untitled_core::editor::{Editor, Mode};
+    use untitled_app::editor::GhostTextSource;
+    use untitled_app::editor::{Editor, Mode};
     #[cfg(test)]
     use untitled_network::Network;
     #[cfg(test)]

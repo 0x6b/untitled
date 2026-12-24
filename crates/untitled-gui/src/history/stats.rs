@@ -15,7 +15,7 @@ use std::{
 use imara_diff::{Algorithm, Diff, InternedInput, Token};
 use rune::AppHandle;
 use unicode_segmentation::UnicodeSegmentation;
-use untitled_core::editor::archive::read;
+use untitled_app::editor::archive::read;
 
 use super::{HistoryFile, ProjectHistory, Version, Workspace, line_diff};
 

@@ -2,7 +2,7 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 
 use ed::{Receipt, ToolResult};
 use rune_kit::{Button, ControlSize};
-use untitled_core::editor::{
+use untitled_app::editor::{
     remote::OwnerReview,
     repository::{Error, Identity, OwnerCommit, PendingCommit, Requirement, Review},
 };

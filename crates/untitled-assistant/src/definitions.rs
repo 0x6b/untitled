@@ -24,7 +24,7 @@ use serde_json::{
 };
 use serde_yaml_ng::from_str;
 use tempfile::{NamedTempFile, tempdir_in};
-use untitled_core::editor::session::absolute;
+use untitled_app::editor::session::absolute;
 
 use crate::{
     defaults::FILES,
@@ -581,7 +581,7 @@ mod tests {
     use std::fs::rename;
     use std::fs::{create_dir_all, write};
 
-    use untitled_core::test_support::tempdir;
+    use untitled_app::test_support::tempdir;
 
     use super::*;
 

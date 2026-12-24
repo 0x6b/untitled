@@ -20,7 +20,7 @@ use tokio::{
     runtime::{Builder, Runtime},
     sync::Semaphore,
 };
-use untitled_core::editor::{
+use untitled_app::editor::{
     Editor, is_markdown,
     remote::ProjectImages,
     session::{Session, WorkspaceId},

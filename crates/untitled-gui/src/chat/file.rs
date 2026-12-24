@@ -2,7 +2,7 @@ use std::{path::PathBuf, rc::Rc};
 
 use io::Result;
 use rune_kit::{Button, ControlSize};
-use untitled_core::editor::{
+use untitled_app::editor::{
     DocumentId,
     session::{FileOperation, PendingFileOperation, WorkspaceId},
 };

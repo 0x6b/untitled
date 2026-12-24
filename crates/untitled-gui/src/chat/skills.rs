@@ -2,8 +2,8 @@ use std::path::absolute;
 
 use rune::Link;
 use rune_kit::Markdown;
+use untitled_app::editor::session::Session;
 use untitled_assistant::definitions::Restore;
-use untitled_core::editor::session::Session;
 use untitled_markdown::link_destinations;
 
 use super::*;

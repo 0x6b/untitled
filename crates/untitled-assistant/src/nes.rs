@@ -1,7 +1,7 @@
 use std::cmp::Reverse;
 
 use serde_json::value::RawValue;
-use untitled_core::editor::{DocumentId, Editor, Mode, TextVersion, session::Session};
+use untitled_app::editor::{DocumentId, Editor, Mode, TextVersion, session::Session};
 use untitled_openai::{Suggestion, suggestion_request};
 
 pub struct Input(DocumentId, TextVersion);
@@ -189,7 +189,7 @@ impl Draft {
 
 #[cfg(test)]
 mod tests {
-    use untitled_core::editor::Mode;
+    use untitled_app::editor::Mode;
 
     use super::{Draft, Response, Session, Suggestions, Target};
 

@@ -47,7 +47,7 @@ use tokio::{
     time::sleep,
 };
 use tokio_stream::{StreamExt, wrappers::WatchStream};
-use untitled_core::editor::{DocumentId, Editor, Pending, TextVersion, remote::ProjectImages};
+use untitled_app::editor::{DocumentId, Editor, Pending, TextVersion, remote::ProjectImages};
 use untitled_markdown::{HtmlTarget, LocatedSection, PREVIEW_CSS, Section};
 use uuid::Uuid;
 

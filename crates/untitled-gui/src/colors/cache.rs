@@ -1,6 +1,6 @@
 use std::{mem::take, ops::Range};
 
-use untitled_core::{
+use untitled_app::{
     editor::{Editor, is_json},
     theme::HighlightCache,
 };

@@ -1,4 +1,4 @@
-use untitled_core::editor::{CursorStatus, MenuRow, Mode, remote::RemoteStatus};
+use crate::{CursorStatus, MenuRow, Mode, RemoteStatus};
 
 pub fn menu_label(row: MenuRow) -> String {
     match row {

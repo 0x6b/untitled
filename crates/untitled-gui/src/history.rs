@@ -24,9 +24,9 @@ use imara_diff::{Algorithm, BasicLineDiffPrinter, Diff, InternedInput};
 use rune::Tx;
 use rune_kit::TreeModel;
 use stats::Stats;
-use untitled_core::editor::{
+use untitled_app::editor::{
     Editor, TextVersion,
-    archive::{self, FileVersion, HistoryFile, HistoryRow, ProjectHistory, history_rows},
+    archive::{self, FileVersion, HistoryFile, HistoryRow, ProjectHistory, history_rows, read},
 };
 
 use crate::{K, Menu, Mods, Panel, SidebarFocus, Workspace, input::copy};
@@ -375,7 +375,7 @@ impl Workspace {
         let ticket = Arc::downgrade(&h.render);
         let (db, handle) = (self.file.clone(), self.handle.clone());
         spawn(move || {
-            let result = archive::read(&db, &document, revision);
+            let result = read(&db, &document, revision);
             handle.update_if(move |s, tx| {
                 if ticket.upgrade().is_none() || s.sidebar_focus != Some(SidebarFocus::History) {
                     return false;
@@ -458,7 +458,7 @@ impl Workspace {
                     None => project.current(&db, &file),
                 },
                 Version::Local(0) => Ok(String::new()),
-                Version::Local(id) => archive::read(&db, &document, id),
+                Version::Local(id) => read(&db, &document, id),
                 Version::Commit(ref version) => project.commit_text(&path, version, false),
             };
             let result = (|| -> io::Result<String> {

@@ -10,7 +10,7 @@ path = "src/main.rs"
 
 [features]
 default = ["ime"]
-ime = ["untitled-core/ime"]
+ime = ["untitled-app/ime"]
 
 [dependencies]
 clap.workspace = true
@@ -20,7 +20,7 @@ unicode-segmentation.workspace = true
 unicode-width.workspace = true
 untitled-assistant.workspace = true
 untitled-backup.workspace = true
-untitled-core.workspace = true
+untitled-app.workspace = true
 untitled-host.workspace = true
 untitled-layout.workspace = true
 untitled-network.workspace = true

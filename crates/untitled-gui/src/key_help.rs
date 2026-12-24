@@ -1,6 +1,6 @@
 use rune::{El, ScrollSpec, col, icon, row, text};
 use rune_kit::{Keybind, Kit, Placement, Popover, ScrollBar};
-use untitled_core::editor::KeyHelp;
+use untitled_app::editor::KeyHelp;
 
 use crate::icons::CHEVRON_RIGHT;
 

@@ -1,6 +1,6 @@
 pub mod action;
 pub mod archive;
-mod buffer;
+use untitled_core as buffer;
 mod commands;
 mod completion;
 pub mod context;
@@ -69,54 +69,8 @@ use untitled_history::{HistoryDirection, Revision, Spans};
 use untitled_ime::JapaneseInput;
 use untitled_layout::{Cell, Layout};
 use untitled_network::ImageReader;
+pub use untitled_presentation::{CursorStatus, MenuRow, Mode};
 use uuid::Uuid;
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum MenuRow {
-    Completion { name: String, selected: bool },
-    Candidate { digit: char, text: String, selected: bool },
-    Registration { reading: String, text: String, preedit: String },
-    RegistrationHelp,
-    Notice(String),
-    FindCharacter,
-    ReplaceCharacter,
-}
-
-impl MenuRow {
-    pub fn selected(&self) -> bool {
-        matches!(
-            self,
-            Self::Completion { selected: true, .. } | Self::Candidate { selected: true, .. }
-        )
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
-pub enum Mode {
-    #[default]
-    Normal,
-    Select,
-    Insert,
-    Command,
-    Files,
-    Pattern,
-    Keep,
-    Remove,
-    Search,
-    Shell(bool), // insert output instead of piping the selection
-}
-impl Mode {
-    pub fn is_editing(self) -> bool {
-        matches!(self, Self::Normal | Self::Insert | Self::Select)
-    }
-}
-
-pub struct CursorStatus {
-    pub selections: usize,
-    pub row: usize,
-    pub column: usize,
-    pub percent: usize,
-}
 
 #[derive(Default, Copy, Clone, PartialEq)]
 pub enum Pending {

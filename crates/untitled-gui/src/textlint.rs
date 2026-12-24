@@ -130,8 +130,8 @@ fn resolve(text: &str, messages: Vec<LintMessage>) -> Vec<Finding> {
 #[cfg(test)]
 mod tests {
     use crossterm::event::KeyCode;
+    use untitled_app::editor::Editor;
     use untitled_assistant::ed::decide_review;
-    use untitled_core::editor::Editor;
 
     use super::*;
     use crate::review::Review;

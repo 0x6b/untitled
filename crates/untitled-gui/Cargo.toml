@@ -10,7 +10,7 @@ path = "src/main.rs"
 
 [features]
 default = ["ime", "textlint"]
-ime = ["untitled-core/ime", "dep:block2", "dep:objc2-app-kit"]
+ime = ["untitled-app/ime", "dep:block2", "dep:objc2-app-kit"]
 textlint = ["dep:textlint-v8"]
 
 [dependencies]
@@ -41,7 +41,7 @@ unicode-segmentation.workspace = true
 unicode-width.workspace = true
 untitled-assistant.workspace = true
 untitled-backup.workspace = true
-untitled-core.workspace = true
+untitled-app.workspace = true
 untitled-ghosttext.workspace = true
 untitled-host.workspace = true
 untitled-layout.workspace = true
@@ -56,7 +56,7 @@ uuid.workspace = true
 [dev-dependencies]
 futures.workspace = true
 jj-lib.workspace = true
-untitled-core = { workspace = true, features = ["test-support"] }
+untitled-app = { workspace = true, features = ["test-support"] }
 untitled-network = { workspace = true, features = ["test-support"] }
 untitled-tools = { workspace = true, features = ["test-support"] }
 

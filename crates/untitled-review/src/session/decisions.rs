@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use untitled_core::editor::DocumentId;
+use untitled_core::DocumentId;
 
 use super::Review;
 

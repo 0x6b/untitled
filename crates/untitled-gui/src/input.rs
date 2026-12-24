@@ -9,7 +9,7 @@ use crossterm::event::ModifierKeyCode;
 #[cfg(all(target_os = "macos", feature = "ime"))]
 use rune::AppHandle;
 use rune::{Clause, Ime, Key, KeyEvent, PhysicalInput, PhysicalKeyCode, Tx};
-use untitled_core::editor::{
+use untitled_app::editor::{
     Editor, InputOrigin, Pending,
     named::{Builtin, ClipboardRequest, Outcome, PrefixCommand},
     session::LastTab,

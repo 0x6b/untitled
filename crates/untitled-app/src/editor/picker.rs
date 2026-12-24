@@ -81,18 +81,7 @@ pub struct PickerPage<'a> {
     pub status: PickerStatus,
 }
 
-/// Reason to show when the picker has no visible rows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PickerStatus {
-    NoFiles,
-    NoBuffers,
-    NoWorkspaces,
-    NoHeadings,
-    EmptyQuery,
-    Searching,
-    Incomplete,
-    NoLines,
-}
+pub use untitled_presentation::PickerStatus;
 
 #[derive(Debug, PartialEq)]
 pub enum PickerRow<'a> {

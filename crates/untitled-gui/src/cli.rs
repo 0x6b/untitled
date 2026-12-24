@@ -5,8 +5,8 @@ use std::env::var_os;
 use std::{io::Result, path::PathBuf};
 
 use clap::Parser;
+use untitled_app::editor::headless::{logout, run, status};
 use untitled_backup::{Options, lock_editor};
-use untitled_core::editor::headless::{logout, run, status};
 use untitled_host::runtime_log::{LogOptions, debug};
 
 use crate::ipc::open;
