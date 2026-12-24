@@ -32,7 +32,6 @@ mod sidebar;
 mod terminal;
 #[cfg(test)]
 mod tests;
-#[cfg(feature = "textlint")]
 mod textlint;
 mod view;
 mod workspace;

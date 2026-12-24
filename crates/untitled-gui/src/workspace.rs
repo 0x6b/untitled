@@ -2,8 +2,6 @@ mod checkpoint;
 mod close;
 mod disk;
 
-#[cfg(feature = "textlint")]
-use std::sync::Arc;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -12,6 +10,7 @@ use std::{
     ops::Range,
     path::PathBuf,
     rc::Rc,
+    sync::Arc,
     thread::spawn,
     time::SystemTime,
 };
@@ -110,7 +109,6 @@ pub(super) struct Workspace {
     pub(super) reviews: RefCell<HashMap<DocumentId, Review>>,
     pub(super) project_reviews: HashMap<(i64, usize), ProjectReview>,
     pub(super) project_lint: Option<ProjectReview>,
-    #[cfg(feature = "textlint")]
     pub(super) lint_run: Option<Arc<()>>,
     pub(super) terminal: RefCell<Terminal>,
     pub(super) browser: Browser,
@@ -261,7 +259,6 @@ impl Workspace {
             });
             self.browser.blur();
             self.terminal.get_mut().blur();
-            #[cfg(feature = "textlint")]
             self.lint_run.take();
             if let Some(project) = &mut self.project_lint {
                 project.cancel_navigation();
@@ -400,7 +397,6 @@ pub(super) fn app(
             reviews: Default::default(),
             project_reviews: Default::default(),
             project_lint: None,
-            #[cfg(feature = "textlint")]
             lint_run: None,
             terminal: Default::default(),
             browser: Default::default(),

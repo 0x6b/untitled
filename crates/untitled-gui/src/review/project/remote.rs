@@ -1,27 +1,21 @@
-#[cfg(feature = "textlint")]
-use std::io::Result;
-use std::thread::spawn;
+use std::{io::Result, thread::spawn};
 
 use rune::AppHandle;
 use tokio::runtime::Builder;
 use untitled_app::editor::{TextVersion, remote::manuscripts::Manuscripts};
-#[cfg(feature = "textlint")]
 use untitled_review::Finding;
 
 use super::{super::cancel_form, *};
 
 type Bases = HashMap<String, String>;
 
-#[cfg(feature = "textlint")]
 pub(super) struct Scan {
     reader: Manuscripts,
     open: HashMap<String, (String, Arc<String>)>,
 }
 
-#[cfg(feature = "textlint")]
 type Results = (Vec<ProjectEdits<Finding>>, usize);
 
-#[cfg(feature = "textlint")]
 impl Scan {
     pub(super) fn new(reader: Manuscripts, session: &Session) -> Self {
         let open = session
@@ -64,7 +58,6 @@ pub(super) struct RemoteLint {
 }
 
 impl RemoteLint {
-    #[cfg(feature = "textlint")]
     pub(super) fn new(reader: Manuscripts, bases: Bases, handle: AppHandle<Workspace>) -> Self {
         Self { reader, bases, handle, visit: None }
     }

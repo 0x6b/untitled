@@ -1,12 +1,11 @@
 mod project;
 
-#[cfg(feature = "textlint")]
-use std::thread::spawn;
 use std::{
     borrow::Cow,
     fmt::Write as _,
     io::{ErrorKind, Result},
     ops::Range,
+    thread::spawn,
 };
 
 pub use project::ProjectReview;
@@ -17,7 +16,6 @@ use rune::{
     text::{RichLayoutOptions, measure_line_metrics_with},
 };
 use rune_kit::{Kit, ScrollBar, SidebarHeader};
-#[cfg(feature = "textlint")]
 use tokio::runtime::Builder;
 use unicode_segmentation::UnicodeSegmentation;
 use untitled_app::editor::{Editor, named::GuiCommand};
@@ -27,11 +25,10 @@ use untitled_review::{ChangeSet, Fix, Status, changes};
 use untitled_store::chat::Decision;
 use untitled_workspace::ReviewBatch;
 
-#[cfg(feature = "textlint")]
-use crate::textlint::lint;
 use crate::{
     Mode, Workspace,
     icons::{CHECK, CHEVRON_DOWN, CHEVRON_UP, CLOSE},
+    textlint::lint,
     view::Metrics,
 };
 
@@ -176,11 +173,8 @@ impl Workspace {
     pub fn review_command(&mut self, cmd: GuiCommand) {
         match cmd {
             GuiCommand::CancelReview => self.cancel_review(),
-            #[cfg(feature = "textlint")]
             GuiCommand::Lint => self.start_lint(),
-            #[cfg(feature = "textlint")]
             GuiCommand::LintProject => self.start_project_lint(),
-            #[cfg(feature = "textlint")]
             GuiCommand::StopLint => {
                 self.lint_run = None;
                 self.project_lint = None;
@@ -196,11 +190,6 @@ impl Workspace {
                     }
                 }
                 self.session.get_mut().active().msg = "Lint stopped".into();
-            }
-            #[cfg(not(feature = "textlint"))]
-            GuiCommand::Lint | GuiCommand::LintProject | GuiCommand::StopLint => {
-                self.session.get_mut().active().msg =
-                    "Lint requires a build with the textlint feature".into();
             }
             GuiCommand::ToggleReview | GuiCommand::NextReview | GuiCommand::PreviousReview => {
                 let id = self.session.get_mut().active().buffer.document_id().clone();
@@ -255,7 +244,6 @@ impl Workspace {
         }
     }
 
-    #[cfg(feature = "textlint")]
     fn start_lint(&mut self) {
         let editor = self.session.get_mut().active();
         if let Some(review) = self.reviews.get_mut().get(editor.buffer.document_id())

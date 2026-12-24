@@ -9,9 +9,8 @@ name = "untitled"
 path = "src/main.rs"
 
 [features]
-default = ["ime", "textlint"]
+default = ["ime"]
 ime = ["untitled-app/ime", "dep:block2", "dep:objc2-app-kit"]
-textlint = ["dep:textlint-v8"]
 
 [dependencies]
 arboard = { workspace = true, default-features = true }
@@ -34,7 +33,7 @@ rune-kit.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
-textlint-v8 = { workspace = true, optional = true }
+textlint-v8.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
 tokio-stream.workspace = true
 unicode-segmentation.workspace = true

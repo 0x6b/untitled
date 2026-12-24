@@ -1,27 +1,21 @@
 mod remote;
 
-#[cfg(feature = "textlint")]
-use std::thread::spawn;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
+    fmt::Write as _,
     fs,
     mem::take,
     path::{Path, PathBuf},
     sync::{Arc, Weak},
+    thread::spawn,
 };
-#[cfg(feature = "textlint")]
-use std::{collections::HashSet, fmt::Write as _};
 
 use untitled_app::editor::{DocumentId, Editor, Mode, session::Session};
-#[cfg(feature = "textlint")]
-use untitled_assistant::ed::project_markdown;
-use untitled_assistant::ed::valid_project_file;
+use untitled_assistant::ed::{project_markdown, valid_project_file};
 use untitled_review::{ProjectEdits, Proposal};
 
 use super::{Review, cancel_form, open_form};
-#[cfg(feature = "textlint")]
-use crate::textlint::lint_project;
-use crate::{Workspace, failure, sync};
+use crate::{Workspace, failure, sync, textlint::lint_project};
 
 type Message = (i64, usize);
 type Reviews = HashMap<DocumentId, Review>;
@@ -436,7 +430,6 @@ impl Workspace {
         let editor = self.session.get_mut().active();
         let reviews = self.reviews.get_mut();
         let Some(mut review) = reviews.remove(editor.buffer.document_id()) else {
-            #[cfg(feature = "textlint")]
             if self.lint_run.take().is_some() {
                 editor.msg = "Project check cancelled".into();
                 return;
@@ -467,7 +460,6 @@ impl Workspace {
         }
     }
 
-    #[cfg(feature = "textlint")]
     pub(super) fn start_project_lint(&mut self) {
         use untitled_app::editor::{is_markdown, session::WorkspaceId};
 
@@ -611,13 +603,12 @@ impl Workspace {
 mod tests {
     #[cfg(all(test, unix))]
     use std::os::unix::fs::symlink;
-    #[cfg(all(feature = "textlint", test))]
-    use std::thread::sleep;
-    #[cfg(all(feature = "textlint", test))]
-    use std::time;
+    use std::{thread::sleep, time};
 
-    #[cfg(all(feature = "textlint", test))]
-    use crossterm::event;
+    #[cfg(test)]
+    use crossterm::event::KeyCode;
+    #[cfg(test)]
+    use crossterm::event::KeyModifiers;
     use rune::Env;
     #[cfg(test)]
     use untitled_app::editor::named;
@@ -631,11 +622,9 @@ mod tests {
     use super::*;
     #[cfg(test)]
     use crate::app;
-    #[cfg(all(feature = "textlint", test))]
     use crate::tests::editor;
 
     #[test]
-    #[cfg(feature = "textlint")]
     fn remote_project_lint_uses_live_manuscripts_skips_stale_and_never_saves() {
         use untitled_network::Network;
 
@@ -668,7 +657,7 @@ mod tests {
         wait(&mut client, |s| s.workspace_choices().len() > 1);
         client.select_workspace(1).unwrap();
         wait(&mut client, |s| s.active().select_picker_row(0));
-        client.workspace_key(event::KeyCode::Enter, event::KeyModifiers::NONE);
+        client.workspace_key(KeyCode::Enter, KeyModifiers::NONE);
         wait(&mut client, |s| s.active().buffer.text() == "# Draft\n");
         let mut rt = app(client, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
         rt.state.network = net;
@@ -727,7 +716,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "textlint")]
     fn project_lint_tracks_unsaved_text_and_visits_only_pending_files() {
         use std::time::Instant;
 
@@ -781,7 +769,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "textlint")]
     fn stop_lint_invalidates_the_buffer_worker_and_allows_a_fresh_run() {
         use std::time::Instant;
 
@@ -811,7 +798,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "textlint")]
     fn stop_lint_clears_open_and_queued_findings_but_keeps_ed_and_accepted_text() {
         use rune::{Key, KeyEvent, Mods};
 
