@@ -9,7 +9,7 @@ use std::{
 
 use async_channel::{Receiver, Sender, bounded};
 use axum::{
-    Router,
+    Json, Router,
     extract::{
         State,
         ws::{Message, WebSocket, WebSocketUpgrade, rejection::WebSocketUpgradeRejection},
@@ -19,8 +19,8 @@ use axum::{
     routing::get,
     serve,
 };
-use serde::{Deserialize, Serialize, Serializer, ser::SerializeMap};
-use serde_json::{Value, json};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, ser::SerializeMap};
+use serde_json::value::RawValue;
 use tokio::{
     net,
     runtime::{Builder, Runtime},
@@ -53,6 +53,16 @@ impl Selection {
     }
 }
 
+// Optional browser decoration must never prevent opening the text field.
+fn favicon<'de, D: Deserializer<'de>>(input: D) -> result::Result<Option<String>, D::Error> {
+    #[derive(Deserialize)]
+    struct Appearance {
+        favicon: String,
+    }
+    let raw = <&RawValue>::deserialize(input)?;
+    Ok(serde_json::from_str::<Appearance>(raw.get()).ok().map(|a| a.favicon))
+}
+
 #[derive(Deserialize)]
 struct Handshake {
     text: String,
@@ -65,7 +75,8 @@ struct Handshake {
     #[serde(default)]
     resume: bool,
     resume_attempt: Option<u8>,
-    tab_appearance: Option<Value>,
+    #[serde(default, rename = "tab_appearance", deserialize_with = "favicon")]
+    favicon: Option<String>,
     #[serde(default)]
     can_focus: bool,
     can_submit: Option<bool>,
@@ -155,7 +166,7 @@ pub struct Connection {
     pub field_id: Option<String>,
     pub resume: bool,
     pub resume_attempt: Option<u8>,
-    pub tab_appearance: Option<Value>,
+    pub favicon: Option<String>,
     pub can_focus: bool,
     pub can_submit: bool,
     pub incoming: Receiver<BrowserUpdate>,
@@ -200,18 +211,23 @@ async fn connect(
         return StatusCode::FORBIDDEN.into_response();
     }
     let Ok(upgrade) = upgrade else {
-        return (
-            [("content-type", "application/json")],
-            json!({
-                "ProtocolVersion": 1,
-                "WebSocketPort": PORT,
-                "SupportsPageUrl": true,
-                "SupportsResume": true,
-                "SupportsTabAppearance": true,
-            })
-            .to_string(),
-        )
-            .into_response();
+        #[derive(Serialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Capabilities {
+            protocol_version: u8,
+            web_socket_port: u16,
+            supports_page_url: bool,
+            supports_resume: bool,
+            supports_tab_appearance: bool,
+        }
+        return Json(Capabilities {
+            protocol_version: 1,
+            web_socket_port: PORT,
+            supports_page_url: true,
+            supports_resume: true,
+            supports_tab_appearance: true,
+        })
+        .into_response();
     };
     let origin = headers
         .get("origin")
@@ -240,7 +256,7 @@ async fn sync(mut socket: WebSocket, accepted: Sender<Connection>) {
         field_id,
         resume,
         resume_attempt,
-        tab_appearance,
+        favicon,
         can_focus,
         can_submit,
     }) = serde_json::from_str(&message)
@@ -267,7 +283,7 @@ async fn sync(mut socket: WebSocket, accepted: Sender<Connection>) {
             field_id,
             resume,
             resume_attempt: resume_attempt.filter(|n| (1..=MAX_RECONNECT_ATTEMPTS).contains(n)),
-            tab_appearance,
+            favicon,
             can_focus,
             can_submit: can_submit.unwrap_or_default(),
             incoming,
@@ -300,7 +316,9 @@ async fn sync(mut socket: WebSocket, accepted: Sender<Connection>) {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::from_value;
+    #[cfg(test)]
+    use serde_json::from_str;
+    use serde_json::{from_value, json};
 
     use super::*;
 
@@ -327,6 +345,18 @@ mod tests {
             "https://example.org/chat/new#other",
         ] {
             assert_eq!(update.redirected_page_url(current), None);
+        }
+    }
+
+    #[test]
+    fn optional_tab_appearance_only_supplies_a_string_favicon() {
+        let parse = |appearance: &str| {
+            let message = format!(r#"{{"text":"draft","tab_appearance":{appearance}}}"#);
+            from_str::<Handshake>(&message).unwrap().favicon
+        };
+        assert_eq!(parse(r#"{"favicon":"icon","extra":[1]}"#).as_deref(), Some("icon"));
+        for appearance in ["null", "false", "{}", r#"{"favicon":42}"#] {
+            assert_eq!(parse(appearance), None);
         }
     }
 

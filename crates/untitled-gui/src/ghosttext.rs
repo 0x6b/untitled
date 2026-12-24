@@ -127,7 +127,7 @@ impl Workspace {
             field_id,
             resume,
             resume_attempt,
-            tab_appearance,
+            favicon,
             can_focus,
             can_submit,
             incoming,
@@ -192,9 +192,9 @@ impl Workspace {
         };
         let document = editor.buffer.document_id().clone();
         self.ghosttext.reconnect.remove(&document);
-        let favicon = tab_appearance.as_ref().and_then(|a| {
-            ghosttext_favicon(a.get("favicon")?.as_str()?, &mut self.ghosttext.images)
-        });
+        let favicon = favicon
+            .as_deref()
+            .and_then(|icon| ghosttext_favicon(icon, &mut self.ghosttext.images));
         if field_id.is_some() {
             let _ = outgoing.try_send(EditorUpdate::Accept);
         }
@@ -426,7 +426,7 @@ fn ghosttext_connect_and_resume_keep_scratch_drafts_separate() {
             field_id: Some(field.to_string()),
             resume,
             resume_attempt: resume.then_some(1),
-            tab_appearance: None,
+            favicon: None,
             can_focus: true,
             can_submit: false,
             incoming,
