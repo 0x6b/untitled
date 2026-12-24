@@ -178,11 +178,12 @@ impl Workspace {
         editor.ghosttext_connected = true;
         if !resume {
             editor.ghosttext_source = Some(GhostTextSource { host, page_url, field_id });
-            editor.set_mode(Mode::Insert);
             editor.accept_disk_text(&text);
             if let Some(selection) = selection {
                 editor.set_external_selection(selection.to_bytes(editor.buffer.text()));
             }
+            // A nonempty browser selection can switch the editor to Select.
+            editor.set_mode(Mode::Normal);
         }
         editor.msg = if resume {
             format!("GhostText reconnected{attempt}")
@@ -404,9 +405,13 @@ fn ghosttext_connect_and_resume_keep_scratch_drafts_separate() {
         if !resume {
             session.active().replace(0, 0, "first");
             session.new_scratch();
+            assert!(session.active().mode() == Mode::Insert);
             session.active().replace(0, 0, "second");
-        } else if background {
-            session.open_folder(dir.path()).unwrap();
+        } else {
+            session.active().set_mode(Mode::Insert);
+            if background {
+                session.open_folder(dir.path()).unwrap();
+            }
         }
         let mut rt =
             app(session, db.clone(), None).headless_runtime((900., 520.), Env::new(true, 1.));
@@ -415,7 +420,7 @@ fn ghosttext_connect_and_resume_keep_scratch_drafts_separate() {
         let (outgoing, replies) = bounded(1);
         let connection = Connection {
             text: "browser".into(),
-            selection: None,
+            selection: Some(Selection::from_bytes("browser", 1..4)),
             host: Some("example.org".into()),
             page_url: Some("https://example.org/".into()),
             field_id: Some(field.to_string()),
@@ -440,6 +445,12 @@ fn ghosttext_connect_and_resume_keep_scratch_drafts_separate() {
         assert_eq!(s.tabs.len(), 1);
         assert!(s.active().ghosttext_connected);
         assert_eq!(s.active().buffer.text(), "browser");
+        if resume {
+            assert!(s.active().mode() == Mode::Insert);
+        } else {
+            assert!(s.active().mode() == Mode::Normal);
+            assert_eq!(s.active().external_selection(), 1..4);
+        }
         s.persist(&db).unwrap();
         s.select_workspace(0).unwrap();
         assert_eq!(s.tabs.len(), 2);
