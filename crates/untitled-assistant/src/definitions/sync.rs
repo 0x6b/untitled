@@ -86,6 +86,8 @@ fn reconcile(
 ) -> Result<(Settings, bool, usize), String> {
     let mut defs = Definitions::open_locked(dir.to_owned());
     let catalog = defs.catalog.as_ref().map_err(Clone::clone)?;
+    // Snapshot the same absolute paths that apply_files rechecks before writing.
+    let dir = &absolute(dir).map_err(|e| e.to_string())?;
     let mut state = Replica::read(dir)?;
     let mut paths = BTreeSet::from(["ED.md".to_owned(), "PREFERENCES.md".to_owned()]);
     for (name, skill) in &catalog.skills {
@@ -275,7 +277,8 @@ mod tests {
     #[test]
     fn relay_keeps_concurrent_edits_and_remembers_resolved_deletions() {
         let dir = tempfile::tempdir().unwrap();
-        let [a, b, relay] = ["a", "b", "relay"].map(|p| dir.path().join(p));
+        // Exercise a noncanonical relay path even on systems without Windows path prefixes.
+        let [a, b, relay] = ["a", "b", "a/../relay"].map(|p| dir.path().join(p));
         let snapshot = |root: &Path| exchange(root, None).unwrap().0;
         assert!(snapshot(&a).is_empty());
         write(a.join("ED.md"), "Shared policy").unwrap();
