@@ -534,7 +534,9 @@ impl Search {
             if check_editor(e).is_err() {
                 continue;
             }
-            if let Some(id) = e.persistent_document_id() {
+            if self.filter != Files
+                && let Some(id) = e.persistent_document_id()
+            {
                 open.insert(id.to_owned(), e.buffer.snapshot());
             }
             if !e.path.as_os_str().is_empty() && files {
@@ -618,7 +620,12 @@ impl Search {
                 })
             });
         }
-        let Some(db) = session.sqlite_history.clone() else { return workers };
+        if self.filter == Files {
+            return workers;
+        }
+        let Some(db) = session.sqlite_history.clone() else {
+            return workers;
+        };
         let mut closed: HashMap<_, _> = session
             .closed_ids
             .iter()

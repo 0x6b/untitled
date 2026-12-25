@@ -10058,6 +10058,7 @@ dependencies = [
  "crossterm",
  "dirs",
  "grep-searcher",
+ "hashbrown 0.17.2",
  "helix-core",
  "ignore",
  "image",

@@ -13,6 +13,7 @@ blake3.workspace = true
 crossterm = { workspace = true, default-features = true }
 dirs.workspace = true
 grep-searcher.workspace = true
+hashbrown = { version = "0.17", default-features = false, features = ["equivalent"] }
 helix-core.workspace = true
 ignore.workspace = true
 image.workspace = true

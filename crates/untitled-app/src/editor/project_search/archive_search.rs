@@ -1,10 +1,12 @@
 use std::{
     collections::HashSet,
     fs::read_to_string,
+    hash::RandomState,
     io::{ErrorKind, Result},
     sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
 
+use hashbrown::{HashMap, hash_map::EntryRef};
 use ignore::WalkBuilder;
 use untitled_search::Literal;
 use untitled_store::{
@@ -130,13 +132,14 @@ pub(super) fn archived(
         } else {
             editor.buffer.snapshot()
         };
-        let mut seen = HashSet::new();
+        // Unchanged lines recur across revisions. Own each matching line only once.
+        let mut seen = HashMap::<String, (), RandomState>::default();
         for content in current.lines() {
             if cancelled.load(Relaxed) {
                 return Ok(());
             }
             if literal.find(content).is_some() {
-                seen.insert(content.to_owned());
+                seen.entry_ref(content).or_insert(());
             }
         }
         let mut running = true;
@@ -150,8 +153,9 @@ pub(super) fn archived(
                     return false;
                 }
                 if let Some(at) = literal.find(content)
-                    && seen.insert(content.to_owned())
+                    && let EntryRef::Vacant(entry) = seen.entry_ref(content)
                 {
+                    entry.insert(());
                     running = send(Entry::matched(
                         format!("History · {workspace} · {title} · r{revision}").into(),
                         Target::Revision(id.clone(), revision),
