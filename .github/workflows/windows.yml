@@ -3,24 +3,18 @@ on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
-    inputs:
-      pgo:
-        description: Train and apply profile-guided optimization
-        type: boolean
-        default: false
 jobs:
   native:
     if: github.event_name != 'push' || !github.event.deleted
     runs-on: windows-11-arm
     env:
-      PGO: ${{ github.event_name == 'push' || inputs.pgo }}
       RUSTY_V8_ARCHIVE_SHA256: 638bf3e29e8d223cebb1cbb4825aa9538e627cb11bc375c5bfb551978ba4be08
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install stable-aarch64-pc-windows-msvc --profile minimal --component llvm-tools
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ env.PGO != 'true' }}
+          save-if: ${{ github.event_name == 'workflow_dispatch' }}
       - run: cargo +stable-aarch64-pc-windows-msvc test --locked --workspace --exclude untitled-tui
         env:
           # Match the isolated Git fixtures, regardless of Git for Windows defaults.
@@ -28,7 +22,7 @@ jobs:
           GIT_ATTR_NOSYSTEM: '1'
           GIT_CONFIG_GLOBAL: ${{ runner.temp }}/empty-gitconfig
       - name: Build instrumented executable
-        if: env.PGO == 'true'
+        if: github.event_name == 'push'
         shell: pwsh
         run: |
           $raw = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/pgo-raw"
@@ -37,7 +31,7 @@ jobs:
           cargo +stable-aarch64-pc-windows-msvc build --profile dist --locked -p untitled-gui --bin untitled --target aarch64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Train editor, IME and textlint and merge profiles
-        if: env.PGO == 'true'
+        if: github.event_name == 'push'
         timeout-minutes: 5
         shell: pwsh
         run: |
@@ -58,19 +52,17 @@ jobs:
           & $profdata show $profile
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build distribution executable
+        if: github.event_name == 'push'
         shell: pwsh
         run: |
-          $target = @()
-          if ($env:PGO -eq 'true') {
-            $env:RUSTFLAGS = "-Cprofile-use=$env:RUNNER_TEMP/untitled.profdata"
-            $target = @('--target', 'aarch64-pc-windows-msvc')
-          }
-          cargo +stable-aarch64-pc-windows-msvc build --profile dist --locked -p untitled-gui --bin untitled @target --message-format=json-render-diagnostics > cargo-build.jsonl
+          $env:RUSTFLAGS = "-Cprofile-use=$env:RUNNER_TEMP/untitled.profdata"
+          cargo +stable-aarch64-pc-windows-msvc build --profile dist --locked -p untitled-gui --bin untitled --target aarch64-pc-windows-msvc --message-format=json-render-diagnostics > cargo-build.jsonl
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify ARM64 GUI executable
+        if: github.event_name == 'push'
         shell: pwsh
         env:
-          DIST_DIR: ${{ env.PGO == 'true' && 'target/aarch64-pc-windows-msvc/dist' || 'target/dist' }}
+          DIST_DIR: target/aarch64-pc-windows-msvc/dist
         run: |
           $exe = (Resolve-Path "$env:DIST_DIR/untitled.exe").Path
           Write-Host "Executable size: $((Get-Item $exe).Length) bytes"
@@ -85,10 +77,12 @@ jobs:
           $p = Start-Process $exe -ArgumentList '--write-file-association-script' -WorkingDirectory $env:DIST_DIR -Wait -PassThru
           if ($p.ExitCode -ne 0 -or (Get-FileHash "$env:DIST_DIR/register-file-association.cmd").Hash -ne (Get-FileHash scripts/register-file-association.cmd).Hash) { throw 'Incorrect association script' }
       - name: Package executable and notices
+        if: github.event_name == 'push'
         shell: pwsh
         run: |
           ./scripts/package-windows.ps1 -BuildMessages cargo-build.jsonl -SourceRepository "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY" -SourceCommit $env:GITHUB_SHA
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push'
         with:
           path: target/dist/untitled-windows-arm64.zip
           archive: false
