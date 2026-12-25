@@ -98,6 +98,7 @@ struct Spool {
     file: SpooledTempFile,
     hash: Hasher,
     len: u64,
+    scratch: Vec<u8>,
 }
 
 impl Write for Spool {
@@ -122,6 +123,7 @@ impl Spool {
             file: spooled_tempfile(PAGE_BYTES as usize),
             hash: Hasher::new(),
             len: 0,
+            scratch: Vec::new(),
         }
     }
 
@@ -139,20 +141,27 @@ impl Spool {
             return Err(INVALID.into());
         }
         self.file.seek(SeekFrom::Start(offset))?;
-        let mut bytes = vec![0; (self.len - offset).min(PAGE_BYTES) as usize];
-        self.file.read_exact(&mut bytes)?;
-        Ok(STANDARD.encode(bytes))
+        self.scratch.resize((self.len - offset).min(PAGE_BYTES) as usize, 0);
+        self.file.read_exact(&mut self.scratch)?;
+        Ok(STANDARD.encode(&self.scratch))
     }
 
     fn append(&mut self, offset: u64, total: u64, data: &str) -> Result<()> {
-        if self.len != offset || offset >= total || data.len() > 349528 {
+        if self.len != offset || offset >= total {
             return Err(INVALID.into());
         }
-        let bytes = STANDARD.decode(data).map_err(|_| INVALID)?;
-        if bytes.len() as u64 != (total - offset).min(PAGE_BYTES) {
+        let size = (total - offset).min(PAGE_BYTES) as usize;
+        if data.len() != size.div_ceil(3) * 4 {
             return Err(INVALID.into());
         }
-        self.write_all(&bytes)
+        let mut bytes = std::mem::take(&mut self.scratch);
+        bytes.resize(size, 0);
+        if STANDARD.decode_slice(data, &mut bytes).map_err(|_| INVALID)? != bytes.len() {
+            return Err(INVALID.into());
+        }
+        self.write_all(&bytes)?;
+        self.scratch = bytes;
+        Ok(())
     }
 
     fn finish<T: DeserializeOwned>(mut self, digest: &str, total: u64) -> Result<T> {
