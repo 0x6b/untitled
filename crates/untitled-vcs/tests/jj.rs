@@ -109,7 +109,9 @@ fn approval_covers_the_exact_jj_change() {
             git(&["reset", "HEAD", "--", "notes.md"]);
         }
         let visible = |path: &Path| path.file_name().map(Into::into);
-        let restricted = |path: &Path| (path != other).then(|| visible(path)).flatten();
+        // The visibility callback receives paths under the canonical checkout root.
+        let hidden = other.canonicalize().unwrap();
+        let restricted = |path: &Path| (path != hidden).then(|| visible(path)).flatten();
         fs::remove_file(&other).unwrap();
         let deleted = JjProposal::inspect_project(&manuscript, &visible).unwrap();
         assert!(deleted.preview_only.is_some());
