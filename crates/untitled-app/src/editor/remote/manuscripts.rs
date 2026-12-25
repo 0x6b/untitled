@@ -29,7 +29,8 @@ impl Approval {
             return false;
         };
         self.workspace == *session.workspace_id()
-            && ed.buffer.text() == *self.original
+            && (Arc::ptr_eq(ed.buffer.shared_text(), &self.original)
+                || ed.buffer.text() == *self.original)
             && match (&self.workspace, &ed.context.remote) {
                 (Remote { .. }, Some(b)) => b.workspace == self.workspace && b.path == self.path,
                 (Remote { .. }, _) | (_, Some(_)) => false,

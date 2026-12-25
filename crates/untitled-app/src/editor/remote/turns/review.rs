@@ -1,4 +1,4 @@
-use std::{cmp::Reverse, mem::take, path::MAIN_SEPARATOR};
+use std::{mem::take, path::MAIN_SEPARATOR};
 
 use blake3::hash;
 use owner::valid_path;
@@ -287,10 +287,13 @@ impl Session {
         if accepted {
             let (past, pending) = batch.changes.split_at_mut(batch.next);
             let edits = &mut past[item].edits;
-            edits.sort_by_key(|(r, _)| Reverse(r.start));
-            let mut text = self.active().buffer.text().to_owned();
-            for (range, after) in edits {
-                text.replace_range(range.clone(), after);
+            edits.sort_by_key(|(r, _)| r.start);
+            // Release the checked snapshot so the buffer can edit in place. record()
+            // captures the new draft before the next decision.
+            batch.approval.original = Arc::default();
+            self.active().apply_manuscript_edits(edits);
+            // Rebase right to left so each comparison uses the original coordinates.
+            for (range, after) in edits.iter().rev() {
                 let shift = after.len() as isize - range.len() as isize;
                 for (r, _) in pending.iter_mut().flat_map(|c| &mut c.edits) {
                     if r.start >= range.end {
@@ -299,7 +302,6 @@ impl Session {
                     }
                 }
             }
-            self.active().apply_format(&text);
             proposal.revision = self.active().current_revision();
         }
         batch.approval.record(self, original, accepted);

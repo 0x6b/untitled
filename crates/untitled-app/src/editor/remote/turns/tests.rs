@@ -222,6 +222,65 @@ fn only_unconfirmed_review_decisions_retry_after_restart() -> Result<()> {
 }
 
 #[test]
+fn manuscript_accept_maps_selection_and_undoes_one_suggestion_at_a_time() -> Result<()> {
+    let dir = temp_project()?;
+    let file = dir.path().join("draft.md");
+    write(&file, "春夏秋冬!")?;
+    let mut s = Session::open_locked(&dir.path().join("client.sqlite"), vec![file], |_| {})?;
+    let target = s.workspace_id().clone();
+    let ed = s.active();
+    let doc = ed.buffer.document();
+    ed.buffer.set_selection(&doc, helix_core::Selection::single(2, 1));
+    let turn = Stream {
+        id: Uuid::now_v7(),
+        local_path: ed.path.clone(),
+        path: "draft.md".into(),
+        target,
+        document: ed.persistent_document_id().unwrap().into(),
+        original: ed.buffer.snapshot(),
+        prompt: String::new(),
+        reply: String::new(),
+        sidebar: true,
+        allow_project: false,
+    };
+    let changes = vec![
+        Suggestion {
+            item: 1,
+            reason: "seasons".into(),
+            edits: vec![(6..9, String::new()), (0..0, "初".into())],
+        },
+        Suggestion {
+            item: 3,
+            reason: "summer".into(),
+            edits: vec![(3..6, "真夏".into())],
+        },
+        Suggestion {
+            item: 4,
+            reason: "end".into(),
+            edits: vec![(12..13, "。".into())],
+        },
+    ];
+    s.focus_conversation(turn.target.clone(), turn.document.clone(), false);
+    s.network.conversations[0].waiting = Some((turn, changes));
+    assert!(s.present_manuscript());
+    s.proposal_command(Builtin::Accept, "")?;
+    s.active().close_picker();
+    assert_eq!(s.active().buffer.text(), "初春夏冬!");
+    assert_eq!(s.active().buffer.spans.ranges.as_slice(), &[(9, 6)]);
+    s.proposal_command(Builtin::Accept, "")?;
+    s.active().close_picker();
+    assert_eq!(s.active().buffer.text(), "初春真夏冬!");
+    assert_eq!(s.active().buffer.spans.ranges.as_slice(), &[(12, 9)]);
+    s.active().key(K::Char('u'));
+    assert_eq!(s.active().buffer.text(), "初春夏冬!");
+    assert!(s.proposal_command(Builtin::Accept, "").is_err());
+    s.active().key(K::Char('u'));
+    assert_eq!(s.active().buffer.text(), "春夏秋冬!");
+    assert_eq!(s.active().buffer.spans.ranges.as_slice(), &[(6, 3)]);
+    Ok(())
+}
+
+#[test]
 fn partial_review_checks_the_entire_draft_and_rebases_interleaved_groups() {
     let review = || PartialReview {
         digest: hash("春夏秋冬!".as_bytes()).to_string(),

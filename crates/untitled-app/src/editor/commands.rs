@@ -433,6 +433,31 @@ impl Editor {
         let tx = compare_ropes(&doc, &Rope::from_str(output));
         self.apply(doc, sel, &tx, Placement::Transaction);
     }
+    /// Validated byte ranges in document order, all relative to the same draft.
+    pub(super) fn apply_manuscript_edits(&mut self, edits: &[(ops::Range<usize>, String)]) {
+        let doc = self.buffer.document();
+        let sel = self.buffer.selection(&doc);
+        let mut changes = SmallVec::<[Change; 1]>::new();
+        for (range, after) in edits {
+            if self.buffer.text()[range.clone()] == *after {
+                continue;
+            }
+            let start = doc.byte_to_char(range.start);
+            let end = doc.byte_to_char(range.end);
+            if range.is_empty() || after.is_empty() {
+                changes.push((start, end, (!after.is_empty()).then(|| after.as_str().into())));
+            } else {
+                // Preserve selections and input origins inside unchanged parts of a
+                // replacement. Only compare the proposed span, not the whole draft.
+                let before = doc.slice(start..end).into();
+                let diff = compare_ropes(&before, &Rope::from_str(after));
+                changes
+                    .extend(diff.changes_iter().map(|(a, b, text)| (start + a, start + b, text)));
+            }
+        }
+        let tx = Transaction::change(&doc, changes.into_iter());
+        self.apply(doc, sel, &tx, Placement::Transaction);
+    }
     pub fn accept_disk_text(&mut self, text: &str) {
         self.cancel_japanese();
         if self.mode() == Mode::Search {
