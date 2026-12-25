@@ -166,7 +166,7 @@ fn previews_render_only_leading_yaml_mappings_as_literal_cells() {
     assert_eq!(crate::front_matter_end(&md), Some(prefix.len()));
     assert_eq!(blocks[0].end, prefix.len());
     assert_eq!(blocks[1].start, prefix.len());
-    let Section::Table(table) = &blocks[0].section else { panic!() };
+    let Section::Table(Some(table)) = &blocks[0].section else { panic!() };
     let html = HtmlTarget::Preview.render(&md);
     assert!(html.starts_with(&HtmlTarget::Preview.render(table)));
     assert!(html.contains("<th>z|&lt;&gt;</th><th>a</th>"), "{html}");

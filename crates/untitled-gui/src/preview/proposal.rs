@@ -1,7 +1,7 @@
-use std::{collections::BTreeMap, mem::take, ops::Range, slice::from_ref, sync::Weak};
+use std::{collections::BTreeMap, mem::take, ops::Range, sync::Weak};
 
 use imara_diff::{Algorithm, Diff, InternedInput};
-use rune::{Color, El, Span, col, text};
+use rune::{El, Span, col, text};
 use rune_kit::{Kit, markdown::Rendered};
 use unicode_segmentation::UnicodeSegmentation;
 use untitled_app::editor::Editor;
@@ -215,23 +215,17 @@ impl Change {
                     .strikes(removed.iter().map(|r| (r.start, r.end, None)))
             }
             Display::Blocks { remove, prepend, after } => {
-                let render = |blocks: &[Section], color: Color| {
-                    view.render(change_frame(color), blocks, |md, _| {
-                        md.images(s.preview_images(editor))
-                    })
-                };
-                let original = from_ref(&block.section);
-                let before = if *remove {
-                    render(original, red).key("before-change")
-                } else {
-                    view.render(col().w_full(), original, |md, _| {
-                        md.images(s.preview_images(editor))
-                    })
-                };
+                let frame =
+                    if *remove { change_frame(red).key("before-change") } else { col().w_full() };
+                let before = view.render_located(frame, block, editor.buffer.text(), |md, _| {
+                    md.images(s.preview_images(editor))
+                });
                 if after.is_empty() {
                     return before;
                 }
-                let added = render(after, green).key("after-change");
+                let added = view
+                    .render(change_frame(green), after, |md, _| md.images(s.preview_images(editor)))
+                    .key("after-change");
                 let pair = col().w_full().gap(8.);
                 if *prepend {
                     pair.child(added).child(before)

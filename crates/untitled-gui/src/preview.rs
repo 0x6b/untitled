@@ -11,7 +11,6 @@ use std::{
     net::{Ipv4Addr, TcpListener},
     path::{Component, PathBuf},
     rc::Rc,
-    slice::from_ref,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -233,10 +232,15 @@ fn long_preview_windows_sections_and_table_rows() {
         (format!("| h |\n|---|\n{}", "| cell |\n".repeat(500)), "row-0", "row-499"),
     ] {
         let mut rt = tests::editor(&source);
+        let owners = Arc::strong_count(rt.state.session.get_mut().active().buffer.shared_text());
         rt.update(|s, tx| s.toggle(Panel::Preview, tx));
         for _ in 0..5 {
             rt.frame(0.02);
         }
+        assert_eq!(
+            Arc::strong_count(rt.state.session.get_mut().active().buffer.shared_text()),
+            owners
+        );
         assert!(rt.find(first).is_some(), "{first}");
         assert!(rt.find(last).is_none(), "{last}");
         rt.update(|_, tx| tx.scroll_to_bottom_instant("preview"));
@@ -318,6 +322,8 @@ impl Workspace {
                             else {
                                 return None;
                             };
+                            let src =
+                                src.as_deref().unwrap_or(&ed.buffer.text()[block.start..block.end]);
                             let rendered = Rendered::new(src);
                             let mut texts = rendered.texts();
                             let text = texts.next()?;
@@ -439,8 +445,11 @@ impl Workspace {
                     let session = s.session.borrow();
                     let editor = &session.tabs[session.panes.active()];
                     let cache = s.previews.borrow();
-                    let (_, blocks) = cache.embedded.as_ref().unwrap();
+                    let (version, blocks) = cache.embedded.as_ref().unwrap();
                     let mut section = col().w_full().gap(10.);
+                    if version != editor.buffer.text_version() {
+                        return section;
+                    }
                     if let Some(block) = blocks.get(i) {
                         let content = match cache.proposal.as_ref().and_then(|p| p.rows.get(&i)) {
                             Some(change) => change.render(s, editor, &kit_for_row, &view, block),
@@ -556,7 +565,7 @@ impl Workspace {
         i: usize,
         block: &LocatedSection,
     ) -> El {
-        view.render(col().w_full(), from_ref(&block.section), |md, _| {
+        view.render_located(col().w_full(), block, editor.buffer.text(), |md, _| {
             let version = editor.buffer.text_version().clone();
             let code = kit.clone();
             let diff = kit.clone();

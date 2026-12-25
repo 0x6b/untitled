@@ -92,17 +92,20 @@ pub fn front_matter_table(markdown: &str) -> Option<(String, usize)> {
     Some((format!("{header}\n|{separator}\n{row}\n"), end))
 }
 
-pub enum Section {
-    Markdown(String),
-    Heading(u8, String),
-    Table(String),
+pub enum Section<T = String> {
+    Markdown(T),
+    Heading(u8, T),
+    Table(T),
     Alert(Alert, String),
     Callout(Option<String>, String),
     Compare(Vec<(String, String)>),
 }
 
 pub fn sections(markdown: &str) -> Vec<Section> {
-    located_sections(markdown).into_iter().map(|s| s.section).collect()
+    located_sections(markdown)
+        .into_iter()
+        .map(|s| s.into_owned(markdown))
+        .collect()
 }
 
 pub fn link_destinations(markdown: &str) -> impl Iterator<Item = String> + '_ {
@@ -115,7 +118,7 @@ pub fn link_destinations(markdown: &str) -> impl Iterator<Item = String> + '_ {
 pub fn reply_sections(markdown: &str) -> Vec<Section> {
     split_sections(markdown, true)
         .into_iter()
-        .map(|s| s.section)
+        .map(|s| s.into_owned(markdown))
         .collect()
 }
 
@@ -132,7 +135,7 @@ pub fn last_comparison(markdown: &str) -> Option<&str> {
     Some(&markdown[block.start..block.end])
 }
 
-fn comparison(source: &str) -> Option<Section> {
+fn comparison(source: &str) -> Option<Section<Option<String>>> {
     let mut lines = source.lines();
     let fence = lines.next()?.trim_end().strip_suffix(COMPARE)?.trim_end();
     let closing = lines.next_back()?.trim();
@@ -151,7 +154,8 @@ fn comparison(source: &str) -> Option<Section> {
 }
 
 pub struct LocatedSection {
-    pub section: Section,
+    /// None means the original start..end slice, resolved against the same text version.
+    pub section: Section<Option<String>>,
     pub start: usize,
     pub end: usize,
     // Alert bodies omit the label and each line's quote prefix.
@@ -159,6 +163,18 @@ pub struct LocatedSection {
 }
 
 impl LocatedSection {
+    fn into_owned(self, markdown: &str) -> Section {
+        let original = || markdown[self.start..self.end].to_owned();
+        match self.section {
+            Section::Markdown(s) => Section::Markdown(s.unwrap_or_else(original)),
+            Section::Heading(level, s) => Section::Heading(level, s.unwrap_or_else(original)),
+            Section::Table(s) => Section::Table(s.unwrap_or_else(original)),
+            Section::Alert(kind, body) => Section::Alert(kind, body),
+            Section::Callout(label, body) => Section::Callout(label, body),
+            Section::Compare(choices) => Section::Compare(choices),
+        }
+    }
+
     pub fn source_byte(&self, offset: usize) -> Option<usize> {
         let n = self.lines.partition_point(|&(local, _)| local <= offset);
         let (local, original) = if n == 0 { (0, self.start) } else { self.lines[n - 1] };
@@ -180,7 +196,7 @@ fn split_sections(markdown: &str, reply: bool) -> Vec<LocatedSection> {
         result.push(LocatedSection {
             start: 0,
             end,
-            section: Section::Table(table),
+            section: Section::Table(Some(table)),
             lines: vec![],
         });
         base = end;
@@ -216,10 +232,10 @@ fn split_sections(markdown: &str, reply: bool) -> Vec<LocatedSection> {
             Tag::Heading {
                 level: level @ (HeadingLevel::H1 | HeadingLevel::H2),
                 ..
-            } => Section::Heading(level as u8, source.to_owned()),
-            Tag::Table(_) => Section::Table(source.to_owned()),
+            } => Section::Heading(level as u8, None),
+            Tag::Table(_) => Section::Table(None),
             Tag::Paragraph | Tag::Heading { .. } | Tag::CodeBlock(_) | Tag::List(_) if !reply => {
-                Section::Markdown(source.to_owned())
+                Section::Markdown(None)
             }
             Tag::CodeBlock(CodeBlockKind::Fenced(lang)) if reply && lang.as_ref() == COMPARE => {
                 let Some(block) = comparison(source) else { continue };
@@ -272,7 +288,7 @@ fn split_sections(markdown: &str, reply: bool) -> Vec<LocatedSection> {
             result.push(LocatedSection {
                 start,
                 end: range.start,
-                section: Section::Markdown(before.to_owned()),
+                section: Section::Markdown(None),
                 lines: vec![],
             });
         }
@@ -283,7 +299,7 @@ fn split_sections(markdown: &str, reply: bool) -> Vec<LocatedSection> {
         result.push(LocatedSection {
             start,
             end: markdown.len(),
-            section: Section::Markdown(markdown[start..].to_owned()),
+            section: Section::Markdown(None),
             lines: vec![],
         });
     }
@@ -291,19 +307,18 @@ fn split_sections(markdown: &str, reply: bool) -> Vec<LocatedSection> {
     let mut references = references.into_iter().peekable();
     let mut seen = HashSet::new();
     let mut previous = 0;
-    for LocatedSection { end, section, .. } in &mut result {
+    for LocatedSection { start, end, section, .. } in &mut result {
         seen.clear();
         while let Some((_, def)) = references.next_if(|(at, _)| *at < *end) {
             if (previous..*end).contains(&def.start) || !seen.insert(def.start) {
                 continue;
             }
-            let (Section::Markdown(s)
-            | Section::Heading(_, s)
-            | Section::Table(s)
-            | Section::Callout(_, s)
-            | Section::Alert(_, s)) = section
-            else {
-                continue;
+            let s = match section {
+                Section::Markdown(s) | Section::Heading(_, s) | Section::Table(s) => {
+                    s.get_or_insert_with(|| markdown[*start..*end].to_owned())
+                }
+                Section::Callout(_, s) | Section::Alert(_, s) => s,
+                Section::Compare(_) => continue,
             };
             s.push_str("\n\n");
             s.push_str(&markdown[def]);
@@ -339,12 +354,26 @@ fn only_replies_frame_top_level_notes_and_complete_comparisons() {
 }
 
 #[test]
+fn located_sections_only_copy_transformed_source() {
+    let md = "# 猫\n\nText\n\n| h |\n|---|\n| v |\n\n[one][a] [two][a]\n\n[a]: map.png";
+    let blocks = located_sections(md);
+    assert!(matches!(blocks[0].section, Section::Heading(1, None)));
+    assert!(matches!(blocks[1].section, Section::Markdown(None)));
+    assert!(matches!(blocks[2].section, Section::Table(None)));
+    let Section::Markdown(Some(body)) = &blocks[3].section else { panic!() };
+    assert!(body.starts_with(&md[blocks[3].start..blocks[3].end]));
+    assert_eq!(body.matches("[a]: map.png").count(), 1);
+    assert!(matches!(blocks[4].section, Section::Markdown(None)));
+}
+
+#[test]
 fn tasks_map_back_through_quoted_lines_and_section_boundaries() {
     let source = "# 猫\r\n\r\n> [!NOTE]\r\n> - [ ] a\r\n>   - [x] b\r\n\r\n- [ ] c";
     let blocks = located_sections(source);
     let Section::Alert(_, body) = &blocks[1].section else { panic!() };
     assert_eq!(blocks[1].source_byte(body.find("[x]").unwrap()), source.find("[x]"));
-    let Section::Markdown(rest) = &blocks[2].section else { panic!() };
+    let Section::Markdown(None) = &blocks[2].section else { panic!() };
+    let rest = &source[blocks[2].start..blocks[2].end];
     assert_eq!(blocks[2].source_byte(rest.find('[').unwrap()), source.rfind('['));
 }
 

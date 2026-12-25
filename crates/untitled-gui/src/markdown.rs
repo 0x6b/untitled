@@ -1,10 +1,12 @@
+use std::slice::from_ref;
+
 use rune::{
     Cursor, El, Family, GrowthSpec, Icon, Image, SurfaceFit, TextStyle, Tx, col, color::Color, el,
     icon, row, text,
 };
 use rune_kit::{Kit, Markdown, MarkdownStyle, mermaid::drawing};
 use unicode_width::UnicodeWidthStr;
-use untitled_markdown::{Alert, Section, alert_title};
+use untitled_markdown::{Alert, LocatedSection, Section, alert_title};
 
 use crate::{Workspace, font::SANS, view::solid_background};
 
@@ -242,6 +244,32 @@ impl MarkdownView {
         blocks: &[Section],
         configure: impl Fn(Markdown, bool) -> Markdown,
     ) -> El {
+        self.render_with(panel, blocks, String::as_str, configure)
+    }
+
+    pub fn render_located(
+        &self,
+        panel: El,
+        block: &LocatedSection,
+        markdown: &str,
+        configure: impl Fn(Markdown, bool) -> Markdown,
+    ) -> El {
+        let original = &markdown[block.start..block.end];
+        self.render_with(
+            panel,
+            from_ref(&block.section),
+            |s| s.as_deref().unwrap_or(original),
+            configure,
+        )
+    }
+
+    fn render_with<'a, T>(
+        &self,
+        panel: El,
+        blocks: &'a [Section<T>],
+        source: impl Fn(&'a T) -> &'a str,
+        configure: impl Fn(Markdown, bool) -> Markdown,
+    ) -> El {
         let color = |light, dark| Color::srgb(if self.dark { dark } else { light });
         let body = self.style.body_text_style();
         let gap = if self.compact { 8. } else { 16. };
@@ -260,7 +288,7 @@ impl MarkdownView {
                 configure(md, index + 1 == blocks.len()).render(&self.style)
             };
             panel = panel.child(match block {
-                Section::Markdown(src) => render(src),
+                Section::Markdown(src) => render(source(src)),
                 Section::Compare(choices) => self.comparison(choices),
                 Section::Callout(label, src) => {
                     let mut inner = col().grow(1.).shrink().gap(4.);
@@ -284,6 +312,7 @@ impl MarkdownView {
                         .child(inner.child(render(src)))
                 }
                 Section::Table(src) => {
+                    let src = source(src);
                     let table =
                         configure(Markdown::new(src).selectable(true), index + 1 == blocks.len());
                     if let Some(plan) = table.table_plan(0, &self.style) {
@@ -312,13 +341,13 @@ impl MarkdownView {
                         render(src)
                     }
                 }
-                Section::Heading(_, src) if self.compact => render(src),
+                Section::Heading(_, src) if self.compact => render(source(src)),
                 Section::Heading(level, src) => col()
                     .w_full()
                     .pt(if index == 0 { 0. } else { 8. })
                     .pb(if *level == 1 { 11. } else { 8. })
                     .border_sides([0., 0., 1., 0.], self.border.alpha(0.7))
-                    .child(render(src)),
+                    .child(render(source(src))),
                 Section::Alert(kind, src) => {
                     let (glyph, fg, rule) = match kind {
                         Alert::Note => {
