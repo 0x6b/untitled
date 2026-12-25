@@ -1,6 +1,6 @@
 use std::{ffi::OsString, io::Result, mem::take, num::NonZeroUsize};
 
-use helix_core::line_ending::auto_detect_line_ending;
+use helix_core::{SmallVec, line_ending::auto_detect_line_ending};
 use io::Error;
 use session::{LastTab, absolute, user_dictionary_path};
 
@@ -780,7 +780,11 @@ impl Editor {
         let doc = self.buffer.document();
         let separator = auto_detect_line_ending(&doc).map_or("\n", |e| e.as_str());
         let sel = self.buffer.selection(&doc);
-        let text = sel.fragments(doc.slice(..)).collect::<Vec<_>>().join(separator);
+        let parts: SmallVec<[&str; 1]> = sel
+            .iter()
+            .map(|r| &self.buffer.text()[doc.char_to_byte(r.from())..doc.char_to_byte(r.to())])
+            .collect();
+        let text = parts.join(separator);
         self.msg = match copy(text) {
             Ok(()) => format!("Sent {} selection(s) to clipboard", sel.len()),
             Err(e) => format!("Clipboard error: {e}"),

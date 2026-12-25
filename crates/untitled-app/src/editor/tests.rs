@@ -582,6 +582,26 @@ fn space_p_pastes_markdown_in_one_undo_step() {
 }
 
 #[test]
+fn clipboard_copy_joins_reversed_and_multichunk_selections_in_document_order() {
+    use helix_core::{Range, Selection, smallvec};
+
+    let first = "猫🌸".repeat(1024);
+    let mut e = Editor::from_text(format!("{first}\r\n犬!"));
+    let doc = e.buffer.document();
+    let end = first.chars().count();
+    e.buffer.set_selection(
+        &doc,
+        Selection::new(smallvec![Range::new(end, 0), Range::new(end + 2, end + 3)], 1),
+    );
+    let mut copied = String::new();
+    e.copy_selections(|text| {
+        copied = text;
+        Ok(())
+    });
+    assert_eq!(copied, format!("{first}\r\n犬"));
+}
+
+#[test]
 fn clipboard_paste_inserts_at_each_caret_and_keeps_the_register() {
     let mut e = Editor {
         buffer: Buffer::new("a猫\r\nb犬".to_owned().into()),
