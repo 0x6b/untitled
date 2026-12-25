@@ -10198,6 +10198,7 @@ dependencies = [
  "dirs",
  "embed-resource",
  "futures",
+ "helix-core",
  "image",
  "imara-diff",
  "interprocess",

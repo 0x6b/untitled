@@ -16,6 +16,7 @@ base64.workspace = true
 clap.workspace = true
 crossterm = { workspace = true, default-features = true }
 dirs.workspace = true
+helix-core.workspace = true
 image.workspace = true
 imara-diff.workspace = true
 interprocess.workspace = true

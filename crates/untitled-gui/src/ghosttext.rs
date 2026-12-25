@@ -10,6 +10,7 @@ use std::{
 use async_channel::bounded;
 use async_channel::{Receiver, Sender, TryRecvError, TrySendError};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use helix_core::Rope;
 use image::{ImageFormat, ImageReader, Limits};
 use rune::{Image, ImageCache, Tx, task::spawn_after};
 #[cfg(test)]
@@ -57,7 +58,8 @@ impl GhostText {
 struct GhostField {
     incoming: Receiver<BrowserUpdate>,
     outgoing: Sender<EditorUpdate>,
-    last: Arc<String>,
+    // Share the editor's rope, not the flat string it edits in place.
+    last: Rope,
     last_selection: Range<usize>,
     can_focus: bool,
     can_submit: bool,
@@ -200,7 +202,7 @@ impl Workspace {
             GhostField {
                 incoming,
                 outgoing,
-                last: editor.buffer.snapshot(),
+                last: editor.buffer.document(),
                 last_selection: editor.external_selection(),
                 can_focus,
                 can_submit,
@@ -269,7 +271,7 @@ impl Workspace {
                             editor.msg = "GhostText updated from browser".into();
                             draft_changed = true;
                         }
-                        field.last = editor.buffer.snapshot();
+                        field.last = editor.buffer.document();
                     }
                     if let Some(selection) = update.selections.first() {
                         editor.set_external_selection(selection.to_bytes(editor.buffer.text()));
@@ -311,20 +313,28 @@ impl Workspace {
                 }
                 Err(TryRecvError::Empty) => {
                     let selection = editor.external_selection();
-                    let text = editor.buffer.snapshot();
-                    let text_changed = text != field.last;
+                    let text = editor.buffer.document();
+                    let same = text.is_instance(&field.last);
+                    if same && selection == field.last_selection {
+                        continue;
+                    }
+                    let text_changed = !same && text != field.last;
                     if (text_changed || selection != field.last_selection)
                         && field
                             .outgoing
                             .try_send(State {
-                                text: text_changed.then(|| text.clone()),
-                                selection: Selection::from_bytes(&text, selection.clone()),
+                                text: text_changed.then(|| editor.buffer.snapshot()),
+                                selection: Selection::from_bytes(
+                                    editor.buffer.text(),
+                                    selection.clone(),
+                                ),
                             })
-                            .is_ok()
+                            .is_err()
                     {
-                        field.last = text;
-                        field.last_selection = selection;
+                        continue;
                     }
+                    field.last = text;
+                    field.last_selection = selection;
                 }
             }
         }
@@ -456,6 +466,75 @@ fn ghosttext_connect_and_resume_keep_scratch_drafts_separate() {
 }
 
 #[test]
+fn ghosttext_retries_edits_without_echoing_unchanged_text() {
+    use rune::Env;
+    use untitled_app::{editor::session::Session, test_support::tempdir};
+
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("session.sqlite");
+    let session = Session::open_locked(&db, vec![], |_| {}).unwrap();
+    let mut rt = app(session, db, None).headless_runtime((900., 520.), Env::new(true, 1.));
+    rt.frame(0.);
+    let (browser, incoming) = bounded(1);
+    let (outgoing, replies) = bounded(1);
+    let connection = Connection {
+        text: "abc".into(),
+        selection: None,
+        host: None,
+        page_url: None,
+        field_id: None,
+        resume: false,
+        resume_attempt: None,
+        favicon: None,
+        can_focus: false,
+        can_submit: false,
+        incoming,
+        outgoing,
+    };
+    rt.update(|s, tx| {
+        s.connect_ghosttext(connection, tx);
+        s.session.get_mut().active().set_mode(Mode::Insert);
+        s.session.get_mut().active().set_external_selection(1..1);
+        s.poll_ghosttext(tx);
+        // Leave the selection in the single-slot queue for the first edit poll.
+        s.session.get_mut().active().replace(0, 1, "x");
+        assert_eq!(s.session.get_mut().active().buffer.text(), "xbc");
+        s.poll_ghosttext(tx);
+        assert!(matches!(replies.try_recv(), Ok(State { text: None, selection })
+            if selection.to_bytes("abc") == (1..1)));
+        s.poll_ghosttext(tx);
+        assert!(matches!(replies.try_recv(), Ok(State { text: Some(text), .. })
+            if text.as_str() == "xbc"));
+        let editor = s.session.get_mut().active();
+        assert_eq!(Arc::strong_count(editor.buffer.shared_text()), 1);
+        let selection = editor.external_selection();
+        editor.replace(0, 1, "a");
+        editor.replace(0, 1, "x");
+        assert_eq!(editor.buffer.text(), "xbc");
+        editor.set_external_selection(selection);
+        s.poll_ghosttext(tx);
+        assert!(replies.is_empty());
+
+        let update = r#"{"text":"browser","selections":[{"start":1,"end":4}]}"#;
+        browser.try_send(from_str(update).unwrap()).unwrap();
+        assert!(s.poll_ghosttext(tx));
+        s.poll_ghosttext(tx);
+        assert!(replies.is_empty());
+        let editor = s.session.get_mut().active();
+        assert_eq!(editor.buffer.text(), "browser");
+        editor.set_mode(Mode::Insert);
+        editor.set_external_selection(0..0);
+        editor.replace(0, 1, "x");
+        editor.replace(0, 1, "b");
+        assert_eq!(editor.buffer.text(), "browser");
+        editor.set_external_selection(2..5);
+        s.poll_ghosttext(tx);
+        assert!(matches!(replies.try_recv(), Ok(State { text: None, selection })
+            if selection.to_bytes("browser") == (2..5)));
+    });
+}
+
+#[test]
 fn activation_of_a_field_outside_ghosttext_keeps_the_current_tab() {
     use rune::{Env, Key, KeyEvent, Mods};
     use untitled_app::{editor::session::Session, test_support::tempdir};
@@ -472,7 +551,7 @@ fn activation_of_a_field_outside_ghosttext_keeps_the_current_tab() {
     let field = GhostField {
         incoming,
         outgoing,
-        last: editor.buffer.snapshot(),
+        last: editor.buffer.document(),
         last_selection: editor.external_selection(),
         can_focus: false,
         can_submit: false,
