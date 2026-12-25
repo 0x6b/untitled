@@ -202,6 +202,7 @@ impl Workspace {
             return;
         }
         self.save_on_focus_change();
+        self.refresh_ed();
         self.sync_workspace(tx);
         self.sync_editor(tx);
         self.track_folders();
@@ -210,6 +211,35 @@ impl Workspace {
         self.sync_ghosttext();
         self.update_suggestions();
         self.schedule_checkpoint();
+    }
+
+    fn refresh_ed(&mut self) {
+        let Some(defs) = &mut self.definitions else { return };
+        let session = self.session.get_mut();
+        let received = session.take_ed_change();
+        let dir = defs.root();
+        let mut reload = received;
+        for ed in session.all_tabs_mut() {
+            if ed.take_saved() && ed.path.starts_with(dir) {
+                reload = true;
+            }
+            if !received || ed.buffer.is_dirty() || ed.has_japanese_preedit() {
+                continue;
+            }
+            let Ok(path) = ed.path.strip_prefix(dir) else { continue };
+            if ed.path.exists() {
+                sync([ed], false, failure);
+            } else if let Some(text) = untitled_assistant::definitions::builtin_file(
+                &path.to_string_lossy().replace('\\', "/"),
+            ) {
+                ed.load_template(text);
+            } else if path == std::path::Path::new("PREFERENCES.md") {
+                ed.load_template("");
+            }
+        }
+        if reload && let Err(error) = defs.reload() {
+            session.active().msg = format!("Ed settings not applied: {error}");
+        }
     }
 
     pub(super) fn terminal_for(&mut self, id: &WorkspaceId) -> Option<(&mut Terminal, bool)> {

@@ -430,12 +430,12 @@ impl Browser {
     ) {
         self.focused = focused;
         self.error = defs.load_error().map(str::to_owned);
-        let mut paths = Vec::new();
+        let mut paths = vec!["ED.md".to_owned(), "PREFERENCES.md".to_owned()];
         for (name, _, _) in defs.skill_descriptions() {
-            paths.push(format!("{name}/SKILL.md"));
+            paths.push(format!("skills/{name}/SKILL.md"));
             paths.extend(
                 defs.resources(name)
-                    .map(|(file, _)| format!("{name}/{file}")),
+                    .map(|(file, _)| format!("skills/{name}/{file}")),
             );
         }
         let mut active = None;
@@ -464,7 +464,7 @@ impl Browser {
                 .borrow()
                 .as_ref()
                 .is_none_or(|p| p.path != path)
-            && let Some((name, file)) = path.to_str().and_then(|p| p.split_once('/'))
+            && let Some((name, file)) = path.to_str().and_then(|p| p.strip_prefix("skills/")) .and_then(|p| p.split_once('/'))
         {
             let resource = (file != "SKILL.md").then_some(file);
             if let Ok(file) = defs.skill_file(name, resource) {
@@ -742,10 +742,11 @@ fn skills_explorer_opens_virtual_files_and_keeps_tabs_separate() {
         rt.frame(0.3);
         rt.frame(0.3);
     };
-    switch(&mut rt, "Ed Skills");
+    switch(&mut rt, "Ed");
     assert!(rt.state.session.get_mut().tabs.is_empty());
-    click(&mut rt, "translate");
-    click(&mut rt, "translate/SKILL.md");
+    click(&mut rt, "skills");
+    click(&mut rt, "skills/translate");
+    click(&mut rt, "skills/translate/SKILL.md");
     let ed = rt.state.session.get_mut().active();
     assert!(ed.buffer.text().contains("name: translate"));
     assert!(!ed.path.exists());
@@ -759,7 +760,7 @@ fn skills_explorer_opens_virtual_files_and_keeps_tabs_separate() {
             .as_os_str()
             .is_empty()
     );
-    switch(&mut rt, "Ed Skills");
+    switch(&mut rt, "Ed");
     assert!(
         rt.state
             .session
@@ -768,9 +769,9 @@ fn skills_explorer_opens_virtual_files_and_keeps_tabs_separate() {
             .path
             .ends_with("translate/SKILL.md")
     );
-    click(&mut rt, "help");
-    click(&mut rt, "help/references");
-    click(&mut rt, "help/references/USAGE.md");
+    click(&mut rt, "skills/help");
+    click(&mut rt, "skills/help/references");
+    click(&mut rt, "skills/help/references/USAGE.md");
     assert!(
         rt.state
             .browser
@@ -780,6 +781,21 @@ fn skills_explorer_opens_virtual_files_and_keeps_tabs_separate() {
             .is_some_and(|p| p.path.ends_with("USAGE.md"))
     );
     assert_eq!(rt.state.session.get_mut().tabs.len(), 1);
+    click(&mut rt, "ED.md");
+    let ed = rt.state.session.get_mut().active();
+    assert!(!ed.path.exists());
+    assert_eq!(ed.buffer.text(), untitled_assistant::definitions::builtin_file("ED.md").unwrap());
+    click(&mut rt, "PREFERENCES.md");
+    let before = rt.state.definitions.as_ref().unwrap().turn(None).unwrap();
+    rt.update(|s, tx| {
+        let ed = s.session.get_mut().active();
+        assert!(!ed.path.exists());
+        ed.replace(0, 0, "Use Japanese for replies.");
+        ed.sync_with_disk(true).unwrap();
+        s.changed(tx);
+    });
+    rt.frame(0.3);
+    assert!(rt.state.definitions.as_ref().unwrap().turn(None).unwrap() != before);
 }
 
 #[test]
@@ -1228,8 +1244,18 @@ impl Workspace {
             .position(|ed| session.skill_path(&ed.path) == Some(path))
         {
             session.panes.select(index);
+        } else if let Some(file @ ("ED.md" | "PREFERENCES.md")) = path.to_str() {
+            let result = defs.guidance_file(file).and_then(|source| {
+                session.add(source.path).map_err(|e| e.to_string())?;
+                session.active().load_template(&source.text);
+                Ok(())
+            });
+            if let Err(error) = result {
+                session.active().msg = error;
+                return;
+            }
         } else {
-            let Some((name, file)) = path.to_str().and_then(|p| p.split_once('/')) else {
+            let Some((name, file)) = path.to_str().and_then(|p| p.strip_prefix("skills/")).and_then(|p| p.split_once('/')) else {
                 return;
             };
             let resource = (file != "SKILL.md").then_some(file);
@@ -1728,13 +1754,17 @@ impl Browser {
         if state.current == WorkspaceId::EdSkills
             && let Some(defs) = &state.definitions
         {
+            if defs.builtin_updated("ED.md") {
+                origins.insert(self.id(Path::new("ED.md")), "Built-in updated");
+            }
             for (name, _, _) in defs.skill_descriptions() {
                 let origin = match (defs.builtin(name), defs.local_body(name)) {
                     (None, _) => "Custom",
+                    (_, true) if defs.builtin_updated(&format!("skills/{name}/SKILL.md")) => "Built-in updated",
                     (_, true) => "Local",
                     _ => "Built-in",
                 };
-                origins.insert(self.id(Path::new(name)), origin);
+                origins.insert(self.id(&Path::new("skills").join(name)), origin);
             }
         }
         let active = self.active.as_deref().map(|path| self.id(path));
@@ -1792,7 +1822,7 @@ impl Browser {
                     s.browser.tree.select(&id);
                     if let Some((dir, path)) = s.browser.selected() {
                         if s.current == WorkspaceId::EdSkills {
-                            let name = path.iter().next().and_then(|p| p.to_str()).map(str::to_owned);
+                            let name = path.iter().nth(1).and_then(|p| p.to_str()).map(str::to_owned);
                             return s.manage_skills(name, tx);
                         }
                         s.editor_menu = Some(Menu::Explorer(point, path.to_owned(), dir));
@@ -1813,7 +1843,7 @@ impl Browser {
         .on_select(move |s, _, tx| {
             focus(s, tx);
             if let Some((directory, path)) = s.browser.selected()
-                && (directory || !s.browser.expanded)
+                && (directory || !s.browser.expanded || s.current == WorkspaceId::EdSkills)
             {
                 let path = path.to_owned();
                 s.open_browser_entry(&path, directory);

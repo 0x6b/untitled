@@ -374,6 +374,7 @@ impl Metrics {
             }
             let mut actions = row().gap(8.);
             if connection == Connection::Off {
+                rows = rows.child(text(format!("Share {} with your other editors.", Session::SHARING_SCOPE)).font(kit.ty.small).color(kit.c.text_muted).wrap());
                 actions = actions.child(
                     Button::new("Log in")
                         .control_size(ControlSize::Small)
@@ -647,9 +648,9 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 .items_center()
                 .justify_center()
                 .gap(10.)
-                .child(text("Ed Skills").font(m.ui()).color(kit.c.text_base))
-                .child(text("Open SKILL.md in Explorer to edit instructions.").font(kit.ty.small).color(kit.c.text_muted))
-                .child(text("Save a local copy, then run /ed reload.").font(kit.ty.small).color(kit.c.text_muted))
+                .child(text("Ed").font(m.ui()).color(kit.c.text_base))
+                .child(text("Open guidance, preferences or a skill in Explorer.").font(kit.ty.small).color(kit.c.text_muted))
+                .child(text("Saved changes apply to your next request.").font(kit.ty.small).color(kit.c.text_muted))
                 .child(Button::new("Manage skills").on_press(|s: &mut Workspace, tx: &mut Tx| s.manage_skills(None, tx)).build(&kit));
             (body, ed.msg.clone())
         } else {

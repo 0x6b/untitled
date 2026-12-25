@@ -61,6 +61,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
     register_assistant(handle);
+    untitled_app::editor::remote::register_ed_sync(untitled_assistant::definitions::sync::exchange);
     let Some((log, paths)) = startup()? else {
         return Ok(());
     };

@@ -76,6 +76,47 @@ fn network_selector_opens_from_command_even_when_off() {
 }
 
 #[test]
+fn ed_sync_reloads_saved_guidance_on_the_receiving_editor() {
+    untitled_app::editor::remote::register_ed_sync(untitled_assistant::definitions::sync::exchange);
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("client.sqlite");
+    let mut client = Session::open_locked(&db, vec![], |_| {}).unwrap();
+    let mut owner = Session::open_locked(&dir.path().join("other.sqlite"), vec![], |_| {}).unwrap();
+    let other = dir.path().join("other");
+    create_dir(&other).unwrap();
+    write(other.join("ED.md"), "Policy from another peer").unwrap();
+    write(other.join("PREFERENCES.md"), "Use Japanese").unwrap();
+    owner.set_skills_root(other.join("skills"));
+    let (net, mut peer) = Network::pair();
+    client.enable_test_peer();
+    owner.enable_test_peer();
+    let mut rt = app(client, db, None).headless_runtime((1120., 640.), Env::new(false, 1.));
+    rt.state.network = net;
+    rt.frame(0.);
+    let before = rt.state.definitions.as_ref().unwrap().turn(None).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while rt.state.definitions.as_ref().unwrap().turn(None).unwrap() == before {
+        assert!(
+            Instant::now() < deadline,
+            "{:?}",
+            rt.state.session.borrow().network_details(&rt.state.network)
+        );
+        owner.poll_network(&mut peer);
+        rt.update(|s, tx| s.changed(tx));
+        rt.frame(0.05);
+        sleep(Duration::from_millis(2));
+    }
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("ed/PREFERENCES.md")).unwrap(),
+        "Use Japanese"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("ed/ED.md")).unwrap(),
+        "Policy from another peer"
+    );
+}
+
+#[test]
 fn network_selector_updates_while_open_and_dismisses_on_outside_press() {
     let dir = temp_project().unwrap();
     let root = dir.path().join("Field notes");

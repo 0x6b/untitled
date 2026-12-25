@@ -69,14 +69,7 @@ impl Workspace {
         let ed = session.tabs.get(*session.panes.tabs().get(p)?)?;
         let base = if session.workspace_id() == &WorkspaceId::EdSkills {
             let path = session.skill_path(&ed.path)?;
-            if path.file_name()? != "SKILL.md" {
-                return None;
-            }
-            Base::Builtin(
-                self.definitions
-                    .as_ref()?
-                    .builtin(path.parent()?.to_str()?)?,
-            )
+            Base::Builtin(untitled_assistant::definitions::builtin_file(&path.to_str()?.replace('\\', "/"))?)
         } else {
             Base::Repository(self.git.files.get(&ed.path)?.baseline.clone()?)
         };

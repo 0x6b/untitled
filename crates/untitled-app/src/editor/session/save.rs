@@ -103,6 +103,7 @@ impl WrittenSave<'_> {
         editor.ghosttext_source = None;
         editor.path = self.path;
         editor.template = false;
+        editor.saved = true;
         editor.buffer.baseline = Some(editor.buffer.snapshot());
         editor.mark_disk_revision();
         if project && let Some(journal) = &editor.journal {

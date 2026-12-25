@@ -60,6 +60,7 @@ impl Workspace {
         if !self.flush_before_close() {
             return;
         }
+        self.refresh_ed();
         let session = self.session.get_mut();
         session.tabs[index].finish_image_label(false);
         let id = session.tabs[index].buffer.document_id().clone();

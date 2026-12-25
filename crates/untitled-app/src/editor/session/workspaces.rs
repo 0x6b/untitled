@@ -23,7 +23,7 @@ impl WorkspaceId {
             Scratch => "Scratch".into(),
             Files => "Files".into(),
             GhostText => "GhostText".into(),
-            EdSkills => "Ed Skills".into(),
+            EdSkills => "Ed".into(),
             Remote { name, .. } => name.clone(),
             Project(root) => root
                 .file_name()
@@ -119,7 +119,10 @@ impl Session {
     }
 
     pub fn skill_path<'a>(&self, path: &'a Path) -> Option<&'a Path> {
-        path.strip_prefix(self.skills_root.as_ref()?).ok()
+        let relative = path.strip_prefix(self.skills_root.as_ref()?.parent()?).ok()?;
+        (relative.starts_with("skills")
+            || matches!(relative.to_str(), Some("ED.md" | "PREFERENCES.md")))
+        .then_some(relative)
     }
 
     pub fn open_skills(&mut self) {

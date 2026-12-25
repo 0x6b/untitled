@@ -351,6 +351,10 @@ impl WorkspaceContext {
 }
 
 impl Editor {
+    pub fn take_saved(&mut self) -> bool {
+        take(&mut self.saved)
+    }
+
     pub fn load_template(&mut self, text: &str) {
         if !self.buffer.is_dirty() && !self.path.as_os_str().is_empty() && !self.path.exists() {
             self.accept_disk_text(text);

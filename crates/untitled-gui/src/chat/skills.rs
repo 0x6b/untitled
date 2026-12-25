@@ -211,7 +211,7 @@ impl Workspace {
             Ok(()) => {
                 chat.clear_command();
                 chat.screen = Screen::Compose;
-                chat.chats.active.notice = "Save the file, then run /ed reload".into();
+                chat.chats.active.notice = "Save to apply changes to the next request".into();
                 self.focus_editor(tx);
             }
             Err(error) => chat.chats.active.notice = error,

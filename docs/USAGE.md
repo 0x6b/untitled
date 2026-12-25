@@ -98,6 +98,8 @@ Older versions cannot open the upgraded databases. To roll back, quit both edito
 
 Networking is experimental and off by default. Use it only on devices you trust. **Signing in lets your other editors read and change manuscripts in Open and Recent projects and sync Scratch drafts. They also sync IME learning history (including whole sentences) and user dictionary entries automatically.** Closing a folder leaves it available in Recent. No separate Tailscale installation is needed.
 
+**Your other editors can also change Ed’s AI instructions.** Signed-in devices, including headless peers, automatically sync [Ed settings](#writing-guidance-and-skills) alongside Scratch and IME. No new login is needed after an upgrade.
+
 1. Click the network icon to the right of the workspace selector and click **Log in**. Alternatively, run `:login-network` twice on each device. Authorize it in a browser with the same Tailscale account. This registers a persistent node named after the device. Use a personal tailnet. Tagged and shared nodes are excluded.
 2. Run `:show-network` or click the network icon between the workspace selector and Explorer on desktop. The panel lists this editor, connected devices, their Open and Recent projects, and pending confirmations. **Last checked** is the last successful pull from that device, not confirmation it received your latest edits. Press Escape to return. In the terminal, run the command again to refresh.
 3. A crossed-out icon means networking is off. A clock means connecting. The network icon turns green when another editor is connected. After a temporary failure, the editor retries automatically, with up to a minute between attempts. If authorization expires, log in again. Only an explicit login can open the browser.
@@ -452,19 +454,23 @@ The [built-in definitions](../crates/untitled-assistant/src/defaults/) ship insi
 
 The logic and translation instructions are original to Ed, informed by the vertical and horizontal checks in [Pyramid Principle](https://github.com/radarist/structured-analytic-skills/blob/d503ff5b164a6bed567a9c48214fd0517cad64dd/skills/pyramid-principle/SKILL.md) and the terminology and review passes in [baoyu-translate](https://github.com/JimLiu/baoyu-skills/blob/bf1ff076e25f8da4a339eb1c8cf03361fea5ea4c/skills/baoyu-translate/SKILL.md).
 
-Use `/ed open-directory` to find Ed’s configuration folder. Edit `ED.md` for writing guidance and optionally add `PREFERENCES.md`. Save your files and run `/ed reload`. If any file fails to load, Ed shows the error and keeps the last working set. Requests already underway keep their original definitions.
+Choose **Ed** in the desktop workspace switcher or run `/ed skills` locally. Explorer shows `ED.md` (writing guidance), `PREFERENCES.md` (optional preferences) and `skills/`. Open a skill’s `SKILL.md` or a reference in its own tab. The bundled `$help` manuals open as read-only previews. Ed keeps its own tabs and does not advertise a project to peers.
 
-Choose **Ed Skills** in the desktop workspace switcher or run `/ed skills` locally. In Explorer, expand a skill and open `SKILL.md` or a reference. The bundled `$help` manuals open as read-only previews. Ed Skills keeps its own tabs and does not advertise a project to peers.
+Saving in the editor or receiving a valid update reloads Ed for the next request. Requests already underway keep their original definitions. If validation fails, Ed keeps the last working set. Use `/ed open-directory` to find Ed’s configuration folder and `/ed reload` after editing outside untitled.
 
-A **Built-in** skill follows app updates. Opening it does not create a copy. Saving it creates a **Local copy** in `skills/<name>/SKILL.md` that takes priority over the built-in version. Files installed by older versions also count as local copies. Run `/ed reload` to apply saved changes.
+`ED.md` and **Built-in** skills follow app updates until you save a local copy. Opening them does not create a file. A saved copy takes priority over the built-in version. **Built-in updated** means the bundled text differs from the version recorded for the override. Use the gutter to review the changes.
+
+Peers exchange saved guidance, preferences, custom skills, skill overrides and text files under `references/` and `assets/`. Unsaved drafts, hidden resources, bundled manuals, licenses and built-in defaults stay local. Files written by older versions remain on disk. Known unmodified defaults are skipped on first sync. A headless peer can relay changes between devices that are never online together.
+
+Restoring a built-in removes its override on other devices too. Deleting `PREFERENCES.md` removes the preferences. If devices independently change or delete the same file, each keeps its local version. Run `/ed conflicts` to review the alternatives. Save the version you want, then run `/ed resolve PREFERENCES.md` (substitute the displayed path). If the file is absent, this confirms deletion. Other peers receive the decision on their next sync.
 
 Hover over a gutter marker in `SKILL.md` to compare the current text with the built-in instructions, including unsaved edits. Click the **Revert Change** arrow on the left of the preview to restore just that change. Even if you revert every change, a saved local copy still takes priority. To follow app updates again, right-click the skill in Explorer and choose **Revert to built-in**. This removes only the local instructions and keeps your references and assets.
 
-Choose **+ Add reference** and type a file name such as `glossary.md` after the prefilled command. Submit it to open a new tab under the skill’s `references/` folder. You can add a reference without copying the built-in instructions. Save and run `/ed reload`. To delete a local resource, close its tab, choose **Remove** for that file and confirm.
+Choose **+ Add reference** and type a file name such as `glossary.md` after the prefilled command. Submit it to open a new tab under the skill’s `references/` folder. You can add a reference without copying the built-in instructions. To delete a local resource, close its tab, choose **Remove** for that file and confirm.
 
-Choose **+ New skill** in the main list and enter a name to open a template for a **Custom** skill. Fill in the YAML description and instructions, save, then run `/ed reload`. Move a custom skill folder out of `skills/` and reload to remove it.
+Choose **+ New skill** in the main list and enter a name to open a template for a **Custom** skill. Fill in the YAML description and instructions, then save. Move a custom skill folder out of `skills/` and reload to remove it.
 
-`/ed restore-defaults` previews all local copies it will remove and any guidance or license files it will create or replace. Review the list and back up edits you want to keep before confirming. **Cancel** leaves everything unchanged. Ed keeps `PREFERENCES.md`, references, assets, custom skills and conversations.
+`/ed restore-defaults` previews the guidance and skill overrides it will remove and any license files it will create or replace. Review the list and back up edits you want to keep before confirming. **Cancel** leaves everything unchanged. Ed keeps `PREFERENCES.md`, references, assets, custom skills and conversations.
 
 The `name` must match the folder name. Use 1–64 lowercase ASCII letters, digits or hyphens, with no leading, trailing or consecutive hyphens. The `description` must contain 1–1,024 characters. Neither the description nor the instructions below the front matter can be blank.
 

@@ -806,6 +806,34 @@ impl Workspace {
                 "ed" | "handoff" if remote => Err("Manage Ed on the owner device".into()),
                 "" => Ok(COMMANDS.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(" · ")),
                 "ed" if arg == "restore-defaults" => return self.preview_ed_restore(None),
+                "ed" if arg == "conflicts" => {
+                    match self.definitions.as_ref().ok_or_else(|| "No Ed directory".to_string()).and_then(Definitions::conflicts) {
+                        Ok(report) if report.is_empty() => Ok("No Ed conflicts".into()),
+                        Ok(report) => {
+                            chat.clear_command();
+                            chat.reference = Some(Reference {
+                                preview: FilePreview::reference("Ed conflicts", &report, None, tx),
+                                uri: None,
+                                label: "Ed conflicts".into(),
+                            });
+                            self.changed(tx);
+                            return;
+                        }
+                        Err(error) => Err(error),
+                    }
+                }
+                "ed" if arg.starts_with("resolve ") => {
+                    let path = arg[8..].trim();
+                    if session.all_tabs().any(|e| session.skill_path(&e.path) == Some(std::path::Path::new(path)) && (e.buffer.is_dirty() || e.has_japanese_preedit())) {
+                        Err("Save the merged file first".into())
+                    } else {
+                        self.definitions.as_mut().ok_or_else(|| "No Ed directory".to_string())
+                            .and_then(|d| d.resolve(path)).map(|remaining| {
+                                session.ed_resolved(remaining);
+                                "Resolved using the saved local version".into()
+                            })
+                    }
+                }
                 "ed" if arg == "skills" => {
                     chat.clear_command();
                     session.open_skills();
@@ -2790,6 +2818,36 @@ mod tests {
             assert!(s.editor_menu.is_none());
             assert!(s.chat.0.as_ref().unwrap().chats.active.notice.contains("up to date"));
         });
+    }
+
+    #[test]
+    fn ed_conflict_preview_and_resolution_stay_local_to_the_editor() {
+        use untitled_assistant::definitions::sync::exchange;
+
+        let dir = tempdir().unwrap();
+        let local = dir.path().join("ed");
+        let peer = dir.path().join("peer");
+        for (root, text) in [(&local, "Local policy"), (&peer, "Remote policy")] {
+            std::fs::create_dir(root).unwrap();
+            std::fs::write(root.join("ED.md"), text).unwrap();
+        }
+        exchange(&local, Some(exchange(&peer, None).unwrap().0)).unwrap();
+        let mut rt = tests::editor("abc");
+        rt.update(|s, tx| {
+            s.file = dir.path().join("session.sqlite");
+            s.definitions = Some(Definitions::open(local.clone()));
+            s.session.get_mut().set_skills_root(local.join("skills"));
+            s.toggle(Panel::Ed, tx);
+            s.chat_paste("/ed conflicts");
+            s.chat_key(K::Enter, Mods::CONTROL, tx);
+            assert!(s.chat.reference().is_some());
+            s.chat_key(K::Esc, Mods::NONE, tx);
+            s.chat_paste("/ed resolve ED.md");
+            s.chat_key(K::Enter, Mods::CONTROL, tx);
+            assert!(s.definitions.as_ref().unwrap().conflicts().unwrap().is_empty());
+            assert!(s.chat.0.as_ref().unwrap().chats.active.thread.messages.is_empty());
+        });
+        assert_eq!(std::fs::read_to_string(local.join("ED.md")).unwrap(), "Local policy");
     }
 
     #[test]

@@ -44,7 +44,7 @@ Ed reads this guide, the [feature overview](../README.md#features), [usage guide
 
 ## Editing the help skill
 
-In the local desktop sidebar on the device running Ed, open `/ed skills` → `$help` → `SKILL.md`. Saving creates a local copy that takes priority over the [built-in instructions](../crates/untitled-assistant/src/defaults/help/SKILL.md). Run `/ed reload` to try your changes.
+In the local desktop sidebar on the device running Ed, open `/ed skills` → `$help` → `SKILL.md`. Saving creates a local copy that takes priority over the [built-in instructions](../crates/untitled-assistant/src/defaults/help/SKILL.md). Ed uses valid changes on the next request and automatically shares them with your other signed-in editors.
 
 Hover over a gutter marker to compare your edits with the built-in instructions. Click the **Revert Change** arrow on the left of the preview to restore that change. **Revert to built-in** in the skill menu removes the entire local `$help` override and reloads Ed. The manuals are read-only and always match the running app.
 
