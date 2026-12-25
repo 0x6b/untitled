@@ -306,6 +306,7 @@ impl Metrics {
         session: &Session,
         state: &Workspace,
         kit: &Kit,
+        window: f32,
         layer: &mut Vec<El>,
     ) -> El {
         use untitled_network::Connection;
@@ -337,25 +338,32 @@ impl Metrics {
             .placement(Placement::TopEnd)
             .focus_return_key("workspace")
             .close_on_escape(true)
-            .width(360.)
             .padding(12.)
             .on_close_tx(|s: &mut Workspace, tx| {
                 s.panels.network_menu = false;
                 tx.focus("workspace", false);
             });
         if open {
+            let kit = &self.panel_kit(kit);
+            popup = popup.width((window - 24.).clamp(1., kit.text_size(360.)));
             let mut rows = col().gap(8.);
             for (label, detail, action) in session.network_rows(&state.network) {
                 let mut line = row()
                     .gap(12.)
                     .child(
                         text(label)
-                            .font(kit.ty.body_medium)
+                            .font(kit.ty.ui)
                             .color(kit.c.text_base)
-                            .w(88.)
+                            .w(kit.text_size(88.))
                             .wrap(),
                     )
-                    .child(text(detail).font(kit.ty.ui).color(kit.c.text_muted).grow(1.).wrap());
+                    .child(
+                        text(detail)
+                            .font(kit.ty.ui_compact)
+                            .color(kit.c.text_muted)
+                            .grow(1.)
+                            .wrap(),
+                    );
                 if let Some(action) = action {
                     line = line.child(
                         Button::new(action.label())
@@ -425,7 +433,7 @@ impl Metrics {
             .help(help)
             .child(
                 text(name)
-                    .font(self.ui())
+                    .font(self.compact().ui())
                     .color(self.status_color())
                     .shrink()
                     .truncate_fade(),
@@ -434,13 +442,12 @@ impl Metrics {
                 s.panels.workspace_menu = !s.panels.workspace_menu;
             });
         let mut menu = rune_kit::Menu::new("workspace-switcher")
+            .standard()
             .label("Workspace")
             .trigger(trigger)
             .open(open)
             .placement(Placement::TopEnd)
             .focus_return("workspace")
-            .min_width(200.)
-            .max_width(440.)
             .on_close(|s: &mut Workspace| s.panels.workspace_menu = false);
         if open {
             let item = |label: String, action: WorkspaceAction| {
@@ -480,6 +487,14 @@ impl Metrics {
                 menu = menu
                     .item(item("Close Folder".into(), WorkspaceAction::Close).key("close-folder"));
             }
+            let mut menu_kit = self.panel_kit(kit);
+            menu_kit.ty.text_small_medium = menu_kit.ty.ui;
+            menu_kit.c.text_strong = kit.c.text_base;
+            menu_kit.c.text_weak = kit.c.text_muted;
+            return menu
+                .min_width(menu_kit.text_size(200.))
+                .max_width(menu_kit.text_size(440.))
+                .build(&menu_kit, layer);
         }
         menu.build(kit, layer)
     }
@@ -903,8 +918,8 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 .build(&kit),
         );
     }
-    let network_selector = m.network_selector(&session, s, &kit, &mut layer);
-    let selector = m.compact().workspace_selector(
+    let network_selector = m.network_selector(&session, s, &kit, width, &mut layer);
+    let selector = m.workspace_selector(
         &session,
         s.panels.workspace_menu,
         name,

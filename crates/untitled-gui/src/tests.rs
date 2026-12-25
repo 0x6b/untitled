@@ -43,6 +43,38 @@ use crate::{
 };
 
 #[test]
+fn status_popups_match_the_zoomed_command_palette() {
+    let mut rt = editor("notes");
+    rt.update(|s, tx| {
+        s.zoom(4);
+        s.changed(tx);
+    });
+    for key in [Key::Escape, Key::Text(":show-net".into())] {
+        rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+        rt.frame(0.2);
+    }
+    let style = |rt: &Runtime<Workspace>, key: &str, label: &str| {
+        let elements = rt.elements();
+        let panel = elements.iter().find(|e| e.key.as_deref() == Some(key)).unwrap();
+        let item = elements.iter().find(|e| e.text.as_deref() == Some(label)).unwrap();
+        (panel.fill, item.text_style.clone().unwrap(), item.text_color)
+    };
+    let palette = style(&rt, "command-palette-content", "show-network");
+    for (trigger, panel, label) in [
+        ("network-selector-trigger", "network-selector-content", "Network"),
+        ("workspace-switcher-trigger", "workspace-switcher-menu", "Open Folder…"),
+    ] {
+        rt.key(KeyEvent { key: Key::Escape, mods: rune::Mods::NONE });
+        rt.frame(0.2);
+        let (x, y) = rt.find(trigger).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.2);
+        assert_eq!(style(&rt, panel, label), palette);
+    }
+}
+
+#[test]
 fn network_selector_opens_from_command_even_when_off() {
     let dir = temp_project().unwrap();
     let db = dir.path().join("client.sqlite");
