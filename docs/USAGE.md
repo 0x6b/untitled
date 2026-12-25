@@ -100,7 +100,7 @@ Networking is experimental and off by default. Use it only on devices you trust.
 
 1. Click the network icon to the right of the workspace selector and click **Log in**. Alternatively, run `:login-network` twice on each device. Authorize it in a browser with the same Tailscale account. This registers a persistent node named after the device. Use a personal tailnet. Tagged and shared nodes are excluded.
 2. Run `:show-network` or click the network icon between the workspace selector and Explorer on desktop. The panel lists this editor, connected devices, their Open and Recent projects, and pending confirmations. **Last checked** is the last successful pull from that device, not confirmation it received your latest edits. Press Escape to return. In the terminal, run the command again to refresh.
-3. A crossed-out icon means networking is off. A clock means connecting. The network icon turns green when another editor is connected. After a temporary failure, the editor retries automatically, with up to a minute between attempts. If authorization expires, log in again. Only an explicit login can open the browser.
+3. A crossed-out cloud means networking is off. A clock means connecting. A plain cloud means the editor is looking for peers. A check mark appears inside the cloud when another editor connects. After a temporary failure, the editor retries automatically, with up to a minute between attempts. If authorization expires, log in again. Only an explicit login can open the browser.
 
 In a local desktop chat, ask Ed “When did Scratch last sync?” or “Are any saves pending?” Ed sees a read-only summary from the start of the turn. It omits device names, paths and credentials. For individual files, use `:show-network`.
 

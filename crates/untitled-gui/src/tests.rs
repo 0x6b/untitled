@@ -134,6 +134,11 @@ fn network_selector_updates_while_open_and_dismisses_on_outside_press() {
         rt.frame(0.2);
     };
     let trigger = rt.find("network-selector-trigger").unwrap();
+    let icon_ink = |rt: &mut Runtime<Workspace>, key: &str| {
+        let pixels = rt.capture_subtree_pixels(key).unwrap().rgba();
+        pixels.chunks_exact(4).find(|p| p[3] == 255).unwrap().to_vec()
+    };
+    assert_eq!(icon_ink(&mut rt, "network-selector-trigger"), icon_ink(&mut rt, "files"));
     assert!(rt.find("workspace-switcher-trigger").unwrap().0 < trigger.0);
     assert!(trigger.0 < rt.find("files").unwrap().0);
     click(&mut rt, trigger);

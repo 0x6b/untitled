@@ -21,6 +21,10 @@ icon!(OUTLINE, "list_tree");
 icon!(CLOCK, "clock");
 pub static NETWORK: Icon =
     Icon::svg("untitled-network", include_str!("../../../assets/icons/network.svg"));
+pub static NETWORK_CONNECTED: Icon = Icon::svg(
+    "untitled-network-connected",
+    include_str!("../../../assets/icons/network_connected.svg"),
+);
 pub static NETWORK_OFF: Icon =
     Icon::svg("untitled-network-off", include_str!("../../../assets/icons/network_off.svg"));
 icon!(EYE, "eye");

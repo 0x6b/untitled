@@ -28,13 +28,12 @@ use crate::{
     context::Menu,
     font::{MONO, SANS},
     icons::{
-        CHEVRON_DOWN, CHEVRON_RIGHT, CLOCK, CLOSE, EYE, FOLDER, NETWORK, NETWORK_OFF, OUTLINE,
-        PLUS, SPARKLE, TERMINAL,
+        CHEVRON_DOWN, CHEVRON_RIGHT, CLOCK, CLOSE, EYE, FOLDER, NETWORK, NETWORK_CONNECTED,
+        NETWORK_OFF, OUTLINE, PLUS, SPARKLE, TERMINAL,
     },
     inline_images::paste_png,
     palette::build,
     pane::candidates,
-    review::change_colors,
     search::panel,
     sidebar::FilePreview,
 };
@@ -312,16 +311,14 @@ impl Metrics {
         use untitled_network::Connection;
         let open = state.panels.network_menu;
         let connection = state.network.connection();
-        let (glyph, color, label) = match connection {
-            Connection::Off => (&NETWORK_OFF, self.status_color(), "Network off: log in"),
-            Connection::Connecting => (&CLOCK, self.status_color(), "Network: connecting"),
-            Connection::LookingForPeers => {
-                (&NETWORK, self.status_color(), "Network: looking for editors")
-            }
-            Connection::Connected => (&NETWORK, change_colors(kit).1, "Network: connected"),
+        let (glyph, label) = match connection {
+            Connection::Off => (&NETWORK_OFF, "Network off: log in"),
+            Connection::Connecting => (&CLOCK, "Network: connecting"),
+            Connection::LookingForPeers => (&NETWORK, "Network: looking for editors"),
+            Connection::Connected => (&NETWORK_CONNECTED, "Network: connected"),
         };
         let mut button_kit = kit.clone();
-        button_kit.c.text_base = color;
+        button_kit.c.text_base = self.status_color();
         let trigger = self
             .panel_button(&button_kit, glyph)
             .label(label)
