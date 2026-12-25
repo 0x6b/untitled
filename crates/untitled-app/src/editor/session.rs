@@ -351,6 +351,19 @@ impl WorkspaceContext {
 }
 
 impl Editor {
+    pub fn load_template(&mut self, text: &str) {
+        if !self.buffer.is_dirty() && !self.path.as_os_str().is_empty() && !self.path.exists() {
+            self.accept_disk_text(text);
+            self.template = true;
+            self.set_external_selection(0..0);
+            self.msg.clear();
+        }
+    }
+
+    fn disk_baseline(&self) -> Option<&Arc<String>> {
+        self.buffer.baseline.as_ref().filter(|_| !self.template)
+    }
+
     pub fn reload_from_disk(&mut self) {
         match read_document(&self.path) {
             Ok(text) => self.accept_disk_text(&text),
@@ -367,11 +380,11 @@ impl Editor {
         }
         let warning_changed = take(&mut self.disk_conflict);
         match current {
-            Some(text) if Some(&text) != self.buffer.baseline.as_ref() => {
+            Some(text) if Some(&text) != self.disk_baseline() => {
                 self.accept_disk_text(&text);
                 Ok(true)
             }
-            None if self.buffer.baseline.is_some() => {
+            None if self.disk_baseline().is_some() => {
                 Err(Error::new(ErrorKind::NotFound, "File removed; buffer kept"))
             }
             _ => Ok(warning_changed),
@@ -599,6 +612,8 @@ pub(super) struct CheckpointView {
     path: PathBuf,
     scratch_number: usize,
     dirty: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    template: bool,
     cmd: String,
     msg: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -626,6 +641,7 @@ impl CheckpointKind {
             view.mode = e.mode();
             view.path.clone_from(&e.path);
             view.dirty = e.buffer.dirty;
+            view.template = e.template;
             view.cmd.clone_from(&e.cmd);
             view.msg.clone_from(&e.msg);
             tab.position.top = e.top;
@@ -954,7 +970,7 @@ impl Session {
         for (index, e) in s.all_tabs_mut().enumerate() {
             if !e.path.as_os_str().is_empty() {
                 let current = disk(&e.path);
-                if current.as_ref().ok() != Some(&e.buffer.baseline) {
+                if current.as_ref().map(Option::as_ref).ok() != Some(e.disk_baseline()) {
                     if !e.buffer.dirty
                         && let Ok(Some(text)) = current
                     {
@@ -2175,6 +2191,33 @@ fn last_modification_survives_restore_per_tab() -> Result<()> {
         }
         assert_eq!(e.buffer.head, offset);
     }
+    Ok(())
+}
+
+#[test]
+fn template_survives_restart_without_claiming_an_existing_file() -> Result<()> {
+    let dir = tempdir()?;
+    let source = dir.path().join("SKILL.md");
+    let db = dir.path().join("session.sqlite");
+    let mut session = Session::restore(&db)?;
+    session.add(Some(source.clone()))?;
+    session.active().load_template("built-in\n");
+    session.persist(&db)?;
+    let mut session = Session::restore(&db)?;
+    let ed = session.active();
+    assert!(!ed.sync_with_disk(true)?);
+    assert!(!ed.disk_conflict && !source.exists());
+    assert_eq!(ed.buffer.text(), "built-in\n");
+    ed.set_mode(Mode::Insert);
+    ed.set_external_selection(0..8);
+    ed.replace(0, 8, "local");
+    write(&source, "external")?;
+    assert!(ed.save_file("").is_err());
+    assert_eq!(fs::read_to_string(&source)?, "external");
+    fs::remove_file(&source)?;
+    ed.save_file("")?;
+    assert_eq!(fs::read_to_string(&source)?, "local\n");
+    assert!(!ed.sync_with_disk(true)?);
     Ok(())
 }
 

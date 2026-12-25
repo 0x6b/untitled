@@ -492,6 +492,7 @@ impl Editor {
             (UndoStep::New(Uuid::now_v7(), None), None, Timestamp::now().as_millisecond()),
         );
         self.buffer.baseline = Some(self.buffer.snapshot());
+        self.template = false;
         self.mark_disk_revision();
         self.buffer.dirty = false;
         self.disk_conflict = false;
