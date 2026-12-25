@@ -74,6 +74,7 @@ pub(super) struct History {
     scan: Arc<()>,
     lookup: Arc<()>,
     render: Arc<()>,
+    action_pending: bool,
     next: Option<Sender<()>>,
     scanning: bool,
     local_error: Option<String>,
@@ -101,6 +102,7 @@ impl History {
         self.preview = None;
         self.content = None;
         self.render = Arc::new(());
+        self.action_pending = false;
     }
 }
 
@@ -196,8 +198,8 @@ impl Workspace {
 
     fn refresh_history_rows(&mut self) {
         self.history.rebuild();
-        // Late matches can change both the parent and the selection.
-        if self.history.preview.is_some() {
+        // Late matches can change the preview, but must not cancel an explicit open or restore.
+        if self.history.preview.is_some() && !self.history.action_pending {
             self.history_content(false);
         }
     }
@@ -372,12 +374,17 @@ impl Workspace {
         }
         let snapshot = editor.buffer.snapshot();
         h.render = Arc::new(());
+        h.action_pending = true;
         let ticket = Arc::downgrade(&h.render);
         let (db, handle) = (self.file.clone(), self.handle.clone());
         spawn(move || {
             let result = read(&db, &document, revision);
             handle.update_if(move |s, tx| {
-                if ticket.upgrade().is_none() || s.sidebar_focus != Some(SidebarFocus::History) {
+                if ticket.upgrade().is_none() {
+                    return false;
+                }
+                s.history.action_pending = false;
+                if s.sidebar_focus != Some(SidebarFocus::History) {
                     return false;
                 }
                 let ed = s.session.get_mut().active();
@@ -404,6 +411,7 @@ impl Workspace {
     fn history_content(&mut self, open: bool) {
         let h = &mut self.history;
         h.render = Arc::new(());
+        h.action_pending = false;
         h.content = None;
         if !open && h.preview.is_none() {
             return;
@@ -444,6 +452,7 @@ impl Workspace {
             Some(entry.parent)
         };
         let (path, db, handle) = (file.path.clone(), self.file.clone(), self.handle.clone());
+        h.action_pending = open;
         let ticket = Arc::downgrade(&h.render);
         spawn(move || {
             if !open {
@@ -482,7 +491,11 @@ impl Workspace {
                 }
             })();
             handle.update_if(move |s, tx| {
-                if ticket.upgrade().is_none() || s.sidebar_focus != Some(SidebarFocus::History) {
+                if ticket.upgrade().is_none() {
+                    return false;
+                }
+                s.history.action_pending = false;
+                if s.sidebar_focus != Some(SidebarFocus::History) {
                     return false;
                 }
                 if open {

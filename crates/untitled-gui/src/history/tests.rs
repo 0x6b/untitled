@@ -496,7 +496,12 @@ fn project_history_compares_both_directions_and_opens_a_copy() {
     press(&mut rt, Key::Text("D".into()));
     wait(&mut rt, |s| s.history.content.is_some());
     assert!(content(&rt).contains("-second\n+third"));
-    press(&mut rt, Key::Enter);
+    rt.update(|s, tx| {
+        s.history_key(super::K::Enter, super::Mods::NONE, tx);
+        // A checkpoint can refresh the rows before the open worker delivers its reply.
+        s.refresh_history_rows();
+    });
+    rt.frame(0.1);
     wait(&mut rt, |s| s.session.get_mut().active().path.as_os_str().is_empty());
     let session = rt.state.session.get_mut();
     assert_eq!(session.project_root(), Some(root.as_path()));
