@@ -25,7 +25,7 @@ impl Editor {
             journal.check_new_path(&path)?;
         }
         let previous = disk(&path)?;
-        let expected = if path == self.path { self.buffer.baseline.as_ref() } else { None };
+        let expected = if path == self.path { self.disk_baseline() } else { None };
         if previous.as_ref() != expected {
             return Err(Error::other("File changed or already exists; use :w NEW_PATH"));
         }
@@ -35,7 +35,7 @@ impl Editor {
     }
 
     pub(super) fn sync_draft(&mut self, current: Option<&String>, save: bool) -> Result<bool> {
-        let conflict = current != self.buffer.baseline.as_deref();
+        let conflict = current != self.disk_baseline().map(Arc::as_ref);
         let changed = replace(&mut self.disk_conflict, conflict) != conflict;
         if !save || conflict {
             return Ok(changed);
@@ -47,7 +47,7 @@ impl Editor {
             .is_some_and(|root| self.path.starts_with(root));
         CheckedSave {
             path: self.path.clone(),
-            expected: self.buffer.baseline.clone(),
+            expected: self.disk_baseline().cloned(),
             editor: self,
         }
         .write()?
@@ -102,6 +102,8 @@ impl WrittenSave<'_> {
         editor.ghosttext_connected = false;
         editor.ghosttext_source = None;
         editor.path = self.path;
+        editor.template = false;
+        editor.saved = true;
         editor.buffer.baseline = Some(editor.buffer.snapshot());
         editor.mark_disk_revision();
         if project && let Some(journal) = &editor.journal {

@@ -55,11 +55,16 @@ impl Menu {
         let menu = match *self {
             Self::RestoreEd(ref plan) => {
                 let cancel = |s: &mut Workspace, _: &mut Tx| s.editor_menu = None;
-                let replace = plan.files.iter().filter(|file| file.replaces_file()).count();
-                let create = plan.files.len() - replace;
+                let remove = plan.removes_resource();
                 let mut files = col().w_full().gap(5.);
                 for file in &plan.files {
-                    let action = if file.replaces_file() { "Replace" } else { "Create" };
+                    let action = if remove || file.removes_override() {
+                        "Remove"
+                    } else if file.replaces_file() {
+                        "Replace"
+                    } else {
+                        "Create"
+                    };
                     files = files.child(
                         row()
                             .w_full()
@@ -68,7 +73,7 @@ impl Menu {
                                 text(action).font(kit.ty.ui_medium).w(64.).color(kit.c.text_muted),
                             )
                             .child(
-                                text(file.relative)
+                                text(file.relative.clone())
                                     .font(kit.ty.ui.mono())
                                     .color(kit.c.text_base)
                                     .wrap_anywhere(),
@@ -85,7 +90,7 @@ impl Menu {
                             .key("cancel-ed-restore"),
                     )
                     .child(
-                        Button::new("Restore")
+                        Button::new(if remove { "Remove" } else { "Restore" })
                             .control_size(ControlSize::Small)
                             .on_press(|s: &mut Workspace, tx: &mut Tx| {
                                 if let Some(Self::RestoreEd(plan)) = s.editor_menu.take() {
@@ -95,12 +100,12 @@ impl Menu {
                             .build(kit)
                             .key("confirm-ed-restore"),
                     );
-                Dialog::new("restore-ed", "Restore Ed defaults?")
+                Dialog::new("restore-ed", if remove { "Remove reference?" } else { "Restore Ed defaults?" })
                     .open(true)
                     .width(540.)
                     .fit()
                     .close_button(false)
-                    .description(format!("Replace {replace} and create {create} in the Ed folder. Only the files listed below will change."))
+                    .description(if remove { "This deletes the file from disk. The skill instructions will not change." } else { "Removing a local SKILL.md restores the built-in instructions. References and assets are kept. Only the files listed below will change." })
                     .body_padded(true)
                     .body_scrollable(true)
                     .child(files)

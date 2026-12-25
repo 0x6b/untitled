@@ -47,6 +47,10 @@ icon!(CHEVRON_DOWN, "chevron_down");
 icon!(COMMENT, "chat");
 icon!(SEARCH, "magnifying_glass");
 icon!(COPY, "copy");
+pub static REVERT: Icon = Icon::svg(
+    "untitled-revert",
+    include_str!("../../../assets/icons/revert.svg"),
+);
 icon!(FILE, "file");
 icon!(CHECK, "check");
 icon!(CIRCLE_X, "x_circle");

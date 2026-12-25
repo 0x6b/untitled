@@ -198,10 +198,11 @@ impl Workspace {
         }
         self.attach_manuscript_review();
         let session = self.session.get_mut();
-        if session.tabs.is_empty() && !session.in_project() {
+        if session.tabs.is_empty() && !session.has_explorer() {
             return;
         }
         self.save_on_focus_change();
+        self.refresh_ed();
         self.sync_workspace(tx);
         self.sync_editor(tx);
         self.track_folders();
@@ -210,6 +211,35 @@ impl Workspace {
         self.sync_ghosttext();
         self.update_suggestions();
         self.schedule_checkpoint();
+    }
+
+    fn refresh_ed(&mut self) {
+        let Some(defs) = &mut self.definitions else { return };
+        let session = self.session.get_mut();
+        let received = session.take_ed_change();
+        let dir = defs.root();
+        let mut reload = received;
+        for ed in session.all_tabs_mut() {
+            if ed.take_saved() && ed.path.starts_with(dir) {
+                reload = true;
+            }
+            if !received || ed.buffer.is_dirty() || ed.has_japanese_preedit() {
+                continue;
+            }
+            let Ok(path) = ed.path.strip_prefix(dir) else { continue };
+            if ed.path.exists() {
+                sync([ed], false, failure);
+            } else if let Some(text) = untitled_assistant::definitions::builtin_file(
+                &path.to_string_lossy().replace('\\', "/"),
+            ) {
+                ed.load_template(text);
+            } else if path == std::path::Path::new("PREFERENCES.md") {
+                ed.load_template("");
+            }
+        }
+        if reload && let Err(error) = defs.reload() {
+            session.active().msg = format!("Ed settings not applied: {error}");
+        }
     }
 
     pub(super) fn terminal_for(&mut self, id: &WorkspaceId) -> Option<(&mut Terminal, bool)> {
@@ -234,7 +264,7 @@ impl Workspace {
         if &self.current != session.workspace_id() {
             let previous = replace(&mut self.current, session.workspace_id().clone());
             let next = self.inactive.remove(&self.current).unwrap_or_else(|| InactiveView {
-                explorer: session.in_project(),
+                explorer: session.has_explorer(),
                 ..Default::default()
             });
             self.browser.blur();
@@ -262,8 +292,13 @@ impl Workspace {
             sync(&mut session.tabs, false, failure);
         }
         let files_focused = self.sidebar_focus == Some(SidebarFocus::Files);
-        self.browser
-            .update(session, &self.network, self.panels.files, files_focused, tx);
+        if self.current == WorkspaceId::EdSkills {
+            if let Some(defs) = &self.definitions {
+                self.browser.follow_skills(defs, session, files_focused, tx);
+            }
+        } else {
+            self.browser.update(session, &self.network, self.panels.files, files_focused, tx);
+        }
         self.sync_history();
     }
 
@@ -322,6 +357,9 @@ pub(super) fn app(
     let ed_dir = config_dir().map(|dir| dir.join("untitled/ed"));
     #[cfg(test)]
     let ed_dir = file.parent().filter(|p| p.is_absolute()).map(|dir| dir.join("ed"));
+    if let Some(dir) = &ed_dir {
+        session.set_skills_root(dir.join("skills"));
+    }
     let mut spec = AppSpec::new("Untitled", (760., 420.), || unreachable!(), view::view);
     spec.min_size = Some((360., 200.));
     spec.fonts = &[
@@ -351,7 +389,7 @@ pub(super) fn app(
             inactive: Default::default(),
             panels: {
                 let mut panels = Panels::default();
-                panels.files = session.in_project();
+                panels.files = session.has_explorer();
                 panels
             },
             last_focus: (session.active().buffer.document_id().clone(), false),

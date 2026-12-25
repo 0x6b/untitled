@@ -492,6 +492,7 @@ impl Editor {
             (UndoStep::New(Uuid::now_v7(), None), None, Timestamp::now().as_millisecond()),
         );
         self.buffer.baseline = Some(self.buffer.snapshot());
+        self.template = false;
         self.mark_disk_revision();
         self.buffer.dirty = false;
         self.disk_conflict = false;
@@ -628,6 +629,24 @@ impl Editor {
         });
         self.apply_sourced(doc, targets, &tx, Placement::EndOfEdit, Some(InputOrigin::Typed));
     }
+    /// Gutter hunks count LF-delimited lines, even when the file uses CRLF.
+    pub fn revert_lines(&mut self, lines: ops::Range<usize>, before: &str) {
+        if !self.mode().is_editing() || self.has_japanese_preedit() || self.reading {
+            return;
+        }
+        self.set_mode(Mode::Normal);
+        let doc = self.buffer.document();
+        let mut lengths = self.buffer.text().split_inclusive('\n').map(str::len);
+        let start = lengths.by_ref().take(lines.start).sum::<usize>();
+        let end = start + lengths.take(lines.len()).sum::<usize>();
+        let from = doc.byte_to_char(start);
+        let to = doc.byte_to_char(end);
+        let newline = auto_detect_line_ending(&doc).map_or("\n", |e| e.as_str());
+        let value = (!before.is_empty()).then(|| before.replace('\n', newline).into());
+        let tx = Transaction::change(&doc, [(from, to, value)].into_iter());
+        self.apply(doc, Selection::single(from, to), &tx, Placement::EndOfEdit);
+    }
+
     /// Apply all fixes in document order as a single undo step.
     pub fn apply_review_edits(&mut self, edits: &[(ops::Range<usize>, &str, &str)]) -> bool {
         let Some((first, _, _)) = edits.first() else { return false };

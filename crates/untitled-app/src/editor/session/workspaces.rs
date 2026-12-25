@@ -12,6 +12,7 @@ pub enum WorkspaceId {
     Scratch,
     Files,
     GhostText,
+    EdSkills,
     Project(PathBuf),
     Remote { peer: String, project: String, name: String },
 }
@@ -22,6 +23,7 @@ impl WorkspaceId {
             Scratch => "Scratch".into(),
             Files => "Files".into(),
             GhostText => "GhostText".into(),
+            EdSkills => "Ed".into(),
             Remote { name, .. } => name.clone(),
             Project(root) => root
                 .file_name()
@@ -108,6 +110,25 @@ impl Session {
         matches!(self.workspace_id(), Project(_) | Remote { .. })
     }
 
+    pub fn has_explorer(&self) -> bool {
+        self.in_project() || self.workspace_id() == &EdSkills
+    }
+
+    pub fn set_skills_root(&mut self, root: PathBuf) {
+        self.skills_root = Some(root);
+    }
+
+    pub fn skill_path<'a>(&self, path: &'a Path) -> Option<&'a Path> {
+        let relative = path.strip_prefix(self.skills_root.as_ref()?.parent()?).ok()?;
+        (relative.starts_with("skills")
+            || matches!(relative.to_str(), Some("ED.md" | "PREFERENCES.md")))
+        .then_some(relative)
+    }
+
+    pub fn open_skills(&mut self) {
+        self.switch_to_workspace(EdSkills);
+    }
+
     pub fn project_root(&self) -> Option<&Path> {
         match self.workspace_id() {
             Project(root) => Some(root),
@@ -181,6 +202,12 @@ impl Session {
             if self.workspace_id() == &id || self.parked.iter().any(|w| w.id == id) {
                 ids.push(id);
             }
+        }
+        if self.skills_root.is_some()
+            || self.workspace_id() == &EdSkills
+            || self.parked.iter().any(|w| w.id == EdSkills)
+        {
+            ids.push(EdSkills);
         }
         if self.in_project() {
             ids.push(self.workspace_id().clone());
@@ -288,7 +315,7 @@ impl Session {
             return self.open_folder(&root);
         }
         self.switch_to_workspace(id);
-        if self.tabs.is_empty() {
+        if self.tabs.is_empty() && self.workspace_id() != &EdSkills {
             self.new_scratch();
         }
         Ok(())
@@ -492,6 +519,9 @@ impl Session {
         self.resume_saved(&root, true)?;
         self.switch_to_workspace(Project(root.clone()));
         for w in &mut self.parked {
+            if w.id == EdSkills {
+                continue;
+            }
             let start = self.tabs.len();
             for i in (0..w.tabs.len()).rev() {
                 if w.tabs[i].path.starts_with(&root) {
@@ -508,6 +538,9 @@ impl Session {
     }
 
     pub(super) fn destination(&self, path: &Path) -> WorkspaceId {
+        if self.skill_path(path).is_some() {
+            return EdSkills;
+        }
         if self.project_root().is_some_and(|root| path.starts_with(root)) {
             return self.workspace_id().clone();
         }
@@ -524,7 +557,7 @@ impl Session {
         let dest = self.destination(path);
         self.switch_to_workspace(dest);
         for w in &mut self.parked {
-            if w.closed
+            if (w.closed || self.workspace == Some(EdSkills))
                 && let Some(i) = w.tabs.iter().position(|t| t.path == path)
             {
                 self.tabs.push(w.tabs.remove(i));
@@ -568,7 +601,7 @@ impl Session {
     }
 
     pub(in crate::editor) fn prepare_scratch(&mut self) {
-        if matches!(self.workspace_id(), Files | GhostText | Remote { .. }) {
+        if matches!(self.workspace_id(), Files | GhostText | EdSkills | Remote { .. }) {
             self.switch_to_workspace(Scratch);
         }
     }
@@ -609,6 +642,29 @@ mod tests {
     use fs::rename;
 
     use super::*;
+
+    #[test]
+    fn skills_are_never_listed_as_peer_projects() -> Result<()> {
+        let root = tempdir()?;
+        let file = root.path().join("session.sqlite");
+        let mut s = Session::open_locked(&file, vec![], |_| {})?;
+        s.set_skills_root(root.path().join("skills"));
+        s.open_skills();
+        assert!(s.owner_projects().is_empty());
+        let path = root.path().join("skills/translate/SKILL.md");
+        fs::create_dir_all(path.parent().unwrap())?;
+        s.add(Some(path.clone()))?;
+        s.active().load_template("instructions");
+        assert_eq!(s.workspace_id(), &EdSkills);
+        s.select_workspace(0)?;
+        assert!(s.owner_projects().is_empty());
+        s.add(Some(path))?;
+        assert_eq!(s.active().buffer.text(), "instructions");
+        s.close_tab(&file, LastTab::NewScratch)?;
+        assert_eq!(s.workspace_id(), &EdSkills);
+        assert!(s.tabs.is_empty());
+        Ok(())
+    }
 
     #[test]
     fn new_commands_keep_project_and_independent_drafts_separate() -> Result<()> {

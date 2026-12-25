@@ -10115,6 +10115,7 @@ dependencies = [
  "untitled-openai",
  "untitled-review",
  "untitled-store",
+ "untitled-sync",
  "untitled-tools",
  "untitled-vcs",
  "untitled-workspace",

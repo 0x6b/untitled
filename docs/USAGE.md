@@ -98,6 +98,8 @@ Older versions cannot open the upgraded databases. To roll back, quit both edito
 
 Networking is experimental and off by default. Use it only on devices you trust. **Signing in lets your other editors read and change manuscripts in Open and Recent projects and sync Scratch drafts. They also sync IME learning history (including whole sentences) and user dictionary entries automatically.** Closing a folder leaves it available in Recent. No separate Tailscale installation is needed.
 
+**Your other editors can also change Ed’s AI instructions.** Signed-in devices, including headless peers, automatically sync [Ed settings](#writing-guidance-and-skills) alongside Scratch and IME. No new login is needed after an upgrade.
+
 1. Click the network icon to the right of the workspace selector and click **Log in**. Alternatively, run `:login-network` twice on each device. Authorize it in a browser with the same Tailscale account. This registers a persistent node named after the device. Use a personal tailnet. Tagged and shared nodes are excluded.
 2. Run `:show-network` or click the network icon between the workspace selector and Explorer on desktop. The panel lists this editor, connected devices, their Open and Recent projects, and pending confirmations. **Last checked** is the last successful pull from that device, not confirmation it received your latest edits. Press Escape to return. In the terminal, run the command again to refresh.
 3. A crossed-out cloud means networking is off. A clock means connecting. A plain cloud means the editor is looking for peers. A check mark appears inside the cloud when another editor connects. After a temporary failure, the editor retries automatically, with up to a minute between attempts. If authorization expires, log in again. Only an explicit login can open the browser.
@@ -452,17 +454,29 @@ The [built-in definitions](../crates/untitled-assistant/src/defaults/) ship insi
 
 The logic and translation instructions are original to Ed, informed by the vertical and horizontal checks in [Pyramid Principle](https://github.com/radarist/structured-analytic-skills/blob/d503ff5b164a6bed567a9c48214fd0517cad64dd/skills/pyramid-principle/SKILL.md) and the terminology and review passes in [baoyu-translate](https://github.com/JimLiu/baoyu-skills/blob/bf1ff076e25f8da4a339eb1c8cf03361fea5ea4c/skills/baoyu-translate/SKILL.md).
 
-Use `/ed open-directory` to find Ed’s configuration folder. Only when that folder is absent does untitled create it with `ED.md` and all bundled skills. Ed reads definitions from disk. App updates never add missing skills or overwrite your edits automatically. Edit `ED.md` for writing guidance and optionally add `PREFERENCES.md`. Save your files and run `/ed reload`. If any file fails to load, Ed shows the error and keeps the last working set. Requests already underway keep their original definitions.
+Choose **Ed** in the desktop workspace switcher or run `/ed skills` locally. Explorer shows `ED.md` (writing guidance), `PREFERENCES.md` (optional preferences) and `skills/`. Open a skill’s `SKILL.md` or a reference in its own tab. The bundled `$help` manuals open as read-only previews. Ed keeps its own tabs and does not advertise a project to peers.
 
-`/ed restore-defaults` lists missing files under **Create** and changed files under **Replace**. Review the list carefully: **Restore** writes every listed file, including customized copies of `ED.md` and `SKILL.md`, then reloads definitions. Save or discard unsaved edits to those files first and back up customizations you want to keep. **Cancel** leaves everything unchanged. Ed keeps `PREFERENCES.md`, local references, other unlisted files and conversations. If a target changes during confirmation, run the command again.
+Saving in the editor or receiving a valid update reloads Ed for the next request. Requests already underway keep their original definitions. If validation fails, Ed keeps the last working set. Use `/ed open-directory` to find Ed’s configuration folder and `/ed reload` after editing outside untitled.
 
-To customize `$tighten`, edit `skills/tighten/SKILL.md`. To add your own skill, create `skills/<name>/SKILL.md` with YAML front matter (`name` and a `description` of when to use it, between two `---` lines), then write the instructions below. Run `/ed reload` and `/ed skills` to check the listing. Move a folder out of `skills/` and reload to remove that skill.
+`ED.md` and **Built-in** skills follow app updates until you save a local copy. Opening them does not create a file. A saved copy takes priority over the built-in version. **Built-in updated** means the bundled text differs from the version recorded for the override. Use the gutter to review the changes.
+
+Peers exchange saved guidance, preferences, custom skills, skill overrides and text files under `references/` and `assets/`. Unsaved drafts, hidden resources, bundled manuals, licenses and built-in defaults stay local. Files written by older versions remain on disk. Known unmodified defaults are skipped on first sync. A headless peer can relay changes between devices that are never online together.
+
+Restoring a built-in removes its override on other devices too. Deleting `PREFERENCES.md` removes the preferences. If devices independently change or delete the same file, each keeps its local version. Run `/ed conflicts` to review the alternatives. Save the version you want, then run `/ed resolve PREFERENCES.md` (substitute the displayed path). If the file is absent, this confirms deletion. Other peers receive the decision on their next sync.
+
+Hover over a gutter marker in `SKILL.md` to compare the current text with the built-in instructions, including unsaved edits. Click the **Revert Change** arrow on the left of the preview to restore just that change. Even if you revert every change, a saved local copy still takes priority. To follow app updates again, right-click the skill in Explorer and choose **Revert to built-in**. This removes only the local instructions and keeps your references and assets.
+
+Choose **+ Add reference** and type a file name such as `glossary.md` after the prefilled command. Submit it to open a new tab under the skill’s `references/` folder. You can add a reference without copying the built-in instructions. To delete a local resource, close its tab, choose **Remove** for that file and confirm.
+
+Choose **+ New skill** in the main list and enter a name to open a template for a **Custom** skill. Fill in the YAML description and instructions, then save. Move a custom skill folder out of `skills/` and reload to remove it.
+
+`/ed restore-defaults` previews the guidance and skill overrides it will remove and any license files it will create or replace. Review the list and back up edits you want to keep before confirming. **Cancel** leaves everything unchanged. Ed keeps `PREFERENCES.md`, references, assets, custom skills and conversations.
 
 The `name` must match the folder name. Use 1–64 lowercase ASCII letters, digits or hyphens, with no leading, trailing or consecutive hyphens. The `description` must contain 1–1,024 characters. Neither the description nor the instructions below the front matter can be blank.
 
 Add `argument-hint: '[目標の文字数]'` to the front matter to show what to type after the skill name. The hint appears in `$` completions and `/ed skills`. Tab inserts only the name and a space. You can add instructions even if a skill has no hint.
 
-In `/ed skills`, click a skill or use ↑, ↓ and Enter to edit its `SKILL.md` in a tab. Esc returns to the draft. Chat history labels skills you chose **Manual** and skills Ed chose **Auto**. Click the skill name or a **Read** path to preview the current definition or resource. Press Esc or click **×** to close the preview. History stores the skill name, how it was selected and the paths Ed read, without copying file contents. Links only open files in the loaded definitions.
+In `/ed skills`, click a row or use ↑, ↓ and Enter. Esc goes back one level. Chat history labels skills you chose **Manual** and skills Ed chose **Auto**. Click the skill name or a **Read** path to preview the current definition or resource. Press Esc or click **×** to close the preview. History stores the skill name, how it was selected and the paths Ed read, without copying file contents. Links only open files in the loaded definitions.
 
 **Ed sends writing guidance and preferences to OpenAI with each request.** For automatic selection it sends skill names and descriptions first. The active skill supplies its instructions and a list of resources. Ed can send the contents of those files on demand. Put local resources under `references/` and `assets/`. Use only UTF-8 text, no links, and keep local definitions and resources together within 1 MiB. Ed does not run skill scripts.
 
@@ -573,6 +587,8 @@ An amber dot at the top right of a file icon means a lint finding or review prop
 The gutter compares the current text, including unsaved edits, with Git HEAD or the parent of jj's `@`. For a merge, jj combines the parent trees first. The nearest checkout wins, with jj taking precedence when `.jj` and `.git` share a folder. Staging alone does not change the marks. Green bars mark additions, blue bars mark replacements and red ticks mark where lines disappeared. A wrapped line gets one marker. Review highlights stay next to the text.
 
 Hover over a marker to preview the change. Red `-` lines show the original text and green `+` lines show the current text. For large changes, the preview shows an excerpt starting at the hovered line. Move the pointer away to dismiss it.
+
+Click the **Revert Change** arrow on the left of the preview to restore the entire group of changed lines, even when the preview shows only an excerpt. The editor changes the buffer in one undo step. Normal saving rules apply. The command leaves the Git index and repository history alone.
 
 Markers refresh in the background for tracked UTF-8 files up to 2 MiB. They skip conflicts and untracked files. They compare text without running Git filters, so conversions and file permissions can give different results in `git status`.
 

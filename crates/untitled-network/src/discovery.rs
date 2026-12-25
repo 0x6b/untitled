@@ -39,7 +39,7 @@ fn deadline(request: &Outbound) -> Duration {
         Outbound::Tool(call) => match call.name.as_ref() {
             "projects" => Duration::from_secs(10),
             "files" | "search" | "read" | "image" => Duration::from_secs(30),
-            "scratch" | "history" | "ime" => Duration::from_secs(60),
+            "scratch" | "history" | "ime" | "ed_settings" => Duration::from_secs(60),
             // Writes may include formatting, checkpointing and a disk flush.
             _ => SESSION_LIMIT,
         },

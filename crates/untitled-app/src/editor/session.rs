@@ -351,6 +351,23 @@ impl WorkspaceContext {
 }
 
 impl Editor {
+    pub fn take_saved(&mut self) -> bool {
+        take(&mut self.saved)
+    }
+
+    pub fn load_template(&mut self, text: &str) {
+        if !self.buffer.is_dirty() && !self.path.as_os_str().is_empty() && !self.path.exists() {
+            self.accept_disk_text(text);
+            self.template = true;
+            self.set_external_selection(0..0);
+            self.msg.clear();
+        }
+    }
+
+    fn disk_baseline(&self) -> Option<&Arc<String>> {
+        self.buffer.baseline.as_ref().filter(|_| !self.template)
+    }
+
     pub fn reload_from_disk(&mut self) {
         match read_document(&self.path) {
             Ok(text) => self.accept_disk_text(&text),
@@ -367,11 +384,11 @@ impl Editor {
         }
         let warning_changed = take(&mut self.disk_conflict);
         match current {
-            Some(text) if Some(&text) != self.buffer.baseline.as_ref() => {
+            Some(text) if Some(&text) != self.disk_baseline() => {
                 self.accept_disk_text(&text);
                 Ok(true)
             }
-            None if self.buffer.baseline.is_some() => {
+            None if self.disk_baseline().is_some() => {
                 Err(Error::new(ErrorKind::NotFound, "File removed; buffer kept"))
             }
             _ => Ok(warning_changed),
@@ -536,6 +553,8 @@ pub struct Session<T = Editor> {
     pub appearance: Appearance,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) workspace: Option<WorkspaceId>,
+    #[serde(skip)]
+    pub(super) skills_root: Option<PathBuf>,
     #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
     pub(super) parked: Vec<Parked<T>>,
     pub tabs: Vec<T>,
@@ -599,6 +618,8 @@ pub(super) struct CheckpointView {
     path: PathBuf,
     scratch_number: usize,
     dirty: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    template: bool,
     cmd: String,
     msg: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -626,6 +647,7 @@ impl CheckpointKind {
             view.mode = e.mode();
             view.path.clone_from(&e.path);
             view.dirty = e.buffer.dirty;
+            view.template = e.template;
             view.cmd.clone_from(&e.cmd);
             view.msg.clone_from(&e.msg);
             tab.position.top = e.top;
@@ -688,7 +710,7 @@ impl Session {
         for path in paths {
             session.open_argument(path)?;
         }
-        if session.tabs.is_empty() && !session.in_project() {
+        if session.tabs.is_empty() && !session.has_explorer() {
             session.add(None)?;
             session.active().set_mode(Mode::Insert);
         }
@@ -742,6 +764,7 @@ impl<T> Session<T> {
             sharing: self.sharing.clone(),
             retired: self.retired.clone(),
             workspace: self.workspace.clone(),
+            skills_root: None,
             parked: self
                 .parked
                 .iter()
@@ -783,7 +806,7 @@ impl Session {
             return Some(Outcome::Done);
         }
         if self.tabs.is_empty() {
-            if !self.in_project() {
+            if !self.has_explorer() {
                 return Some(Outcome::Done);
             }
             if PrefixCommand::shortcut(key, mods) == Some(PrefixCommand::Builtin(Builtin::New)) {
@@ -954,7 +977,7 @@ impl Session {
         for (index, e) in s.all_tabs_mut().enumerate() {
             if !e.path.as_os_str().is_empty() {
                 let current = disk(&e.path);
-                if current.as_ref().ok() != Some(&e.buffer.baseline) {
+                if current.as_ref().map(Option::as_ref).ok() != Some(e.disk_baseline()) {
                     if !e.buffer.dirty
                         && let Ok(Some(text)) = current
                     {
@@ -1044,7 +1067,7 @@ impl Session {
         Ok(())
     }
     pub fn active(&mut self) -> &mut Editor {
-        let editor = if self.tabs.is_empty() && self.in_project() {
+        let editor = if self.tabs.is_empty() && self.has_explorer() {
             self.project_prompt.get_or_insert_with(Default::default).as_mut()
         } else {
             &mut self.tabs[self.panes.active()]
@@ -1270,7 +1293,7 @@ impl Session {
         let panes = self.panes;
         let action = if matches!(
             self.workspace,
-            Some(WorkspaceId::Files | WorkspaceId::GhostText | WorkspaceId::Remote { .. })
+            Some(WorkspaceId::Files | WorkspaceId::GhostText | WorkspaceId::EdSkills | WorkspaceId::Remote { .. })
         ) {
             LastTab::Exit
         } else {
@@ -1289,7 +1312,7 @@ impl Session {
         .persist(file, action)?;
         if last == LastTab::NewScratch && self.tabs.is_empty() {
             self.leave_empty_workspace();
-            if self.tabs.is_empty() {
+            if self.tabs.is_empty() && self.workspace_id() != &WorkspaceId::EdSkills {
                 self.new_scratch();
             }
         }
@@ -2183,6 +2206,33 @@ fn last_modification_survives_restore_per_tab() -> Result<()> {
         }
         assert_eq!(e.buffer.head, offset);
     }
+    Ok(())
+}
+
+#[test]
+fn template_survives_restart_without_claiming_an_existing_file() -> Result<()> {
+    let dir = tempdir()?;
+    let source = dir.path().join("SKILL.md");
+    let db = dir.path().join("session.sqlite");
+    let mut session = Session::restore(&db)?;
+    session.add(Some(source.clone()))?;
+    session.active().load_template("built-in\n");
+    session.persist(&db)?;
+    let mut session = Session::restore(&db)?;
+    let ed = session.active();
+    assert!(!ed.sync_with_disk(true)?);
+    assert!(!ed.disk_conflict && !source.exists());
+    assert_eq!(ed.buffer.text(), "built-in\n");
+    ed.set_mode(Mode::Insert);
+    ed.set_external_selection(0..8);
+    ed.replace(0, 8, "local");
+    write(&source, "external")?;
+    assert!(ed.save_file("").is_err());
+    assert_eq!(fs::read_to_string(&source)?, "external");
+    fs::remove_file(&source)?;
+    ed.save_file("")?;
+    assert_eq!(fs::read_to_string(&source)?, "local\n");
+    assert!(!ed.sync_with_disk(true)?);
     Ok(())
 }
 

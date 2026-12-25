@@ -20,6 +20,7 @@ untitled-workspace.workspace = true
 untitled-openai.workspace = true
 untitled-review.workspace = true
 untitled-store.workspace = true
+untitled-sync.workspace = true
 untitled-tools.workspace = true
 untitled-vcs.workspace = true
 uuid.workspace = true

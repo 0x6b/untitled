@@ -20,6 +20,7 @@ pub(super) const MANAGEMENT: &[(&str, &str)] = &[
     ("/ed skills", "List loaded skills"),
     ("/ed open-directory", "Open Ed folder"),
     ("/ed restore-defaults", "Preview bundled defaults"),
+    ("/ed conflicts", "Review conflicting Ed settings"),
 ];
 
 struct Item {

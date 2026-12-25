@@ -388,6 +388,11 @@ pub struct Editor {
     pub ghosttext_source: Option<GhostTextSource>,
     #[serde(skip)]
     pub disk_conflict: bool,
+    // The clean buffer is a template; the first write must still create a new file.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    template: bool,
+    #[serde(skip)]
+    saved: bool,
     pub cmd: String,
     #[serde(skip)]
     pub prompt_cursor: Option<usize>, // None follows the end, including path completions.

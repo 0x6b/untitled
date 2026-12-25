@@ -60,6 +60,7 @@ impl Workspace {
         if !self.flush_before_close() {
             return;
         }
+        self.refresh_ed();
         let session = self.session.get_mut();
         session.tabs[index].finish_image_label(false);
         let id = session.tabs[index].buffer.document_id().clone();
@@ -68,7 +69,7 @@ impl Workspace {
         } else {
             self.tab_order.forget(&id);
             self.reviews.get_mut().remove(&id);
-            if session.tabs.is_empty() {
+            if session.tabs.is_empty() && session.workspace_id() != &WorkspaceId::EdSkills {
                 tx.quit();
             } else {
                 self.focus_editor(tx);

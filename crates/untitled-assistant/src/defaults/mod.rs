@@ -1,4 +1,4 @@
-// Installation manifest only. The runtime catalog always comes from the Ed directory.
+// Guidance and skill bodies are fallbacks. Only the license is installed on disk.
 pub const FILES: &[(&str, &str)] = &[
     ("ED.md", include_str!("ED.md")),
     ("skills/consistency/SKILL.md", include_str!("consistency/SKILL.md")),

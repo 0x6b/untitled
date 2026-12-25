@@ -120,8 +120,9 @@ impl Session {
             && result.is_err()
             && matches!(call.args.recovery().write, WriteKind::Save { base: Some(_), .. });
         let background = call.background();
-        let sync = matches!(call.tool, Op::Scratch | Op::Ime | Op::ImeMerge | Op::Projects)
-            .then(|| (call.peer.clone(), call.tool));
+        let tool = call.tool.refresh_tool();
+        let sync = matches!(tool, Op::Scratch | Op::Ime | Op::Projects | Op::EdSettings)
+            .then(|| (call.peer.clone(), tool));
         let deferred = matches!(call.tool, Op::Save | Op::Move | Op::Verify)
             .then(|| {
                 call.source.as_ref().and_then(|key| {
@@ -220,6 +221,17 @@ impl Session {
                 return self.review_owner(&call, text, base);
             }
             (Op::Notify, Response::Done) => return Ok(false),
+            (Op::EdSettings, Response::EdSettings(None)) => return Ok(false),
+            (Op::EdMerge, Response::EdMerged(digest, changed, conflicts)) => {
+                self.network.ed_ack.insert(call.peer, digest);
+                self.network.ed_changed |= changed;
+                let notify = self.network.ed_conflicts != conflicts;
+                self.network.ed_conflicts = conflicts;
+                if notify && conflicts > 0 {
+                    self.active().msg = format!("Ed: {conflicts} conflicts · /ed conflicts to review");
+                }
+                return Ok(changed || notify);
+            }
             (Op::Complete, Response::Paths(rows)) => {
                 let Args::Complete { prompt, backward } = call.args else { unreachable!() };
                 if self.workspace_id() != &call.target {

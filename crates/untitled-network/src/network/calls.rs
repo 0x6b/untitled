@@ -22,6 +22,7 @@ impl Network {
             "projects" => Destination::Projects,
             "files" if enabled("metadata") => Destination::Tree,
             "ime" => Destination::Ime,
+            "ed_settings" => Destination::EdSettings,
             "search" if enabled("cancel") => Destination::Done,
             "search" if arguments.get("offset").is_some_and(|offset| !offset.is_null()) => {
                 Destination::Search

@@ -47,11 +47,12 @@ use untitled_app::editor::{
     Editor, Heading, Mode, TextVersion, is_markdown,
     named::Builtin,
     remote::ExplorerMetadata,
-    session::{FileOrder, absolute},
+    session::{FileOrder, WorkspaceId, absolute},
     text_file_prefix,
 };
 #[cfg(test)]
 use untitled_app::test_support::tempdir;
+use untitled_assistant::definitions::Definitions;
 use untitled_host::open_external;
 use untitled_markdown::front_matter_table;
 use untitled_network::Network;
@@ -393,7 +394,7 @@ impl Browser {
     ) {
         if let Some(rows) = session.explorer_files(network, visible) {
             self.focused = focused;
-            self.follow_remote(rows, session);
+            self.follow_paths(rows, session.explorer_active_path().map(Path::new), session);
             self.sync(tx);
             let path = self.selected().and_then(|(dir, path)| {
                 if !dir && self.expanded && focused { path.to_str() } else { None }
@@ -420,10 +421,64 @@ impl Browser {
         self.sync(tx);
     }
 
-    // Remote entries use Path only for lexical tree operations. The owner supplies
-    // all file names at once, so expanding a folder never needs a disk read.
-    fn follow_remote(&mut self, rows: Arc<[String]>, session: &Session) {
-        let path = session.explorer_active_path().map(Path::new);
+    pub(super) fn follow_skills(
+        &mut self,
+        defs: &Definitions,
+        session: &Session,
+        focused: bool,
+        tx: &mut Tx,
+    ) {
+        self.focused = focused;
+        self.error = defs.load_error().map(str::to_owned);
+        let mut paths = vec!["ED.md".to_owned(), "PREFERENCES.md".to_owned()];
+        for (name, _, _) in defs.skill_descriptions() {
+            paths.push(format!("skills/{name}/SKILL.md"));
+            paths.extend(
+                defs.resources(name)
+                    .map(|(file, _)| format!("skills/{name}/{file}")),
+            );
+        }
+        let mut active = None;
+        for (i, ed) in session.tabs.iter().enumerate() {
+            let Some(path) = session.skill_path(&ed.path) else {
+                continue;
+            };
+            if i == session.panes.active() {
+                active = Some(path);
+            }
+            if !paths.iter().any(|p| Path::new(p) == path) {
+                paths.push(path.to_string_lossy().replace('\\', "/"));
+            }
+        }
+        let rows = self
+            .remote
+            .clone()
+            .filter(|old| **old == paths)
+            .unwrap_or_else(|| paths.into());
+        self.follow_paths(rows, active, session);
+        self.sync(tx);
+        if self.expanded
+            && let Some((false, path)) = self.selected()
+            && self
+                .preview
+                .borrow()
+                .as_ref()
+                .is_none_or(|p| p.path != path)
+            && let Some((name, file)) = path.to_str().and_then(|p| p.strip_prefix("skills/")) .and_then(|p| p.split_once('/'))
+        {
+            let resource = (file != "SKILL.md").then_some(file);
+            if let Ok(file) = defs.skill_file(name, resource) {
+                let mut preview = FilePreview::excerpt(path.to_owned(), &file.text);
+                if resource.is_some() && file.path.is_none() {
+                    preview.title = Some(format!("{} · Read only", file_name(path)));
+                }
+                *self.preview.borrow_mut() = Some(preview);
+            }
+        }
+    }
+
+    // Virtual trees supply all names at once. Never read these relative paths from disk.
+    fn follow_paths(&mut self, rows: Arc<[String]>, path: Option<&Path>, session: &Session) {
         let changed = self.active.as_deref() != path;
         if self.remote.as_ref().is_none_or(|old| !Arc::ptr_eq(old, &rows)) {
             let open: HashSet<_> =
@@ -655,6 +710,92 @@ impl Browser {
         }
         self.reveal = true;
     }
+}
+
+#[test]
+fn skills_explorer_opens_virtual_files_and_keeps_tabs_separate() {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("session.sqlite");
+    let session = Session::open_locked(&file, vec![], |_| {}).unwrap();
+    let mut rt = app(session, file, None).headless_runtime((1120., 640.), Env::new(false, 1.));
+    rt.frame(0.);
+    let switch = |rt: &mut Runtime<Workspace>, label: &str| {
+        rt.update(|s, tx| {
+            let session = s.session.get_mut();
+            let i = session
+                .workspace_choices()
+                .iter()
+                .position(|(name, _)| name == label)
+                .unwrap();
+            session.select_workspace(i).unwrap();
+            s.changed(tx);
+        });
+        rt.frame(0.3);
+        rt.frame(0.3);
+    };
+    let click = |rt: &mut Runtime<Workspace>, name: &str| {
+        let id = rt.state.browser.id(Path::new(name));
+        let (x, y) = rt.find(&id).unwrap_or_else(|| panic!("missing {name}"));
+        rt.pointer_down(x, y);
+        rt.frame(0.02);
+        rt.pointer_up(x, y);
+        rt.frame(0.3);
+        rt.frame(0.3);
+    };
+    switch(&mut rt, "Ed");
+    assert!(rt.state.session.get_mut().tabs.is_empty());
+    click(&mut rt, "skills");
+    click(&mut rt, "skills/translate");
+    click(&mut rt, "skills/translate/SKILL.md");
+    let ed = rt.state.session.get_mut().active();
+    assert!(ed.buffer.text().contains("name: translate"));
+    assert!(!ed.path.exists());
+    switch(&mut rt, "Scratch");
+    assert!(
+        rt.state
+            .session
+            .get_mut()
+            .active()
+            .path
+            .as_os_str()
+            .is_empty()
+    );
+    switch(&mut rt, "Ed");
+    assert!(
+        rt.state
+            .session
+            .get_mut()
+            .active()
+            .path
+            .ends_with("translate/SKILL.md")
+    );
+    click(&mut rt, "skills/help");
+    click(&mut rt, "skills/help/references");
+    click(&mut rt, "skills/help/references/USAGE.md");
+    assert!(
+        rt.state
+            .browser
+            .preview
+            .borrow()
+            .as_ref()
+            .is_some_and(|p| p.path.ends_with("USAGE.md"))
+    );
+    assert_eq!(rt.state.session.get_mut().tabs.len(), 1);
+    click(&mut rt, "ED.md");
+    let ed = rt.state.session.get_mut().active();
+    assert!(!ed.path.exists());
+    assert_eq!(ed.buffer.text(), untitled_assistant::definitions::builtin_file("ED.md").unwrap());
+    click(&mut rt, "PREFERENCES.md");
+    let before = rt.state.definitions.as_ref().unwrap().turn(None).unwrap();
+    rt.update(|s, tx| {
+        let ed = s.session.get_mut().active();
+        assert!(!ed.path.exists());
+        ed.replace(0, 0, "Use Japanese for replies.");
+        ed.sync_with_disk(true).unwrap();
+        s.changed(tx);
+    });
+    rt.frame(0.3);
+    assert!(rt.state.definitions.as_ref().unwrap().turn(None).unwrap() != before);
 }
 
 #[test]
@@ -1037,7 +1178,7 @@ fn browser_filters_names_before_inspecting_files() {
 
 impl Workspace {
     pub(super) fn toggle_explorer(&mut self, tx: &mut Tx) {
-        if !self.session.get_mut().in_project() {
+        if !self.session.get_mut().has_explorer() {
             self.focus_editor(tx);
             self.session.get_mut().active().reading = false;
             self.session.get_mut().prompt_open_folder();
@@ -1111,6 +1252,58 @@ impl Workspace {
         self.focus_editor(tx);
     }
 
+    fn edit_skill_path(&mut self, path: &Path) {
+        let session = self.session.get_mut();
+        let Some(defs) = &self.definitions else {
+            return;
+        };
+        if let Some(index) = session
+            .tabs
+            .iter()
+            .position(|ed| session.skill_path(&ed.path) == Some(path))
+        {
+            session.panes.select(index);
+        } else if let Some(file @ ("ED.md" | "PREFERENCES.md")) = path.to_str() {
+            let result = defs.guidance_file(file).and_then(|source| {
+                session.add(source.path).map_err(|e| e.to_string())?;
+                session.active().load_template(&source.text);
+                Ok(())
+            });
+            if let Err(error) = result {
+                session.active().msg = error;
+                return;
+            }
+        } else {
+            let Some((name, file)) = path.to_str().and_then(|p| p.strip_prefix("skills/")).and_then(|p| p.split_once('/')) else {
+                return;
+            };
+            let resource = (file != "SKILL.md").then_some(file);
+            if defs
+                .resources(name)
+                .any(|(p, ro)| ro && Some(p) == resource)
+            {
+                self.browser.expanded = true;
+                return;
+            }
+            let result = defs.skill_file(name, resource).and_then(|file| {
+                if let Some(path) = file.path {
+                    session.add(Some(path)).map_err(|e| e.to_string())?;
+                } else {
+                    let template = defs.new_file(name, None)?;
+                    session.add(template.path).map_err(|e| e.to_string())?;
+                    session.active().load_template(&template.text);
+                }
+                Ok(())
+            });
+            if let Err(error) = result {
+                session.active().msg = error;
+                return;
+            }
+        }
+        self.sidebar_focus = None;
+        self.browser.blur();
+    }
+
     fn open_browser_entry(&mut self, path: &Path, directory: bool) {
         let session = self.session.get_mut();
         if directory {
@@ -1120,6 +1313,8 @@ impl Workspace {
             if b.tree.visible_row(&id).is_some() {
                 b.tree.select(&id);
             }
+        } else if self.current == WorkspaceId::EdSkills {
+            self.edit_skill_path(path);
         } else {
             let result = if self.browser.remote.is_some() {
                 session.open_explorer_file(path.to_str().unwrap())
@@ -1191,6 +1386,7 @@ impl Workspace {
                     }
                     return true;
                 }
+                K::Char('x' | 'y' | 'Y' | 'r' | 'm') if self.current == WorkspaceId::EdSkills => return true,
                 K::Char('x') if b.remote.is_some() => return true,
                 K::Char(c @ ('y' | 'Y')) if !repeat => {
                     if let Some((false, path)) = b.selected() {
@@ -1234,6 +1430,9 @@ impl Workspace {
 
     pub(super) fn file_command(&mut self, command: GuiCommand) {
         let b = &mut self.browser;
+        if self.current == WorkspaceId::EdSkills && command == GuiCommand::SortFiles {
+            return;
+        }
         if b.remote.is_some() && command == GuiCommand::OpenFolder {
             return;
         }
@@ -1482,6 +1681,9 @@ impl Browser {
             s.browser.focused = true;
         };
         let root_menu = move |s: &mut Workspace, point, tx: &mut Tx| {
+            if s.current == WorkspaceId::EdSkills {
+                return s.manage_skills(None, tx);
+            }
             focus(s, tx);
             let root =
                 if s.browser.remote.is_some() { PathBuf::new() } else { s.browser.dir.clone() };
@@ -1523,7 +1725,15 @@ impl Browser {
             .build(kit)
             .key("file-sort")
             .help("Sort by (s)");
-        let actions = rune::row().items_center().child(sort).child(eye);
+        let actions = if state.current == WorkspaceId::EdSkills {
+            Button::new("Manage")
+                .variant(ButtonVariant::GhostMuted)
+                .control_size(ControlSize::Small)
+                .on_press(|s: &mut Workspace, tx: &mut Tx| s.manage_skills(None, tx))
+                .build(kit)
+        } else {
+            rune::row().items_center().child(sort).child(eye)
+        };
         let header = SidebarHeader::new("Explorer").action(actions);
         let header = metrics.panel_header(kit, Panel::Files, header);
         if let Some(prompt) = self.editing_filter.as_ref().filter(|_| self.focused) {
@@ -1532,7 +1742,8 @@ impl Browser {
         } else if !self.query().is_empty() {
             panel = panel.child(label(format!("/{}", self.query()), ink));
         }
-        let mut style = TreeStyle::from_kit(kit).label(mono, kit.c.text_base, kit.c.text_base);
+        let font = if state.current == WorkspaceId::EdSkills { metrics.compact().ui() } else { mono };
+        let mut style = TreeStyle::from_kit(kit).label(font, kit.c.text_base, kit.c.text_base);
         style.row_height = line;
         style.selected = Color::TRANSPARENT;
         let indent = style.indent;
@@ -1558,6 +1769,23 @@ impl Browser {
                 .collect()
         };
         let amber = Color::srgb(if kit.dark { 0xffbd45 } else { 0xb45a00 });
+        let mut origins = HashMap::new();
+        if state.current == WorkspaceId::EdSkills
+            && let Some(defs) = &state.definitions
+        {
+            if defs.builtin_updated("ED.md") {
+                origins.insert(self.id(Path::new("ED.md")), "Built-in updated");
+            }
+            for (name, _, _) in defs.skill_descriptions() {
+                let origin = match (defs.builtin(name), defs.local_body(name)) {
+                    (None, _) => "Custom",
+                    (_, true) if defs.builtin_updated(&format!("skills/{name}/SKILL.md")) => "Built-in updated",
+                    (_, true) => "Local",
+                    _ => "Built-in",
+                };
+                origins.insert(self.id(&Path::new("skills").join(name)), origin);
+            }
+        }
         let active = self.active.as_deref().map(|path| self.id(path));
         let highlight = Color::srgb(theme["ui.cursorline"].bg.unwrap());
         let border = kit.c.border_focus;
@@ -1571,7 +1799,12 @@ impl Browser {
         .scroll_bar(true)
         .row(move |node, info| {
             let icon = explorer(node.icon(info.expanded == Some(true)));
-            let item = TreeItem::new(node.name.clone()).icon(icon);
+            let mut label = node.name.clone();
+            if let Some(origin) = origins.get(info.id) {
+                label.push(' ');
+                label.push_str(origin);
+            }
+            let item = TreeItem::new(label).icon(icon);
             match git_colors.get(info.id) {
                 Some(&color) => item.label_color(color),
                 None => item,
@@ -1607,6 +1840,10 @@ impl Browser {
                     focus(s, tx);
                     s.browser.tree.select(&id);
                     if let Some((dir, path)) = s.browser.selected() {
+                        if s.current == WorkspaceId::EdSkills {
+                            let name = path.iter().nth(1).and_then(|p| p.to_str()).map(str::to_owned);
+                            return s.manage_skills(name, tx);
+                        }
                         s.editor_menu = Some(Menu::Explorer(point, path.to_owned(), dir));
                         s.changed(tx);
                     }
@@ -1625,7 +1862,7 @@ impl Browser {
         .on_select(move |s, _, tx| {
             focus(s, tx);
             if let Some((directory, path)) = s.browser.selected()
-                && (directory || !s.browser.expanded)
+                && (directory || !s.browser.expanded || s.current == WorkspaceId::EdSkills)
             {
                 let path = path.to_owned();
                 s.open_browser_entry(&path, directory);

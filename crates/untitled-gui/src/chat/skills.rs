@@ -9,6 +9,15 @@ use untitled_markdown::link_destinations;
 use super::*;
 use crate::context::Menu;
 
+#[derive(Clone)]
+pub(super) enum Action {
+    Details(String),
+    Open(Option<String>),
+    Remove(String),
+    New,
+    Restore,
+}
+
 fn citation(url: &str) -> Option<(&str, usize)> {
     let (path, number) = url.rsplit_once("#L")?;
     let line = number.parse::<usize>().ok()?;
@@ -82,10 +91,12 @@ pub(super) fn links(skill: &SkillUse, reply: &str, kit: &Kit) -> El {
 }
 
 fn check_saved(session: &Session, plan: &Restore) -> Result<(), String> {
+    if plan.removes_resource() && session.all_tabs().any(|ed| ed.path == plan.files[0].path) {
+        return Err("Close the reference tab before removing the file.".into());
+    }
     if let Some(file) = plan.files.iter().find(|file| {
         session
-            .tabs
-            .iter()
+            .all_tabs()
             .any(|ed| ed.path == file.path && ed.buffer.is_dirty())
     }) {
         return Err(format!(
@@ -97,7 +108,19 @@ fn check_saved(session: &Session, plan: &Restore) -> Result<(), String> {
 }
 
 impl Workspace {
-    pub(super) fn list_skills(&mut self) {
+    pub(crate) fn manage_skills(&mut self, skill: Option<String>, tx: &mut Tx) {
+        self.show_ed(tx);
+        if let Some(chat) = &mut self.chat.0
+            && !chat.prompt.buffer.text().is_empty()
+        {
+            chat.chats.active.notice = "Finish the current draft before managing skills".into();
+            return;
+        }
+        self.list_skills(skill);
+        self.changed(tx);
+    }
+
+    pub(super) fn list_skills(&mut self, skill: Option<String>) {
         let Some(chat) = &mut self.chat.0 else { return };
         let Some(defs) = &self.definitions else {
             chat.chats.active.notice = "Cannot locate Ed directory".into();
@@ -107,24 +130,93 @@ impl Workspace {
             chat.chats.active.notice = error.to_owned();
             return;
         }
-        let entries: Vec<_> = defs
-            .skill_descriptions()
-            .map(|(name, description, hint)| {
-                let description = description.replace(['\r', '\n'], " ");
-                let label = match hint {
-                    Some(hint) => format!("${name} {hint} · {description}"),
-                    None => format!("${name} · {description}"),
-                };
-                (name.to_owned(), label)
-            })
-            .collect();
-        chat.clear_command();
-        if entries.is_empty() {
-            chat.chats.active.notice = "No skills loaded".into();
+        let origin = |name| match (defs.builtin(name), defs.local_body(name)) {
+            (None, _) => "Custom",
+            (Some(_), true) => "Local copy",
+            (Some(_), false) => "Built-in",
+        };
+        let mut entries = Vec::new();
+        if let Some(name) = &skill {
+            entries.push((Action::Open(None), format!("SKILL.md · {}", origin(name))));
+            for (path, readonly) in defs.resources(name) {
+                let label = if readonly { format!("{path} · Read only") } else { path.to_owned() };
+                entries.push((Action::Open(Some(path.to_owned())), label));
+            }
+            entries.push((Action::New, "+ Add reference".into()));
+            if defs.local_body(name) && defs.builtin(name).is_some() {
+                entries.push((Action::Restore, "Revert to built-in…".into()));
+            }
+            for (path, readonly) in defs.resources(name) {
+                if !readonly {
+                    entries.push((Action::Remove(path.to_owned()), format!("Remove {path}…")));
+                }
+            }
         } else {
-            chat.scroll_top = None;
-            chat.screen = Screen::Skills { entries, selected: 0 };
+            for (name, description, hint) in defs.skill_descriptions() {
+                let description = description.replace(['\r', '\n'], " ");
+                let hint = hint.map_or_default(|hint| format!(" {hint}"));
+                let label = format!("${name}{hint} · {} · {description}", origin(name));
+                entries.push((Action::Details(name.to_owned()), label));
+            }
+            entries.push((Action::New, "+ New skill".into()));
         }
+        chat.clear_command();
+        chat.chats.active.notice.clear();
+        chat.scroll_top = None;
+        chat.screen = Screen::Skills { skill, entries, selected: 0 };
+    }
+
+    pub(super) fn skill_action(&mut self, action: &Action, tx: &mut Tx) {
+        let Some(chat) = &mut self.chat.0 else { return };
+        let Screen::Skills { skill, .. } = &chat.screen else {
+            return;
+        };
+        let skill = skill.clone();
+        match (action, skill) {
+            (Action::Details(name), _) => self.list_skills(Some(name.clone())),
+            (Action::Open(path), Some(name)) => self.open_skill(&name, path.as_deref(), None, tx),
+            (Action::Restore, Some(name)) => self.preview_ed_restore(Some((&name, None))),
+            (Action::Remove(path), Some(name)) => {
+                self.preview_ed_restore(Some((&name, Some(path))))
+            }
+            (Action::New, name) => {
+                let (prefix, notice) = match name {
+                    Some(name) => {
+                        (format!("/ed reference {name} "), "Enter a file name, e.g. glossary.md")
+                    }
+                    None => ("/ed new ".into(), "Enter a skill name, e.g. my-review"),
+                };
+                chat.screen = Screen::Compose;
+                chat.prompt = Sidebar::draft_editor(prefix);
+                chat.chats.active.notice = notice.into();
+                chat.reveal_input(tx);
+            }
+            _ => return,
+        }
+        self.changed(tx);
+    }
+
+    pub(super) fn create_skill_file(&mut self, name: &str, reference: Option<&str>, tx: &mut Tx) {
+        let Some(chat) = &mut self.chat.0 else { return };
+        let Some(defs) = &self.definitions else {
+            return;
+        };
+        let session = self.session.get_mut();
+        let result = defs.new_file(name, reference).and_then(|file| {
+            session.add(file.path).map_err(|e| e.to_string())?;
+            session.active().load_template(&file.text);
+            Ok(())
+        });
+        match result {
+            Ok(()) => {
+                chat.clear_command();
+                chat.screen = Screen::Compose;
+                chat.chats.active.notice = "Save to apply changes to the next request".into();
+                self.focus_editor(tx);
+            }
+            Err(error) => chat.chats.active.notice = error,
+        }
+        self.changed(tx);
     }
 
     pub(super) fn open_skill(
@@ -144,6 +236,13 @@ impl Workspace {
             .ok_or_else(|| "Cannot locate Ed directory".to_owned())
             .and_then(|defs| defs.skill_file(name, resource));
         match result {
+            Ok(file)
+                if matches!(chat.screen, Screen::Skills { .. })
+                    && resource.is_none()
+                    && file.path.is_none() =>
+            {
+                return self.create_skill_file(name, None, tx);
+            }
             Ok(file) if matches!(chat.screen, Screen::Skills { .. }) && file.path.is_some() => {
                 if let Err(error) = self.session.get_mut().add(file.path) {
                     chat.chats.active.notice = error.to_string();
@@ -172,13 +271,17 @@ impl Workspace {
         self.changed(tx);
     }
 
-    pub(super) fn preview_ed_restore(&mut self) {
+    pub(super) fn preview_ed_restore(&mut self, skill: Option<(&str, Option<&str>)>) {
         let Some(chat) = &mut self.chat.0 else { return };
         let plan = self
             .definitions
             .as_ref()
             .ok_or_else(|| "Cannot locate Ed directory".to_owned())
-            .and_then(Definitions::plan_restore)
+            .and_then(|defs| match skill {
+                Some((name, Some(path))) => defs.plan_remove_resource(name, path),
+                Some((name, None)) => defs.plan_skill_restore(name),
+                None => defs.plan_restore(),
+            })
             .and_then(|plan| {
                 check_saved(self.session.get_mut(), &plan)?;
                 Ok(plan)
@@ -204,13 +307,23 @@ impl Workspace {
         });
         match result {
             Ok(()) => {
-                for ed in &mut session.tabs {
-                    if plan.files.iter().any(|file| ed.path == file.path) {
-                        ed.reload_from_disk();
+                for ed in session.all_tabs_mut() {
+                    if let Some(file) = plan.files.iter().find(|file| ed.path == file.path) {
+                        if file.removes_override() {
+                            ed.load_template(file.default_text());
+                        } else {
+                            ed.reload_from_disk();
+                        }
                     }
                 }
+                chat.screen = Screen::Compose;
                 chat.clear_command();
-                chat.chats.active.notice = "Restored Ed defaults and reloaded definitions".into();
+                chat.chats.active.notice = if plan.removes_resource() {
+                    "Removed reference and reloaded definitions"
+                } else {
+                    "Restored Ed defaults and reloaded definitions"
+                }
+                .into();
             }
             Err(error) => chat.chats.active.notice = error,
         }
