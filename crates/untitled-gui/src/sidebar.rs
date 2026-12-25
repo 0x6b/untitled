@@ -190,9 +190,16 @@ impl FilePreview {
     }
 
     pub(super) fn new(path: PathBuf, source: &str) -> Self {
-        let text = source
-            .replace("\r\n", "\n")
-            .replace(|c: char| c != '\n' && c.is_control(), " ");
+        let mut text = String::with_capacity(source.len());
+        let mut chars = source.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '\r' if chars.peek() == Some(&'\n') => continue,
+                '\n' => text.push('\n'),
+                c if c.is_control() => text.push(' '),
+                c => text.push(c),
+            }
+        }
         Self { path, title: None, text, target: None, query: None }
     }
 
@@ -224,6 +231,15 @@ impl FilePreview {
         }
         file
     }
+}
+
+#[test]
+fn file_preview_targets_normalized_lines_without_splitting_unicode() {
+    let file = FilePreview::at_line("note.txt", "猫\r\n犬\t\u{85}🌸\r!\n末尾", Some(2));
+    assert_eq!(file.text, "猫\n犬  🌸 !\n末尾");
+    let (line, range) = file.target.unwrap();
+    assert_eq!(line, 2);
+    assert_eq!(&file.text[range], "犬  🌸 !");
 }
 
 #[test]
