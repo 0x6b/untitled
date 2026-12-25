@@ -16,12 +16,14 @@ pub struct Conversation<R, V> {
     pub view: V,
     pub notice: String,
     pub unsaved: bool,
+    saved_messages: usize,
     dirty_research: Vec<usize>,
 }
 
 impl<R, V: Default> Conversation<R, V> {
     pub fn resume(thread: Thread) -> Self {
         Self {
+            saved_messages: thread.messages.len(),
             thread,
             request: None,
             view: V::default(),
@@ -50,6 +52,7 @@ impl<R, V: Default> Conversation<R, V> {
             .save_with_research(&mut self.thread, &self.dirty_research)
             .is_err();
         if !self.unsaved {
+            self.saved_messages = self.thread.messages.len();
             self.dirty_research.clear();
         }
     }
@@ -207,9 +210,45 @@ impl<R, V: Default> Conversations<R, V> {
         }
         draft.clone_into(&mut self.active.thread.draft);
         let new_aside = self.active.thread.btw.is_some() && self.active.thread.id == 0;
-        self.active.persist(&mut self.store);
+        if self.active.thread.id == 0
+            || self.active.saved_messages != self.active.thread.messages.len()
+            || self.active.running()
+            || self.active.unsaved
+            || !self.active.dirty_research.is_empty()
+        {
+            self.active.persist(&mut self.store);
+        } else {
+            self.active.unsaved = self.store.save_draft(&self.active.thread).is_err();
+        }
         new_aside
     }
+}
+
+#[test]
+fn draft_edits_preserve_streaming_replies_and_retry_failed_writes() {
+    use untitled_store::chat::Message;
+
+    let store = Store::open(Path::new(":memory:")).unwrap();
+    let mut chats = Conversations::<(), ()>::new(store, None).unwrap();
+    chats.save_draft("first");
+    let id = chats.active.thread.id;
+    chats.save_draft("second");
+    assert_eq!(chats.store.load(id).unwrap().draft, "second");
+    chats.active.thread.messages.push(Message::new(Role::Assistant, "途中"));
+    chats.save_draft("third");
+    assert_eq!(chats.store.load(id).unwrap().messages[0].content, "途中");
+    chats.active.request = Some(());
+    chats.active.thread.messages[0].content.push_str("です");
+    chats.save_draft("fourth");
+    assert_eq!(chats.store.load(id).unwrap().messages[0].content, "途中です");
+    chats.active.request = None;
+    chats.active.thread.document = Some("wrong".into());
+    chats.save_draft("retry");
+    assert!(chats.unsaved());
+    assert_eq!(chats.store.load(id).unwrap().draft, "fourth");
+    chats.active.thread.document = None;
+    assert!(chats.flush());
+    assert_eq!(chats.store.load(id).unwrap().draft, "retry");
 }
 
 #[test]

@@ -778,6 +778,22 @@ impl Store {
         self.save_with_research(thread, &[])
     }
 
+    /// Update an existing conversation without loading its last reply.
+    pub fn save_draft(&mut self, thread: &Thread) -> Result<()> {
+        let query = sql::query(
+            "UPDATE threads SET draft = ?3, updated = (SELECT COALESCE(MAX(updated), 0) + 1 FROM threads)
+             WHERE id = ?1 AND document IS ?2 RETURNING id",
+        )
+        .bind(thread.id)
+        .bind_typed(thread.document.as_deref(), Type::Text)
+        .bind(&thread.draft);
+        self.runtime
+            .block_on(query.exec(&mut self.db))
+            .and_then(scalar::<i64>)
+            .map(|_| ())
+            .map_err(Error::other)
+    }
+
     /// Save the transcript and replace only the indicated prompts' research.
     /// A missing or empty entry deletes that prompt's records.
     pub fn save_with_research(&mut self, thread: &mut Thread, positions: &[usize]) -> Result<()> {
