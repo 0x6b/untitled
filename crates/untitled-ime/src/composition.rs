@@ -489,13 +489,19 @@ impl JapaneseInput {
     }
 
     pub fn commit(&mut self, engine: &mut Engine, today: Date) -> Commit {
-        let input = take(self);
+        let mut input = take(self);
         if ((!input.raw.is_empty() && !input.english) || input.prefix.iter().any(|r| !r.english))
             && let Some(conversion) = &input.conversion
         {
             conversion.learn(&mut engine.history, today);
         }
-        let text = input.preview().into_owned();
+        let text = if input.conversion.is_some() || !input.prefix.is_empty() || input.reverted {
+            input.preview().into_owned()
+        } else if let Some(form) = &mut input.form {
+            take(form)
+        } else {
+            take(&mut input.live)
+        };
         let reading = input.phrase_reading().is_some().then_some(input.reading);
         let clauses = if let Some(conversion) = input.conversion {
             conversion
@@ -934,25 +940,37 @@ impl Conversion {
 
     fn resize(&mut self, grow: bool, engine: &mut Engine) {
         let i = self.active;
-        let mut left = self.active().reading.clone();
-        let (has_next, mut right) = match self.clauses.get(i + 1) {
-            Some(Clause::Convertible(c)) => (true, c.reading.clone()),
-            _ if grow => return,
-            _ => (false, String::new()),
-        };
-        if grow {
-            let Some(first) = right.graphemes(true).next() else {
+        let boundary = if grow {
+            let Some(Clause::Convertible(c)) = self.clauses.get(i + 1) else {
                 return;
             };
-            left.push_str(first);
-            right.drain(..first.len());
+            let Some(first) = c.reading.graphemes(true).next() else {
+                return;
+            };
+            first.len()
         } else {
-            let Some((at, _)) = left.grapheme_indices(true).next_back().filter(|(at, _)| *at > 0)
+            let Some((at, _)) = self
+                .active()
+                .reading
+                .grapheme_indices(true)
+                .next_back()
+                .filter(|(at, _)| *at > 0)
             else {
                 return;
             };
-            right.insert_str(0, &left[at..]);
-            left.truncate(at);
+            at
+        };
+        let mut left = take(&mut self.active_mut().reading);
+        let (has_next, mut right) = match self.clauses.get_mut(i + 1) {
+            Some(Clause::Convertible(c)) => (true, take(&mut c.reading)),
+            _ => (false, String::new()),
+        };
+        if grow {
+            left.push_str(&right[..boundary]);
+            right.drain(..boundary);
+        } else {
+            right.insert_str(0, &left[boundary..]);
+            left.truncate(boundary);
         }
         self.clauses[i] = Clause::new(left, None, engine);
         if right.is_empty() {
@@ -1452,6 +1470,21 @@ mod tests {
         press(&mut input, &mut engine, K::Backspace);
         input.key(K::Char('j'), Modifiers::Control, 12, &mut engine, TODAY);
         assert_eq!(input.preedit().as_deref(), Some("き"));
+    }
+
+    #[test]
+    fn committing_a_kana_shortcut_does_not_learn_the_live_conversion() {
+        let mut engine = Engine::default();
+        let mut input = JapaneseInput::default();
+        for c in "syokiunnyou".chars() {
+            press(&mut input, &mut engine, K::Char(c));
+        }
+        input.key(K::Char('k'), Modifiers::Control, 12, &mut engine, TODAY);
+        let commit = input.commit(&mut engine, TODAY);
+        assert_eq!(commit.text, "ショキウンヨウ");
+        assert_eq!(commit.reading.as_deref(), Some("しょきうんよう"));
+        assert!(commit.clauses.is_empty());
+        assert!(!input.has_preedit());
     }
 
     #[test]
