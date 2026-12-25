@@ -434,7 +434,7 @@ impl Editor {
         self.apply(doc, sel, &tx, Placement::Transaction);
     }
     /// Validated byte ranges in document order, all relative to the same draft.
-    pub(super) fn apply_manuscript_edits(&mut self, edits: &[(ops::Range<usize>, String)]) {
+    pub fn apply_manuscript_edits(&mut self, edits: &[(ops::Range<usize>, String)]) {
         let doc = self.buffer.document();
         let sel = self.buffer.selection(&doc);
         let mut changes = SmallVec::<[Change; 1]>::new();

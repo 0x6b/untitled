@@ -576,6 +576,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             && !s.panels.workspace_menu
             && !s.panels.network_menu
             && s.lightbox.is_none()
+            && s.diagram.as_ref().is_none_or(|d| d.label.is_some())
             && session.active().pending() != Pending::Reload,
     );
     if session.tabs.is_empty() && !session.has_explorer() {
@@ -617,6 +618,9 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         fill: Some(kit.c.layer_02),
         ..KeybindMetrics::kit(&kit)
     });
+    if let Some(diagram) = &s.diagram {
+        return diagram.view(&kit, m, width, height, cx.chrome_insets());
+    }
     let tabs = m.tabs(&session, s, cx, &kit);
     let h = (height - TITLE_HEIGHT - line).max(0.);
     let paper = Color::srgb(theme["ui.background"].bg.unwrap());

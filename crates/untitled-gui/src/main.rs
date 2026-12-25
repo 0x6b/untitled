@@ -4,6 +4,7 @@ mod chat;
 mod cli;
 mod colors;
 mod context;
+mod diagram;
 mod ed;
 mod font;
 mod ghosttext;
