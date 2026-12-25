@@ -46,8 +46,18 @@ fn ranges(b: &Buffer) -> Ranges {
 // Buffer itself contains UI-local identities, weak references and caches.
 // Reconstitute just the editable state, in either direction.
 pub(in crate::editor) fn snapshot(e: &Editor) -> impl FnOnce() -> Editor + Send + 'static + use<> {
-    let buffer = e.buffer.worker_copy();
-    let journal = e.journal.as_ref().unwrap().save_snapshot();
+    transfer(e.buffer.worker_copy(), e.journal.as_ref().unwrap())
+}
+
+pub(in crate::editor) fn worker_result(e: Editor) -> impl FnOnce() -> Editor + Send + 'static {
+    transfer(e.buffer.into_worker_result(), e.journal.as_ref().unwrap())
+}
+
+fn transfer<B: FnOnce() -> Buffer + Send + 'static>(
+    buffer: B,
+    journal: &Journal,
+) -> impl FnOnce() -> Editor + Send + 'static + use<B> {
+    let journal = journal.save_snapshot();
     move || Editor {
         buffer: buffer(),
         journal: Some(journal()),
@@ -189,8 +199,8 @@ impl Session {
             };
             Ok(Staged {
                 temp,
-                buffer: Box::new(snapshot(&e)),
                 ranges: ranges(&e.buffer),
+                buffer: Box::new(worker_result(e)),
                 response,
             })
         }))

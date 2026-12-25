@@ -21,7 +21,7 @@ use super::{
     Editor,
     HistoryDirection::{Redo, Undo},
     Journal, Revision, Revisions,
-    owner::save::snapshot as freeze,
+    owner::save::{snapshot as freeze, worker_result},
     revision_sqlite::{ClosedTab, decode_editor, recover_document, save_session},
     session::{LastTab, Session, WorkspaceId::Scratch},
 };
@@ -542,14 +542,14 @@ impl Session {
                     let mut e = recover_document(&db, &id)?;
                     if let Some(merge) = e.plan_merge(history)? {
                         e.apply_merge(merge);
-                        closed.push((doc.state, Box::new(freeze(&e))));
+                        closed.push((doc.state, Box::new(worker_result(e))));
                     }
                 } else if !occupied.contains(&id) && !Document::exists(&db, &id)? {
                     let mut e = Editor::default();
                     e.set_journal(Some(Journal::scratch(&db, uuid)));
                     if let Some(merge) = e.plan_merge(history)? {
                         e.apply_merge(merge);
-                        additions.push(Box::new(freeze(&e)));
+                        additions.push(Box::new(worker_result(e)));
                     }
                 }
             }

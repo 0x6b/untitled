@@ -128,6 +128,23 @@ impl Buffer {
         }
     }
 
+    /// A finished worker can give up its branch, including the entire undo stack.
+    pub fn into_worker_result(self) -> impl FnOnce() -> Self + Send + 'static {
+        move || Self {
+            revisions: self.revisions,
+            text: self.text,
+            baseline: self.baseline,
+            undo: self.undo,
+            redo: self.redo,
+            history_bytes: self.history_bytes,
+            origins: self.origins,
+            spans: self.spans,
+            head: self.head,
+            dirty: self.dirty,
+            ..Self::default()
+        }
+    }
+
     pub fn live_ranges(&self) -> impl Iterator<Item = Rc<TrackedRanges>> + '_ {
         self.tracked_ranges.iter().filter_map(Weak::upgrade)
     }
