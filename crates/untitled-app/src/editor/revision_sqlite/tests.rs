@@ -458,10 +458,14 @@ fn restore_follows_the_active_branch_across_history_pages() -> Result<()> {
     let mut restored = Session::restore(&db)?;
     let e = restored.active();
     assert_eq!(e.buffer.text(), "猫");
+    let snapshot = e.prepare_revision_snapshot(Vec::new())?;
     keys(e, "u");
     assert_eq!(e.buffer.text(), "");
     keys(e, "UU");
     assert_eq!(e.buffer.text(), "鳥猫");
+    keys(e, "i魚\x1b");
+    restored.persist(&db)?;
+    assert_eq!(snapshot()?.node_ids().len(), 1026);
     Ok(())
 }
 

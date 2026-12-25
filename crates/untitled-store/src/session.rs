@@ -385,6 +385,35 @@ pub fn revisions(database: &Path, id: &str) -> Result<Graph> {
     })
 }
 
+/// Fill archived branches only up to the checkpoint captured by the caller.
+/// Live revisions may contain newer edits and cursor state absent from SQLite.
+pub fn complete_revisions(database: &Path, id: &str, saved: i64, mut live: Graph) -> Result<Graph> {
+    let mut through = saved;
+    for (&key, _) in live.range(..=saved).rev() {
+        if key != through {
+            break;
+        }
+        through -= 1;
+    }
+    if through == 0 {
+        return Ok(live);
+    }
+    run(async {
+        let mut db = connect(database).await?;
+        let rows =
+            Node::filter(Node::fields().document().eq(id).and(Node::fields().id().le(through)))
+                .exec(&mut db)
+                .await
+                .map_err(Error::other)?;
+        for row in rows {
+            if let std::collections::btree_map::Entry::Vacant(slot) = live.entry(row.id) {
+                slot.insert(row.revision()?);
+            }
+        }
+        Ok(live)
+    })
+}
+
 /// Project checkpoint metadata in batches so listing the archive doesn't keep
 /// every document's text and disk baseline in memory at once.
 pub fn documents<T>(path: &Path, mut project: impl FnMut(Document) -> Result<T>) -> Result<Vec<T>> {

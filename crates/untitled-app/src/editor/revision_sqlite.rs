@@ -139,22 +139,17 @@ impl Journal {
         // An autosave drains discarded only after committing. Read that queue
         // first so a concurrent commit cannot hide a branch from both reads.
         let state = buffer.revisions.as_ref().unwrap();
-        let mut live = state.discarded.lock().unwrap().clone();
-        live.extend(buffer.undo.iter().chain(&buffer.redo).cloned());
+        let discarded = state.discarded.lock().unwrap();
+        let mut live = Vec::with_capacity(discarded.len() + buffer.undo.len() + buffer.redo.len());
+        live.extend_from_slice(&discarded);
         let saved = state.saved.load(Relaxed);
+        drop(discarded);
+        live.extend(buffer.undo.iter().chain(&buffer.redo).cloned());
         let database = self.database.clone();
         let document = self.document.clone();
         move || {
-            let mut graph = if saved == 0 {
-                Graph::new()
-            } else {
-                let mut graph = store::revisions(&database, &document)?;
-                // A later checkpoint might have landed while the job waited.
-                graph.retain(|&id, _| id <= saved);
-                graph
-            };
-            graph.extend(live.into_iter().map(|r| (r.ids.0, r)));
-            Ok(graph)
+            let graph = live.into_iter().map(|r| (r.ids.0, r)).collect();
+            store::complete_revisions(&database, &document, saved, graph)
         }
     }
 }
