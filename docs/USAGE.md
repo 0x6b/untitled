@@ -130,7 +130,7 @@ With a project file open, use `:new-file`, `:rename-file` or `:move-file` with a
 
 In an empty remote project, use `:new-file chapter.md` to create the first manuscript. If the project device goes offline, `Space f` lists cached manuscripts, including closed drafts. You can keep editing and use History, but you need the project device to confirm a save.
 
-The desktop Explorer shows shared Markdown files and visible folders, including empty ones. Offline, it keeps the last folder tree and lists only cached files. Preview shows the current text of an open tab, including unsaved edits. Tabs show `•` for unsaved edits, `↑` for a write in progress, `?` while checking a lost reply, `○` when the project is offline and `!` when a failed or conflicting write needs your attention. A tab can show both `•` and a network indicator.
+The desktop Explorer shows shared Markdown files and visible folders, including empty ones. Offline, it keeps the last folder tree and lists only cached files. Preview shows the current text of an open tab, including unsaved edits. Desktop tabs show a crossed-out cloud when the project is offline, a cloud with an up arrow while saving, a question mark while checking a lost reply and an exclamation mark when a failed or conflicting write needs your attention. Hover over the tab for details. Terminal tabs use `○`, `↑`, `?` and `!` respectively. Both editors show `•` for unsaved edits alongside the network indicator.
 
 Right-click a folder to create a file, or a file to rename, move or copy a link. Rename and Move open the selected file and wait for Enter. **Copy Absolute Path** uses the project device's folder path when available. **Reveal in File Manager** is local only.
 

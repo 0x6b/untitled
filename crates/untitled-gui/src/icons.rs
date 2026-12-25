@@ -27,6 +27,12 @@ pub static NETWORK_CONNECTED: Icon = Icon::svg(
 );
 pub static NETWORK_OFF: Icon =
     Icon::svg("untitled-network-off", include_str!("../../../assets/icons/network_off.svg"));
+pub static CLOUD_UPLOAD: Icon =
+    Icon::svg("untitled-cloud-upload", include_str!("../../../assets/icons/cloud_upload.svg"));
+pub static QUESTION_CIRCLE: Icon =
+    Icon::svg("untitled-question-circle", include_str!("../../../assets/icons/question_circle.svg"));
+pub static ALERT_CIRCLE: Icon =
+    Icon::svg("untitled-alert-circle", include_str!("../../../assets/icons/alert_circle.svg"));
 icon!(EYE, "eye");
 icon!(TERMINAL, "tool_terminal");
 icon!(SPARKLE, "sparkle");

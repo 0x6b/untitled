@@ -824,6 +824,25 @@ fn remote_explorer_opens_nested_owner_files_without_local_paths() {
         std::fs::read_to_string(dir.path().join("Field Notes/Contents.md")).unwrap(),
         "# Contents\n"
     );
+    let title_x = |rt: &Runtime<Workspace>| {
+        rt.elements()
+            .iter()
+            .find(|e| e.path.ends_with("/t-0/pill/title"))
+            .unwrap()
+            .rect[0]
+    };
+    let online_x = title_x(&rt);
+    rt.update(|s, tx| {
+        s.session.get_mut().logout_network(&mut s.network, &s.file);
+        s.changed(tx);
+    });
+    rt.frame(0.2);
+    assert!(rt.elements().iter().any(|e| e.help.as_deref() == Some("Project offline")));
+    assert_eq!(title_x(&rt), online_x);
+    let (x, y) = rt.find("t-0").unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.2);
+    assert_eq!(title_x(&rt), online_x);
 }
 
 #[test]

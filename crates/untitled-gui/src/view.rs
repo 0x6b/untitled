@@ -5,11 +5,11 @@ use rune::{
     text,
 };
 use rune_kit::{
-    Button, ControlSize, Dialog, IconButton, IconButtonVariant, KeybindMetrics, Kit, MenuItem,
-    Placement, Popover, SidebarHeader, Toast, ToastRegion,
+    Button, ControlSize, Dialog, IconButton, IconButtonMetrics, IconButtonVariant, KeybindMetrics,
+    Kit, MenuItem, Placement, Popover, SidebarHeader, Toast, ToastRegion,
     popover::fit_scroll,
     shell::{
-        SplitPane, SplitView, TabItem, TabOrientation, TabOverflow::Scroll, TabStrip,
+        SplitPane, SplitView, TabItem, TabItemStatus, TabOrientation, TabOverflow::Scroll, TabStrip,
         WindowTitlebar,
     },
 };
@@ -18,7 +18,7 @@ use untitled_app::{
     editor::{Editor, Pending, session::LastTab},
     theme::{Appearance, Theme},
 };
-use untitled_presentation::tab_title;
+use untitled_presentation::{RemoteStatus, tab_title};
 
 #[cfg(target_os = "macos")]
 use crate::macos_ime::CAPTURE_JIS;
@@ -28,8 +28,8 @@ use crate::{
     context::Menu,
     font::{MONO, SANS},
     icons::{
-        CHEVRON_DOWN, CHEVRON_RIGHT, CLOCK, CLOSE, EYE, FOLDER, NETWORK, NETWORK_CONNECTED,
-        NETWORK_OFF, OUTLINE, PLUS, SPARKLE, TERMINAL,
+        ALERT_CIRCLE, CHEVRON_DOWN, CHEVRON_RIGHT, CLOCK, CLOSE, CLOUD_UPLOAD, EYE, FOLDER,
+        NETWORK, NETWORK_CONNECTED, NETWORK_OFF, OUTLINE, PLUS, QUESTION_CIRCLE, SPARKLE, TERMINAL,
     },
     inline_images::paste_png,
     palette::build,
@@ -148,7 +148,12 @@ impl Metrics {
     fn tabs(self, session: &Session, state: &Workspace, cx: &mut Cx<Workspace>, kit: &Kit) -> El {
         // Rune measures tabs before decoration. Reserve space at the default mono
         // size, then restyle only the resting and hovered titles, not the avatar.
-        fn style_labels(el: &mut El) {
+        fn style_tab(el: &mut El, mark: &mut Option<El>) {
+            if el.key_ref() == Some("status-mark") {
+                el.children.clear();
+                el.children.extend(mark.take());
+                return;
+            }
             if matches!(el.key_ref(), Some("label" | "label-rest"))
                 && let Some(text) = &mut el.text
             {
@@ -156,7 +161,7 @@ impl Metrics {
                 text.set_style(style);
             }
             for child in &mut el.children {
-                style_labels(child);
+                style_tab(child, mark);
             }
         }
 
@@ -173,12 +178,13 @@ impl Metrics {
             .key("new");
         let items = state.tab_order.displayed(session).into_iter().map(|i| {
             let ed = &session.tabs[i];
-            let mut title = tab_title(
-                &ed.title(),
-                ed.buffer.is_dirty(),
-                ed.disk_conflict,
-                session.remote_status(ed),
-            );
+            let mut title = tab_title(&ed.title(), ed.buffer.is_dirty(), ed.disk_conflict, None);
+            let status = session.remote_status(ed).map(|status| match status {
+                RemoteStatus::Offline => (&NETWORK_OFF, "Project offline"),
+                RemoteStatus::Saving => (&CLOUD_UPLOAD, "Saving to remote project"),
+                RemoteStatus::Unconfirmed => (&QUESTION_CIRCLE, "Waiting for save confirmation"),
+                RemoteStatus::NeedsCheck => (&ALERT_CIRCLE, "Remote save needs attention"),
+            });
             let avatar = if ed.ghosttext_source.is_some() && !ed.ghosttext_connected {
                 title.drain(..title.len() - title.trim_start_matches('👻').len());
                 el().size(16., 16.)
@@ -195,24 +201,33 @@ impl Metrics {
             } else {
                 el()
             };
-            let ghost = ed.ghosttext_source.is_some();
-            TabItem::new(i.to_string(), title)
-                .avatar(avatar)
-                .decorate(move |mut slot, _| {
-                    // Rune reserves an avatar slot even for text-only tabs.
-                    slot.children.retain(|child| child.key_ref() != Some("separator"));
-                    style_labels(&mut slot);
-                    if !ghost
-                        && let Some(pill) =
-                            slot.children.iter_mut().find(|child| child.key_ref() == Some("pill"))
-                    {
-                        pill.children.retain(|child| child.key_ref() != Some("avatar"));
-                    }
-                    slot.on_secondary_press(move |s: &mut Workspace, point, tx| {
-                        s.editor_menu = Some(Menu::Tab(point, i));
-                        s.changed(tx);
-                    })
+            let has_avatar = ed.ghosttext_source.is_some();
+            let mut tab = TabItem::new(i.to_string(), title).avatar(avatar);
+            let mut mark = status.map(|(glyph, _)| {
+                icon(glyph, IconButtonMetrics::kit(kit).mini.icon).color(self.status_color())
+            });
+            if let Some((_, label)) = status {
+                // Let Rune swap the mark for the close button on hover.
+                tab = tab
+                    .status(Some(TabItemStatus::Attention))
+                    .help_detail(label)
+                    .description(label);
+            }
+            tab.decorate(move |mut slot, _| {
+                // Rune reserves an avatar slot even for text-only tabs.
+                slot.children.retain(|child| child.key_ref() != Some("separator"));
+                style_tab(&mut slot, &mut mark);
+                if !has_avatar
+                    && let Some(pill) =
+                        slot.children.iter_mut().find(|child| child.key_ref() == Some("pill"))
+                {
+                    pill.children.retain(|child| child.key_ref() != Some("avatar"));
+                }
+                slot.on_secondary_press(move |s: &mut Workspace, point, tx| {
+                    s.editor_menu = Some(Menu::Tab(point, i));
+                    s.changed(tx);
                 })
+            })
         });
         let active = session.panes.active().to_string();
         let mut tab_kit = kit.clone();
