@@ -852,7 +852,7 @@ fn check_commit_approval(dirty: bool, jj: bool) {
 
     use crate::{K, Mods};
 
-    let dir = tempdir().unwrap();
+    let dir = untitled_vcs::test_support::git_tempdir();
     let root = dir.path();
     let git = |args: &[&str]| {
         let result = process::Command::new("git")

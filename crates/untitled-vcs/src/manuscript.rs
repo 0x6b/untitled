@@ -170,11 +170,18 @@ impl Manuscript {
 }
 
 pub(super) fn discover(directory: &Path) -> Result<Repository, Error> {
+    let options = Options::default();
+    #[cfg(feature = "test-support")]
+    let options = if crate::test_support::isolated(directory) {
+        Options::isolated()
+    } else {
+        options
+    };
     Ok(discover_opts(
         // Match gitdir includes against ordinary Windows paths, without the verbatim prefix.
         simplified(directory),
         Default::default(),
-        Options::default()
+        options
             .strict_config(true)
             .bail_if_untrusted(true)
             // Always build the new tree from the actual parent, even if a

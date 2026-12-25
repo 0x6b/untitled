@@ -4,6 +4,9 @@ version.workspace = true
 edition = "2024"
 license.workspace = true
 
+[features]
+test-support = ["dep:tempfile"]
+
 [dependencies]
 dirs.workspace = true
 dunce.workspace = true
@@ -11,7 +14,9 @@ futures.workspace = true
 gix.workspace = true
 imara-diff.workspace = true
 jj-lib.workspace = true
+tempfile = { workspace = true, optional = true }
 thiserror.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+untitled-vcs = { workspace = true, features = ["test-support"] }

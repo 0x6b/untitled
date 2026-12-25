@@ -55,6 +55,7 @@ jj-lib.workspace = true
 untitled-app = { workspace = true, features = ["test-support"] }
 untitled-network = { workspace = true, features = ["test-support"] }
 untitled-tools = { workspace = true, features = ["test-support"] }
+untitled-vcs = { workspace = true, features = ["test-support"] }
 
 [build-dependencies]
 ttf-parser.workspace = true

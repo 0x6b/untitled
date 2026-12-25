@@ -10231,6 +10231,7 @@ dependencies = [
  "untitled-review",
  "untitled-store",
  "untitled-tools",
+ "untitled-vcs",
  "untitled-workspace",
  "uuid",
  "widestring",
@@ -10460,6 +10461,7 @@ dependencies = [
  "jj-lib",
  "tempfile",
  "thiserror 2.0.23",
+ "untitled-vcs",
 ]
 
 [[package]]

@@ -25,7 +25,7 @@ fn git(root: &Path, args: &[&str]) {
 }
 
 fn book() -> TempDir {
-    let dir = tempdir().unwrap();
+    let dir = untitled_vcs::test_support::git_tempdir();
     let root = dir.path();
     git(root, &["init", "-b", "main", "--template="]);
     fs::create_dir(root.join("原稿")).unwrap();

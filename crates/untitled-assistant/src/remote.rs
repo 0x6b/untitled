@@ -250,7 +250,7 @@ mod tests {
 
     #[test]
     fn approval_binds_peer_file_snapshot_and_message() {
-        let dir = tempdir().unwrap();
+        let dir = untitled_vcs::test_support::git_tempdir();
         let root = dir.path();
         let file = root.join("draft.md");
         let git = |args: &[&str]| {
