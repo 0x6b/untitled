@@ -253,7 +253,7 @@ impl Workspace {
             editor.msg = "Finish reviewing Ed’s proposals before running :lint".into();
             return;
         }
-        let text = editor.buffer.text().to_owned();
+        let text = editor.buffer.snapshot();
         let review = Review::start(&mut editor.buffer);
         let selection = editor.external_selection();
         let token = review.token();

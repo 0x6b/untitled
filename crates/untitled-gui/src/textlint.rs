@@ -15,7 +15,7 @@ use tokio::runtime::Builder;
 use untitled_review::{Finding, Graphemes, ProjectEdits};
 
 type Result = result::Result<Vec<Finding>, String>;
-type Request = (String, Sender<(String, Result)>);
+type Request = (Arc<String>, Sender<(Arc<String>, Result)>);
 
 // Create, reuse and drop the V8 isolate on the same thread.
 static WORKER: LazyLock<mpsc::Sender<Request>> = LazyLock::new(|| {
@@ -54,7 +54,7 @@ static WORKER: LazyLock<mpsc::Sender<Request>> = LazyLock::new(|| {
     send
 });
 
-pub async fn lint(text: String) -> (String, Result) {
+pub async fn lint(text: Arc<String>) -> (Arc<String>, Result) {
     let (reply, response) = bounded(1);
     if let Err(SendError((text, _))) = WORKER.send((text, reply)) {
         return (text, Err("textlint worker stopped.".into()));
@@ -62,7 +62,7 @@ pub async fn lint(text: String) -> (String, Result) {
     response
         .recv()
         .await
-        .unwrap_or_else(|_| (String::new(), Err("textlint worker stopped.".into())))
+        .unwrap_or_else(|_| (Arc::default(), Err("textlint worker stopped.".into())))
 }
 
 pub fn lint_project(
@@ -80,10 +80,10 @@ pub fn lint_project(
             skipped += 1;
             continue;
         };
-        let (text, result) = runtime.block_on(lint(Arc::unwrap_or_clone(text)));
+        let (text, result) = runtime.block_on(lint(text));
         match result {
             Ok(changes) if !changes.is_empty() => {
-                results.push(ProjectEdits { path, text: Arc::new(text), changes });
+                results.push(ProjectEdits { path, text, changes });
             }
             Ok(_) => (),
             Err(_) => skipped += 1,
@@ -129,6 +129,16 @@ fn resolve(text: &str, messages: Vec<LintMessage>) -> Vec<Finding> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn project_lint_keeps_the_shared_snapshot() {
+        let text = Arc::new(String::from("三回試します。"));
+        let run = Arc::new(());
+        let files = [(PathBuf::from("test.md"), Some(text.clone()))];
+        let (results, skipped) = lint_project(files.into_iter(), &Arc::downgrade(&run));
+        assert_eq!(skipped, 0);
+        assert!(Arc::ptr_eq(&results[0].text, &text));
+    }
+
     use crossterm::event::KeyCode;
     use untitled_app::editor::Editor;
     use untitled_assistant::ed::decide_review;

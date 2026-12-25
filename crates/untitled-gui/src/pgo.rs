@@ -58,9 +58,9 @@ pub(super) fn train() -> io::Result<()> {
 
     let runtime = Builder::new_current_thread().build()?;
     let (text, findings) =
-        runtime.block_on(lint("三回試します。\n\n次に四回試します。\n".repeat(8)));
+        runtime.block_on(lint("三回試します。\n\n次に四回試します。\n".repeat(8).into()));
     assert!(!findings.map_err(io::Error::other)?.is_empty());
-    let (_, findings) = runtime.block_on(lint(text.replace('三', "3").replace('四', "4")));
+    let (_, findings) = runtime.block_on(lint(text.replace('三', "3").replace('四', "4").into()));
     assert!(findings.map_err(io::Error::other)?.is_empty());
     Ok(())
 }
