@@ -3131,6 +3131,42 @@ fn file_splitter_tracks_window_distance_across_redraws() {
     assert_eq!(rt.presented("preview").unwrap().0, preview);
 }
 
+#[cfg(test)]
+fn ime_key(rt: &mut Runtime<Workspace>, key: PhysicalKeyCode) {
+    rt.physical_input(PhysicalInput::Key {
+        key,
+        mods: rune::Mods::NONE,
+        pressed: true,
+        repeat: false,
+        text: None,
+        consumed_mods: rune::Mods::NONE,
+    });
+    rt.frame(0.02);
+}
+
+#[test]
+fn physical_kana_starts_japanese_insert_from_normal_but_eisuu_does_not() {
+    for kana in [PhysicalKeyCode::Lang1, PhysicalKeyCode::KanaMode, PhysicalKeyCode::Hiragana] {
+        let mut rt = editor("xy");
+        let press = |rt: &mut Runtime<Workspace>, key| {
+            rt.key(KeyEvent { key, mods: rune::Mods::NONE });
+            rt.frame(0.02);
+        };
+        press(&mut rt, Key::Escape);
+        ime_key(&mut rt, PhysicalKeyCode::Lang2);
+        assert!(rt.state.session.get_mut().active().mode() == Mode::Normal);
+        press(&mut rt, Key::Text("l".into()));
+        ime_key(&mut rt, kana);
+        assert!(rt.state.session.get_mut().active().mode() == Mode::Insert);
+        press(&mut rt, Key::Text("nihongo".into()));
+        let ed = rt.state.session.get_mut().active();
+        assert_eq!(ed.japanese_preedit().as_deref(), Some("日本語"));
+        assert_eq!(ed.buffer.text(), "xy");
+        press(&mut rt, Key::Enter);
+        assert_eq!(rt.state.session.get_mut().active().buffer.text(), "x日本語y");
+    }
+}
+
 #[test]
 fn kana_and_eisuu_route_to_the_active_prompt_and_click_confirms_only_conversion() {
     use Key::{Escape, Function, Text};
@@ -3191,15 +3227,7 @@ fn kana_and_eisuu_route_to_the_active_prompt_and_click_confirms_only_conversion(
             mode(&rt, "A");
         }
         for (key, expected) in [(PhysicalKeyCode::Lang1, "あ"), (PhysicalKeyCode::Lang2, "A")] {
-            rt.physical_input(PhysicalInput::Key {
-                key,
-                mods: rune::Mods::NONE,
-                pressed: true,
-                repeat: false,
-                text: None,
-                consumed_mods: rune::Mods::NONE,
-            });
-            rt.frame(0.02);
+            ime_key(&mut rt, key);
             mode(&rt, expected);
         }
         let ed = match name {
