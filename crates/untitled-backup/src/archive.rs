@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fmt::Write as _,
     fs::{File, read_dir},
     io::{Cursor, Error, ErrorKind, Read, Result, Write},
     path::Path,
@@ -163,7 +164,7 @@ fn config_paths(root: &Path) -> Result<BTreeSet<String>> {
     Ok(paths)
 }
 
-fn snapshot(path: &Path, limit: usize, session: bool) -> Result<Vec<u8>> {
+fn snapshot(path: &Path, limit: usize, session: bool) -> Result<Connection> {
     // READ_ONLY alone can still create sidecars. Under the editor lock, use
     // immutable only for a clean database: it would ignore a live WAL.
     let wal = exists(&path.with_extension("sqlite-wal"), false)?;
@@ -207,10 +208,7 @@ fn snapshot(path: &Path, limit: usize, session: bool) -> Result<Vec<u8>> {
         copy.execute_batch("PRAGMA trusted_schema=OFF; DELETE FROM device_identity; VACUUM")
             .map_err(Error::other)?;
     }
-    let mut bytes = copy.serialize(MAIN_DB).map_err(Error::other)?.to_vec();
-    // sqlite3_deserialize requires rollback mode, even after copying all WAL pages.
-    bytes[18..20].fill(1);
-    Ok(bytes)
+    Ok(copy)
 }
 
 fn check_schema(db: &Connection) -> Result<()> {
@@ -231,6 +229,16 @@ fn check_schema(db: &Connection) -> Result<()> {
 // Mirror the layouts accepted by untitled-store, including unversioned
 // predecessors. Never run the store's migrations while inspecting a backup.
 fn database(path: &str, bytes: &[u8]) -> Result<i64> {
+    if bytes.get(18..20) != Some(&[1, 1]) {
+        return Err(invalid(path));
+    }
+    let mut db = Connection::open_in_memory().map_err(Error::other)?;
+    db.deserialize_read_exact(MAIN_DB, bytes, bytes.len(), true)
+        .map_err(Error::other)?;
+    validate_database(path, &db)
+}
+
+fn validate_database(path: &str, db: &Connection) -> Result<i64> {
     let (max, checks): (i64, &[(i64, &str)]) = match path {
         "state/session.sqlite" => (
             5,
@@ -276,12 +284,6 @@ fn database(path: &str, bytes: &[u8]) -> Result<i64> {
         ),
         _ => return Err(invalid(path)),
     };
-    if bytes.get(18..20) != Some(&[1, 1]) {
-        return Err(invalid(path));
-    }
-    let mut db = Connection::open_in_memory().map_err(Error::other)?;
-    db.deserialize_read_exact(MAIN_DB, bytes, bytes.len(), true)
-        .map_err(Error::other)?;
     db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON")
         .map_err(Error::other)?;
     let version: i64 = db
@@ -290,7 +292,7 @@ fn database(path: &str, bytes: &[u8]) -> Result<i64> {
     if !(0..=max).contains(&version) {
         return Err(invalid(&format!("Unsupported {path} version {version}")));
     }
-    check_schema(&db)?;
+    check_schema(db)?;
     if path == "state/session.sqlite"
         && db.table_exists(None, "device_identity").map_err(Error::other)?
         && db
@@ -321,13 +323,34 @@ impl Entry {
         } else {
             None
         };
-        let sha256 = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
-        Ok(Self {
-            path: path.into(),
-            size: bytes.len(),
-            sha256,
-            user_version,
-        })
+        Ok(Self::from_hash(path, bytes.len(), Sha256::new().chain_update(bytes), user_version))
+    }
+
+    fn from_hash(path: &str, size: usize, hash: Sha256, user_version: Option<i64>) -> Self {
+        let mut sha256 = String::with_capacity(64);
+        for byte in hash.finalize() {
+            write!(sha256, "{byte:02x}").unwrap();
+        }
+        Self { path: path.into(), size, sha256, user_version }
+    }
+
+    fn write_database(
+        name: &str,
+        mut db: Connection,
+        limit: usize,
+        zip: &mut impl Write,
+    ) -> Result<Self> {
+        let version = validate_database(name, &db)?;
+        let bytes = db.serialize(MAIN_DB).map_err(Error::other)?;
+        bounded(bytes.len(), limit)?;
+        // sqlite3_deserialize needs rollback mode even for a snapshot of a WAL database.
+        // Patch only those two bytes in the output, keeping SQLite's buffer borrowed.
+        let mut hash = Sha256::new();
+        for part in [&bytes[..18], &[1, 1], &bytes[20..]] {
+            zip.write_all(part)?;
+            hash.update(part);
+        }
+        Ok(Self::from_hash(name, bytes.len(), hash, Some(version)))
     }
 }
 
@@ -360,9 +383,9 @@ pub(crate) fn create(roots: &Roots) -> Result<Vec<u8>> {
             _ => &roots.config,
         };
         let mut path = root.join(rel);
-        let bytes = if name == "config/ed/" {
+        let entry = if name == "config/ed/" {
             zip.add_directory(name, options)?;
-            Vec::new()
+            Entry::new(name, &[])?
         } else {
             if !exists(&path, false)? {
                 if prefix == "config" {
@@ -381,18 +404,18 @@ pub(crate) fn create(roots: &Roots) -> Result<Vec<u8>> {
                     continue;
                 }
             }
-            let bytes = if prefix == "state" && rel.ends_with(".sqlite") {
-                snapshot(&path, remaining, name == "state/session.sqlite")?
-            } else {
-                read(File::open(path)?, remaining)?
-            };
             zip.start_file(name, options)?;
-            zip.write_all(&bytes)?;
-            bytes
+            if prefix == "state" && rel.ends_with(".sqlite") {
+                let db = snapshot(&path, remaining, name == "state/session.sqlite")?;
+                Entry::write_database(name, db, remaining, &mut zip)?
+            } else {
+                let bytes = read(File::open(path)?, remaining)?;
+                zip.write_all(&bytes)?;
+                Entry::new(name, &bytes)?
+            }
         };
-        bounded(bytes.len(), remaining)?;
-        remaining -= bytes.len();
-        files.push(Entry::new(name, &bytes)?);
+        remaining -= entry.size;
+        files.push(entry);
     }
     if files.is_empty() {
         return Err(Error::other("No untitled data to back up"));
