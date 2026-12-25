@@ -1707,6 +1707,185 @@ fn select_all_paints_long_runs_and_newlines_without_the_opaque_rect_fast_path() 
 }
 
 #[test]
+fn diagram_round_trips_labels_and_refuses_to_overwrite_manual_edits() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("diagram.md");
+    write(&path, "# 図\r\n\r\n本文\r\n").unwrap();
+    let db = dir.path().join("session.sqlite");
+    let session = Session::open_locked(&db, vec![path], |_| {}).unwrap();
+    let mut rt = app(session, db, None).headless_runtime((900., 520.), Env::new(false, 1.));
+    rt.frame(0.);
+    let key = |rt: &mut Runtime<Workspace>, key| {
+        rt.key(KeyEvent {
+            key,
+            mods: rune::Mods::NONE,
+        });
+        rt.frame(0.1);
+    };
+    let open = |rt: &mut Runtime<Workspace>| {
+        key(rt, Key::Escape);
+        key(rt, Key::Text(":edit-diagram".into()));
+        key(rt, Key::Enter);
+    };
+    let click = |rt: &mut Runtime<Workspace>, x, y| {
+        rt.pointer_down(x, y);
+        rt.frame(0.02);
+        rt.pointer_up(x, y);
+        rt.frame(0.1);
+    };
+    open(&mut rt);
+    rt.set_chrome_insets(rune::ChromeInsets::new(76., 0., 34.));
+    rt.frame(0.02);
+    assert!(rt.find("Select").unwrap().0 >= 76.);
+    #[cfg(target_os = "macos")]
+    assert!(!crate::macos_ime::CAPTURE_JIS.get());
+    click(&mut rt, 95., 120.);
+    #[cfg(target_os = "macos")]
+    assert!(crate::macos_ime::CAPTURE_JIS.get());
+    assert_eq!(rt.window_ime_area(), None);
+    rt.ime(Ime::Commit("ignored".into()));
+    // The AppKit monitor sends Kana and Eisuu as F14 and F13.
+    key(&mut rt, Key::Function(14));
+    key(&mut rt, Key::Text("toukyou ".into()));
+    assert!(rt.find("ime-candidates").is_some());
+    key(&mut rt, Key::Escape);
+    key(&mut rt, Key::Text(" ".into()));
+    key(&mut rt, Key::Enter);
+    key(&mut rt, Key::Function(13));
+    key(&mut rt, Key::Enter);
+    // Windows delivers physical mode keys to the focused text area.
+    ime_key(&mut rt, PhysicalKeyCode::Lang1);
+    key(&mut rt, Key::Text("a".into()));
+    ime_key(&mut rt, PhysicalKeyCode::Lang2);
+    key(&mut rt, Key::Text("a".into()));
+    key(&mut rt, Key::Escape);
+    choose(&mut rt, "Box");
+    click(&mut rt, 410., 120.);
+    key(&mut rt, Key::Text("DB".into()));
+    key(&mut rt, Key::Escape);
+    choose(&mut rt, "Connect");
+    click(&mut rt, 120., 150.);
+    click(&mut rt, 425., 150.);
+    choose(&mut rt, "Start-trigger");
+    choose(&mut rt, "Start-Diamond");
+    choose(&mut rt, "End-trigger");
+    key(&mut rt, Key::Escape);
+    choose(&mut rt, "Edit text");
+    key(&mut rt, Key::Text("SQL".into()));
+    choose(&mut rt, "Apply");
+    let source = rt
+        .state
+        .session
+        .get_mut()
+        .active()
+        .buffer
+        .text()
+        .to_string();
+    assert!(
+        source.starts_with("# 図\r\n```text\r\n┌──────┐"),
+        "{source:?}"
+    );
+    assert!(source.contains("│ 東京 │") && source.contains("│ あa  │"));
+    assert!(source.contains("│◇") && source.contains("─ SQL ─") && source.contains("▶│ DB │"));
+    assert!(source.ends_with("```\r\n\r\n本文\r\n"));
+    key(&mut rt, Key::Text("u".into()));
+    assert_eq!(
+        rt.state.session.get_mut().active().buffer.text(),
+        "# 図\r\n\r\n本文\r\n"
+    );
+    key(&mut rt, Key::Text("U".into()));
+    let ed = rt.state.session.get_mut().active();
+    let pos = source.find("SQL").unwrap();
+    ed.set_external_selection(pos..pos);
+    open(&mut rt);
+    // Move only the arrow from the left side of DB to its top, then undo.
+    let [ax, ay, cw, ch] = rt.elements().iter().find(|e| e.text.as_deref() == Some("▶")).unwrap().rect;
+    rt.pointer_down(ax + cw / 2., ay + ch / 2.);
+    rt.frame(0.02);
+    rt.pointer_move(ax + 3.5 * cw, ay - 1.5 * ch);
+    rt.frame(0.02);
+    rt.pointer_up(ax + 3.5 * cw, ay - 1.5 * ch);
+    rt.frame(0.1);
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("▼")));
+    choose(&mut rt, "Undo");
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("▶")));
+    // Place an obstacle directly on the connector, then check the rerouted source.
+    choose(&mut rt, "Box");
+    click(&mut rt, 235., 120.);
+    key(&mut rt, Key::Text("Cache".into()));
+    choose(&mut rt, "Apply");
+    let routed = rt.state.session.get_mut().active().buffer.text();
+    assert!(routed.contains("│ Cache │") && routed.contains(" SQL "), "{routed}");
+    assert!(routed.contains("│◇") && routed.contains("▶│ DB │"), "{routed}");
+    key(&mut rt, Key::Text("u".into()));
+    rt.state.session.get_mut().active().set_external_selection(pos..pos);
+    open(&mut rt);
+    click(&mut rt, 120., 150.);
+    let corner = |rt: &Runtime<Workspace>| {
+        rt.elements().iter().find(|e| e.text.as_deref() == Some("┘")).unwrap().rect
+    };
+    let [x, y, w, h] = corner(&rt);
+    rt.pointer_down(x + w / 2., y + h / 2.);
+    rt.frame(0.02);
+    rt.pointer_move(x + 3.5 * w, y + 2.5 * h);
+    rt.frame(0.02);
+    rt.pointer_up(x + 3.5 * w, y + 2.5 * h);
+    rt.frame(0.1);
+    let resized = corner(&rt);
+    assert_eq!(resized, [x + 3. * w, y + 2. * h, w, h]);
+    choose(&mut rt, "Undo");
+    assert_eq!(corner(&rt), [x, y, w, h]);
+    choose(&mut rt, "Redo");
+    // A second text can move from the border to the canvas without moving the body.
+    key(&mut rt, Key::Text("t".into()));
+    click(&mut rt, x - 4.5 * w, y - 2.5 * h);
+    key(&mut rt, Key::Text("Web".into()));
+    key(&mut rt, Key::Escape);
+    choose(&mut rt, "Apply");
+    let ed = rt.state.session.get_mut().active();
+    let body = ed.buffer.text();
+    assert!(body.contains("┌─ Web ───┐") && body.contains("│ 東京    │"), "{body}");
+    let at = body.find("Web").unwrap();
+    ed.set_external_selection(at..at);
+    open(&mut rt);
+    rt.pointer_down(x - 3.5 * w, y - 2.5 * h);
+    rt.frame(0.02);
+    rt.pointer_move(x - 3.5 * w, y + 5.5 * h);
+    rt.frame(0.02);
+    rt.pointer_up(x - 3.5 * w, y + 5.5 * h);
+    rt.frame(0.1);
+    choose(&mut rt, "Apply");
+    let ed = rt.state.session.get_mut().active();
+    let body = ed.buffer.text();
+    assert!(body.contains("┌─────────┐") && body.contains("\r\n   Web\r\n"), "{body}");
+    assert!(ed.buffer.text().contains("│ 東京    │"));
+    let at = ed.buffer.text().find("東京").unwrap();
+    ed.set_external_selection(at..at);
+    open(&mut rt);
+    assert_eq!(corner(&rt), resized);
+    click(&mut rt, 120., 150.);
+    choose(&mut rt, "Edit text");
+    key(&mut rt, Key::Text("12345678".into()));
+    assert!(corner(&rt)[0] > resized[0]);
+    for _ in 0..8 {
+        key(&mut rt, Key::Backspace);
+    }
+    assert_eq!(corner(&rt), resized);
+    choose(&mut rt, "Cancel");
+    key(&mut rt, Key::Text("u".into()));
+    key(&mut rt, Key::Text("u".into()));
+    let ed = rt.state.session.get_mut().active();
+    assert_eq!(ed.buffer.text(), source);
+    ed.apply_manuscript_edits(&[(pos..pos + 3, "API".into())]);
+    open(&mut rt);
+    assert!(rt.find("diagram-canvas").is_none());
+    assert_eq!(
+        rt.state.session.get_mut().active().buffer.text(),
+        source.replace("SQL", "API")
+    );
+}
+
+#[test]
 fn window_blur_keeps_unconfirmed_japanese_when_disk_changes() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("note.md");
