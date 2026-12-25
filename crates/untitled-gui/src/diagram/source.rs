@@ -79,6 +79,14 @@ impl Source {
         Ok((start..start + close, rest[..close].replace("\r\n", "\n")))
     }
 
+    pub fn candidates(md: &str) -> impl Iterator<Item = (usize, String)> + '_ {
+        Self::blocks(md, front_matter_end(md).unwrap_or(0)).filter_map(|r| {
+            let at = r.start;
+            let (_, body) = Self::body(md, r).ok()?;
+            (!body.trim().is_empty()).then_some((at, body))
+        })
+    }
+
     pub fn restore(body: &str, data: &[u8]) -> Option<Vec<Item>> {
         let mut items = serde_json::from_slice::<Vec<Item>>(data).ok()?;
         if items.iter().any(|it| it.tips.iter().any(|&t| t >= TIPS.len())) {

@@ -1796,8 +1796,15 @@ fn diagram_round_trips_labels_and_refuses_to_overwrite_manual_edits() {
     key(&mut rt, Key::Text("U".into()));
     let ed = rt.state.session.get_mut().active();
     let pos = source.find("SQL").unwrap();
-    ed.set_external_selection(pos..pos);
-    open(&mut rt);
+    ed.set_external_selection(0..0);
+    let mark = format!("diagram-mark-0-{}", source.find("```text").unwrap());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while rt.find(&mark).is_none() {
+        assert!(Instant::now() < deadline);
+        sleep(Duration::from_millis(5));
+        rt.frame(0.05);
+    }
+    choose(&mut rt, &mark);
     // Move only the arrow from the left side of DB to its top, then undo.
     let [ax, ay, cw, ch] = rt.elements().iter().find(|e| e.text.as_deref() == Some("▶")).unwrap().rect;
     rt.pointer_down(ax + cw / 2., ay + ch / 2.);
@@ -1879,6 +1886,7 @@ fn diagram_round_trips_labels_and_refuses_to_overwrite_manual_edits() {
     ed.apply_manuscript_edits(&[(pos..pos + 3, "API".into())]);
     open(&mut rt);
     assert!(rt.find("diagram-canvas").is_none());
+    assert!(rt.find(&mark).is_none());
     assert_eq!(
         rt.state.session.get_mut().active().buffer.text(),
         source.replace("SQL", "API")

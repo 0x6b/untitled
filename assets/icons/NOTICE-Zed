@@ -10,8 +10,9 @@ On 2026-12-25 Untitled imported generic_maximize, reply_arrow_right,
 slash, trash and undo from the same revision, replacing fixed colors with
 currentColor. redo.svg mirrors undo.svg.
 
-mouse-pointer-2.svg comes directly from Lucide (see LICENSE-Lucide):
+mouse-pointer-2.svg and workflow.svg come directly from Lucide (see LICENSE-Lucide):
 https://lucide.dev/icons/mouse-pointer-2
+https://lucide.dev/icons/workflow
 
 Zed credits Lucide (including Feather), Phosphor and original artwork:
 https://github.com/zed-industries/zed/blob/f8d55a03a6e2e625a8e26b69aee45035e07a6e0f/crates/icons/README.md#sourcing

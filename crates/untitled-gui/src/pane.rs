@@ -13,7 +13,8 @@ use rune::{
     memo, row, text,
 };
 use rune_kit::{
-    Badge, Keybind, Kit, PopupItem, PopupList, PopupRowMetrics, ScrollBar, popover::raised,
+    Badge, IconButton, IconButtonVariant, Keybind, Kit, PopupItem, PopupList, PopupRowMetrics,
+    ScrollBar, popover::raised,
 };
 use timing::{caret_remaining, scroll_remaining};
 use unicode_width::UnicodeWidthStr;
@@ -225,6 +226,7 @@ impl Workspace {
         let tab = session.panes.tabs()[p];
         let git = self.git_rows(p, session);
         let ed = &mut session.tabs[tab];
+        let diagrams = self.diagram_offsets(p, ed);
         let cols = ((width - 13. - SCROLL_WIDTH) / cw).max(1.) as usize;
         let rows = (height / line).max(1.) as usize;
         ed.buffer.configure_layout(WIDE, 2);
@@ -618,15 +620,45 @@ impl Workspace {
                         }
                     }
                 }
-                let number = c.number(caret.line).to_string();
+                let right = left - cw;
                 let style =
                     theme[if c.line == caret.line { "ui.linenr.selected" } else { "ui.linenr" }];
-                page = page.child(
-                    el().h(line)
-                        .center()
-                        .absolute(left - cw * (number.len() + 1) as f32, y)
-                        .child(text(number).font(m.mono()).color(Color::srgb(style.fg.unwrap()))),
-                );
+                let color = Color::srgb(style.fg.unwrap());
+                if diagrams.as_ref().is_some_and(|offsets| offsets.binary_search(&byte).is_ok()) {
+                    let side = 16.;
+                    let version = ed.buffer.text_version().clone();
+                    page = page.child(
+                        IconButton::new(&crate::icons::WORKFLOW)
+                            .variant(IconButtonVariant::Ghost)
+                            .skin_with(move |skin| skin.icon(color))
+                            .label("Edit diagram")
+                            .help("Edit diagram")
+                            .size_px(side, line)
+                            .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {
+                                let session = s.session.get_mut();
+                                if session.panes.tabs().get(p) != Some(&tab)
+                                    || session.tabs[tab].buffer.text_version() != &version
+                                {
+                                    return;
+                                }
+                                session.panes.focus_on(p);
+                                session.active().set_external_selection(byte..byte);
+                                s.open_diagram(tx);
+                            })
+                            .build(kit)
+                            .key(format!("diagram-mark-{p}-{byte}"))
+                            .absolute(right - side, y),
+                    );
+                } else {
+                    let number = c.number(caret.line).to_string();
+                    let number_x = right - cw * number.len() as f32;
+                    page = page.child(
+                        el().h(line)
+                            .center()
+                            .absolute(number_x, y)
+                            .child(text(number).font(m.mono()).color(color)),
+                    );
+                }
             }
             if c.row_start && original_rows.iter().any(|r| r.contains(&c.row)) {
                 page = page.child(el().size(DIFF_BORDER, line).fill(red).absolute(frame_left, y));

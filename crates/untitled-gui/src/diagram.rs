@@ -7,11 +7,13 @@ use std::{
     io::{self, Write},
     mem,
     path::{Path, PathBuf},
+    sync::Arc,
+    thread::spawn,
 };
 
 use rune::{Key, KeyEvent, Phase, TextEdit, Tx};
 use tempfile::NamedTempFile;
-use untitled_app::editor::Editor;
+use untitled_app::editor::{Editor, TextVersion, is_markdown};
 
 use self::{
     grid::{Grid, Item, Point, Shape, Stroke, TIPS},
@@ -332,6 +334,13 @@ impl Diagram {
     }
 }
 
+#[derive(Default)]
+pub(super) struct Marks {
+    request: Option<(TextVersion, String)>,
+    running: bool,
+    offsets: Arc<Vec<usize>>,
+}
+
 // A content address survives moving a block, but never imports metadata from another file.
 fn cache_path(db: &Path, document: &str, body: &str) -> Option<PathBuf> {
     let mut hash = blake3::Hasher::new();
@@ -356,6 +365,47 @@ fn save_cache(path: &Path, data: &[u8]) -> io::Result<()> {
 }
 
 impl Workspace {
+    pub(super) fn diagram_offsets(&self, p: usize, ed: &Editor) -> Option<Arc<Vec<usize>>> {
+        if ed.reading
+            || ed.mode() != crate::Mode::Normal
+            || ed.has_japanese_preedit()
+            || !ed.path.as_os_str().is_empty() && !is_markdown(&ed.path)
+        {
+            return None;
+        }
+        let document = ed.persistent_document_id()?;
+        let mut marks = self.diagram_marks[p].borrow_mut();
+        if marks.running {
+            return None;
+        }
+        let version = ed.buffer.text_version();
+        if marks.request.as_ref().is_some_and(|(v, id)| v == version && id == document) {
+            return Some(marks.offsets.clone());
+        }
+        marks.request = Some((version.clone(), document.to_owned()));
+        if !ed.buffer.text().contains("```") {
+            marks.offsets = Arc::default();
+            return None;
+        }
+        marks.running = true;
+        let text = ed.buffer.snapshot();
+        let document = document.to_owned();
+        let db = self.file.clone();
+        let handle = self.handle.clone();
+        spawn(move || {
+            let offsets = Source::candidates(&text)
+                .filter_map(|(at, body)| restore(&db, &document, &body).map(|_| at))
+                .collect();
+            handle.update(move |s, tx| {
+                let marks = s.diagram_marks[p].get_mut();
+                marks.offsets = Arc::new(offsets);
+                marks.running = false;
+                tx.instant();
+            });
+        });
+        None
+    }
+
     pub(super) fn open_diagram(&mut self, tx: &mut Tx) {
         let session = self.session.get_mut();
         if session.tabs.is_empty() {

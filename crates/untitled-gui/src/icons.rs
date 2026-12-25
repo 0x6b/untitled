@@ -59,6 +59,10 @@ pub static POINTER: Icon = Icon::svg(
     "lucide-mouse-pointer-2",
     include_str!("../../../assets/icons/mouse-pointer-2.svg"),
 );
+pub static WORKFLOW: Icon = Icon::svg(
+    "lucide-workflow",
+    include_str!("../../../assets/icons/workflow.svg"),
+);
 icon!(RECTANGLE, "generic_maximize");
 icon!(CONNECT, "reply_arrow_right");
 icon!(LINE, "slash");
