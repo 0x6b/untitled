@@ -100,6 +100,24 @@ fn preference_replay_starts_at_the_first_change_in_stamp_order() -> Result<()> {
     assert_eq!(changes.rows.candidates[0].0, "middle");
     assert_eq!(changes.rows.candidates[1].0, "last");
     assert_eq!(changes.rows.boundaries[0], ("middle".into(), "は".into(), true));
+    // Ignore an immediately evicted entry. A stamp tie replays only keys from
+    // the first surviving change onward, even when the peer sends both.
+    let mut peer = Replica::new("c".into());
+    let stamp = a.state.candidates["middle"].0.clone();
+    peer.state
+        .candidates
+        .insert("old".into(), ((1, "c".into()), "old".into()));
+    peer.state.candidates.insert("new".into(), (stamp, "new".into()));
+    let changes = a
+        .exchange(0, LIMITS, Rows::default(), "", key, Some(peer.state.clone()))?
+        .unwrap();
+    assert_eq!(changes.rows.candidates.len(), 2);
+    assert_eq!(changes.rows.candidates[0].0, "new");
+    assert_eq!(changes.rows.candidates[1].0, "last");
+    assert!(
+        a.exchange(0, LIMITS, Rows::default(), "", key, Some(peer.state))?
+            .is_none()
+    );
     Ok(())
 }
 

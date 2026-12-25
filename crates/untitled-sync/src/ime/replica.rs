@@ -36,14 +36,12 @@ impl Replica {
         let state = &mut self.state;
         observe(state, &self.id, now_micros, limits, pending, dictionary, key)?;
         let Some(remote) = remote else { return Ok(None) };
-        let before = state.clone();
-        merge_snapshot(state, remote, limits);
-        if before == *state {
+        let (rows, words_changed) = merge_snapshot(state, remote, limits);
+        if !words_changed && rows.is_empty() {
             return Ok(None);
         }
-        let dictionary =
-            if before.words != state.words { render(dictionary, &state.words, key)? } else { None };
-        Ok(Some(Changes { rows: changed_rows(state, &before), dictionary }))
+        let dictionary = if words_changed { render(dictionary, &state.words, key)? } else { None };
+        Ok(Some(Changes { rows, dictionary }))
     }
 }
 
@@ -160,45 +158,23 @@ fn observe(
     Ok(())
 }
 
-fn merge_snapshot(state: &mut Snapshot, mut remote: Snapshot, limits: Limits) {
-    // Merge each origin by maximum, never by adding a peer's aggregate.
-    for (key, (stamp, incoming)) in &mut remote.phrases {
-        if let Some((local_stamp, local)) = state.phrases.get_mut(key)
-            && local.reading == incoming.reading
-            && local.reset == incoming.reset
-        {
-            let (winner, other) =
-                if *stamp > *local_stamp { (incoming, local) } else { (local, incoming) };
-            for (id, count) in &other.counts {
-                let n = winner.counts.entry(id.clone()).or_default();
-                *n = (*n).max(*count);
-            }
-            winner.last_confirmed = winner.last_confirmed.max(other.last_confirmed);
-        }
-    }
-    join(&mut state.candidates, remote.candidates);
-    join(&mut state.boundaries, remote.boundaries);
-    join(&mut state.phrases, remote.phrases);
-    join(&mut state.words, remote.words);
-    trim_learning(state, limits);
-}
-
 fn trim_learning(state: &mut Snapshot, limits: Limits) {
     trim(&mut state.candidates, limits.preferences);
     trim(&mut state.boundaries, limits.preferences);
     trim(&mut state.phrases, limits.phrases);
 }
 
-fn changed_rows(state: &Snapshot, before: &Snapshot) -> Rows {
+fn merge_snapshot(state: &mut Snapshot, remote: Snapshot, limits: Limits) -> (Rows, bool) {
+    let Snapshot { candidates, boundaries, phrases, words, .. } = remote;
     let mut changes = Rows::default();
-    for (key, (_, text)) in suffix(&state.candidates, &before.candidates) {
+    for (key, (_, text)) in suffix(&mut state.candidates, candidates, limits.preferences, newer) {
         changes.candidates.push_back((key.clone(), text.clone()));
     }
-    for (key, (_, split)) in suffix(&state.boundaries, &before.boundaries) {
+    for (key, (_, split)) in suffix(&mut state.boundaries, boundaries, limits.preferences, newer) {
         let (left, right) = key.split_once('\t').unwrap();
         changes.boundaries.push_back((left.into(), right.into(), *split));
     }
-    for (text, (_, p)) in suffix(&state.phrases, &before.phrases) {
+    for (text, (_, p)) in suffix(&mut state.phrases, phrases, limits.phrases, merge_phrase) {
         changes.phrases.push_back(Phrase {
             reading: p.reading.clone(),
             text: text.clone(),
@@ -206,26 +182,72 @@ fn changed_rows(state: &Snapshot, before: &Snapshot) -> Rows {
             last_confirmed: p.last_confirmed,
         });
     }
-    changes
-}
-
-// REPLACE promotes a row to newest. Replay only from the earliest change to
-// leave unaffected preferences in place and keep prediction ordering identical.
-fn suffix<'a, T: PartialEq>(
-    entries: &'a Entries<T>,
-    before: &'a Entries<T>,
-) -> impl Iterator<Item = (&'a String, &'a (Stamp, T))> {
-    ordered(entries)
-        .into_iter()
-        .skip_while(|(k, v)| before.get(*k) == Some(*v))
-}
-
-fn join<T>(local: &mut Entries<T>, remote: Entries<T>) {
-    for (key, entry) in remote {
-        if local.get(&key).is_none_or(|old| old.0 < entry.0) {
-            local.insert(key, entry);
+    let mut words_changed = false;
+    for (word, entry) in words {
+        if state.words.get(&word).is_none_or(|old| old.0 < entry.0) {
+            state.words.insert(word, entry);
+            words_changed = true;
         }
     }
+    (changes, words_changed)
+}
+
+fn newer<T>(local: &mut (Stamp, T), incoming: (Stamp, T)) -> bool {
+    if incoming.0 <= local.0 {
+        return false;
+    }
+    *local = incoming;
+    true
+}
+
+fn merge_phrase(local: &mut (Stamp, Learned), mut incoming: (Stamp, Learned)) -> bool {
+    let mut changed = incoming.0 > local.0;
+    if changed {
+        std::mem::swap(local, &mut incoming);
+    }
+    let winner = &mut local.1;
+    let other = incoming.1;
+    if winner.reading == other.reading && winner.reset == other.reset {
+        // Even an older stamp can contribute confirmations from another origin.
+        for (id, count) in other.counts {
+            let n = winner.counts.entry(id).or_default();
+            changed |= count > *n;
+            *n = (*n).max(count);
+        }
+        changed |= other.last_confirmed > winner.last_confirmed;
+        winner.last_confirmed = winner.last_confirmed.max(other.last_confirmed);
+    }
+    changed
+}
+
+// REPLACE promotes a row to newest. Replay from the earliest change that
+// survived trimming, in stamp order with the map key as the tie breaker.
+fn suffix<T>(
+    local: &mut Entries<T>,
+    remote: Entries<T>,
+    limit: usize,
+    merge: impl Fn(&mut (Stamp, T), (Stamp, T)) -> bool,
+) -> Vec<(&String, &(Stamp, T))> {
+    let mut changed = Vec::new();
+    for (key, entry) in remote {
+        if let Some(old) = local.get_mut(&key) {
+            if !merge(old, entry) {
+                continue;
+            }
+        } else {
+            local.insert(key.clone(), entry);
+        }
+        changed.push(key);
+    }
+    trim(local, limit);
+    let first = changed
+        .iter()
+        .filter_map(|k| local.get(k).map(|(stamp, _)| (stamp, k)))
+        .min();
+    let Some(first) = first else { return Vec::new() };
+    let mut rows: Vec<_> = local.iter().filter(|(k, (stamp, _))| (stamp, *k) >= first).collect();
+    rows.sort_by_key(|(_, (stamp, _))| stamp);
+    rows
 }
 
 fn ordered<T>(entries: &Entries<T>) -> Vec<(&String, &(Stamp, T))> {
