@@ -687,6 +687,7 @@ fn resources(
 }
 
 fn parse(markdown: &str) -> Result<(String, Skill), String> {
+    let markdown = markdown.replace("\r\n", "\n");
     let (yaml, body) = markdown
         .strip_prefix("---\n")
         .and_then(|s| s.split_once("\n---\n"))
@@ -771,7 +772,7 @@ fn load(dir: &Path) -> Result<Arc<Catalog>, String> {
         let path = root.join("SKILL.md");
         let folder = root.file_name().unwrap().to_str().ok_or("Invalid skill directory")?;
         if exists(&path)? {
-            let markdown = text(&path, &mut remaining)?.replace("\r\n", "\n");
+            let markdown = text(&path, &mut remaining)?;
             let (name, skill) = parse(&markdown).map_err(|e| format!("{}: {e}", path.display()))?;
             if folder != name {
                 return Err(format!("{}: name must match directory", path.display()));
