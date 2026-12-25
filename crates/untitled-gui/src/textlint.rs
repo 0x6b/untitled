@@ -93,35 +93,28 @@ pub fn lint_project(
 }
 
 fn resolve(text: &str, messages: Vec<LintMessage>) -> Vec<Finding> {
-    let mut bytes = Vec::new();
-    for (byte, ch) in text.char_indices() {
-        bytes.push(Some(byte));
-        if ch.len_utf16() == 2 {
-            bytes.push(None);
+    if messages.is_empty() {
+        return Vec::new();
+    }
+    let mut offsets = Vec::with_capacity(4 * messages.len());
+    for message in &messages {
+        let &[start, end] = message.range.as_slice() else { continue };
+        offsets.extend([start, end]);
+        if let Some(fix) = &message.fix {
+            offsets.extend(fix.range);
         }
     }
-    bytes.push(Some(text.len()));
-    let graphemes = Graphemes::new(text);
-    let exact = |[start, end]: [usize; 2]| {
-        let &Some(start) = bytes.get(start)? else { return None };
-        let &Some(end) = bytes.get(end)? else { return None };
-        graphemes.exact(start..end)
-    };
+    let endpoints = Graphemes::utf16(text, offsets);
     messages
         .into_iter()
         .filter_map(|message| {
             let &[start, end] = message.range.as_slice() else { return None };
-            if start > end {
-                return None;
-            }
-            // A rule may mark only one UTF-16 code unit of a surrogate pair.
-            // Expand the display range, but never round a proposed edit.
-            let start = bytes.get(start)?.unwrap_or_else(|| bytes[start - 1].unwrap());
-            let end = bytes.get(end)?.unwrap_or_else(|| bytes[end + 1].unwrap());
             Some(Finding {
-                range: graphemes.covering(start..end),
+                range: endpoints.covering([start, end])?,
                 reason: format!("{} · {}", message.message, message.rule_id),
-                fix: message.fix.and_then(|fix| Some((exact(fix.range)?, fix.text))),
+                fix: message
+                    .fix
+                    .and_then(|fix| Some((endpoints.exact(fix.range)?, fix.text))),
             })
         })
         .collect()
@@ -129,6 +122,13 @@ fn resolve(text: &str, messages: Vec<LintMessage>) -> Vec<Finding> {
 
 #[cfg(test)]
 mod tests {
+    use crossterm::event::KeyCode;
+    use untitled_app::editor::Editor;
+    use untitled_assistant::ed::decide_review;
+
+    use super::*;
+    use crate::review::Review;
+
     #[test]
     fn project_lint_keeps_the_shared_snapshot() {
         let text = Arc::new(String::from("三回試します。"));
@@ -139,19 +139,12 @@ mod tests {
         assert!(Arc::ptr_eq(&results[0].text, &text));
     }
 
-    use crossterm::event::KeyCode;
-    use untitled_app::editor::Editor;
-    use untitled_assistant::ed::decide_review;
-
-    use super::*;
-    use crate::review::Review;
-
     #[test]
     fn partial_graphemes_are_highlighted_but_not_replaced() {
         use textlint_v8::{LintFix, LintLocation, LintPosition};
 
         let text = "😀e\u{301}猫";
-        let messages = [[0, 1], [2, 3], [5, 5]].map(|range| LintMessage {
+        let message = |range: [usize; 2]| LintMessage {
             rule_id: "test".into(),
             message: "test".into(),
             index: range[0],
@@ -164,8 +157,14 @@ mod tests {
                 end: LintPosition { line: 1, column: range[1] + 1 },
             },
             fix: Some(LintFix { range, text: "!".into() }),
-        });
-        let findings = resolve(text, messages.into());
+        };
+        assert!(resolve(text, vec![]).is_empty());
+        assert!(resolve("", vec![message([0, 0])])[0].fix.is_some());
+        let mut malformed = message([0, 1]);
+        malformed.range.clear();
+        let mut messages = vec![malformed, message([3, 2]), message([0, 6])];
+        messages.extend([[0, 1], [2, 3], [5, 5]].map(message));
+        let findings = resolve(text, messages);
         assert_eq!(
             findings.iter().map(|f| f.fix.is_some()).collect::<Vec<_>>(),
             [false, false, true]

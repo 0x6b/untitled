@@ -21,7 +21,79 @@ pub struct GraphemeRange(pub(super) Range<usize>);
 
 pub struct Graphemes(Vec<usize>);
 
+struct Endpoint {
+    offset: usize,
+    floor: usize,
+    ceil: usize,
+    point: Range<usize>,
+}
+
+pub struct Utf16Endpoints(Vec<Endpoint>);
+
+impl Utf16Endpoints {
+    fn get(&self, offset: usize) -> Option<&Endpoint> {
+        let index = self.0.binary_search_by_key(&offset, |p| p.offset).ok()?;
+        Some(&self.0[index])
+    }
+
+    pub fn exact(&self, [start, end]: [usize; 2]) -> Option<GraphemeRange> {
+        let start = self.get(start)?;
+        let end = self.get(end)?;
+        (start.offset <= end.offset && start.floor == start.ceil && end.floor == end.ceil)
+            .then_some(GraphemeRange(start.floor..end.ceil))
+    }
+
+    pub fn covering(&self, [start, end]: [usize; 2]) -> Option<GraphemeRange> {
+        if start > end {
+            return None;
+        }
+        let first = self.get(start)?;
+        if start == end {
+            return Some(GraphemeRange(first.point.clone()));
+        }
+        Some(GraphemeRange(first.floor..self.get(end)?.ceil))
+    }
+}
+
 impl Graphemes {
+    /// Resolve only requested UTF-16 offsets. Inside a grapheme (including inside a
+    /// surrogate pair), the two neighboring boundaries differ, so edits are rejected.
+    pub fn utf16(text: &str, mut offsets: Vec<usize>) -> Utf16Endpoints {
+        offsets.sort_unstable();
+        offsets.dedup();
+        let mut points = Vec::with_capacity(offsets.len());
+        let mut offsets = offsets.into_iter().peekable();
+        let mut units = 0;
+        let mut last = 0;
+        for (byte, g) in text.grapheme_indices(true) {
+            if offsets.peek().is_none() {
+                break;
+            }
+            let next = units + g.encode_utf16().count();
+            let end = byte + g.len();
+            while let Some(offset) = offsets.next_if(|&offset| offset < next) {
+                points.push(Endpoint {
+                    offset,
+                    floor: byte,
+                    ceil: if offset == units { byte } else { end },
+                    point: byte..end,
+                });
+            }
+            last = byte;
+            units = next;
+        }
+        if offsets.peek() == Some(&units) {
+            let end = text.len();
+            points.push(Endpoint {
+                offset: units,
+                floor: end,
+                ceil: end,
+                point: last..end,
+            });
+        }
+        Utf16Endpoints(points)
+    }
+
     pub fn new(text: &str) -> Self {
         Self(
             text.grapheme_indices(true)
