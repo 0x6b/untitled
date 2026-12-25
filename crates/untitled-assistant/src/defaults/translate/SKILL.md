@@ -8,7 +8,7 @@ metadata:
 
 # Translate the text
 
-Identify the source and target language from the request and conversation. Ask if the target is unclear. Use the target language for the translation and the writer’s language for any discussion.
+Use the target language the writer specifies. If none is specified, translate Japanese into English and English into Japanese. Ask for a target language only if none is specified and the source is neither predominantly Japanese nor predominantly English. Use the writer’s language for any discussion.
 
 For text in the current tab, use `propose_edits` with `insert_after` to keep the source intact and propose the translation immediately after it. Anchor `original` to the exact passage and put only the necessary line breaks and translation in `replacement`. If the writer explicitly requests another output, such as replacing the source, replying in chat only or creating a separate draft, follow that request instead.
 
