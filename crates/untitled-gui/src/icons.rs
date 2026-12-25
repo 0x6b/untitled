@@ -55,6 +55,17 @@ icon!(FILE, "file");
 icon!(CHECK, "check");
 icon!(CIRCLE_X, "x_circle");
 
+pub static POINTER: Icon = Icon::svg(
+    "lucide-mouse-pointer-2",
+    include_str!("../../../assets/icons/mouse-pointer-2.svg"),
+);
+icon!(RECTANGLE, "generic_maximize");
+icon!(CONNECT, "reply_arrow_right");
+icon!(LINE, "slash");
+icon!(UNDO, "undo");
+icon!(REDO, "redo");
+icon!(DELETE, "trash");
+
 // Let Rune classify extensions and choose the folder state before swapping artwork.
 pub fn explorer(icon: &'static Icon) -> &'static Icon {
     if eq(icon, &glyphs::FOLDER) {
