@@ -8,9 +8,9 @@ use arboard::Clipboard;
 use crossterm::event::ModifierKeyCode;
 #[cfg(target_os = "macos")]
 use rune::AppHandle;
-use rune::{Key, KeyEvent, PhysicalInput, PhysicalKeyCode, Tx};
+use rune::{Key, KeyEvent, PhysicalInput, PhysicalKeyCode, TextEdit, Tx};
 use untitled_app::editor::{
-    Pending,
+    Editor, Pending,
     named::{Builtin, ClipboardRequest, Outcome, PrefixCommand},
     session::LastTab,
 };
@@ -29,6 +29,71 @@ pub(super) enum ShiftTap {
     Idle,
     Armed,
     Cancelled,
+}
+
+pub(super) fn modifiers(ev: &KeyEvent) -> Mods {
+    let mut mods = Mods::NONE;
+    mods.set(Mods::SUPER, ev.mods.logo);
+    mods.set(Mods::CONTROL, ev.mods.ctrl || ev.mods.cmd && !cfg!(target_os = "macos"));
+    mods.set(Mods::ALT, ev.mods.alt);
+    mods.set(Mods::SHIFT, ev.mods.shift);
+    mods
+}
+
+pub(super) fn key_code(key: &Key, mods: Mods) -> Option<K> {
+    Some(match key {
+        Key::Command(c) => K::Char(*c),
+        Key::Function(n) => K::F(*n),
+        Key::Escape => K::Esc,
+        Key::Enter => K::Enter,
+        Key::Tab if mods == Mods::SHIFT => K::BackTab,
+        Key::Tab => K::Tab,
+        Key::Backspace => K::Backspace,
+        Key::Delete => K::Delete,
+        Key::Insert => K::Insert,
+        Key::Left => K::Left,
+        Key::Right => K::Right,
+        Key::Up => K::Up,
+        Key::Down => K::Down,
+        Key::PageUp => K::PageUp,
+        Key::PageDown => K::PageDown,
+        Key::Home => K::Home,
+        Key::End => K::End,
+        _ => return None,
+    })
+}
+
+pub(super) struct FieldIme {
+    pub input: Editor,
+    before_preedit: Option<TextEdit>,
+}
+
+impl Default for FieldIme {
+    fn default() -> Self {
+        let mut input = Editor::default();
+        input.set_mode(Mode::Files);
+        input.rows = 12;
+        Self { input, before_preedit: None }
+    }
+}
+
+impl FieldIme {
+    // Rune owns selection and undo. Overlay the reading on a snapshot so cancelling
+    // composition restores the selection without recording intermediate spellings.
+    pub fn sync(&mut self, edit: &mut TextEdit) {
+        if let Some(before) = self.before_preedit.take() {
+            *edit = before;
+        }
+        if !self.input.cmd.is_empty() {
+            edit.insert(&take(&mut self.input.cmd));
+        }
+        if let Some(marked) = self.input.japanese_preedit() {
+            self.before_preedit = Some(edit.clone());
+            let start = edit.range().0;
+            edit.insert(&marked);
+            edit.set_selection(start, edit.focus);
+        }
+    }
 }
 
 pub(super) fn copy(clipboard: &mut RichClipboard, value: String, tx: &mut Tx) {
@@ -341,44 +406,21 @@ impl Workspace {
             return false;
         }
         self.keyboard_motion(&ev.key, tx.key_repeat());
-        let mut mods = Mods::NONE;
-        mods.set(Mods::SUPER, ev.mods.logo);
-        mods.set(Mods::CONTROL, ev.mods.ctrl || ev.mods.cmd && !cfg!(target_os = "macos"));
-        mods.set(Mods::ALT, ev.mods.alt);
-        mods.set(Mods::SHIFT, ev.mods.shift);
+        let mods = modifiers(ev);
         let renaming = self.chat_focused && self.chat.renaming();
-        let key = match &ev.key {
-            Key::Command(c) => K::Char(*c),
-            Key::Text(s) => {
-                if renaming {
-                    let session = self.session.get_mut();
-                    return s.chars().all(|c| self.chat.rename_key(session, K::Char(c), mods, tx))
-                        || self.chat.rename_direct(ev, tx);
-                }
-                for c in s.chars() {
-                    self.input(K::Char(c), mods, tx);
-                }
-                self.changed(tx);
-                return true;
+        if let Key::Text(s) = &ev.key {
+            if renaming {
+                let session = self.session.get_mut();
+                return s.chars().all(|c| self.chat.rename_key(session, K::Char(c), mods, tx))
+                    || self.chat.rename_direct(ev, tx);
             }
-            Key::Function(n) => K::F(*n),
-            Key::Escape => K::Esc,
-            Key::Enter => K::Enter,
-            Key::Tab if mods == Mods::SHIFT => K::BackTab,
-            Key::Tab => K::Tab,
-            Key::Backspace => K::Backspace,
-            Key::Delete => K::Delete,
-            Key::Insert => K::Insert,
-            Key::Left => K::Left,
-            Key::Right => K::Right,
-            Key::Up => K::Up,
-            Key::Down => K::Down,
-            Key::PageUp => K::PageUp,
-            Key::PageDown => K::PageDown,
-            Key::Home => K::Home,
-            Key::End => K::End,
-            _ => return false,
-        };
+            for c in s.chars() {
+                self.input(K::Char(c), mods, tx);
+            }
+            self.changed(tx);
+            return true;
+        }
+        let Some(key) = key_code(&ev.key, mods) else { return false };
         if tx.key_repeat() && matches!(key, K::F(2 | 13 | 14)) {
             return true;
         }
