@@ -8,7 +8,7 @@ license.workspace = true
 futures.workspace = true
 rmcp = { workspace = true, features = ["client", "macros"] }
 schemars.workspace = true
-serde.workspace = true
+serde = { workspace = true, features = ["rc"] }
 serde_json = { workspace = true, features = ["raw_value"] }
 tokio = { workspace = true, features = ["rt", "time", "io-util", "sync", "macros"] }
 tokio-util = "0.7"

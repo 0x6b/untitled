@@ -614,8 +614,9 @@ mod tests {
         write(root.join("b.md"), "winter")?;
         write(root.join("notes.txt"), "notes")?;
         let propose = "propose_multi_file_edits";
-        let manuscript =
-            |scopes| Document::manuscript(&root, &path, "spring day".into(), scopes).unwrap();
+        let manuscript = |scopes| {
+            Document::manuscript(&root, &path, Arc::new("spring day".into()), scopes).unwrap()
+        };
         let mut doc = manuscript(vec![]);
         assert!(doc.tools().iter().any(|t| t.name == propose));
         assert!(

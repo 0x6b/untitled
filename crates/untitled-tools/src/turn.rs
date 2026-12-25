@@ -184,7 +184,7 @@ impl Document {
     pub fn manuscript(
         root: &Path,
         path: &Path,
-        text: String,
+        text: Arc<String>,
         mut scopes: Vec<Range<usize>>,
     ) -> ToolResult<Self> {
         let selected = !scopes.is_empty();
@@ -195,7 +195,6 @@ impl Document {
         {
             return Err("Invalid manuscript selection");
         }
-        let text = Arc::new(text);
         let saved = path.is_absolute() && root.is_absolute() && path.starts_with(root);
         Ok(Self {
             manuscript_only: true,
@@ -1058,7 +1057,7 @@ mod tests {
         let read = "read_project_file";
         let path = json!({"path":"a"});
         let manuscript =
-            Document::manuscript(&root, &root.join("a"), "draft".into(), vec![]).unwrap();
+            Document::manuscript(&root, &root.join("a"), Arc::new("draft".into()), vec![]).unwrap();
         for (document, limit, snapshot) in [
             (&manuscript, "100 edits per turn", "Only the active manuscript"),
             (&doc, "100 edits per call", "Open tabs"),

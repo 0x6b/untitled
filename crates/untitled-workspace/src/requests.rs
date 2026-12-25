@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 
 use rmcp::model::ElicitationAction;
 use schemars::{JsonSchema, Schema, SchemaGenerator};
@@ -214,7 +217,7 @@ pub enum EdRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         client: Option<EdClient>,
         prompt: String,
-        text: String,
+        text: Arc<String>,
         selections: Vec<[usize; 2]>,
         fresh: bool,
         thread: Option<i64>,

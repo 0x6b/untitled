@@ -325,7 +325,7 @@ impl Session {
             }
             _ => EdRequest::Start {
                 client: Some(untitled_workspace::EdClient::current(self.terminal)),
-                text: (*original).clone(),
+                text: original.clone(),
                 selections,
                 prompt: prompt.into(),
                 fresh,

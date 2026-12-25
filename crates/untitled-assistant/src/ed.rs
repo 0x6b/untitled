@@ -694,7 +694,7 @@ mod tests {
         let mut denied = child.handler(|_, _, _| panic!("unexpected dispatch"));
         assert!(json!(denied(None, name, "{}"))["error"].is_string());
         let mut remote =
-            Document::manuscript(Path::new(""), Path::new(""), String::new(), vec![]).unwrap();
+            Document::manuscript(Path::new(""), Path::new(""), Default::default(), vec![]).unwrap();
         assert!(!remote.tools().iter().any(|t| t.name == name));
         assert!(remote.invoke(name, &json!({}), |_| unreachable!())["error"].is_string());
     }
