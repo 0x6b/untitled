@@ -130,7 +130,8 @@ enum Screen {
     Compose,
     History,
     Skills {
-        entries: Vec<(String, String)>,
+        skill: Option<String>,
+        entries: Vec<(skills::Action, String)>,
         selected: usize,
     },
     Find(Box<Find>),
@@ -804,8 +805,23 @@ impl Workspace {
                 }
                 "ed" | "handoff" if remote => Err("Manage Ed on the owner device".into()),
                 "" => Ok(COMMANDS.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(" · ")),
-                "ed" if arg == "restore-defaults" => return self.preview_ed_restore(),
-                "ed" if arg == "skills" => return self.list_skills(),
+                "ed" if arg == "restore-defaults" => return self.preview_ed_restore(None),
+                "ed" if arg == "skills" => {
+                    chat.clear_command();
+                    session.open_skills();
+                    self.changed(tx);
+                    self.panels.files = true;
+                    return self.manage_skills(None, tx);
+                }
+                "ed" if arg == "new" || arg.starts_with("new ") => {
+                    let name = arg[3..].trim().to_owned();
+                    return self.create_skill_file(&name, None, tx);
+                }
+                "ed" if arg.starts_with("reference ") => {
+                    let args = arg[10..].to_owned();
+                    let (name, file) = args.split_once(' ').unwrap_or((&args, ""));
+                    return self.create_skill_file(name, Some(file.trim()), tx);
+                }
                 "ed" => self
                     .definitions
                     .as_mut()
@@ -1135,13 +1151,14 @@ impl Workspace {
             Screen::History => {
                 chat.history_key(key, mods, self.handle.clone(), self.session.get_mut(), tx);
             }
-            Screen::Skills { entries, selected } => match key {
+            Screen::Skills { entries, selected, skill } => match key {
+                K::Esc | K::Left if skill.is_some() => self.list_skills(None),
                 K::Esc => chat.screen = Screen::Compose,
                 K::Up | K::Char('k') => *selected = selected.saturating_sub(1),
                 K::Down | K::Char('j') if *selected + 1 < entries.len() => *selected += 1,
-                K::Enter => {
-                    let name = entries[*selected].0.clone();
-                    self.open_skill(&name, None, None, tx);
+                K::Enter | K::Right => {
+                    let action = entries[*selected].0.clone();
+                    self.skill_action(&action, tx);
                 }
                 _ => (),
             },
@@ -1772,24 +1789,25 @@ impl Workspace {
                 panel = panel.header(header(SidebarHeader::new(commit.title())));
                 body = commit.body(kit, body, font);
             }
-            Screen::Skills { entries, selected } => {
-                panel = panel.header(header(SidebarHeader::new("Skills").action(action(
+            Screen::Skills { entries, selected, skill } => {
+                let heading = skill.as_ref().map_or_else(|| "Skills".into(), |s| format!("${s}"));
+                panel = panel.header(header(SidebarHeader::new(heading).action(action(
                     &CLOSE,
-                    "Close skills",
+                    if skill.is_some() { "Back to skills" } else { "Close skills" },
                     K::Esc,
                     Mods::NONE,
                 ))));
                 let first;
                 (body, first) = viewport(body, *selected, entries.len());
-                for (i, (name, label)) in entries.iter().enumerate().skip(first).take(rows) {
-                    let name = name.clone();
+                for (i, (target, label)) in entries.iter().enumerate().skip(first).take(rows) {
+                    let target = target.clone();
                     body = body.child(
                         choice(label.clone(), i == *selected)
-                            .key(format!("skill-{name}"))
+                            .key(format!("skill-{i}"))
                             .help(label.clone())
                             .truncate()
                             .on_press(move |s: &mut Workspace, tx: &mut Tx| {
-                                s.open_skill(&name, None, None, tx);
+                                s.skill_action(&target, tx);
                             }),
                     );
                 }
@@ -2533,7 +2551,7 @@ mod tests {
             create_dir_all(&root).unwrap();
             write(root.join("ED.md"), "custom").unwrap();
             let mut definitions = Definitions::open(root.clone());
-            for name in ["help", "tighten", "title", "search"] {
+            for name in ["help", "tighten", "title", "search", "titles"] {
                 let folder = root.join("skills").join(name);
                 create_dir_all(&folder).unwrap();
                 let hint = if name == "tighten" { "argument-hint: '[文字数]'\n" } else { "" };
@@ -2551,7 +2569,7 @@ mod tests {
                 ("/ed loa", "/ed reload"),
                 ("$hel", "$help "),
                 ("$ght", "$tighten "),
-                ("$tle", "$title "),
+                ("$tles", "$titles "),
                 ("$ear", "$search "),
                 ("/ear", "/search "),
                 ("$e", "$e"),
@@ -2561,12 +2579,12 @@ mod tests {
                 assert_eq!(s.chat.prompt().unwrap().buffer.text(), expected);
                 s.chat.0.as_mut().unwrap().clear_command();
             }
-            s.chat_paste("$t");
+            s.chat_paste("$tit");
             s.chat_key(K::Tab, Mods::NONE, tx);
-            assert_eq!(s.chat.prompt().unwrap().buffer.text(), "$ti");
-            s.chat_key(K::Down, Mods::NONE, tx);
+            assert_eq!(s.chat.prompt().unwrap().buffer.text(), "$title");
             s.chat_key(K::Up, Mods::NONE, tx);
-            assert_eq!(s.chat.prompt().unwrap().buffer.text(), "$ti");
+            s.chat_key(K::Down, Mods::NONE, tx);
+            assert_eq!(s.chat.prompt().unwrap().buffer.text(), "$title");
             s.chat_key(K::Tab, Mods::NONE, tx);
             assert_eq!(s.chat.prompt().unwrap().buffer.text(), "$title ");
             s.chat_paste("第一章");
@@ -2579,8 +2597,10 @@ mod tests {
             s.chat.0.as_mut().unwrap().clear_command();
             s.chat_paste("/ed skills");
             s.chat_key(K::Enter, Mods::CONTROL, tx);
-            s.chat_key(K::Down, Mods::NONE, tx);
-            s.chat_key(K::Down, Mods::NONE, tx);
+            for _ in 0..4 {
+                s.chat_key(K::Down, Mods::NONE, tx);
+            }
+            s.chat_key(K::Enter, Mods::NONE, tx);
             s.chat_key(K::Enter, Mods::NONE, tx);
             assert!(s.session.get_mut().active().path.ends_with("skills/tighten/SKILL.md"));
             assert!(!s.chat_focused);
@@ -2594,6 +2614,103 @@ mod tests {
             let path = s.session.get_mut().active().path.clone();
             let source = Uri::Lines(Box::new(Uri::File(path)), 2, 2);
             assert_eq!(s.chat_link().unwrap(), source.markdown("SKILL.md"));
+        });
+    }
+
+    #[test]
+    fn skill_files_open_without_copying_and_restore_independently() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("ed");
+        let file = dir.path().join("session.sqlite");
+        let session = Session::open_locked(&file, vec![], |_| {}).unwrap();
+        let mut rt = app(session, file, None).headless_runtime((1120., 640.), Env::new(false, 1.));
+        rt.frame(0.);
+        rt.update(|s, tx| {
+            s.toggle(Panel::Ed, tx);
+            s.chat_paste("/ed skills");
+            s.chat_key(K::Enter, Mods::CONTROL, tx);
+            tx.instant();
+        });
+        rt.frame(0.3);
+        rt.update(|s, tx| {
+            s.skill_action(&skills::Action::Details("translate".into()), tx);
+            s.chat_key(K::Enter, Mods::NONE, tx);
+            let ed = s.session.get_mut().active();
+            assert!(ed.path.ends_with("skills/translate/SKILL.md"));
+            assert!(!ed.buffer.is_dirty());
+            assert!(!ed.sync_with_disk(true).unwrap());
+            assert!(!ed.path.exists());
+            s.chat_focused = true;
+            s.list_skills(Some("translate".into()));
+            s.chat_key(K::Down, Mods::NONE, tx);
+            s.chat_key(K::Enter, Mods::NONE, tx);
+            tx.instant();
+        });
+        rt.frame(0.3);
+        rt.update(|s, tx| {
+            s.chat_paste("glossary.md");
+            s.chat_key(K::Enter, Mods::CONTROL, tx);
+            let ed = s.session.get_mut().active();
+            assert!(ed.path.ends_with("skills/translate/references/glossary.md"));
+            ed.replace(0, 0, "# Glossary\n\n- Personal Editor Network: PEN\n");
+            ed.sync_with_disk(true).unwrap();
+            let defs = s.definitions.as_mut().unwrap();
+            defs.reload().unwrap();
+            assert!(!defs.local_body("translate"));
+            assert!(
+                defs.skill_file("translate", Some("references/glossary.md"))
+                    .unwrap()
+                    .text
+                    .contains("PEN")
+            );
+            s.chat_focused = true;
+            s.list_skills(Some("translate".into()));
+            tx.instant();
+        });
+        rt.frame(0.3);
+        rt.update(|s, tx| {
+            s.chat_key(K::Enter, Mods::NONE, tx);
+            let ed = s.session.get_mut().active();
+            let end = ed.buffer.text().len();
+            ed.replace(end, end, "\nUse the glossary.\n");
+            ed.sync_with_disk(true).unwrap();
+            s.definitions.as_mut().unwrap().reload().unwrap();
+            s.chat_focused = true;
+            s.list_skills(Some("translate".into()));
+            tx.instant();
+        });
+        rt.frame(0.3);
+        rt.update(|s, tx| {
+            s.skill_action(&skills::Action::Restore, tx);
+            tx.instant();
+        });
+        rt.frame(0.3);
+        rt.update(|s, tx| {
+            let Some(crate::context::Menu::RestoreEd(plan)) = s.editor_menu.take() else {
+                panic!()
+            };
+            s.confirm_ed_restore(&plan, tx);
+            let ed = s.session.get_mut().active();
+            assert!(!ed.path.exists());
+            assert!(!ed.buffer.text().contains("Use the glossary."));
+            assert!(root.join("skills/translate/references/glossary.md").exists());
+            s.list_skills(Some("translate".into()));
+            let remove = skills::Action::Remove("references/glossary.md".into());
+            s.skill_action(&remove, tx);
+            assert!(s.editor_menu.is_none());
+            let session = s.session.get_mut();
+            let index = session.tabs.iter().position(|ed| ed.path.ends_with("glossary.md")).unwrap();
+            session
+                .close_tab_at(index, &s.file, untitled_app::editor::session::LastTab::NewScratch)
+                .unwrap();
+            s.skill_action(&remove, tx);
+            tx.instant();
+        });
+        rt.frame(0.3);
+        rt.update(|s, tx| {
+            let Some(crate::context::Menu::RestoreEd(plan)) = s.editor_menu.take() else { panic!() };
+            s.confirm_ed_restore(&plan, tx);
+            assert!(!root.join("skills/translate/references/glossary.md").exists());
         });
     }
 
@@ -2660,7 +2777,11 @@ mod tests {
         let restored = std::fs::read_to_string(&path).unwrap();
         assert_ne!(restored, "custom");
         let session = rt.state.session.get_mut();
-        assert_eq!(session.active().buffer.text(), std::fs::read_to_string(skill).unwrap());
+        assert!(!skill.exists());
+        assert_eq!(
+            session.active().buffer.text(),
+            rt.state.definitions.as_ref().unwrap().builtin("yomiyasu").unwrap()
+        );
         assert_eq!(session.tabs.iter().find(|ed| ed.path == path).unwrap().buffer.text(), restored);
         assert!(rt.state.chat.prompt().unwrap().buffer.text().is_empty());
         rt.update(|s, tx| {
@@ -2689,9 +2810,9 @@ mod tests {
                 assert!(side.prompt.buffer.text().is_empty());
                 assert!(side.chats.store.summaries().unwrap().is_empty());
                 if matches!(input, "$" | "/ed skills") {
-                    let Screen::Skills { entries, selected } = &side.screen else { panic!() };
-                    assert_eq!(entries[*selected].0, "consistency");
-                    assert!(entries.iter().any(|entry| entry.0 == "help"));
+                    let Screen::Skills { entries, selected, .. } = &side.screen else { panic!() };
+                    assert!(entries[*selected].1.starts_with("$consistency "));
+                    assert!(entries.iter().any(|entry| entry.1.starts_with("$help ")));
                     s.chat_key(K::Esc, Mods::NONE, tx);
                 } else {
                     assert!(!side.chats.active.notice.is_empty());

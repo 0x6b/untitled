@@ -198,7 +198,7 @@ impl Workspace {
         }
         self.attach_manuscript_review();
         let session = self.session.get_mut();
-        if session.tabs.is_empty() && !session.in_project() {
+        if session.tabs.is_empty() && !session.has_explorer() {
             return;
         }
         self.save_on_focus_change();
@@ -234,7 +234,7 @@ impl Workspace {
         if &self.current != session.workspace_id() {
             let previous = replace(&mut self.current, session.workspace_id().clone());
             let next = self.inactive.remove(&self.current).unwrap_or_else(|| InactiveView {
-                explorer: session.in_project(),
+                explorer: session.has_explorer(),
                 ..Default::default()
             });
             self.browser.blur();
@@ -262,8 +262,13 @@ impl Workspace {
             sync(&mut session.tabs, false, failure);
         }
         let files_focused = self.sidebar_focus == Some(SidebarFocus::Files);
-        self.browser
-            .update(session, &self.network, self.panels.files, files_focused, tx);
+        if self.current == WorkspaceId::EdSkills {
+            if let Some(defs) = &self.definitions {
+                self.browser.follow_skills(defs, session, files_focused, tx);
+            }
+        } else {
+            self.browser.update(session, &self.network, self.panels.files, files_focused, tx);
+        }
         self.sync_history();
     }
 
@@ -322,6 +327,9 @@ pub(super) fn app(
     let ed_dir = config_dir().map(|dir| dir.join("untitled/ed"));
     #[cfg(test)]
     let ed_dir = file.parent().filter(|p| p.is_absolute()).map(|dir| dir.join("ed"));
+    if let Some(dir) = &ed_dir {
+        session.set_skills_root(dir.join("skills"));
+    }
     let mut spec = AppSpec::new("Untitled", (760., 420.), || unreachable!(), view::view);
     spec.min_size = Some((360., 200.));
     spec.fonts = &[
@@ -351,7 +359,7 @@ pub(super) fn app(
             inactive: Default::default(),
             panels: {
                 let mut panels = Panels::default();
-                panels.files = session.in_project();
+                panels.files = session.has_explorer();
                 panels
             },
             last_focus: (session.active().buffer.document_id().clone(), false),

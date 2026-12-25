@@ -68,7 +68,7 @@ impl Workspace {
         } else {
             self.tab_order.forget(&id);
             self.reviews.get_mut().remove(&id);
-            if session.tabs.is_empty() {
+            if session.tabs.is_empty() && session.workspace_id() != &WorkspaceId::EdSkills {
                 tx.quit();
             } else {
                 self.focus_editor(tx);

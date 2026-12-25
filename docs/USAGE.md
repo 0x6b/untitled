@@ -452,17 +452,25 @@ The [built-in definitions](../crates/untitled-assistant/src/defaults/) ship insi
 
 The logic and translation instructions are original to Ed, informed by the vertical and horizontal checks in [Pyramid Principle](https://github.com/radarist/structured-analytic-skills/blob/d503ff5b164a6bed567a9c48214fd0517cad64dd/skills/pyramid-principle/SKILL.md) and the terminology and review passes in [baoyu-translate](https://github.com/JimLiu/baoyu-skills/blob/bf1ff076e25f8da4a339eb1c8cf03361fea5ea4c/skills/baoyu-translate/SKILL.md).
 
-Use `/ed open-directory` to find Ed’s configuration folder. Only when that folder is absent does untitled create it with `ED.md` and all bundled skills. Ed reads definitions from disk. App updates never add missing skills or overwrite your edits automatically. Edit `ED.md` for writing guidance and optionally add `PREFERENCES.md`. Save your files and run `/ed reload`. If any file fails to load, Ed shows the error and keeps the last working set. Requests already underway keep their original definitions.
+Use `/ed open-directory` to find Ed’s configuration folder. Edit `ED.md` for writing guidance and optionally add `PREFERENCES.md`. Save your files and run `/ed reload`. If any file fails to load, Ed shows the error and keeps the last working set. Requests already underway keep their original definitions.
 
-`/ed restore-defaults` lists missing files under **Create** and changed files under **Replace**. Review the list carefully: **Restore** writes every listed file, including customized copies of `ED.md` and `SKILL.md`, then reloads definitions. Save or discard unsaved edits to those files first and back up customizations you want to keep. **Cancel** leaves everything unchanged. Ed keeps `PREFERENCES.md`, local references, other unlisted files and conversations. If a target changes during confirmation, run the command again.
+Choose **Ed Skills** in the desktop workspace switcher or run `/ed skills` locally. In Explorer, expand a skill and open `SKILL.md` or a reference. The bundled `$help` manuals open as read-only previews. Ed Skills keeps its own tabs and does not advertise a project to peers.
 
-To customize `$tighten`, edit `skills/tighten/SKILL.md`. To add your own skill, create `skills/<name>/SKILL.md` with YAML front matter (`name` and a `description` of when to use it, between two `---` lines), then write the instructions below. Run `/ed reload` and `/ed skills` to check the listing. Move a folder out of `skills/` and reload to remove that skill.
+A **Built-in** skill follows app updates. Opening it does not create a copy. Saving it creates a **Local copy** in `skills/<name>/SKILL.md` that takes priority over the built-in version. Files installed by older versions also count as local copies. Run `/ed reload` to apply saved changes.
+
+To follow app updates again, right-click the skill in Explorer and choose **Revert to built-in**. This removes only the local instructions and keeps your references and assets.
+
+Choose **+ Add reference** and type a file name such as `glossary.md` after the prefilled command. Submit it to open a new tab under the skill’s `references/` folder. You can add a reference without copying the built-in instructions. Save and run `/ed reload`. To delete a local resource, close its tab, choose **Remove** for that file and confirm.
+
+Choose **+ New skill** in the main list and enter a name to open a template for a **Custom** skill. Fill in the YAML description and instructions, save, then run `/ed reload`. Move a custom skill folder out of `skills/` and reload to remove it.
+
+`/ed restore-defaults` previews all local copies it will remove and any guidance or license files it will create or replace. Review the list and back up edits you want to keep before confirming. **Cancel** leaves everything unchanged. Ed keeps `PREFERENCES.md`, references, assets, custom skills and conversations.
 
 The `name` must match the folder name. Use 1–64 lowercase ASCII letters, digits or hyphens, with no leading, trailing or consecutive hyphens. The `description` must contain 1–1,024 characters. Neither the description nor the instructions below the front matter can be blank.
 
 Add `argument-hint: '[目標の文字数]'` to the front matter to show what to type after the skill name. The hint appears in `$` completions and `/ed skills`. Tab inserts only the name and a space. You can add instructions even if a skill has no hint.
 
-In `/ed skills`, click a skill or use ↑, ↓ and Enter to edit its `SKILL.md` in a tab. Esc returns to the draft. Chat history labels skills you chose **Manual** and skills Ed chose **Auto**. Click the skill name or a **Read** path to preview the current definition or resource. Press Esc or click **×** to close the preview. History stores the skill name, how it was selected and the paths Ed read, without copying file contents. Links only open files in the loaded definitions.
+In `/ed skills`, click a row or use ↑, ↓ and Enter. Esc goes back one level. Chat history labels skills you chose **Manual** and skills Ed chose **Auto**. Click the skill name or a **Read** path to preview the current definition or resource. Press Esc or click **×** to close the preview. History stores the skill name, how it was selected and the paths Ed read, without copying file contents. Links only open files in the loaded definitions.
 
 **Ed sends writing guidance and preferences to OpenAI with each request.** For automatic selection it sends skill names and descriptions first. The active skill supplies its instructions and a list of resources. Ed can send the contents of those files on demand. Put local resources under `references/` and `assets/`. Use only UTF-8 text, no links, and keep local definitions and resources together within 1 MiB. Ed does not run skill scripts.
 

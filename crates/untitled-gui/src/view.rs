@@ -550,7 +550,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             && s.lightbox.is_none()
             && session.active().pending() != Pending::Reload,
     );
-    if session.tabs.is_empty() && !session.in_project() {
+    if session.tabs.is_empty() && !session.has_explorer() {
         return el();
     }
     let (width, height) = cx.window_size();
@@ -592,7 +592,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let tabs = m.tabs(&session, s, cx, &kit);
     let h = (height - TITLE_HEIGHT - line).max(0.);
     let paper = Color::srgb(theme["ui.background"].bg.unwrap());
-    let files = s.panels.files && project;
+    let files = s.panels.files && session.has_explorer();
     let outline = s.panels.outline
         && (!s.browser.headings(session.active()).is_empty()
             || matches!(s.sidebar_focus, Some(SidebarFocus::Outline(_))));
@@ -641,6 +641,17 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 _ => "Preview",
             };
             (s.embedded_preview(ed, &kit, main, m), label.to_owned())
+        } else if !project {
+            let body = col()
+                .size(main, pane_h)
+                .items_center()
+                .justify_center()
+                .gap(10.)
+                .child(text("Ed Skills").font(m.ui()).color(kit.c.text_base))
+                .child(text("Open SKILL.md in Explorer to edit instructions.").font(kit.ty.small).color(kit.c.text_muted))
+                .child(text("Save a local copy, then run /ed reload.").font(kit.ty.small).color(kit.c.text_muted))
+                .child(Button::new("Manage skills").on_press(|s: &mut Workspace, tx: &mut Tx| s.manage_skills(None, tx)).build(&kit));
+            (body, ed.msg.clone())
         } else {
             (el().size(main, pane_h), ed.msg.clone())
         };

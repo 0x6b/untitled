@@ -44,8 +44,8 @@ Ed reads this guide, the [feature overview](../README.md#features), [usage guide
 
 ## Editing the help skill
 
-Use the local desktop sidebar on the device running Ed. When untitled creates the Ed folder, it installs `skills/help/SKILL.md`. If `$help` is missing or customized, `/ed restore-defaults` previews changes to this file and the other [Ed defaults](USAGE.md#writing-guidance-and-skills). To restore only `$help`, save the [default definition](../crates/untitled-assistant/src/defaults/help/SKILL.md) at that path under `/ed open-directory` and run `/ed reload`.
+In the local desktop sidebar on the device running Ed, open `/ed skills` → `$help` → `SKILL.md`. Saving creates a local copy that takes priority over the [built-in instructions](../crates/untitled-assistant/src/defaults/help/SKILL.md). Run `/ed reload` to try your changes.
 
-Choose `$help` in `/ed skills` to edit its instructions. Save and run `/ed reload` to try your changes. Ed reads only the saved definition. Moving `skills/help` out of the Ed folder and reloading removes the skill. Updating untitled leaves your edits in place and does not recreate a removed skill.
+**Revert to built-in** in the skill menu removes the entire local `$help` override and reloads Ed. The manuals are read-only and always match the running app.
 
 Only the four manuals travel with the running app. The paths `references/README.md`, `references/USAGE.md`, `references/KEYMAP.md` and `references/ED-HELP.md` in `$help` point to those manuals. You do not need to copy them. Use different names for [your own references](USAGE.md#writing-guidance-and-skills) to avoid a load error.

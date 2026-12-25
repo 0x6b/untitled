@@ -549,6 +549,8 @@ pub struct Session<T = Editor> {
     pub appearance: Appearance,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) workspace: Option<WorkspaceId>,
+    #[serde(skip)]
+    pub(super) skills_root: Option<PathBuf>,
     #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
     pub(super) parked: Vec<Parked<T>>,
     pub tabs: Vec<T>,
@@ -704,7 +706,7 @@ impl Session {
         for path in paths {
             session.open_argument(path)?;
         }
-        if session.tabs.is_empty() && !session.in_project() {
+        if session.tabs.is_empty() && !session.has_explorer() {
             session.add(None)?;
             session.active().set_mode(Mode::Insert);
         }
@@ -758,6 +760,7 @@ impl<T> Session<T> {
             sharing: self.sharing.clone(),
             retired: self.retired.clone(),
             workspace: self.workspace.clone(),
+            skills_root: None,
             parked: self
                 .parked
                 .iter()
@@ -799,7 +802,7 @@ impl Session {
             return Some(Outcome::Done);
         }
         if self.tabs.is_empty() {
-            if !self.in_project() {
+            if !self.has_explorer() {
                 return Some(Outcome::Done);
             }
             if PrefixCommand::shortcut(key, mods) == Some(PrefixCommand::Builtin(Builtin::New)) {
@@ -1060,7 +1063,7 @@ impl Session {
         Ok(())
     }
     pub fn active(&mut self) -> &mut Editor {
-        let editor = if self.tabs.is_empty() && self.in_project() {
+        let editor = if self.tabs.is_empty() && self.has_explorer() {
             self.project_prompt.get_or_insert_with(Default::default).as_mut()
         } else {
             &mut self.tabs[self.panes.active()]
@@ -1286,7 +1289,7 @@ impl Session {
         let panes = self.panes;
         let action = if matches!(
             self.workspace,
-            Some(WorkspaceId::Files | WorkspaceId::GhostText | WorkspaceId::Remote { .. })
+            Some(WorkspaceId::Files | WorkspaceId::GhostText | WorkspaceId::EdSkills | WorkspaceId::Remote { .. })
         ) {
             LastTab::Exit
         } else {
@@ -1305,7 +1308,7 @@ impl Session {
         .persist(file, action)?;
         if last == LastTab::NewScratch && self.tabs.is_empty() {
             self.leave_empty_workspace();
-            if self.tabs.is_empty() {
+            if self.tabs.is_empty() && self.workspace_id() != &WorkspaceId::EdSkills {
                 self.new_scratch();
             }
         }
