@@ -119,7 +119,7 @@ fn autosave_rechecks_the_snapshot_after_external_edits() -> Result<()> {
     let dir = tempdir()?;
     let path = dir.path().join("draft.md");
     write(&path, "original\n")?;
-    let mut ed = open_file(&path)?;
+    let mut ed = save_test_editor(dir.path(), Some(&path))?;
     assert!(ed.apply_review_edits(&[(0..8, "original", "日本語Rust入門")]));
     let snapshot = disk(&path)?;
     write(&path, "external\n")?;

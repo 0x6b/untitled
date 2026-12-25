@@ -1886,6 +1886,14 @@ fn markdown_format_is_one_unsaved_edit() -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+fn save_test_editor(dir: &Path, path: Option<&Path>) -> Result<Editor> {
+    // Keep both reads and writes out of the standalone editor's user cache.
+    let mut session = Session::restore(&dir.join("session.sqlite"))?;
+    session.add(path.map(Path::to_owned))?;
+    Ok(session.tabs.pop().unwrap())
+}
+
 #[test]
 fn json_save_preserves_source_and_explicit_format_is_undoable() -> Result<()> {
     let dir = tempdir()?;
@@ -1902,7 +1910,7 @@ fn json_save_preserves_source_and_explicit_format_is_undoable() -> Result<()> {
         ),
     ] {
         let path = dir.path().join(name);
-        let mut e = Editor::default();
+        let mut e = save_test_editor(dir.path(), None)?;
         e.clipboard_paste(original.into());
         e.save_file(path.to_str().unwrap())?;
         assert_eq!(fs::read_to_string(&path)?, original);
@@ -1973,7 +1981,7 @@ fn autoformat_ignores_extension_and_keeps_conflicting_draft() -> Result<()> {
     let source = dir.path().join("draft.txt");
     let original = "日本語Rust入門\n";
     write(&source, original)?;
-    let mut e = open_file(&source)?;
+    let mut e = save_test_editor(dir.path(), Some(&source))?;
     e.save_file("")?;
     assert_eq!(fs::read_to_string(&source)?, "日本語 Rust 入門\n");
     assert_eq!(e.buffer.text(), "日本語 Rust 入門\n");
@@ -1994,7 +2002,7 @@ fn failed_save_as_keeps_the_unformatted_draft_and_original_path() -> Result<()> 
     let dir = tempdir()?;
     let source = dir.path().join("draft.md");
     write(&source, "日本語\n")?;
-    let mut e = open_file(&source)?;
+    let mut e = save_test_editor(dir.path(), Some(&source))?;
     for c in "ARust".chars() {
         e.key(K::Char(c));
     }
@@ -2024,7 +2032,7 @@ fn focus_loss_formats_the_named_file_not_the_pending_save_as_path() -> Result<()
     let dir = tempdir()?;
     let path = dir.path().join("note.md");
     write(&path, "日本語\n")?;
-    let mut e = open_file(&path)?;
+    let mut e = save_test_editor(dir.path(), Some(&path))?;
     for c in "ARust".chars() {
         e.key(K::Char(c));
     }
