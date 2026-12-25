@@ -700,6 +700,20 @@ With a single cursor, paste starts Insert mode inside `[]`. Type alt text and pr
 
 In either frontend, `:format-table` and `:collapse-table` affect only the table at the cursor. `:copy-image-path`, `:copy-link-address` and `:copy-code-block` copy plain text at the source cursor. Copying code omits the fences. On desktop, `:copy-image` copies the image itself. In the preview, the button or menu targets the clicked block or link instead.
 
+On desktop, run `:edit-diagram` in Markdown source to insert a diagram on a blank line or after the current line. Click to place a box, type its text and press <kbd>Esc</kbd> to finish. <kbd>Enter</kbd> adds a line. Select any box, line or connector and click its label in the toolbar (or press <kbd>i</kbd>) to add, edit or clear the text. Click the stroke sample to choose solid `───`, heavy `━━━`, double `═══` or dashed `╌╌╌`. The faint solid line removes the border. Press <kbd>t</kbd> to place a borderless box directly.
+
+Press <kbd>F2</kbd> in the toolbar field to toggle the built-in Japanese IME. Space converts the reading. Enter confirms a conversion before it inserts a newline.
+
+Boxes with and without borders can both connect to other boxes. Each line of text reserves one space on either side. Place a borderless box over a border or line to label it. Drag a box to move the objects inside it and the text overlapping its border. Drag a line to move overlapping text with it. Drag the text itself to move it independently. The editor checks overlap at the start of each drag, without saving groups.
+
+Use **Connect** to drag between the circles at the middle of two sides, or click inside two boxes to pick the sides automatically. The connector keeps those sides when the boxes move or resize. To change one end, drag its handle to another side of the same box. If there is no route, the original connection stays in place.
+
+Use **Line** to join two fixed points. Start or end a line on an existing stroke to create a branch. Select a line or connector to see its preview in the toolbar, for example `○──▶`. Click either end to choose its symbol, or the middle to choose the stroke.
+
+Select a box and drag a side, bottom edge or corner to set its minimum size. The box grows to fit its own text and shrinks back to that minimum. Drag an edge inward until it fits the text to restore automatic sizing on that axis. A label entered directly on a connector follows its route as it changes, keeping clear of bends and endpoints.
+
+**Apply** writes a plain `text` code block as one undo step. **Cancel** leaves the document alone. Run `:edit-diagram` inside the block to reopen it. The desktop app caches the shapes and labels locally under `diagrams` beside `session.sqlite`. If you change the block by hand or open it without matching local data, it remains editable as plain text.
+
 Press <kbd>Space</kbd> <kbd>v</kbd> or run `:toggle-preview` to switch the center between source and preview at the current reading position. Each tab remembers its own view. Explorer, Outline and Ed stay independent. In either view, use <kbd>Alt</kbd>+<kbd>N</kbd> / <kbd>Alt</kbd>+<kbd>P</kbd> to visit the next or previous proposal and <kbd>Alt</kbd>+<kbd>A</kbd> / <kbd>Alt</kbd>+<kbd>D</kbd> to accept or decline it.
 
 In the live preview, click a task checkbox to edit the original Markdown. Undo it in the editor with <kbd>u</kbd>. Click a link to follow it, or right-click to copy its address. The copy button beside a code block copies the code without the fences.
