@@ -98,6 +98,16 @@ fn history<'de, D: Deserializer<'de>>(de: D) -> Result<Snapshot<Graph>, D::Error
     snapshot(Arguments::deserialize(de)?).map_err(de::Error::custom)
 }
 
+/// The local editor binds the native path and manuscript to one synchronous call.
+#[derive(Deserialize, Serialize, JsonSchema)]
+pub struct LocalSave {
+    #[serde(flatten)]
+    pub file: File,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub base: Option<String>,
+    pub ticket: u64,
+}
+
 #[derive(Deserialize, Serialize, JsonSchema)]
 pub struct Save {
     #[serde(flatten)]
@@ -286,6 +296,7 @@ pub enum Request {
     Read(Read),
     Search(Search),
     Save(Save),
+    LocalSave(LocalSave),
     LocalHistory(LocalHistory),
     Versions(Versions),
     Revision(Revision),
@@ -319,7 +330,7 @@ impl Request {
             Self::Files(_) => "files",
             Self::Read(_) => "read",
             Self::Search(_) => "search",
-            Self::Save(_) => "save",
+            Self::LocalSave(_) | Self::Save(_) => "save",
             Self::LocalHistory(_) | Self::History(_) => "history",
             Self::Versions(_) => "versions",
             Self::Revision(_) => "revision",

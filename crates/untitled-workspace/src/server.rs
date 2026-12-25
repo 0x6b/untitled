@@ -102,16 +102,28 @@ impl Workspace {
     async fn search(&self, Parameters(input): Parameters<Search>) -> CallToolResult {
         self.dispatch(Request::Search(input)).await
     }
+}
 
-    #[doc = include_str!("tools/save.md")]
-    #[tool(annotations(read_only_hint = false, destructive_hint = true))]
-    async fn save(&self, Parameters(input): Parameters<Save>) -> CallToolResult {
-        self.dispatch(Request::Save(input)).await
-    }
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(untagged)]
+#[schemars(extend("type" = "object"))]
+enum EditorSave {
+    Bound(crate::LocalSave),
+    Inline(Save),
 }
 
 #[tool_router(router = local, vis = "pub(super)")]
 impl Workspace {
+    /// Save a manuscript bound to this editor call or supplied inline.
+    #[tool(name = "save", annotations(read_only_hint = false, destructive_hint = true))]
+    async fn local_save(&self, Parameters(input): Parameters<EditorSave>) -> CallToolResult {
+        self.dispatch(match input {
+            EditorSave::Bound(save) => Request::LocalSave(save),
+            EditorSave::Inline(save) => Request::Save(save),
+        })
+        .await
+    }
+
     /// List local revision rows, read a revision, or commit a prepared session checkpoint.
     #[tool(name = "history")]
     async fn local_history(&self, Parameters(input): Parameters<LocalHistory>) -> CallToolResult {
@@ -121,6 +133,12 @@ impl Workspace {
 
 #[tool_router(router = peers, vis = "pub(super)")]
 impl Workspace {
+    #[doc = include_str!("tools/save.md")]
+    #[tool(annotations(read_only_hint = false, destructive_hint = true))]
+    async fn save(&self, Parameters(input): Parameters<Save>) -> CallToolResult {
+        self.dispatch(Request::Save(input)).await
+    }
+
     /// List Git or jj versions of visible project manuscripts.
     #[tool(annotations(read_only_hint = true))]
     async fn versions(&self, Parameters(input): Parameters<Versions>) -> CallToolResult {

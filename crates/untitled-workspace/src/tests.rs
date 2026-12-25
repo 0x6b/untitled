@@ -375,6 +375,7 @@ async fn remote_catalog_advertises_only_peer_tools_and_checks_arguments() -> Res
         for (name, args) in [
             ("read_document", json!({})),
             ("history", json!({"operation":"checkpoint", "ticket":1})),
+            ("save", json!({"project":"book","path":"new.md","base":null,"ticket":1})),
             ("save", json!({"project":"book","path":"new.md","text":"x"})),
         ] {
             let call =

@@ -53,7 +53,7 @@ use named::{Builtin, SpaceCommand, TabCommand, WorkspaceCommand};
 use owner::project_id;
 use project_search::Previous;
 use remote::{Binding, Operations, State};
-use untitled_workspace::{File, Request, Save, local_document};
+use untitled_workspace::{File, LocalSave, Request, local_document};
 use workspaces::Parked;
 pub use workspaces::WorkspaceId;
 
@@ -138,27 +138,19 @@ fn save_document<T>(
     finish: impl FnOnce(NamedTempFile) -> Result<T>,
 ) -> Result<T> {
     let base = expected.map(|original| hash(original.as_bytes()).to_string());
-    let args = Save {
-        file: local_file(path),
-        base: base.clone(),
-        text: text.into(),
-        history: None,
-        draft: None,
-        receipt: None,
-    };
-    let mut result = None;
+    thread_local! { static SEQUENCE: Cell<u64> = const { Cell::new(0) }; }
+    let ticket = SEQUENCE.get().wrapping_add(1);
+    SEQUENCE.set(ticket);
+    let args = LocalSave { file: local_file(path), base: base.clone(), ticket };
     local_document("save", args, |input| {
-        let Request::Save(input) = input else {
+        let Request::LocalSave(input) = input else {
             return Err(ErrorKind::InvalidData.into());
         };
-        if input.base != base {
-            return Err(Error::other("Save baseline changed"));
+        if input.ticket != ticket || input.base != base {
+            return Err(Error::other("Save ticket or baseline changed"));
         }
-        let temp = stage_document(path, &input.text, expected.is_some())?;
-        result = Some(finish(temp)?);
-        Ok(true)
-    })?;
-    result.ok_or_else(|| Error::other("Missing save result"))
+        finish(stage_document(path, text, expected.is_some())?)
+    })
 }
 
 fn stage_document(path: &Path, text: &str, existed: bool) -> Result<NamedTempFile> {

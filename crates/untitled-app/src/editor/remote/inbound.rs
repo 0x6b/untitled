@@ -98,7 +98,7 @@ impl Session {
                 }
                 return changed;
             }
-            Request::LocalHistory(_) | Request::Turn(..) => {
+            Request::LocalHistory(_) | Request::LocalSave(_) | Request::Turn(..) => {
                 reply.send(Err(ErrorKind::PermissionDenied.into()));
             }
             Request::CommitStatus(args) => {
