@@ -453,7 +453,11 @@ async fn enforces_frame_limits_in_both_directions() {
     let ((), received) = join!(send, wire.receive());
     assert!(received.is_none());
     for malformed in [format!("!{}\n", MAX_MESSAGE + 1), format!("!{MAX_FRAME}\n{{}}\n")] {
-        assert!(read_message(&mut malformed.as_bytes()).await.is_err());
+        assert!(
+            read_message(&mut malformed.as_bytes(), &mut Vec::new())
+                .await
+                .is_err()
+        );
     }
 }
 
