@@ -825,9 +825,6 @@ impl Session {
     }
 
     pub(super) fn browse_remote(&mut self, id: WorkspaceId) -> Result<()> {
-        if self.parked.iter().any(|w| w.id == id && !w.tabs.is_empty()) {
-            self.switch_to_workspace(id.clone());
-        }
         if self.network.projects.iter().any(|p| p.id == id) {
             return self.request(id, Op::Files, Args::Files {});
         }

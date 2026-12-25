@@ -300,7 +300,7 @@ fn empty_peer_project_prompts_for_first_manuscript() -> Result<()> {
 }
 
 #[test]
-fn offline_peer_picker_reopens_closed_and_parked_drafts_after_restart() -> Result<()> {
+fn remote_project_resumes_open_tabs_and_keeps_closed_drafts_in_the_picker() -> Result<()> {
     let dir = temp_project()?;
     let root = dir.path().join("book");
     create_dir_all(root.join("notes/empty"))?;
@@ -330,12 +330,23 @@ fn offline_peer_picker_reopens_closed_and_parked_drafts_after_restart() -> Resul
     let id = a.active().persistent_document_id().unwrap().to_owned();
     a.builtin(Builtin::Open, "second.md");
     exchange(&mut a, &mut b, &mut net);
+    a.select_workspace(0)?;
+    pick_book(&mut a);
+    exchange(&mut a, &mut b, &mut net);
+    assert_eq!(a.tabs.len(), 2);
+    assert_eq!(a.active().title(), "second.md");
+    assert!(a.active().picker_page().is_none());
     a.close_tab_at(0, &db, LastTab::NewScratch)?;
     a.select_workspace(0)?;
     a.persist(&db)?;
     drop((a, b, net));
     let mut a = Session::open_locked(&db, vec![], |_| {})?;
     pick_book(&mut a);
+    assert_eq!(a.tabs.len(), 1);
+    assert_eq!(a.active().title(), "second.md");
+    assert!(a.active().picker_page().is_none());
+    a.active().cmd = "file-picker".into();
+    a.submit_command(&mut vec![], |_| unreachable!());
     assert_eq!(a.active().picker_page().unwrap().count, 2);
     a.workspace_picker_key(K::Enter);
     assert_eq!(a.active().persistent_document_id(), Some(id.as_str()));
@@ -359,6 +370,12 @@ fn offline_peer_picker_reopens_closed_and_parked_drafts_after_restart() -> Resul
     );
     assert!(a.network.queue.is_empty());
     assert_eq!(fs::read_to_string(root.join("first.md"))?, "one\n");
+    a.close_tab(&db, LastTab::NewScratch)?;
+    a.close_tab(&db, LastTab::Exit)?;
+    a.select_workspace(0)?;
+    pick_book(&mut a);
+    assert_eq!(a.workspace_id(), &WorkspaceId::Scratch);
+    assert_eq!(a.active().picker_page().unwrap().count, 2);
     Ok(())
 }
 

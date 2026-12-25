@@ -805,6 +805,9 @@ fn two_sessions_open_recent_edit_recover_and_export_over_mcp() -> Result<()> {
     net = Network::pair();
     exchange(&mut a, &mut b, &mut net);
     assert!(a.operations.pending.is_empty());
+    a.select_workspace(a.active_workspace_index())?;
+    exchange(&mut a, &mut b, &mut net);
+    assert!(a.active().picker_page().is_none());
     assert!(!a.active().buffer.dirty, "{}", a.active().msg);
     assert_eq!(fs::read_to_string(&file)?, "日本語の原稿\n");
     let owner = b.all_tabs().find(|e| e.path == file).unwrap();

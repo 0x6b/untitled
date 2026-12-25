@@ -276,10 +276,8 @@ impl Session {
 
     pub(in crate::editor) fn activate_workspace(&mut self, id: WorkspaceId) -> Result<()> {
         if matches!(id, Remote { .. }) {
-            if self
-                .parked
-                .iter()
-                .any(|w| w.id == id && w.closed && !w.tabs.is_empty())
+            if (self.workspace_id() == &id && !self.tabs.is_empty())
+                || self.parked.iter().any(|w| w.id == id && !w.tabs.is_empty())
             {
                 self.switch_to_workspace(id);
                 return Ok(());
