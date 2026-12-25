@@ -207,7 +207,7 @@ struct Preview {
     seen: bool,
     id: String,
     url: String,
-    source: Sender<Arc<String>>,
+    source: Sender<Mutex<Option<Arc<String>>>>,
 }
 
 #[derive(Default)]
@@ -602,7 +602,7 @@ impl Previews {
         let server = self.server.as_ref().unwrap();
         let id = Uuid::new_v4().to_string();
         let url = format!("http://127.0.0.1:{}/{id}/", server.port);
-        let (source, mut text) = channel(editor.buffer.snapshot());
+        let (source, mut text) = channel(Mutex::new(Some(editor.buffer.snapshot())));
         let (output, rx) = channel(Arc::default());
         server.pages.lock().unwrap().insert(
             id.clone(),
@@ -614,7 +614,9 @@ impl Previews {
         );
         server.runtime.spawn(async move {
             loop {
-                let snapshot = text.borrow_and_update().clone();
+                // Take the pending snapshot so an idle preview doesn't force the next
+                // edit to copy the entire manuscript. Only this renderer consumes it.
+                let snapshot = text.borrow_and_update().lock().unwrap().take().unwrap();
                 let Ok(html) = spawn_blocking(move || HtmlTarget::Preview.render(&snapshot)).await
                 else {
                     break;
@@ -652,7 +654,9 @@ impl Previews {
                 page.project = project;
                 page.document.clone_from(&editor.path);
                 preview.version = editor.buffer.text_version().clone();
-                preview.source.send_replace(editor.buffer.snapshot());
+                preview
+                    .source
+                    .send_replace(Mutex::new(Some(editor.buffer.snapshot())));
             }
         }
         self.tabs.retain(|_, preview| {
@@ -722,13 +726,26 @@ fn previews_follow_documents_across_edits_reordering_and_close() -> Result<()> {
     let second = previews.open(&editors[1])?;
     assert_ne!(first, second);
     editors.swap(0, 1);
-    editors[1].replace(0, 0, "# 猫");
-    previews.sync(&editors);
-    assert_eq!(previews.open(&editors[1])?, first);
-    let source =
-        |editor: &Editor| previews.tabs[editor.buffer.document_id()].source.borrow().clone();
-    assert_eq!(source(&editors[1]).as_str(), "# 猫");
-    assert!(source(&editors[0]).is_empty());
+    let server = previews.server.as_ref().unwrap();
+    let id = &previews.tabs[editors[1].buffer.document_id()].id;
+    let mut html = server.pages.lock().unwrap()[id].html.clone();
+    let runtime = Builder::new_current_thread().enable_time().build()?;
+    for title in ["猫", "犬"] {
+        editors[1].replace(0, editors[1].buffer.text().len(), title);
+        previews.sync(&editors);
+        assert_eq!(previews.open(&editors[1])?, first);
+        runtime.block_on(async {
+            let rendered =
+                tokio::time::timeout(Duration::from_secs(5), html.wait_for(|s| s.contains(title)))
+                    .await
+                    .unwrap()
+                    .unwrap();
+            assert_eq!(rendered.as_str(), HtmlTarget::Preview.render(title));
+        });
+        assert_eq!(Arc::strong_count(editors[1].buffer.shared_text()), 1);
+    }
+    let other = &previews.tabs[editors[0].buffer.document_id()];
+    assert!(&other.version == editors[0].buffer.text_version());
     previews.sync(&editors[..1]);
     assert_eq!(previews.url(&editors[0]), Some(second));
     assert!(previews.url(&editors[1]).is_none());
