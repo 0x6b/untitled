@@ -901,7 +901,7 @@ fn japanese_display_maps_wrapped_preedits_back_to_each_document_caret() {
     };
     assert!(e.japanese_key(K::F(2), KeyModifiers::NONE));
     e.buffer.spans = Spans {
-        ranges: vec![(1, 1), (5, 5), (11, 11)],
+        ranges: [(1, 1), (5, 5), (11, 11)].as_slice().into(),
         primary: 1,
         ..Default::default()
     };

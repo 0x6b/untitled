@@ -9,6 +9,7 @@ use helix_core::{
     Assoc, Range, Rope, Selection, Transaction,
     graphemes::{ensure_grapheme_boundary_next, next_grapheme_boundary},
 };
+use smallvec::SmallVec;
 use unicode_segmentation::UnicodeSegmentation;
 use untitled_layout::{Cell, Layout};
 use untitled_text::{ByteEdit, ResolvedRange, Utf16Range};
@@ -320,7 +321,7 @@ impl Buffer {
         self.undo.back_mut().unwrap().next = self.spans.clone();
         let mut changes = tx.changes_iter().peekable();
         let mut rebuilt = None;
-        let mut ranges = Vec::new();
+        let mut ranges = SmallVec::<[ByteEdit; 1]>::new();
         let (mut prev, mut out) = (0, 0);
         while let Some((start, end, insert)) = changes.next() {
             let (start, end) = (original.char_to_byte(start), original.char_to_byte(end));

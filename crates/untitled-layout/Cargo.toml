@@ -5,6 +5,7 @@ edition = "2024"
 license.workspace = true
 
 [dependencies]
+smallvec.workspace = true
 unicode-segmentation.workspace = true
 unicode-width.workspace = true
 untitled-text.workspace = true

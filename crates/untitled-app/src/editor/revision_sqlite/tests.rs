@@ -340,7 +340,7 @@ fn workspace_positions_follow_tabs_until_the_next_edit() -> Result<()> {
     session.persist(&db)?;
     let mut session = Session::restore(&db)?;
     assert_eq!(session.tabs[0].buffer.head(), 3);
-    assert_eq!(session.active().buffer.spans.ranges, [(2, 1), (4, 5)]);
+    assert_eq!(session.active().buffer.spans.ranges.as_slice(), [(2, 1), (4, 5)]);
     assert_eq!(session.active().buffer.spans.primary, 1);
     assert_eq!(session.active().top, 2);
     session.panes.select(0);

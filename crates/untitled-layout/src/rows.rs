@@ -5,6 +5,7 @@ use std::{
     rc::Rc,
 };
 
+use smallvec::SmallVec;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 use untitled_text::ByteEdit;
@@ -315,7 +316,7 @@ impl RowIndex {
             return;
         }
         let rows = Rc::make_mut(&mut self.rows);
-        let mut replacement = Vec::new();
+        let mut replacement = SmallVec::<[RowStart; 2]>::new();
         let mut first = None;
         let mut last = 0;
         let mut delta = RowDelta::default();

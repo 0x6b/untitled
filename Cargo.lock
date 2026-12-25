@@ -10151,6 +10151,7 @@ version = "0.14.0"
 dependencies = [
  "helix-core",
  "serde",
+ "smallvec",
  "tree-sitter",
  "tree-sitter-md",
  "unicode-segmentation",
@@ -10241,6 +10242,7 @@ version = "0.14.0"
 dependencies = [
  "helix-core",
  "serde",
+ "smallvec",
  "untitled-text",
  "uuid",
 ]
@@ -10281,6 +10283,7 @@ version = "0.14.0"
 name = "untitled-layout"
 version = "0.14.0"
 dependencies = [
+ "smallvec",
  "unicode-segmentation",
  "unicode-width 0.2.3",
  "untitled-text",

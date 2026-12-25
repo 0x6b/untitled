@@ -2,6 +2,7 @@ use std::{iter::from_fn, mem::swap, sync::Arc};
 
 use helix_core::{Assoc, ChangeSet, Range, Rope, Selection};
 use serde::{Deserialize, Serialize};
+use smallvec::SmallVec;
 use uuid::Uuid;
 
 use super::Origins;
@@ -9,13 +10,14 @@ use super::Origins;
 // The UI, IME and persisted drafts use UTF-8 byte offsets. Convert only at the core boundary.
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Spans {
-    pub ranges: Vec<(usize, usize)>,
+    pub ranges: SmallVec<[(usize, usize); 1]>,
     pub primary: usize,
     #[serde(skip)]
-    pub visual: Vec<Option<(u32, u32)>>,
+    pub visual: SmallVec<[Option<(u32, u32)>; 1]>,
 }
 impl Spans {
     pub fn bytes(&self) -> usize {
+        // Keep the undo budget independent of whether a selection spills to the heap.
         size_of_val(self.ranges.as_slice()) + size_of_val(self.visual.as_slice())
     }
     pub fn capture(doc: &Rope, sel: &Selection) -> Self {

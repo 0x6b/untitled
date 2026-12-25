@@ -1721,7 +1721,7 @@ mod line_command_tests {
     fn editor(text: &str, ranges: &[(usize, usize)], primary: usize) -> Editor {
         let mut buffer = Buffer::new(text.to_owned().into());
         buffer.spans = Spans {
-            ranges: ranges.to_vec(),
+            ranges: ranges.into(),
             primary,
             ..Default::default()
         };
@@ -1792,7 +1792,7 @@ mod line_command_tests {
             keys(&mut e, "r");
             e.key(key);
             assert!(e.pending() == Pending::None);
-            assert_eq!(e.buffer.spans.ranges, [(0, 1), (3, 3)]);
+            assert_eq!(e.buffer.spans.ranges.as_slice(), [(0, 1), (3, 3)]);
         }
         keys(&mut e, "r猫");
         assert_eq!(e.buffer.text(), "猫bc");
@@ -1816,7 +1816,7 @@ mod line_command_tests {
         keys(&mut e, "!printf 猫");
         e.key(K::Enter);
         assert_eq!(e.buffer.text(), "猫a 猫b");
-        assert_eq!(e.buffer.spans.ranges, [(0, 3), (8, 5)]);
+        assert_eq!(e.buffer.spans.ranges.as_slice(), [(0, 3), (8, 5)]);
         assert_eq!(e.buffer.spans.primary, 1);
     }
 
@@ -1869,7 +1869,7 @@ mod line_command_tests {
         let mut e = editor("1a\nx2\r\n3b\n 4", &[(0, 1)], 0);
         keys(&mut e, r"%s^\d");
         e.key(K::Enter);
-        assert_eq!(e.buffer.spans.ranges, [(0, 1), (7, 8)]);
+        assert_eq!(e.buffer.spans.ranges.as_slice(), [(0, 1), (7, 8)]);
     }
 
     #[test]
@@ -1886,7 +1886,7 @@ mod line_command_tests {
         e.key(K::Backspace);
         assert_eq!(e.regex_placeholder(), Some(r"\bfoo\b"));
         e.key(K::Enter);
-        assert_eq!(e.buffer.spans.ranges, [(0, 3), (11, 14)]);
+        assert_eq!(e.buffer.spans.ranges.as_slice(), [(0, 3), (11, 14)]);
     }
 
     #[test]
@@ -1902,7 +1902,7 @@ mod line_command_tests {
             }
             assert_eq!(e.regex_placeholder(), Some(r"\bfoo\b"));
             e.key(K::Enter);
-            assert_eq!(e.buffer.spans.ranges, expected);
+            assert_eq!(e.buffer.spans.ranges.as_slice(), expected);
         }
     }
 
@@ -2035,7 +2035,7 @@ mod line_command_tests {
         for _ in levels {
             assert!(e.modified_key(K::Down, KeyModifiers::ALT));
         }
-        assert_eq!(e.buffer.spans.ranges, ranges);
+        assert_eq!(e.buffer.spans.ranges.as_slice(), ranges);
         assert_eq!(e.buffer.spans.primary, 1);
     }
 
@@ -2045,9 +2045,9 @@ mod line_command_tests {
         keys(&mut e, "dghg.");
         assert_eq!(e.buffer.head, 2); // abc, at the former 犬 after both deletions.
         keys(&mut e, "ug.");
-        assert_eq!(e.buffer.spans.ranges, [(1, 4), (5, 8)]); // No older revision.
+        assert_eq!(e.buffer.spans.ranges.as_slice(), [(1, 4), (5, 8)]); // No older revision.
         keys(&mut e, "Ughvg.");
-        assert_eq!(e.buffer.spans.ranges, [(0, 3)]);
+        assert_eq!(e.buffer.spans.ranges.as_slice(), [(0, 3)]);
     }
 
     #[test]
@@ -2058,7 +2058,7 @@ mod line_command_tests {
         e.rows = 4;
         keys(&mut e, "vzz");
         assert_eq!(e.top, 5); // Cursor at column 12: visual row 6, upper middle row 1.
-        assert_eq!(e.buffer.spans.ranges, ranges);
+        assert_eq!(e.buffer.spans.ranges.as_slice(), ranges);
         assert_eq!(e.buffer.spans.primary, 1);
         assert!(e.mode() == Mode::Select);
     }
@@ -2161,9 +2161,9 @@ mod line_command_tests {
     fn extend_lines_counts_partial_and_full_selections_separately() {
         let mut e = editor("aa\nb\nc\ndd\ne\n", &[(2, 1), (7, 10)], 1);
         keys(&mut e, "2x");
-        assert_eq!(e.buffer.spans.ranges, [(0, 5), (7, 12)]);
+        assert_eq!(e.buffer.spans.ranges.as_slice(), [(0, 5), (7, 12)]);
         keys(&mut e, "x");
-        assert_eq!(e.buffer.spans.ranges, [(0, 7), (7, 12)]);
+        assert_eq!(e.buffer.spans.ranges.as_slice(), [(0, 7), (7, 12)]);
         assert_eq!(e.buffer.spans.primary, 1);
     }
 
@@ -2223,7 +2223,7 @@ mod line_command_tests {
             e.key(K::Esc);
             keys(&mut e, "u");
             assert_eq!(e.buffer.text(), original);
-            assert_eq!(e.buffer.spans.ranges, ranges);
+            assert_eq!(e.buffer.spans.ranges.as_slice(), ranges);
             assert_eq!(e.buffer.spans.primary, 1);
         }
     }
@@ -2243,7 +2243,10 @@ mod line_command_tests {
     fn copy_selections_skips_short_rows_and_preserves_visual_columns_and_direction() {
         let mut e = editor("\tab\nx\n猫cd\n  ef", &[(0, 1), (3, 1)], 1);
         keys(&mut e, "2C");
-        assert_eq!(e.buffer.spans.ranges, [(0, 1), (3, 1), (4, 5), (6, 9), (11, 9), (16, 14)]);
+        assert_eq!(
+            e.buffer.spans.ranges.as_slice(),
+            [(0, 1), (3, 1), (4, 5), (6, 9), (11, 9), (16, 14)]
+        );
         assert_eq!(e.buffer.spans.primary, 5);
     }
 
@@ -2264,7 +2267,7 @@ mod line_command_tests {
     fn copy_multiline_selection_steps_by_its_height() {
         let mut e = editor("ab\ncd\nef\ngh\nij", &[(1, 4)], 0);
         keys(&mut e, "9C");
-        assert_eq!(e.buffer.spans.ranges, [(1, 4), (7, 10)]);
+        assert_eq!(e.buffer.spans.ranges.as_slice(), [(1, 4), (7, 10)]);
         assert_eq!(e.buffer.spans.primary, 1);
     }
 }
