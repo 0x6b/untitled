@@ -147,6 +147,7 @@ commands!(GuiCommand {
     CopyMessage: "copy-chat-message",
     ReadChat: "read-chat",
     ToggleTerminal: "toggle-terminal",
+    EditDiagram: "edit-diagram",
     Quote: "quote",
     Lint: "lint",
     LintProject: "lint-project",

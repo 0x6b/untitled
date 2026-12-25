@@ -184,6 +184,7 @@ impl Workspace {
             return;
         }
         match command {
+            EditDiagram => self.open_diagram(tx),
             RevealFile => {
                 let i = session.panes.active();
                 self.reveal_file(i);
@@ -311,14 +312,17 @@ impl Workspace {
             return;
         }
         let session = self.session.get_mut();
-        let mut prompt = if self.chat_focused {
+        let diagram = self.diagram.is_some();
+        let mut prompt = if let Some(d) = &mut self.diagram {
+            d.label.as_mut().map(|label| &mut label.ime.input)
+        } else if self.chat_focused {
             self.chat.prompt_mut()
         } else if self.sidebar_focus == Some(SidebarFocus::Files) {
             self.browser.editing_filter.as_deref_mut()
         } else {
             None
         };
-        let ed = if self.chat_focused || self.sidebar_focus.is_some() {
+        let ed = if diagram || self.chat_focused || self.sidebar_focus.is_some() {
             prompt.as_deref_mut()
         } else if self.terminal.get_mut().focused() {
             None
@@ -346,7 +350,12 @@ impl Workspace {
                     None => session.japanese_key(key, Mods::NONE),
                 }
         {
-            self.changed(tx);
+            if let Some(label) = self.diagram.as_mut().and_then(|d| d.label.as_deref_mut()) {
+                label.ime.sync(&mut label.edit);
+                tx.instant();
+            } else {
+                self.changed(tx);
+            }
         }
     }
 
@@ -374,15 +383,18 @@ impl Workspace {
     }
 
     pub fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.shift_tap == ShiftTap::Armed {
+            self.shift_tap = ShiftTap::Cancelled;
+        }
+        if self.diagram.is_some() {
+            return self.diagram_key(ev, tx);
+        }
         if self.lightbox.is_some() {
             if ev.key == Key::Escape {
                 self.lightbox = None;
                 tx.instant();
             }
             return true;
-        }
-        if self.shift_tap == ShiftTap::Armed {
-            self.shift_tap = ShiftTap::Cancelled;
         }
         if self.editor_menu.is_some() || self.panels.workspace_menu || self.panels.network_menu {
             return false;
