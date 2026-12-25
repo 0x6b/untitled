@@ -22,6 +22,7 @@ use untitled_store::{
     self as store, Checkpoint, Document, Graph, bound_document, has_binding, invalid_graph, load,
     save,
 };
+#[cfg(test)]
 use untitled_sync::path_to;
 use untitled_workspace::local_document;
 use uuid::Uuid;
@@ -407,24 +408,31 @@ pub(super) fn decode_editor(state: &[u8]) -> Result<Editor> {
     Ok(editor)
 }
 
-fn restore_editor(doc: Document, graph: &Graph, database: &Path) -> Result<Editor> {
+fn restore_editor(doc: Document, graph: Graph, database: &Path) -> Result<Editor> {
     let mut e = decode_editor(&doc.state)?;
     e.attach_history(doc, graph, database)?;
     Ok(e)
 }
 
 impl Editor {
-    fn attach_history(&mut self, doc: Document, graph: &Graph, database: &Path) -> Result<()> {
+    fn attach_history(&mut self, doc: Document, mut graph: Graph, database: &Path) -> Result<()> {
         // Preserve the live memory cap; the database still holds older steps.
-        let mut undo = VecDeque::new();
+        let mut undo = VecDeque::with_capacity(graph.len().min(doc.undo_len.max(0) as usize));
         let mut head = doc.current;
         for _ in 0..doc.undo_len {
-            let revision = graph.get(&head).ok_or_else(invalid_graph)?;
-            undo.push_front(revision.clone());
+            let revision = graph.remove(&head).ok_or_else(invalid_graph)?;
             head = revision.ids.1;
+            undo.push_front(revision);
+        }
+        let mut redo = VecDeque::new();
+        let mut tip = doc.active_tip;
+        while tip != doc.current {
+            let revision = graph.remove(&tip).ok_or_else(invalid_graph)?;
+            tip = revision.ids.1;
+            redo.push_back(revision);
         }
         self.buffer.undo = undo;
-        self.buffer.redo = path_to(graph, doc.active_tip, doc.current)?;
+        self.buffer.redo = redo;
         // Reopening an archived tab must clear its closed flag even without edits.
         let prepared = (!doc.closed).then(|| {
             let state = CheckpointKind::Sqlite.capture(self);
@@ -463,7 +471,7 @@ pub(super) fn reopen_file(path: &Path, mut editor: Editor) -> Result<Editor> {
         doc.current = doc.disk;
         doc.active_tip = doc.disk;
         doc.undo_len = if same_disk { doc.disk_undo_len } else { 0 };
-        previous.attach_history(doc, &graph, path)?;
+        previous.attach_history(doc, graph, path)?;
         let journal = previous.journal.take().unwrap();
         if same_disk {
             editor.journal = Some(journal);
@@ -522,22 +530,18 @@ pub(super) fn recover_document(path: &Path, id: &str) -> Result<Editor> {
     if !path.try_exists()? {
         return Err(Error::other("No SQLite history to recover"));
     }
-    let (doc, graph) = store::document(path, id)?;
+    let (doc, mut graph) = store::document(path, id)?;
     if !doc.closed {
         return Err(Error::other("Document is not closed"));
     }
-    let current = doc.current;
-    let mut editor = restore_editor(doc, &graph, path)?;
+    let mut editor = decode_editor(&doc.state)?;
     if editor.path.as_os_str().is_empty() {
         // Scratch and detached GhostText start from the empty root. Use the
         // saved head: a newer revision number may belong to another branch.
-        let mut redo = path_to(&graph, current, 0)?;
-        editor.buffer.restore_text(
-            Revision::replay(redo.make_contiguous(), String::new(), HistoryDirection::Redo)
-                .ok_or_else(invalid_graph)?
-                .into(),
-        );
+        let steps = route(&graph, 0, doc.current)?;
+        editor.buffer.restore_text(replay(&mut graph, &steps, String::new())?.into());
     }
+    editor.attach_history(doc, graph, path)?;
     if !editor.buffer.validate_history() {
         return Err(invalid_graph());
     }

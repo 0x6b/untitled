@@ -694,7 +694,7 @@ fn move_legacy_session(path: &Path) -> Result<()> {
 pub fn load<W: DeserializeOwned, T>(
     path: &Path,
     tab_ids: impl FnOnce(&mut W) -> Vec<String>,
-    restore: impl Fn(Document, &Graph, &Path) -> Result<T>,
+    restore: impl Fn(Document, Graph, &Path) -> Result<T>,
 ) -> Result<Option<(W, Vec<T>)>> {
     if !path.try_exists()? {
         for suffix in ["-wal", "-shm", "-journal"] {
@@ -739,7 +739,7 @@ pub fn load<W: DeserializeOwned, T>(
             let doc = Document::get_by_id(&mut tx, &id).await.map_err(Error::other)?;
             let graph =
                 active_graph(&mut tx, &id, doc.active_tip, doc.current, doc.undo_len).await?;
-            editors.push(restore(doc, &graph, path)?);
+            editors.push(restore(doc, graph, path)?);
         }
         tx.commit().await.map_err(Error::other)?;
         Ok(Some((staged, editors)))
