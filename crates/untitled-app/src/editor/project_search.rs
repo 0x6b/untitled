@@ -99,14 +99,12 @@ fn local_scan(
                     }
                 });
                 for hit in first.into_iter().chain(rest).take(PAGE) {
-                    let Hit { path, line, column, snippet, highlight } = hit?;
-                    page.push((path.as_os_str().to_owned(), line, column, snippet, highlight));
+                    page.push(hit?);
                 }
                 Ok((done, page))
             })?;
-            for (path, line, column, snippet, highlight) in rows {
-                let path = PathBuf::from(path).into();
-                if !send(Hit { path, line, column, snippet, highlight }) {
+            for hit in rows {
+                if !send(hit) {
                     return Ok(());
                 }
             }

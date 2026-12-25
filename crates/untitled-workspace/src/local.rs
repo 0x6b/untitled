@@ -11,7 +11,7 @@ use rmcp::{
     service::{RunningService, ServiceRole},
     transport::{Transport, async_rw::AsyncRwTransport},
 };
-use serde::{Serialize, de::DeserializeOwned};
+use serde::Serialize;
 use serde_json::{from_str, value::RawValue};
 use tokio::{
     io::{DuplexStream, duplex, split},
@@ -78,7 +78,7 @@ impl TurnTools {
 
 /// Run a local picker request on its calling thread. The handler can borrow an
 /// editor snapshot; neither it nor the channel is accessible to network peers.
-pub fn local_read<A: Serialize, R: Serialize + DeserializeOwned>(
+pub fn local_read<A: Serialize, R>(
     name: &str,
     arguments: A,
     handle: impl FnOnce(Request) -> Result<R>,
@@ -90,7 +90,7 @@ pub fn local_read<A: Serialize, R: Serialize + DeserializeOwned>(
 }
 
 /// Only the local editor can bind a document or a prepared checkpoint to a call.
-pub fn local_document<A: Serialize, R: Serialize + DeserializeOwned>(
+pub fn local_document<A: Serialize, R>(
     name: &str,
     arguments: A,
     handle: impl FnOnce(Request) -> Result<R>,
@@ -101,7 +101,7 @@ pub fn local_document<A: Serialize, R: Serialize + DeserializeOwned>(
     local_typed(name, arguments, handle)
 }
 
-fn local_typed<A: Serialize, R: Serialize + DeserializeOwned>(
+fn local_typed<A: Serialize, R>(
     name: &str,
     arguments: A,
     handle: impl FnOnce(Request) -> Result<R>,
@@ -116,17 +116,23 @@ fn local_typed<A: Serialize, R: Serialize + DeserializeOwned>(
         Some(connection) => connection,
         None => LocalConnection::new()?,
     };
-    let result = dispatch_local(
+    // Only the acknowledgement crosses the private wire. Keep the native result
+    // scoped to this call until the matching exchange has completed.
+    let mut result = None;
+    dispatch_local(
         &connection.runtime,
         name,
         invoke(&connection.client, call, false),
         connection.events.recv(),
-        |args| Output::json(handle(args)?),
+        |args| {
+            result = Some(handle(args)?);
+            Output::json(())
+        },
     )?
-    .json()?;
+    .json::<()>()?;
     // An incomplete exchange may still have a reply in flight. Cache only successes.
     CONNECTION.set(Some(connection));
-    Ok(result)
+    result.ok_or_else(|| ErrorKind::InvalidData.into())
 }
 
 struct LocalConnection {

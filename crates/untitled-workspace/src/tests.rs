@@ -54,14 +54,12 @@ fn local_reads_validate_before_dispatch_and_preserve_large_responses() -> Result
         assert!(local_read::<_, ()>(name, args, |_| panic!("unexpected dispatch")).is_err());
     }
     let args = json!({"project":"id", "query":"春"});
-    let response = json!(["春\n".repeat(32_768)]);
-    assert_eq!(
-        local_read("search", args.clone(), |received| {
-            assert_eq!(json!(received), args);
-            Ok(response.clone())
-        })?,
-        response
-    );
+    let response = "春\n".repeat(32_768);
+    let result = local_read("search", args.clone(), |received| {
+        assert_eq!(json!(received), args);
+        Ok(response.as_str())
+    })?;
+    assert!(std::ptr::eq(result, response.as_str()));
     Ok(())
 }
 

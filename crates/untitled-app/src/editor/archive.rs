@@ -33,17 +33,12 @@ pub fn read(db: &Path, id: &str, target: i64) -> Result<String> {
 /// Read (comparison base, revision) together for a local history row.
 pub fn read_pair(db: &Path, id: &str, parent: i64, revision: i64) -> Result<(String, String)> {
     let args = LocalHistory::Revision { document: id.into(), revision };
-    // Keep the comparison base local so only one manuscript crosses the response limit.
-    let mut before = String::new();
-    let after = local_document("history", args, |input| {
+    local_document("history", args, |input| {
         let Request::LocalHistory(LocalHistory::Revision { document, revision }) = input else {
             return Err(ErrorKind::InvalidData.into());
         };
-        let (base, text) = revision_sqlite::read(db, &document, parent, revision)?;
-        before = base;
-        Ok(text)
-    })?;
-    Ok((before, after))
+        revision_sqlite::read(db, &document, parent, revision)
+    })
 }
 
 pub fn history_rows(db: &Path, id: &str, path: &Path) -> Result<Vec<HistoryRow>> {
