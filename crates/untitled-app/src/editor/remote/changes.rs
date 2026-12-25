@@ -87,9 +87,10 @@ impl State {
         }
         // A reply may already be buffered when discovery removes a peer. Forget
         // refreshes by request ID, even if the peer returns before they drain.
-        // Keep writes and their verification, and finish IME work already on disk.
-        let keep =
-            |call: &Call| !call.background() || call.tool == Op::ImeMerge || online(&call.peer);
+        // Keep writes and their verification, and finish local merges already on disk.
+        let keep = |call: &Call| {
+            !call.background() || matches!(call.tool, Op::ImeMerge | Op::EdMerge) || online(&call.peer)
+        };
         self.queue.retain(keep);
         self.pending.retain(|_, call| keep(call));
         self.scratch_jobs.retain(|id, _| self.pending.contains_key(id));
@@ -103,9 +104,13 @@ impl State {
 impl Session {
     pub(super) fn refresh_peer(&mut self, peer: &str) {
         let mut calls = Vec::new();
+        if ED_SYNC.get().is_some() {
+            let known = self.network.ed_ack.get(peer).cloned();
+            calls.push(Call::background_for(peer, Op::EdSettings, Args::Known { known }));
+        }
         for tool in [Op::Projects, Op::Scratch, Op::Ime] {
             let args = if tool == Op::Scratch {
-                Args::Scratch { known: self.network.scratch_ack.get(peer).cloned() }
+                Args::Known { known: self.network.scratch_ack.get(peer).cloned() }
             } else {
                 Args::Empty {}
             };
@@ -152,7 +157,7 @@ impl Session {
             if !self.network.pending.values().chain(&self.network.queue).any(|c| {
                 c.peer == peer
                     && c.source == call.source
-                    && (c.tool == call.tool || (call.tool == Op::Ime && c.tool == Op::ImeMerge))
+                    && c.tool.refresh_tool() == call.tool
             }) {
                 self.network.queue.push_back(call);
             }
@@ -200,7 +205,7 @@ impl Session {
         for (id, closed, tabs) in
             once(active).chain(self.parked.iter().map(|w| (&w.id, w.closed, &w.tabs)))
         {
-            if !matches!(id, WorkspaceId::Project(_) | WorkspaceId::Scratch) {
+            if !matches!(id, WorkspaceId::Project(_) | WorkspaceId::Scratch | WorkspaceId::EdSkills) {
                 continue;
             }
             if closed {

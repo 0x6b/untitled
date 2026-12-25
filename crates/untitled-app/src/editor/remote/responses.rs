@@ -49,6 +49,20 @@ impl Session {
         if let Some(call) = self.network.pending.remove(&id) {
             return match result {
                 Ok(Response::Scratch(reply)) => self.receive_scratch(network, call, reply),
+                Ok(Response::EdSettings(Some(settings))) => {
+                    let started = self.ed_exchange().and_then(|(dir, exchange)| {
+                        if self.all_tabs().any(|ed| (ed.buffer.is_dirty() || ed.has_japanese_preedit())
+                            && ed.path.strip_prefix(&dir).ok().is_some_and(|p| settings.contains_key(&p.to_string_lossy().replace('\\', "/")))) {
+                            return Err(ErrorKind::WouldBlock.into());
+                        }
+                        network.background_response(move || {
+                            let digest = settings_digest(&settings)?;
+                            let (_, changed, conflicts) = exchange(&dir, Some(settings))?;
+                            Ok(Response::EdMerged(digest, changed, conflicts))
+                        })
+                    });
+                    self.track_merge(call, Op::EdMerge, started)
+                }
                 Ok(Response::Ime(snapshot)) => {
                     let started = self.ime_exchange(Some(snapshot)).and_then(|job| {
                         network.background_response(move || {

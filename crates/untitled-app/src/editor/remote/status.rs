@@ -16,12 +16,13 @@ pub(super) struct Check {
 pub(super) struct Activity {
     scratch: HashMap<String, Check>,
     ime: HashMap<String, Check>,
+    ed: HashMap<String, Check>,
     projects: HashMap<String, Check>,
 }
 
 impl Activity {
     pub(super) fn retain(&mut self, peers: &[(String, String)]) {
-        for checks in [&mut self.scratch, &mut self.ime, &mut self.projects] {
+        for checks in [&mut self.scratch, &mut self.ime, &mut self.ed, &mut self.projects] {
             checks.retain(|id, _| peers.iter().any(|(peer, _)| peer == id));
         }
     }
@@ -30,6 +31,7 @@ impl Activity {
         let checks = match tool {
             Op::Scratch => &mut self.scratch,
             Op::Projects => &mut self.projects,
+            Op::EdSettings => &mut self.ed,
             _ => &mut self.ime,
         };
         let check = checks.entry(peer).or_default();
@@ -168,7 +170,7 @@ impl Session {
     pub fn network_report(&self, network: &Network) -> NetworkReport {
         use untitled_network::Connection;
         let (connection, peers) = network.connection_summary();
-        let (scratch, ime) = self.sync_details(false);
+        let (scratch, ime, _) = self.sync_details(false);
         NetworkReport {
             connection: match connection {
                 Connection::Off => "off",
@@ -198,17 +200,18 @@ impl Session {
                 .filter(|_| !state.peers.is_empty())
                 .map_or(status.as_str(), |(local, _)| local)
         };
-        let (scratch, ime) = self.sync_details(true);
+        let (scratch, ime, ed) = self.sync_details(true);
         let mut rows = vec![
             ("Network".into(), local.to_owned(), None),
             ("Scratch".into(), scratch, None),
             ("IME".into(), ime, None),
+            ("Ed".into(), ed, None),
         ];
         self.append_operations(&mut rows);
         rows
     }
 
-    fn sync_details(&self, include_names: bool) -> (String, String) {
+    fn sync_details(&self, include_names: bool) -> (String, String, String) {
         let state = &self.network;
         let activity = &state.activity;
         let sync = |tool: Op, checks: &HashMap<String, Check>| {
@@ -219,8 +222,7 @@ impl Session {
             for (peer, label) in &state.peers {
                 let check = checks.get(peer);
                 let pending = state.pending.values().chain(&state.queue).any(|c| {
-                    &c.peer == peer
-                        && (c.tool == tool || (tool == Op::Ime && c.tool == Op::ImeMerge))
+                    &c.peer == peer && c.tool.refresh_tool() == tool
                 });
                 let mut detail = if pending {
                     "Checking…"
@@ -248,7 +250,12 @@ impl Session {
             }
             details.join("\n")
         };
-        (sync(Op::Scratch, &activity.scratch), sync(Op::Ime, &activity.ime))
+        let ed = if state.ed_conflicts > 0 {
+            format!("{} conflicts · /ed conflicts", state.ed_conflicts)
+        } else {
+            sync(Op::EdSettings, &activity.ed)
+        };
+        (sync(Op::Scratch, &activity.scratch), sync(Op::Ime, &activity.ime), ed)
     }
 
     fn append_operations(&self, rows: &mut Vec<(String, String, Option<NetworkAction>)>) {

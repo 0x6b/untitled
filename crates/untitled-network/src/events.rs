@@ -48,6 +48,8 @@ pub enum Response {
     Tree(ExplorerTree),
     Search(RemotePage),
     Ime(Snapshot),
+    EdSettings(Option<untitled_sync::settings::Settings>),
+    EdMerged(String, bool, usize),
     Paths(Vec<String>),
     Preview(Text),
     Copy(ProjectText),

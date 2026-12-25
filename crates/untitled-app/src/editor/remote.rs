@@ -47,6 +47,18 @@ type Assistant =
     fn(&Path, &Path, &Path, &str, untitled_workspace::Request) -> Result<AssistantReply>;
 static ASSISTANT: OnceLock<Assistant> = OnceLock::new();
 
+use untitled_sync::settings::Settings;
+type Exchange = fn(&Path, Option<Settings>) -> Result<(Settings, bool, usize)>;
+static ED_SYNC: OnceLock<Exchange> = OnceLock::new();
+
+fn settings_digest(settings: &Settings) -> Result<String> {
+    Ok(blake3::hash(&serde_json::to_vec(settings)?).to_string())
+}
+
+pub fn register_ed_sync(exchange: Exchange) {
+    let _ = ED_SYNC.set(exchange);
+}
+
 pub struct SessionIdentity<'a>(pub &'a Path);
 
 impl IdentityStore for SessionIdentity<'_> {
@@ -166,6 +178,8 @@ impl Call {
                 | Op::Scratch
                 | Op::Ime
                 | Op::ImeMerge
+                | Op::EdSettings
+                | Op::EdMerge
                 | Op::History
                 | Op::Notify
                 | Op::Reload
@@ -175,7 +189,10 @@ impl Call {
     }
 
     fn bulk_sync(&self) -> bool {
-        matches!(self.tool, Op::Scratch | Op::History | Op::Reload | Op::Ime | Op::ImeMerge)
+        matches!(
+            self.tool,
+            Op::Scratch | Op::History | Op::Reload | Op::Ime | Op::ImeMerge | Op::EdSettings | Op::EdMerge
+        )
     }
 }
 
@@ -290,6 +307,8 @@ impl Intent {
 
 #[derive(Default)]
 pub(super) struct State {
+    ed_changed: bool,
+    ed_conflicts: usize,
     pub projects: Vec<Project>,
     explorer: Option<(WorkspaceId, std::sync::Arc<[String]>)>,
     explorer_generation: i64,
@@ -315,6 +334,7 @@ pub(super) struct State {
     unconfirmed: Vec<Call>,
     history_ack: HashMap<String, i64>,
     scratch_ack: HashMap<String, String>,
+    ed_ack: HashMap<String, String>,
     activity: status::Activity,
     pub(super) scratch_generation: u64,
     scratch_jobs: HashMap<u64, (ScratchGuard, mpsc::Receiver<ScratchPlan>)>,
@@ -436,8 +456,30 @@ impl Session {
         self.sharing.is_some() && self.sharing == self.device_fingerprint()
     }
 
-    pub(super) const SHARING_SCOPE: &'static str =
-        "Open + Recent projects, Scratch, IME learned sentences and dictionary entries";
+    pub const SHARING_SCOPE: &'static str = "Open + Recent projects, Scratch, IME learned sentences and dictionary entries, and Ed settings (peers can change AI instructions automatically)";
+
+    pub fn take_ed_change(&mut self) -> bool {
+        std::mem::take(&mut self.network.ed_changed)
+    }
+
+    pub fn ed_resolved(&mut self, remaining: usize) {
+        self.network.ed_conflicts = remaining;
+        self.network.refresh = None;
+    }
+
+    fn ed_exchange(&self) -> Result<(PathBuf, Exchange)> {
+        if self.network.enabled != Some(true) {
+            return Err(ErrorKind::PermissionDenied.into());
+        }
+        let root = self
+            .skills_root
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_owned)
+            .or_else(|| dirs::config_dir().map(|p| p.join("untitled/ed")))
+            .ok_or_else(|| Error::other("No Ed directory"))?;
+        Ok((root, *ED_SYNC.get().ok_or(ErrorKind::Unsupported)?))
+    }
 
     pub fn login_network(&mut self, network: &mut Network, db: &Path) {
         if !self.sharing_enabled() && !self.network.confirm_login {

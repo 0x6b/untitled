@@ -155,6 +155,11 @@ pub struct History {
 }
 
 #[derive(Default, Deserialize, Serialize, JsonSchema)]
+pub struct EdSettings {
+    pub known: Option<String>,
+}
+
+#[derive(Default, Deserialize, Serialize, JsonSchema)]
 pub struct Scratch {
     /// Last merged digest from this peer. Omit for the first sync.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -308,6 +313,7 @@ pub enum Request {
     HistoryPage(HistoryPage),
     Scratch(Scratch),
     Ime {},
+    EdSettings(EdSettings),
     Ed(Ed),
     CommitStatus(CommitStatus),
     Commit(CommitDecision),
@@ -341,6 +347,7 @@ impl Request {
             Self::HistoryPage(_) => "history_page",
             Self::Scratch(_) => "scratch",
             Self::Ime {} => "ime",
+            Self::EdSettings(_) => "ed_settings",
             Self::Ed(_) => "ed",
             Self::CommitStatus(_) => "commit_status",
             Self::Commit(_) => "commit",

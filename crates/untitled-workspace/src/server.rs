@@ -35,8 +35,8 @@ use crate::{
     approval::{decision, offer, resume},
     protocol::{CHANGED, VERSION, info},
     requests::{
-        Commit, CommitDecision, CommitStatus, CreateFile, Ed, File, Files, History, LocalHistory,
-        MoveFile, PasteImage, Read, Request,
+        Commit, CommitDecision, CommitStatus, CreateFile, Ed, EdSettings, File, Files, History,
+        LocalHistory, MoveFile, PasteImage, Read, Request,
         Request::{Ime, Projects},
         Review, Revision, Save, Scratch, Search, Versions,
     },
@@ -197,6 +197,12 @@ impl Workspace {
     #[tool(annotations(read_only_hint = true))]
     async fn ime(&self) -> CallToolResult {
         self.dispatch(Ime {}).await
+    }
+
+    /// Fetch saved Ed settings and their revision clocks from a consenting peer.
+    #[tool(annotations(read_only_hint = true))]
+    async fn ed_settings(&self, Parameters(input): Parameters<EdSettings>) -> CallToolResult {
+        self.dispatch(Request::EdSettings(input)).await
     }
 
     #[doc = include_str!("tools/ed.md")]

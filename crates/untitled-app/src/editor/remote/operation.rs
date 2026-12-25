@@ -31,10 +31,20 @@ pub(super) enum Op {
     Scratch,
     Ime,
     ImeMerge,
+    EdSettings,
+    EdMerge,
     Notify,
 }
 
 impl Op {
+    pub(super) fn refresh_tool(self) -> Self {
+        match self {
+            Self::ImeMerge => Self::Ime,
+            Self::EdMerge => Self::EdSettings,
+            other => other,
+        }
+    }
+
     // These names also appear in local operation receipts.
     pub(super) fn name(self) -> &'static str {
         match self {
@@ -62,6 +72,8 @@ impl Op {
             Self::Scratch => "scratch",
             Self::Ime => "ime",
             Self::ImeMerge => "ime-merge",
+            Self::EdSettings => "ed_settings",
+            Self::EdMerge => "ed-merge",
             Self::Notify => "notify",
         }
     }
@@ -85,7 +97,7 @@ impl Call {
                 return call(pages.clone(), network, self);
             }
             Op::Notify => return network.notify_changed(&self.peer),
-            Op::ImeMerge => return Err(Error::other("IME merge is a local job")),
+            Op::ImeMerge | Op::EdMerge => return Err(Error::other("Merge is a local job")),
             _ => {}
         }
         match self.prepare.take() {

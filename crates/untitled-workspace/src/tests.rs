@@ -342,6 +342,7 @@ async fn remote_catalog_advertises_only_peer_tools_and_checks_arguments() -> Res
                 "commit_status",
                 "create",
                 "ed",
+                "ed_settings",
                 "files",
                 "history",
                 "history_page",

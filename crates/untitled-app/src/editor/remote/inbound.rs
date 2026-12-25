@@ -64,6 +64,12 @@ impl Session {
                 reply.run_json(move || pages.serve_page(&peer, args));
             }
             Request::Scratch(args) => run(reply, self.scratch_response(peer, args)),
+            Request::EdSettings(args) => run(reply, self.ed_exchange().map(|(dir, exchange)| {
+                move || {
+                    let (settings, _, _) = exchange(&dir, None)?;
+                    Ok((args.known != Some(settings_digest(&settings)?)).then_some(settings))
+                }
+            })),
             Request::Ime {} => run(
                 reply,
                 self.ime_exchange(None)

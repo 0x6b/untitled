@@ -38,7 +38,7 @@ pub(super) struct Image {
 #[serde(untagged)]
 pub(super) enum Args {
     Empty {},
-    Scratch {
+    Known {
         known: Option<String>,
     },
     Files {},
@@ -182,7 +182,7 @@ impl Call {
             _ => "local",
         };
         match &self.args {
-            Args::Search(_) | Args::Empty {} | Args::Scratch { .. } | Args::Ed(_) => {
+            Args::Search(_) | Args::Empty {} | Args::Known { .. } | Args::Ed(_) => {
                 arguments(&self.args)
             }
             Args::Complete { .. } => {
