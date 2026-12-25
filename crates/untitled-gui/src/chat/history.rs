@@ -9,7 +9,7 @@ use std::{
 use btw::marker;
 use io::Result;
 use owner::Owner;
-use rune::{AppHandle, TextEdit};
+use rune::AppHandle;
 use rune_kit::{Tree, TreeItem, TreeModel, TreeStyle};
 use untitled_assistant::ed::suggest_title;
 use untitled_workspace::EdReply;
@@ -36,8 +36,7 @@ enum Suggestion {
 
 #[derive(Default)]
 struct Rename {
-    input: Editor,
-    before_preedit: Option<TextEdit>,
+    ime: crate::input::FieldIme,
     confirmed: bool,
 }
 
@@ -186,19 +185,16 @@ impl History {
         if let Some(key) = self.tree.cursor().map(str::to_owned)
             && self.tree.begin_edit(&key, title)
         {
-            let mut rename = Box::<Rename>::default();
-            rename.input.set_mode(Mode::Files);
-            rename.input.rows = 12;
-            self.rename = Some(rename);
+            self.rename = Some(Box::default());
         }
     }
 
     pub(super) fn input(&self) -> Option<&Editor> {
-        Some(&self.rename.as_ref()?.input)
+        Some(&self.rename.as_ref()?.ime.input)
     }
 
     pub(super) fn input_mut(&mut self) -> Option<&mut Editor> {
-        Some(&mut self.rename.as_mut()?.input)
+        Some(&mut self.rename.as_mut()?.ime.input)
     }
 
     pub(super) fn paste(&mut self, value: &str) {
@@ -207,22 +203,9 @@ impl History {
         }
     }
 
-    // Rune owns the selection and undo. Show the built-in IME's
-    // uncommitted text over a snapshot so cancelling restores the selection.
     pub(super) fn sync_input(&mut self) {
         let (Some(rename), Some(edit)) = (&mut self.rename, self.tree.editor_mut()) else { return };
-        if let Some(before) = rename.before_preedit.take() {
-            *edit = before;
-        }
-        if !rename.input.cmd.is_empty() {
-            edit.insert(&take(&mut rename.input.cmd));
-        }
-        if let Some(marked) = rename.input.japanese_preedit() {
-            rename.before_preedit = Some(edit.clone());
-            let start = edit.range().0;
-            edit.insert(&marked);
-            edit.set_selection(start, edit.focus);
-        }
+        rename.ime.sync(edit);
     }
 }
 
@@ -253,7 +236,7 @@ impl Chat {
     pub fn rename_key(&mut self, session: &mut Session, key: K, mods: Mods, tx: &mut Tx) -> bool {
         let history = &mut self.0.as_mut().unwrap().history;
         let rename = history.rename.as_mut().unwrap();
-        let input = &mut rename.input;
+        let input = &mut rename.ime.input;
         let handled = session.japanese_prompt_key(input, key, mods);
         if handled || input.has_japanese_preedit() || !input.cmd.is_empty() {
             history.sync_input();
