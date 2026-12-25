@@ -7,6 +7,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+use helix_core::SmallVec;
 use ignore::WalkBuilder;
 #[cfg(test)]
 use serde::Deserialize;
@@ -73,6 +74,21 @@ pub(super) struct SearchCursor {
     files: BTreeMap<String, Option<Arc<String>>>,
     line: usize,
     byte: usize,
+}
+
+// Borrow up to 17 lines until the final join. Keep the match visible even
+// when the entire manuscript is on one line.
+fn search_preview(text: &str, byte: usize, snippet: &str) -> (String, usize) {
+    let mut lines: SmallVec<[&str; 17]> = text[..byte].lines().rev().take(8).collect();
+    lines.reverse();
+    let focus = lines.len();
+    lines.extend(text[byte..].lines().take(17 - focus));
+    for (i, s) in lines.iter_mut().enumerate() {
+        if s.len() > 512 {
+            *s = if i == focus { snippet } else { &s[..s.floor_char_boundary(512)] };
+        }
+    }
+    (lines.join("\n"), focus + 1)
 }
 
 #[cfg(test)]
@@ -568,25 +584,7 @@ impl Session {
                             return Ok(ListingResult::Page(page));
                         }
                         let hit = Hit::matched(Path::new(&name).into(), line, excerpt, range);
-                        let start = line.saturating_sub(8);
-                        // Keep previews bounded even when the entire manuscript
-                        // is on one line, without clipping away the match.
-                        let mut before = text[..byte].lines().rev().take(8).collect::<Vec<_>>();
-                        before.reverse();
-                        let preview = before
-                            .into_iter()
-                            .chain(text[byte..].lines())
-                            .take(17)
-                            .enumerate()
-                            .map(|(i, s)| {
-                                if i + start == line && s.len() > 512 {
-                                    hit.snippet.clone()
-                                } else {
-                                    s[..s.floor_char_boundary(512.min(s.len()))].to_owned()
-                                }
-                            })
-                            .collect::<Vec<_>>()
-                            .join("\n");
+                        let (preview, focus) = search_preview(&text, byte, &hit.snippet);
                         page.hits.push(RemoteHit {
                             path: name.clone(),
                             line,
@@ -594,7 +592,7 @@ impl Session {
                             snippet: hit.snippet,
                             highlight: hit.highlight,
                             preview,
-                            focus: line - start + 1,
+                            focus,
                         });
                     } else if excerpt.to_lowercase().contains(&lower) {
                         hits.push(format!(
@@ -839,6 +837,24 @@ mod tests {
         assert_eq!(next.hits[0].line, PAGE);
         assert_eq!(next.hits[0].preview, format!("{}猫末尾", "猫\n".repeat(8)));
         assert!(!next.more);
+        Ok(())
+    }
+
+    #[test]
+    fn picker_clips_long_context_at_character_boundaries_and_keeps_the_match() -> Result<()> {
+        let dir = temp_project()?;
+        let root = dir.path();
+        let mut session = Session::default();
+        session.open_folder(root)?;
+        let long = "犬".repeat(200);
+        fs::write(root.join("a.md"), format!("{long}\r\n{long}猫\r\n\r\n末尾"))?;
+        let page = session.serve_project(
+            "search",
+            &json!({"project":project_id(root),"query":"猫","offset":0}),
+        )?;
+        let hit = &page["hits"][0];
+        assert_eq!(hit["focus"], 2);
+        assert_eq!(hit["preview"], format!("{}\n{}猫\n\n末尾", "犬".repeat(170), "犬".repeat(16)));
         Ok(())
     }
 
