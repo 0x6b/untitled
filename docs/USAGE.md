@@ -708,6 +708,8 @@ Boxes with and without borders can both connect to other boxes. Each line of tex
 
 Use **Connect** to drag between the circles at the middle of two sides, or click inside two boxes to pick the sides automatically. The connector keeps those sides when the boxes move or resize. To change one end, drag its handle to another side of the same box. If there is no route, the original connection stays in place.
 
+Select a connector and drag a square handle to move a vertical segment left or right, or a horizontal segment up or down. Dragging the middle of a straight connector adds a detour. The circles stay attached to the boxes. Press <kbd>r</kbd> to restore automatic routing. Moving a box into the path allows the connector to route around it.
+
 Use **Line** to join two fixed points. Start or end a line on an existing stroke to create a branch. Select a line or connector to see its preview in the toolbar, for example `○──▶`. Click either end to choose its symbol, or the middle to choose the stroke.
 
 Select a box and drag a side, bottom edge or corner to set its minimum size. The box grows to fit its own text and shrinks back to that minimum. Drag an edge inward until it fits the text to restore automatic sizing on that axis. A label entered directly on a connector follows its route as it changes, keeping clear of bends and endpoints.

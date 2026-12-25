@@ -69,7 +69,7 @@ pub(super) enum Shape {
         min: Point,
     },
     // Unset sides are resolved once, on creation or when opening an older cache.
-    Connector(usize, usize, #[serde(default)] [Option<usize>; 2]),
+    Connector(usize, usize, #[serde(default)] [Option<usize>; 2], #[serde(default)] Vec<Point>),
     Line(Point, Point),
 }
 
@@ -127,6 +127,12 @@ fn direction(a: Point, b: Point) -> usize {
     STEP.iter().position(|&s| s == (b.0 - a.0, b.1 - a.1)).unwrap()
 }
 
+fn turns(path: &[Point]) -> impl Iterator<Item = usize> + '_ {
+    path.windows(3)
+        .enumerate()
+        .filter_map(|(n, w)| (w[0].0 != w[2].0 && w[0].1 != w[2].1).then_some(n + 1))
+}
+
 impl Grid {
     pub fn target(&self, p: Point) -> Option<(usize, Option<usize>)> {
         if let Some(&(i, _)) = self.cells.get(&p)
@@ -145,12 +151,50 @@ impl Grid {
 
     pub fn pin(&self, items: &mut [Item]) {
         for (&i, points) in &self.endpoints {
-            if let Shape::Connector(a, b, sides) = &mut items[i].shape {
+            if let Shape::Connector(a, b, sides, _) = &mut items[i].shape {
                 for (n, id) in [*a, *b].into_iter().enumerate() {
                     sides[n] = self.ports[&id].iter().position(|&p| p == points[n]);
                 }
             }
         }
+    }
+
+    pub fn bends(&self, i: usize) -> Vec<Point> {
+        let Some(path) = self.paths.get(&i) else { return Vec::new() };
+        turns(path).map(|n| path[n]).collect()
+    }
+
+    // A straight or L-shaped connector has no inner segment. Leave a short
+    // stub at each attached end so dragging can introduce a pair of turns.
+    pub fn handles(&self, i: usize) -> Vec<(Point, usize, bool)> {
+        let Some(path) = self.paths.get(&i) else { return Vec::new() };
+        let last = path.len() - 1;
+        let mut corners = vec![0];
+        corners.extend(turns(path));
+        corners.push(last);
+        let mut handles = Vec::new();
+        for (n, pair) in corners.windows(2).enumerate() {
+            let (a, b) = (pair[0], pair[1]);
+            if corners.len() >= 4 && (a == 0 || b == last) {
+                continue;
+            }
+            let lo = a + usize::from(a == 0);
+            let hi = b - usize::from(b == last);
+            if lo >= hi && (a == 0 || b == last) {
+                continue;
+            }
+            if let Some(k) = (lo..=hi)
+                .filter(|&k| {
+                    self.cells.get(&path[k]).is_some_and(|c| c.0 == i)
+                        && self.segments.get(&path[k]).is_some_and(|mask| mask.count_ones() == 2)
+                })
+                // Break midpoint ties in canvas order, independent of path direction.
+                .min_by_key(|&k| ((2 * k).abs_diff(a + b), path[k]))
+            {
+                handles.push((path[k], n, path[a].1 == path[b].1));
+            }
+        }
+        handles
     }
 
     pub fn overlaps_line(&self, i: usize, (l, t): Point, (r, b): Point) -> bool {
@@ -225,7 +269,7 @@ impl Grid {
         for (i, item) in items.iter().enumerate() {
             let path = match item.shape {
                 Shape::Node { .. } => continue,
-                Shape::Connector(a, b, sides) => {
+                Shape::Connector(a, b, sides, ref bends) => {
                     let Some((a, b)) = grid.ports.get(&a).zip(grid.ports.get(&b)) else {
                         grid.error.get_or_insert("Missing connector endpoint.");
                         continue;
@@ -257,7 +301,7 @@ impl Grid {
                         }
                         continue;
                     }
-                    grid.route(a, b, item, sides)
+                    grid.manual_route(a, b, sides, bends).or_else(|| grid.route(a, b, item, sides))
                 }
                 Shape::Line(a, b) if a != b && inside(a) && inside(b) => {
                     grid.route(&[a], &[b], item, [None; 2])
@@ -269,11 +313,10 @@ impl Grid {
                 if !item.text.is_empty() {
                     grid.place_on_path(i, item, &path);
                 }
-                if matches!(item.shape, Shape::Line(..)) {
-                    grid.paths.insert(i, path);
-                } else {
+                if matches!(item.shape, Shape::Connector(..)) {
                     grid.endpoints.insert(i, [path[0], *path.last().unwrap()]);
                 }
+                grid.paths.insert(i, path);
             } else {
                 grid.error.get_or_insert("No route. Leave space around the endpoints.");
             }
@@ -325,6 +368,57 @@ impl Grid {
             }
             x += width;
         }
+    }
+
+    // Keep the inner segments in place while the first and last follow their ports.
+    // If a box blocks this route, the automatic router can still find a detour.
+    fn manual_route(
+        &self,
+        starts: &[Point; 4],
+        ends: &[Point; 4],
+        sides: [Option<usize>; 2],
+        bends: &[Point],
+    ) -> Option<Vec<Point>> {
+        let [Some(from), Some(to)] = sides else { return None };
+        if bends.len() < 2 || bends.len() > (SIZE.0 * SIZE.1) as usize {
+            return None;
+        }
+        let start = *starts.get(from)?;
+        let end = *ends.get(to)?;
+        if !inside(start) || self.cells.contains_key(&start) || self.cells.contains_key(&end) {
+            return None;
+        }
+        let mut path = vec![start];
+        let mut seen = BTreeSet::from([start]);
+        let mut p = start;
+        for (n, mut q) in bends.iter().copied().chain([end]).enumerate() {
+            if n == 0 {
+                if from % 2 == 0 { q.1 = start.1 } else { q.0 = start.0 }
+            } else if n + 1 == bends.len() {
+                if to % 2 == 0 { q.1 = end.1 } else { q.0 = end.0 }
+            }
+            let horizontal = (from + n) % 2 == 0;
+            let aligned = if horizontal { p.1 == q.1 } else { p.0 == q.0 };
+            if !inside(q) || p == q || !aligned {
+                return None;
+            }
+            let delta = ((q.0 - p.0).signum(), (q.1 - p.1).signum());
+            if n == 0 && delta != STEP[from] || n == bends.len() && delta != STEP[(to + 2) % 4] {
+                return None;
+            }
+            while p != q {
+                p = (p.0 + delta.0, p.1 + delta.1);
+                if !seen.insert(p)
+                    || self.cells.contains_key(&p)
+                        && (p == q
+                            || self.segments.get(&p) != Some(&if horizontal { 10 } else { 5 }))
+                {
+                    return None;
+                }
+                path.push(p);
+            }
+        }
+        Some(path)
     }
 
     // A direction is part of the search state: a slightly longer approach can save a bend.

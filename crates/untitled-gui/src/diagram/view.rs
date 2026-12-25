@@ -162,6 +162,25 @@ impl Diagram {
             canvas = canvas.child(tile);
         }
         let endpoints = selected.and_then(|i| grid.endpoints.get(&i));
+        if self.tool == Tool::Select
+            && self.label.is_none()
+            && endpoints.is_some()
+            && let Some(i) = selected
+        {
+            for ((x, y), n, horizontal) in grid.handles(i) {
+                let (x, y) = (x - left, y - top);
+                if !(0..cols).contains(&x) || !(0..rows).contains(&y) {
+                    continue;
+                }
+                canvas = canvas.child(
+                    el().key(format!("bend-{n}"))
+                        .absolute((x as f32 + 0.5) * cell - 4., (y as f32 + 0.5) * line - 4.)
+                        .size(8., 8.)
+                        .fill(active)
+                        .cursor(if horizontal { Cursor::ResizeNs } else { Cursor::ResizeEw }),
+                );
+            }
+        }
         if self.tool == Tool::Connect || endpoints.is_some() && self.label.is_none() {
             let chosen = [self.anchor, self.target].map(|p| p.and_then(|q| grid.target(q)));
             for (&id, ports) in &grid.ports {
