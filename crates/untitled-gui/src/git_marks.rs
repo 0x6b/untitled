@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     cell::RefCell,
     collections::HashMap,
     ops::Range,
@@ -110,10 +111,14 @@ pub enum Row {
     DeletedAtEnd,
 }
 
+fn normalize(text: &str) -> Cow<'_, str> {
+    if text.contains("\r\n") { text.replace("\r\n", "\n").into() } else { text.into() }
+}
+
 fn rows(head: &str, buffer: &str) -> Rows {
-    let head = head.replace("\r\n", "\n");
-    let buffer = buffer.replace("\r\n", "\n");
-    let input = InternedInput::new(head.as_str(), buffer.as_str());
+    let head = normalize(head);
+    let buffer = normalize(buffer);
+    let input = InternedInput::new(head.as_ref(), buffer.as_ref());
     let mut diff = Diff::compute(Algorithm::Histogram, &input);
     diff.postprocess_lines(&input);
     let last = buffer.bytes().filter(|&b| b == b'\n').count();
@@ -205,6 +210,8 @@ fn gutter_tracks_only_the_current_text_against_head() {
     }
     assert!(changes.get(4).is_none());
     assert!(rows(head, head).0.is_empty());
+    assert!(rows("猫\r\n犬\n", "猫\n犬\n").0.is_empty());
+    assert!(rows("猫\r犬\n", "猫\n犬\n").get(0).is_some());
 }
 
 #[test]
