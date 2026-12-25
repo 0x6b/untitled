@@ -39,7 +39,7 @@ ts_control = { path = "vendor/tailscale-rs/ts_control" }
 ts_runtime = { path = "vendor/tailscale-rs/ts_runtime" }
 
 [workspace.package]
-version = "0.14.0"
+version = "0.15.0"
 license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
