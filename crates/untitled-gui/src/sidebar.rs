@@ -715,7 +715,9 @@ impl Browser {
 #[test]
 fn skills_explorer_opens_virtual_files_and_keeps_tabs_separate() {
     let dir = tempdir().unwrap();
-    let file = dir.path().join("session.sqlite");
+    // A config path can differ from the canonical path used for editor tabs.
+    create_dir(dir.path().join("nested")).unwrap();
+    let file = dir.path().join("nested/../session.sqlite");
     let session = Session::open_locked(&file, vec![], |_| {}).unwrap();
     let mut rt = app(session, file, None).headless_runtime((1120., 640.), Env::new(false, 1.));
     rt.frame(0.);
@@ -744,6 +746,18 @@ fn skills_explorer_opens_virtual_files_and_keeps_tabs_separate() {
     };
     switch(&mut rt, "Ed");
     assert!(rt.state.session.get_mut().tabs.is_empty());
+    click(&mut rt, "ED.md");
+    let ed = rt.state.session.get_mut().active();
+    assert!(!ed.path.exists());
+    assert_eq!(ed.buffer.text(), untitled_assistant::definitions::builtin_file("ED.md").unwrap());
+    panel_key(&mut rt, 'b');
+    assert_eq!(rt.state.session.get_mut().active().cmd, "", "{:?}", rt.state.current);
+    assert_eq!(rt.state.current, WorkspaceId::EdSkills);
+    assert!(rt.state.sidebar_focus == Some(SidebarFocus::Files));
+    panel_key(&mut rt, 'b');
+    assert!(rt.find("files-tree").is_none());
+    panel_key(&mut rt, 'b');
+    assert!(rt.state.sidebar_focus == Some(SidebarFocus::Files));
     click(&mut rt, "skills");
     click(&mut rt, "skills/translate");
     click(&mut rt, "skills/translate/SKILL.md");
@@ -780,11 +794,7 @@ fn skills_explorer_opens_virtual_files_and_keeps_tabs_separate() {
             .as_ref()
             .is_some_and(|p| p.path.ends_with("USAGE.md"))
     );
-    assert_eq!(rt.state.session.get_mut().tabs.len(), 1);
-    click(&mut rt, "ED.md");
-    let ed = rt.state.session.get_mut().active();
-    assert!(!ed.path.exists());
-    assert_eq!(ed.buffer.text(), untitled_assistant::definitions::builtin_file("ED.md").unwrap());
+    assert_eq!(rt.state.session.get_mut().tabs.len(), 2);
     click(&mut rt, "PREFERENCES.md");
     let before = rt.state.definitions.as_ref().unwrap().turn(None).unwrap();
     rt.update(|s, tx| {

@@ -24,7 +24,7 @@ use untitled_app::{
         DocumentId, Pending,
         presentation::TabOrder,
         remote::SessionIdentity,
-        session::{LastTab, Session, WorkspaceId},
+        session::{LastTab, Session, WorkspaceId, absolute},
     },
     watch::sync,
 };
@@ -354,9 +354,11 @@ pub(super) fn app(
     // Color and cursor boundaries can isolate kanji from the kana Rune uses to infer Japanese.
     set_language(Some("ja"));
     #[cfg(not(test))]
-    let ed_dir = config_dir().map(|dir| dir.join("untitled/ed"));
+    let config = config_dir().map(|dir| dir.join("untitled"));
     #[cfg(test)]
-    let ed_dir = file.parent().filter(|p| p.is_absolute()).map(|dir| dir.join("ed"));
+    let config = file.parent().filter(|p| p.is_absolute()).map(PathBuf::from);
+    // Match editor tab paths while leaving the Ed directory itself for link validation.
+    let ed_dir = config.map(|dir| absolute(&dir).unwrap_or(dir).join("ed"));
     if let Some(dir) = &ed_dir {
         session.set_skills_root(dir.join("skills"));
     }
