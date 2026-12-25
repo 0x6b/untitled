@@ -32,6 +32,12 @@ use crate::{
     ed::{Source, ToolResult, tool_error},
 };
 
+pub mod sync;
+
+pub fn builtin_file(path: &str) -> Option<&'static str> {
+    FILES.iter().find_map(|&(name, body)| (name == path).then_some(body))
+}
+
 #[derive(Deserialize)]
 struct Header {
     name: String,
@@ -81,6 +87,7 @@ struct Catalog {
 pub struct Definitions {
     directory: PathBuf,
     catalog: Result<Arc<Catalog>, String>,
+    updated: std::collections::BTreeSet<String>,
 }
 
 const HELP_REFERENCES: &[(&str, &str)] = &[
@@ -119,7 +126,7 @@ pub struct RestoreFile {
 
 impl RestoreFile {
     pub fn removes_override(&self) -> bool {
-        self.relative.ends_with("/SKILL.md")
+        self.relative == "ED.md" || self.relative.ends_with("/SKILL.md")
     }
 
     pub fn default_text(&self) -> &'static str {
@@ -161,8 +168,23 @@ impl RestoreFile {
 
 impl Definitions {
     pub fn open(directory: PathBuf) -> Self {
+        let _guard = sync::LOCK.lock().unwrap();
+        let mut defs = Self::open_locked(directory);
+        defs.check_builtins();
+        defs
+    }
+
+    fn open_locked(directory: PathBuf) -> Self {
         let catalog = initialize(&directory).and_then(|()| load(&directory));
-        Self { directory, catalog }
+        Self { directory, catalog, updated: Default::default() }
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.directory
+    }
+
+    pub fn builtin_updated(&self, path: &str) -> bool {
+        self.updated.contains(path)
     }
 
     pub fn directory(&self) -> Result<&Path, String> {
@@ -176,8 +198,23 @@ impl Definitions {
         self.catalog.as_ref().err().map(String::as_str)
     }
 
+    pub fn guidance_file(&self, name: &str) -> Result<SkillFile, String> {
+        if !matches!(name, "ED.md" | "PREFERENCES.md") {
+            return Err("Unknown guidance file".into());
+        }
+        let path = self.directory()?.join(name);
+        let contents = if exists(&path)? {
+            Cow::Owned(text(&path, &mut (1024 * 1024))?)
+        } else {
+            Cow::Borrowed(builtin_file(name).unwrap_or_default())
+        };
+        Ok(SkillFile { path: Some(path), text: contents })
+    }
+
     pub fn reload(&mut self) -> Result<(), String> {
+        let _guard = sync::LOCK.lock().unwrap();
         self.catalog = Ok(load(&self.directory)?);
+        self.check_builtins();
         Ok(())
     }
 
@@ -221,15 +258,31 @@ impl Definitions {
     }
 
     pub fn restore(&mut self, confirmed: &Restore) -> Result<(), String> {
+        let _guard = sync::LOCK.lock().unwrap();
         if self.restore_plan(confirmed.scope.clone())? != *confirmed {
             return Err("Ed files changed. Review the changes again.".into());
         }
+        self.apply_files(
+            &confirmed.files,
+            |file| {
+                (!confirmed.removes_resource() && !file.removes_override()).then_some(file.content)
+            },
+            || Ok(()),
+        )
+    }
+
+    fn apply_files<'a>(
+        &mut self,
+        files: &[RestoreFile],
+        contents: impl Fn(&RestoreFile) -> Option<&'a str>,
+        commit: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
         // Keep backups outside skills/ so the normal loader can validate the full result.
         let dir = absolute(self.directory()?).map_err(|e| e.to_string())?;
         let mut applied = Vec::new();
         let mut created = Vec::new();
         let result = (|| {
-            for file in &confirmed.files {
+            for file in files {
                 let error = |e| format!("{}: {e}", file.relative);
                 let stage = |bytes: &[u8]| {
                     let mut temp = NamedTempFile::new_in(&dir).map_err(error)?;
@@ -237,9 +290,7 @@ impl Definitions {
                     Ok::<_, String>(temp)
                 };
                 let backup = file.previous.as_deref().map(stage).transpose()?;
-                let staged = (!confirmed.removes_resource() && !file.removes_override())
-                    .then(|| stage(file.content.as_bytes()))
-                    .transpose()?;
+                let staged = contents(file).map(|s| stage(s.as_bytes())).transpose()?;
                 let mut parent = dir.clone();
                 for part in Path::new(&file.relative).parent().unwrap() {
                     parent.push(part);
@@ -263,7 +314,11 @@ impl Definitions {
                 }
                 applied.push((&file.path, backup));
             }
-            self.reload()
+            let catalog = load(&dir)?;
+            commit()?;
+            self.catalog = Ok(catalog);
+            self.check_builtins();
+            Ok::<_, String>(())
         })();
         if let Err(error) = result {
             let mut failures = Vec::new();
@@ -541,7 +596,7 @@ fn initialize(dir: &Path) -> Result<(), String> {
     create_dir_all(parent).map_err(error)?;
     let staged = tempdir_in(parent).map_err(error)?;
     for &(relative, content) in FILES {
-        if relative.ends_with("/SKILL.md") {
+        if relative == "ED.md" || relative.ends_with("/SKILL.md") {
             continue;
         }
         let path = staged.path().join(relative);
@@ -675,10 +730,24 @@ fn validate_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn empty_tree(dir: &Path) -> Result<bool, String> {
+    for path in entries(dir)? {
+        if !exists(&path)? || !path.is_dir() || !empty_tree(&path)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn load(dir: &Path) -> Result<Arc<Catalog>, String> {
     exists(dir)?;
     let mut remaining = 1024 * 1024;
-    let mut guidance = text(&dir.join("ED.md"), &mut remaining)?;
+    let policy = dir.join("ED.md");
+    let mut guidance = if exists(&policy)? {
+        text(&policy, &mut remaining)?
+    } else {
+        builtin_file("ED.md").unwrap().to_owned()
+    };
     if guidance.trim().is_empty() {
         return Err(format!("{}: empty ED.md", dir.display()));
     }
@@ -708,7 +777,7 @@ fn load(dir: &Path) -> Result<Arc<Catalog>, String> {
                 return Err(format!("{}: name must match directory", path.display()));
             }
             skills.insert(name, skill);
-        } else if !skills.contains_key(folder) && entries(&root)?.is_empty() {
+        } else if !skills.contains_key(folder) && empty_tree(&root)? {
             continue;
         }
         let skill = skills
@@ -788,8 +857,8 @@ mod tests {
         assert!(reopened.turn(None).unwrap().prepare(&mut tools).starts_with("custom"));
         assert!(reopened.turn(Some("logic")).is_ok());
         remove_file(&path).unwrap();
-        assert!(defs.reload().unwrap_err().contains("ED.md"));
-        assert!(Definitions::open(dir).turn(None).is_err());
+        defs.reload().unwrap();
+        assert!(Definitions::open(dir).turn(None).is_ok());
         assert!(!path.exists());
     }
 
@@ -1029,7 +1098,7 @@ mod tests {
         );
         write(&resource, "template").unwrap();
         defs.restore(&plan).unwrap();
-        assert_eq!(read_to_string(&path).unwrap(), DEFAULT_ED);
+        assert!(!path.exists());
         assert!(old.prepare(&mut Vec::new()).starts_with("editorial policy"));
         let restored = defs.turn(Some("tighten")).unwrap().prepare(&mut Vec::new());
         assert!(restored.starts_with(DEFAULT_ED) && restored.contains("個人設定"));
@@ -1037,15 +1106,7 @@ mod tests {
         assert!(!restored.contains("手順本文"));
         assert_eq!(read_to_string(extra).unwrap(), "private");
         assert_eq!(read_to_string(resource).unwrap(), "template");
-        remove_file(&path).unwrap();
-        let create = defs.plan_restore().unwrap();
-        assert_eq!(create.files.len(), 1);
-        assert!(!create.files[0].replaces_file());
-        write(&path, "new file").unwrap();
-        assert!(defs.restore(&create).is_err());
-        remove_file(&path).unwrap();
-        defs.restore(&create).unwrap();
-        assert_eq!(read_to_string(path).unwrap(), DEFAULT_ED);
+        assert!(defs.plan_restore().unwrap().files.is_empty());
     }
 
     #[test]

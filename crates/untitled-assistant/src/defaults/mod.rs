@@ -1,4 +1,4 @@
-// Skill bodies are fallbacks. Only the guidance and license are installed on disk.
+// Guidance and skill bodies are fallbacks. Only the license is installed on disk.
 pub const FILES: &[(&str, &str)] = &[
     ("ED.md", include_str!("ED.md")),
     ("skills/consistency/SKILL.md", include_str!("consistency/SKILL.md")),

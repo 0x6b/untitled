@@ -3,6 +3,7 @@
 mod history;
 pub mod ime;
 mod replica;
+pub mod settings;
 mod wire;
 
 pub use history::{

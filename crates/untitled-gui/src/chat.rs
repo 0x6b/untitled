@@ -2774,8 +2774,8 @@ mod tests {
             tx.instant();
         });
         click(&mut rt, "confirm-ed-restore");
-        let restored = std::fs::read_to_string(&path).unwrap();
-        assert_ne!(restored, "custom");
+        assert!(!path.exists());
+        let restored = untitled_assistant::definitions::builtin_file("ED.md").unwrap();
         let session = rt.state.session.get_mut();
         assert!(!skill.exists());
         assert_eq!(
