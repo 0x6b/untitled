@@ -27,13 +27,23 @@ use super::{
 
 /// Read one archived version without changing the live undo branch.
 pub fn read(db: &Path, id: &str, target: i64) -> Result<String> {
-    let args = LocalHistory::Revision { document: id.into(), revision: target };
-    local_document("history", args, |input| {
+    Ok(read_pair(db, id, 0, target)?.1)
+}
+
+/// Read (comparison base, revision) together for a local history row.
+pub fn read_pair(db: &Path, id: &str, parent: i64, revision: i64) -> Result<(String, String)> {
+    let args = LocalHistory::Revision { document: id.into(), revision };
+    // Keep the comparison base local so only one manuscript crosses the response limit.
+    let mut before = String::new();
+    let after = local_document("history", args, |input| {
         let Request::LocalHistory(LocalHistory::Revision { document, revision }) = input else {
             return Err(ErrorKind::InvalidData.into());
         };
-        revision_sqlite::read(db, &document, revision)
-    })
+        let (base, text) = revision_sqlite::read(db, &document, parent, revision)?;
+        before = base;
+        Ok(text)
+    })?;
+    Ok((before, after))
 }
 
 pub fn history_rows(db: &Path, id: &str, path: &Path) -> Result<Vec<HistoryRow>> {

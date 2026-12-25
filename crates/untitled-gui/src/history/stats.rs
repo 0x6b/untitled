@@ -15,7 +15,7 @@ use std::{
 use imara_diff::{Algorithm, Diff, InternedInput, Token};
 use rune::AppHandle;
 use unicode_segmentation::UnicodeSegmentation;
-use untitled_app::editor::archive::read;
+use untitled_app::editor::archive::read_pair;
 
 use super::{HistoryFile, ProjectHistory, Version, Workspace, line_diff};
 
@@ -114,16 +114,13 @@ impl Stats {
         spawn(move || {
             for (key, file, version, parent) in requests {
                 let path = &file.path;
-                let local = |id| {
-                    if id == 0 { Ok(String::new()) } else { read(&db, &file.document, id) }
-                };
                 if ticket.upgrade().is_none() {
                     break;
                 }
                 let result = (|| -> Result<_> {
                     let local_only = matches!(version, Version::Local(_));
                     let (before, after) = match version {
-                        Version::Local(id) => (local(parent)?, local(id)?),
+                        Version::Local(id) => read_pair(&db, &file.document, parent, id)?,
                         Version::Commit(v) => (
                             project.commit_text(path, &v, true)?,
                             project.commit_text(path, &v, false)?,

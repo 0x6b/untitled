@@ -885,6 +885,35 @@ fn closing_scratch_discards_only_unedited_empty_tabs() -> Result<()> {
 }
 
 #[test]
+fn archive_pairs_follow_grouped_and_abandoned_branches() -> Result<()> {
+    let dir = tempdir()?;
+    let db = dir.path().join("branches.sqlite");
+    let mut session = Session::restore(&db)?;
+    session.add(None)?;
+    let editor = session.active();
+    let id = document_id(editor).unwrap().to_owned();
+    let mut texts = vec![String::new()];
+    for edit in ["i猫\x1b", "i旧\x1b", "i案\x1b", "uui新\x1b", "i稿\x1b"] {
+        keys(editor, edit);
+        texts.push(editor.buffer.text().to_owned());
+    }
+    session.persist(&db)?;
+    assert_eq!(revision_parents(&db, &id)?, [(1, 0), (2, 1), (3, 2), (4, 1), (5, 4)]);
+    assert_eq!(archive::read(&db, &id, 3)?, texts[3]);
+    for (base, target) in [(0, 1), (1, 3), (2, 3), (1, 4), (4, 5), (3, 4)] {
+        let pair = archive::read_pair(&db, &id, base, target)?;
+        assert_eq!(pair, (texts[base as usize].clone(), texts[target as usize].clone()));
+    }
+    assert!(archive::read_pair(&db, &id, 99, 3).is_err());
+    assert!(archive::read_pair(&db, &id, 1, 99).is_err());
+    let (_, mut graph) = store::document(&db, &id)?;
+    graph.remove(&1);
+    assert!(route(&graph, 5, 5).is_err());
+    assert!(route(&graph, 5, 3).is_err());
+    Ok(())
+}
+
+#[test]
 fn archive_visits_branches_and_opens_by_identity() -> Result<()> {
     let dir = tempdir()?;
     let db = dir.path().join("session.sqlite");

@@ -5,6 +5,7 @@ use std::{
     collections::{BTreeMap, VecDeque},
     io::{Error, Result},
     path::{Path, PathBuf},
+    slice::from_mut,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicI64, Ordering::Relaxed},
@@ -554,23 +555,56 @@ fn revision_parents(path: &Path, document: &str) -> Result<Vec<(i64, i64)>> {
         .collect())
 }
 
-/// Read the text of an archived revision without changing ordinary Redo.
-pub fn read(path: &Path, id: &str, target: i64) -> Result<String> {
-    let (doc, graph) = store::document(path, id)?;
-    let editor = decode_editor(&doc.state)?;
-    let mut undo = path_to(&graph, doc.current, 0)?;
-    let mut redo = path_to(&graph, target, 0)?;
-    // Drop the shared tail; walk only back to the common ancestor.
-    while undo.back().zip(redo.back()).is_some_and(|(a, b)| a.ids == b.ids) {
-        undo.pop_back();
-        redo.pop_back();
+type Step = (i64, HistoryDirection);
+
+fn route(graph: &Graph, mut current: i64, mut target: i64) -> Result<Vec<Step>> {
+    let parent = |id| graph.get(&id).map(|r| r.ids.1).ok_or_else(invalid_graph);
+    let mut steps = Vec::new();
+    let mut redo = Vec::new();
+    // SQLite validates parent < child, so the larger ID cannot be the common ancestor.
+    while current != target {
+        if current > target {
+            steps.push((current, HistoryDirection::Undo));
+            current = parent(current)?;
+        } else {
+            redo.push((target, HistoryDirection::Redo));
+            target = parent(target)?;
+        }
     }
-    let undo = undo.make_contiguous();
-    undo.reverse();
-    let ancestor = Revision::replay(undo, editor.buffer.text().to_owned(), HistoryDirection::Undo)
-        .ok_or_else(invalid_graph)?;
-    Revision::replay(redo.make_contiguous(), ancestor, HistoryDirection::Redo)
-        .ok_or_else(invalid_graph)
+    // Even a read of the checkpoint itself must reject a missing ancestor.
+    while current != 0 {
+        current = parent(current)?;
+    }
+    steps.extend(redo.into_iter().rev());
+    Ok(steps)
+}
+
+fn replay(graph: &mut Graph, steps: &[Step], mut text: String) -> Result<String> {
+    for &(id, direction) in steps {
+        let revision = graph.get_mut(&id).ok_or_else(invalid_graph)?;
+        text = Revision::replay(from_mut(revision), text, direction).ok_or_else(invalid_graph)?;
+    }
+    Ok(text)
+}
+
+/// Read a version and its comparison base (0 for an empty base) from one checkpoint.
+pub(super) fn read(path: &Path, id: &str, parent: i64, target: i64) -> Result<(String, String)> {
+    let (doc, mut graph) = store::document(path, id)?;
+    let snapshot = decode_editor(&doc.state)?.buffer.snapshot();
+    let text = Arc::unwrap_or_clone(snapshot);
+    let after = route(&graph, doc.current, target)?;
+    if parent == 0 {
+        return Ok((String::new(), replay(&mut graph, &after, text)?));
+    }
+    // Grouped rows can span several revisions. Replay their common steps once,
+    // splitting the text only where the two routes diverge.
+    let before = route(&graph, doc.current, parent)?;
+    let shared = before.iter().zip(&after).take_while(|(a, b)| a == b).count();
+    let text = replay(&mut graph, &after[..shared], text)?;
+    Ok((
+        replay(&mut graph, &before[shared..], text.clone())?,
+        replay(&mut graph, &after[shared..], text)?,
+    ))
 }
 
 #[cfg(test)]
