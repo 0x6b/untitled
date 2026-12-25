@@ -46,6 +46,6 @@ Ed reads this guide, the [feature overview](../README.md#features), [usage guide
 
 In the local desktop sidebar on the device running Ed, open `/ed skills` → `$help` → `SKILL.md`. Saving creates a local copy that takes priority over the [built-in instructions](../crates/untitled-assistant/src/defaults/help/SKILL.md). Run `/ed reload` to try your changes.
 
-**Revert to built-in** in the skill menu removes the entire local `$help` override and reloads Ed. The manuals are read-only and always match the running app.
+Hover over a gutter marker to compare your edits with the built-in instructions. Click the **Revert Change** arrow on the left of the preview to restore that change. **Revert to built-in** in the skill menu removes the entire local `$help` override and reloads Ed. The manuals are read-only and always match the running app.
 
 Only the four manuals travel with the running app. The paths `references/README.md`, `references/USAGE.md`, `references/KEYMAP.md` and `references/ED-HELP.md` in `$help` point to those manuals. You do not need to copy them. Use different names for [your own references](USAGE.md#writing-guidance-and-skills) to avoid a load error.

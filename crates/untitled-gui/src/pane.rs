@@ -223,12 +223,12 @@ impl Workspace {
             && !self.terminal.borrow().focused();
         let suggestion = if editing { self.nes.display(session) } else { None };
         let tab = session.panes.tabs()[p];
+        let git = self.git_rows(p, session);
         let ed = &mut session.tabs[tab];
         let cols = ((width - 13. - SCROLL_WIDTH) / cw).max(1.) as usize;
         let rows = (height / line).max(1.) as usize;
         ed.buffer.configure_layout(WIDE, 2);
         let margin = ed.buffer.gutter(cols);
-        let git = self.git_rows(p, ed);
         let left = 13. + margin as f32 * cw;
         let rewrap = ed.wrap_cols != cols - margin;
         let resized = rewrap || rows > ed.rows;
@@ -607,7 +607,8 @@ impl Workspace {
                             && (sticky.is_none() || y >= line)
                         {
                             git_preview = git_preview::card(
-                                row,
+                                rows.clone(),
+                                p,
                                 source.line,
                                 kit,
                                 m,

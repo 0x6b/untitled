@@ -1,10 +1,12 @@
-use rune::{Color, El, el};
-use rune_kit::{Kit, popover::raised};
+use std::sync::Arc;
+
+use rune::{Color, El, Tx, el};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, popover::raised};
 use unicode_segmentation::UnicodeSegmentation;
 use untitled_layout::{RowIndex, whitespace_mark};
 
 use super::{Metrics, PaintedCell, WIDE, render_row};
-use crate::{git_marks::Change, review::change_colors};
+use crate::{Workspace, git_marks::Rows, icons::REVERT, review::change_colors};
 
 fn cell(col: usize, width: usize, value: &str, color: Color) -> PaintedCell<'_> {
     PaintedCell {
@@ -52,19 +54,22 @@ fn wrapped<'a>(
 }
 
 pub(super) fn card(
-    change: &Change,
+    rows: Arc<Rows>,
+    p: usize,
     at: usize,
     kit: &Kit,
     m: Metrics,
     ligatures: bool,
     (width, height, y): (f32, f32, f32),
 ) -> Option<El> {
+    let change = rows.get(at)?;
+    let rail = 28.;
     let (red, green) = change_colors(kit);
     let ink = Color::srgb(m.theme["ui.text"].fg.unwrap());
     let sides = [(&change.before, "-", red), (&change.after, "+", green)];
     let count = sides.iter().filter(|(s, _, _)| !s.is_empty()).count();
     let limit = (((height - 16.) / m.line) as usize).min(12) / count;
-    let cols = ((width - 32.) / m.cell).min(76.) as usize;
+    let cols = ((width - 32. - rail) / m.cell).min(76.) as usize;
     if limit == 0 || cols < 8 {
         return None;
     }
@@ -98,18 +103,43 @@ pub(super) fn card(
             lines.push((render_row(&row, m, ligatures), color));
         }
     }
-    let w = longest as f32 * m.cell + 12.;
-    let h = lines.len() as f32 * m.line + 8.;
-    let mut card = el().key("git-preview").size(w, h);
+    let w = longest as f32 * m.cell + 12. + rail;
+    let h = (lines.len() as f32 * m.line + 8.).max(rail);
+    let top = (y - 4.).min(height - h - 4.).max(4.);
+    let revert = IconButton::new(&REVERT)
+        .label("Revert Change")
+        .help("Revert Change")
+        .variant(IconButtonVariant::Ghost)
+        .control_size(ControlSize::Small)
+        .on_press(move |s: &mut Workspace, tx: &mut Tx| {
+            s.focus_editor(tx);
+            s.revert_change(p, at, &rows);
+            s.changed(tx);
+        })
+        .build(kit)
+        .key("revert-change");
+    let mut card = el()
+        .key("git-preview")
+        .size(w, h)
+        .on_hover_change(move |s: &mut Workspace, inside, tx| {
+            s.git.hover_preview(p, at, inside);
+            tx.instant();
+        })
+        .child(
+            el().size(rail, rail)
+                .center()
+                .absolute(2., (y + m.line / 2. - top - rail / 2.).clamp(0., h - rail))
+                .child(revert),
+        );
     for (i, (line, color)) in lines.into_iter().enumerate() {
         card = card.child(
-            el().size(w - 8., m.line)
+            el().size(w - 8. - rail, m.line)
                 .fill(color.alpha(0.1))
-                .absolute(4., 4. + i as f32 * m.line)
+                .absolute(4. + rail, 4. + i as f32 * m.line)
                 .child(line.absolute(2., 0.)),
         );
     }
-    Some(raised(kit, card, kit.radius.md).absolute(16., (y - 4.).min(height - h - 4.).max(4.)))
+    Some(raised(kit, card, kit.radius.md).absolute(13., top))
 }
 
 #[test]

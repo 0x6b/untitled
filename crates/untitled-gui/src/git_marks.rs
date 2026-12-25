@@ -13,8 +13,9 @@ use imara_diff::{Algorithm, Diff, InternedInput};
 use rune::{Color, El, el};
 use rune_kit::Kit;
 use untitled_app::editor::{
-    Editor, TextVersion,
+    TextVersion,
     repository::{Baseline, Status},
+    session::{Session, WorkspaceId},
 };
 
 use crate::{Workspace, review::change_colors};
@@ -25,12 +26,19 @@ pub struct Git {
     panes: [RefCell<Pane>; 2],
 }
 
+#[derive(Clone, PartialEq)]
+enum Base {
+    Repository(Arc<Baseline>),
+    Builtin(&'static str),
+}
+
 #[derive(Default)]
 struct Pane {
-    request: Option<(TextVersion, Arc<Baseline>)>,
+    request: Option<(TextVersion, Base)>,
     running: bool,
     rows: Arc<Rows>,
     hovered: Option<usize>,
+    preview: Option<usize>,
 }
 
 impl Workspace {
@@ -57,24 +65,45 @@ impl Workspace {
         });
     }
 
-    pub fn git_rows(&self, p: usize, ed: &Editor) -> Option<Arc<Rows>> {
-        let base = self.git.files.get(&ed.path)?.baseline.as_ref()?;
+    pub fn git_rows(&self, p: usize, session: &Session) -> Option<Arc<Rows>> {
+        let ed = session.tabs.get(*session.panes.tabs().get(p)?)?;
+        let base = if session.workspace_id() == &WorkspaceId::EdSkills {
+            let path = session.skill_path(&ed.path)?;
+            if path.file_name()? != "SKILL.md" {
+                return None;
+            }
+            Base::Builtin(
+                self.definitions
+                    .as_ref()?
+                    .builtin(path.parent()?.to_str()?)?,
+            )
+        } else {
+            Base::Repository(self.git.files.get(&ed.path)?.baseline.clone()?)
+        };
         let mut pane = self.git.panes[p].borrow_mut();
         if pane.running || ed.buffer.text().len() > 2 * 1024 * 1024 {
             return None;
         }
         let version = ed.buffer.text_version();
-        if pane.request.as_ref().is_some_and(|(v, b)| v == version && b == base) {
+        if pane
+            .request
+            .as_ref()
+            .is_some_and(|(v, b)| v == version && b == &base)
+        {
             return Some(pane.rows.clone());
         }
         pane.request = Some((version.clone(), base.clone()));
         pane.hovered = None;
+        pane.preview = None;
         pane.running = true;
-        let base = base.clone();
         let buffer = ed.buffer.snapshot();
         let handle = self.handle.clone();
         spawn(move || {
-            let rows = rows(&base.head, &buffer);
+            let head = match &base {
+                Base::Repository(b) => b.head.as_str(),
+                Base::Builtin(text) => text,
+            };
+            let rows = rows(head, &buffer);
             handle.update(move |s, tx| {
                 let pane = s.git.panes[p].get_mut();
                 pane.rows = Arc::new(rows);
@@ -84,6 +113,21 @@ impl Workspace {
         });
         None
     }
+
+    pub(crate) fn revert_change(&mut self, p: usize, at: usize, shown: &Arc<Rows>) {
+        // A preview can outlive the buffer, the pane, or a background HEAD refresh.
+        let current = self.git_rows(p, &self.session.borrow());
+        let session = self.session.get_mut();
+        if !current.is_some_and(|rows| Arc::ptr_eq(&rows, shown)) {
+            session.active().msg = "Change is out of date. Review the marker again.".into();
+            return;
+        }
+        let Some(change) = shown.get(at) else { return };
+        session.panes.focus_on(p);
+        session
+            .active()
+            .revert_lines(change.source.clone(), &change.before);
+    }
 }
 
 #[derive(Default)]
@@ -91,6 +135,8 @@ pub struct Rows(Vec<Change>);
 
 pub struct Change {
     pub lines: Range<usize>,
+    // Unlike the marker, a deletion occupies zero lines and may start past EOF.
+    source: Range<usize>,
     pub before: String,
     pub after: String,
     kind: Row,
@@ -138,8 +184,15 @@ fn rows(head: &str, buffer: &str) -> Rows {
         };
         rows.push(Change {
             lines: start..start + after.len().max(1),
-            before: input.before[before].iter().map(|&t| input.interner[t]).collect(),
-            after: input.after[after].iter().map(|&t| input.interner[t]).collect(),
+            source: after.clone(),
+            before: input.before[before]
+                .iter()
+                .map(|&t| input.interner[t])
+                .collect(),
+            after: input.after[after]
+                .iter()
+                .map(|&t| input.interner[t])
+                .collect(),
             kind,
         });
     }
@@ -160,7 +213,15 @@ pub fn file_color(kit: &Kit, changed: bool, staged: bool) -> Option<Color> {
 
 impl Git {
     pub fn hovered(&self, p: usize) -> Option<usize> {
-        self.panes[p].borrow().hovered
+        let pane = self.panes[p].borrow();
+        pane.preview.or(pane.hovered)
+    }
+
+    pub(super) fn hover_preview(&mut self, p: usize, at: usize, inside: bool) {
+        let pane = self.panes[p].get_mut();
+        if inside || pane.preview == Some(at) {
+            pane.preview = inside.then_some(at);
+        }
     }
 }
 
@@ -181,7 +242,7 @@ impl Change {
             .size(13., line)
             .absolute(0., y)
             .child(mark)
-            .hover_delays(Duration::from_millis(180), Duration::ZERO)
+            .hover_delays(Duration::from_millis(180), Duration::from_millis(120))
             .on_hover_change(move |s: &mut Workspace, inside, tx| {
                 let hovered = &mut s.git.panes[p].get_mut().hovered;
                 if inside || *hovered == Some(at) {
@@ -189,6 +250,110 @@ impl Change {
                     tx.instant();
                 }
             })
+    }
+}
+
+#[test]
+fn gutter_reverts_only_the_previewed_change() {
+    use crate::{app, tests::choose};
+    use rune::Env;
+    use std::time::Instant;
+    use untitled_app::{editor::action::Action, test_support::tempdir};
+
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("session.sqlite");
+    let session = Session::open_locked(&db, vec![], |_| {}).unwrap();
+    let mut rt = app(session, db, None).headless_runtime((1120., 640.), Env::new(false, 1.));
+    rt.frame(0.);
+    let original = rt
+        .state
+        .definitions
+        .as_ref()
+        .unwrap()
+        .builtin("translate")
+        .unwrap();
+    let edited = format!("new line\n{original}\nKeep this addition.\n");
+    rt.update(|s, tx| {
+        let file = s
+            .definitions
+            .as_ref()
+            .unwrap()
+            .new_file("translate", None)
+            .unwrap();
+        let session = s.session.get_mut();
+        session.add(file.path).unwrap();
+        let ed = session.active();
+        ed.load_template(&file.text);
+        ed.replace(0, original.len(), &edited);
+        ed.set_external_selection(0..0);
+        s.changed(tx);
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let (x, y) = loop {
+        rt.frame(0.05);
+        if let Some(point) = rt.find("git-mark-0-0") {
+            break point;
+        }
+        assert!(Instant::now() < deadline);
+        sleep(Duration::from_millis(5));
+    };
+    rt.pointer_move(x, y);
+    rt.frame(0.3);
+    rt.frame(0.3);
+    assert!(rt.find("git-preview").is_some());
+    let (bx, by) = rt.find("revert-change").unwrap();
+    rt.pointer_move(x + 8., y);
+    rt.frame(0.05);
+    rt.pointer_move(bx, by);
+    rt.frame(0.3);
+    rt.frame(0.3);
+    assert!(rt.find("revert-change").is_some());
+    rt.pointer_move(1050., 510.);
+    rt.frame(0.3);
+    rt.frame(0.3);
+    assert!(rt.find("git-preview").is_none());
+    rt.pointer_move(x, y);
+    rt.frame(0.3);
+    rt.frame(0.3);
+    rt.pointer_move(bx, by);
+    rt.frame(0.3);
+    rt.frame(0.3);
+    choose(&mut rt, "revert-change");
+    rt.frame(0.3);
+    assert!(rt.find("git-preview").is_none());
+    let ed = rt.state.session.get_mut().active();
+    assert_eq!(
+        ed.buffer.text(),
+        format!("{original}\nKeep this addition.\n")
+    );
+    assert!(!ed.path.exists());
+    ed.run_action(Action::Undo, &mut vec![]);
+    assert_eq!(ed.buffer.text(), edited);
+}
+
+#[test]
+fn revert_preserves_other_hunks_and_line_endings() {
+    use untitled_app::editor::{Editor, action::Action};
+    for (base, current, line, expected) in [
+        (
+            "猫\n犬\n鳥\n空\n雨\n",
+            "猫\r\n犬犬\r\n鳥鳥\r\n空\r\n雪\r\n",
+            2,
+            "猫\r\n犬\r\n鳥\r\n空\r\n雪\r\n",
+        ),
+        ("猫\n犬\n", "猫\n", 1, "猫\n犬\n"),
+        ("猫\n犬", "犬", 0, "猫\n犬"),
+        ("猫\n", "", 0, "猫\n"),
+        ("猫\n", "猫\n犬", 1, "猫\n"),
+        ("猫", "猫\n", 0, "猫"),
+    ] {
+        let mut ed = Editor::from_text(current.into());
+        let changes = rows(base, current);
+        let change = changes.get(line).unwrap();
+        ed.revert_lines(change.source.clone(), &change.before);
+        assert_eq!(ed.buffer.text(), expected);
+        ed.run_action(Action::Undo, &mut vec![]);
+        assert_eq!(ed.buffer.text(), current);
     }
 }
 

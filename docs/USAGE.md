@@ -458,7 +458,7 @@ Choose **Ed Skills** in the desktop workspace switcher or run `/ed skills` local
 
 A **Built-in** skill follows app updates. Opening it does not create a copy. Saving it creates a **Local copy** in `skills/<name>/SKILL.md` that takes priority over the built-in version. Files installed by older versions also count as local copies. Run `/ed reload` to apply saved changes.
 
-To follow app updates again, right-click the skill in Explorer and choose **Revert to built-in**. This removes only the local instructions and keeps your references and assets.
+Hover over a gutter marker in `SKILL.md` to compare the current text with the built-in instructions, including unsaved edits. Click the **Revert Change** arrow on the left of the preview to restore just that change. Even if you revert every change, a saved local copy still takes priority. To follow app updates again, right-click the skill in Explorer and choose **Revert to built-in**. This removes only the local instructions and keeps your references and assets.
 
 Choose **+ Add reference** and type a file name such as `glossary.md` after the prefilled command. Submit it to open a new tab under the skill’s `references/` folder. You can add a reference without copying the built-in instructions. Save and run `/ed reload`. To delete a local resource, close its tab, choose **Remove** for that file and confirm.
 
@@ -581,6 +581,8 @@ An amber dot at the top right of a file icon means a lint finding or review prop
 The gutter compares the current text, including unsaved edits, with Git HEAD or the parent of jj's `@`. For a merge, jj combines the parent trees first. The nearest checkout wins, with jj taking precedence when `.jj` and `.git` share a folder. Staging alone does not change the marks. Green bars mark additions, blue bars mark replacements and red ticks mark where lines disappeared. A wrapped line gets one marker. Review highlights stay next to the text.
 
 Hover over a marker to preview the change. Red `-` lines show the original text and green `+` lines show the current text. For large changes, the preview shows an excerpt starting at the hovered line. Move the pointer away to dismiss it.
+
+Click the **Revert Change** arrow on the left of the preview to restore the entire group of changed lines, even when the preview shows only an excerpt. The editor changes the buffer in one undo step. Normal saving rules apply. The command leaves the Git index and repository history alone.
 
 Markers refresh in the background for tracked UTF-8 files up to 2 MiB. They skip conflicts and untracked files. They compare text without running Git filters, so conversions and file permissions can give different results in `git status`.
 
