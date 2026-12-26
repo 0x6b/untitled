@@ -18,10 +18,14 @@ struct Receipt {
 pub(super) struct Pending {
     peer: String,
     args: Receipt,
-    recorded: Option<(String, String)>,
     reply: Reply,
     read: Option<(ReadRequest, Reply)>,
-    stage: Option<(Guard, Receiver<Staged>)>,
+    stage: Stage,
+}
+
+enum Stage {
+    Staging(Guard, Receiver<Staged>),
+    Publishing(Option<(String, String)>),
 }
 
 impl Session {
@@ -40,12 +44,7 @@ impl Session {
             path: args.file.path.clone(),
             receipt: args.receipt.take(),
         };
-        if self
-            .network
-            .saves
-            .values()
-            .any(|s| s.matches(&peer, &receipt.project, &receipt.path))
-        {
+        if self.network.saves.values().any(|s| s.matches(&peer, &receipt.project, &receipt.path)) {
             return reply.send(Err(Error::other("Save already in progress")));
         }
         let result = self.prepare_owner_save(args).and_then(|(guard, work)| {
@@ -63,10 +62,9 @@ impl Session {
                     Pending {
                         peer,
                         args: receipt,
-                        recorded: None,
                         reply,
                         read: None,
-                        stage: Some((guard, receive)),
+                        stage: Stage::Staging(guard, receive),
                     },
                 );
             }
@@ -95,50 +93,59 @@ impl Pending {
         result: Result<Response>,
     ) -> bool {
         let mut changed = false;
-        let result = if let Some((guard, receive)) = self.stage.take() {
-            let submitted = result.and_then(|response| {
-                let Response::Staged = response else { return Err(ErrorKind::InvalidData.into()) };
-                if self.reply.is_closed() {
-                    return Err(ErrorKind::ConnectionAborted.into());
+        let result = match self.stage {
+            Stage::Staging(guard, receive) => {
+                let mut recorded = None;
+                let submitted = result.and_then(|response| {
+                    let Response::Staged = response else {
+                        return Err(ErrorKind::InvalidData.into());
+                    };
+                    if self.reply.is_closed() {
+                        return Err(ErrorKind::ConnectionAborted.into());
+                    }
+                    let staged = receive.try_recv().map_err(Error::other)?;
+                    let response = guard.commit(session, staged)?;
+                    changed = true;
+                    recorded = session.record_receipt(
+                        &self.peer,
+                        "save",
+                        &self.args.project,
+                        &self.args.path,
+                        self.args.receipt.as_deref(),
+                        &response.base,
+                    )?;
+                    let checkpoint = session
+                        .prepare_sqlite_checkpoint(session.sqlite_history.as_deref().unwrap())?;
+                    let pages = session.network.pages.clone();
+                    let peer = self.peer.clone();
+                    network.background_response(move || {
+                        checkpoint()?;
+                        // A failed transfer cannot undo an already durable receipt.
+                        Ok(Response::Published(
+                            pages.snapshot(&peer, response).and_then(Output::json),
+                        ))
+                    })
+                });
+                match submitted {
+                    Ok(id) => {
+                        self.stage = Stage::Publishing(recorded);
+                        session.network.saves.insert(id, self);
+                        return true;
+                    }
+                    Err(e) => {
+                        session.discard_receipt(recorded);
+                        Err(e)
+                    }
                 }
-                let staged = receive.try_recv().map_err(Error::other)?;
-                let response = guard.commit(session, staged)?;
-                changed = true;
-                self.recorded = session.record_receipt(
-                    &self.peer,
-                    "save",
-                    &self.args.project,
-                    &self.args.path,
-                    self.args.receipt.as_deref(),
-                    &response.base,
-                )?;
-                let checkpoint = session
-                    .prepare_sqlite_checkpoint(session.sqlite_history.as_deref().unwrap())?;
-                let pages = session.network.pages.clone();
-                let peer = self.peer.clone();
-                network.background_response(move || {
-                    checkpoint()?;
-                    // A failed transfer cannot undo an already durable receipt.
-                    Ok(Response::Published(pages.snapshot(&peer, response).and_then(Output::json)))
-                })
-            });
-            match submitted {
-                Ok(id) => {
-                    session.network.saves.insert(id, self);
-                    return true;
-                }
-                Err(e) => Err(e),
             }
-        } else {
-            result.and_then(|response| match response {
-                Response::Published(output) => {
-                    self.recorded = None;
-                    output
+            Stage::Publishing(recorded) => match result {
+                Ok(Response::Published(output)) => output,
+                other => {
+                    session.discard_receipt(recorded);
+                    other.and_then(|_| Err(ErrorKind::InvalidData.into()))
                 }
-                _ => Err(ErrorKind::InvalidData.into()),
-            })
+            },
         };
-        session.discard_receipt(self.recorded);
         self.reply.send(result);
         if let Some((args, reply)) = self.read
             && !reply.is_closed()
@@ -219,11 +226,7 @@ mod tests {
             "receipt":"attempt", "digest":"hash", "original":"old.md"}))?;
         let mut save =
             Call::background_for("peer", Op::Save, Args::Pending { recovery, close: true });
-        save.target = Remote {
-            peer: "peer".into(),
-            project: "p".into(),
-            name: "book".into(),
-        };
+        save.target = Remote { peer: "peer".into(), project: "p".into(), name: "book".into() };
         s.finish_call(save, Err(ErrorKind::TimedOut.into()));
         let verify = s.network.queue.pop_front().unwrap();
         assert_eq!(verify.tool, Op::Verify);
