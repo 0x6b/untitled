@@ -110,6 +110,23 @@ impl Item {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct Segment {
+    mask: u8,
+    double: u8,
+    heavy: u8,
+}
+
+impl Segment {
+    fn new(mask: u8, stroke: Stroke) -> Self {
+        Self {
+            mask,
+            double: if stroke == Stroke::Double { mask } else { 0 },
+            heavy: if stroke == Stroke::Heavy { mask } else { 0 },
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Grid {
     // Wide graphemes occupy one leading cell and one empty continuation cell.
@@ -121,7 +138,7 @@ pub struct Grid {
     // Text can mask a stroke, but not other text or an endpoint symbol.
     protected: BTreeSet<Point>,
     // Only actual strokes can be crossed, never box text or a line label.
-    segments: BTreeMap<Point, u8>,
+    segments: BTreeMap<Point, Segment>,
     pub error: Option<&'static str>,
 }
 
@@ -159,7 +176,7 @@ impl Grid {
             .find_map(|(&i, ports)| ports.iter().position(|&q| q == p).map(|d| (i, Some(d))))
     }
 
-    pub fn pin(&self, items: &mut [Item]) {
+    pub(crate) fn pin(&self, items: &mut [Item]) {
         for (&i, points) in &self.endpoints {
             if let Shape::Connector(a, b, sides, _) = &mut items[i].shape {
                 for (n, id) in [*a, *b].into_iter().enumerate() {
@@ -169,7 +186,7 @@ impl Grid {
         }
     }
 
-    pub fn bends(&self, i: usize) -> Vec<Point> {
+    pub(crate) fn bends(&self, i: usize) -> Vec<Point> {
         let Some(path) = self.paths.get(&i) else { return Vec::new() };
         turns(path).map(|n| path[n]).collect()
     }
@@ -196,7 +213,7 @@ impl Grid {
             if let Some(k) = (lo..=hi)
                 .filter(|&k| {
                     self.cells.get(&path[k]).is_some_and(|c| c.0 == i)
-                        && self.segments.get(&path[k]).is_some_and(|mask| mask.count_ones() == 2)
+                        && self.mask(path[k]).count_ones() == 2
                 })
                 // Break midpoint ties in canvas order, independent of path direction.
                 .min_by_key(|&k| ((2 * k).abs_diff(a + b), path[k]))
@@ -267,7 +284,7 @@ impl Grid {
                             _ => 0,
                         };
                         if group && matches!(mask, 5 | 10) {
-                            grid.segments.insert((col, row), mask);
+                            grid.segments.insert((col, row), Segment::new(mask, item.stroke));
                         }
                         let c = if mask == 0 { " " } else { item.stroke.glyph(mask) };
                         if grid.cells.insert((col, row), (i, c.into())).is_some() {
@@ -302,7 +319,7 @@ impl Grid {
                         let mask = [5, 10][d % 2];
                         let c = match item.tips {
                             [0, 0] => {
-                                grid.segments.insert(p, mask);
+                                grid.segments.insert(p, Segment::new(mask, item.stroke));
                                 item.stroke.glyph(mask)
                             }
                             [0, end] => item.stroke.tip(end, d),
@@ -385,6 +402,10 @@ impl Grid {
         }
     }
 
+    fn mask(&self, p: Point) -> u8 {
+        self.segments.get(&p).map_or(0, |s| s.mask)
+    }
+
     // Keep the inner segments in place while the first and last follow their ports.
     // If a box blocks this route, the automatic router can still find a detour.
     fn manual_route(
@@ -425,8 +446,7 @@ impl Grid {
                 p = (p.0 + delta.0, p.1 + delta.1);
                 if !seen.insert(p)
                     || self.cells.contains_key(&p)
-                        && (p == q
-                            || self.segments.get(&p) != Some(&if horizontal { 10 } else { 5 }))
+                        && (p == q || self.mask(p) != if horizontal { 10 } else { 5 })
                 {
                     return None;
                 }
@@ -492,12 +512,9 @@ impl Grid {
                 let perpendicular = [10, 5][d % 2];
                 let cross = if !self.cells.contains_key(&q) {
                     0
-                } else if self.segments.get(&q) == Some(&perpendicular) && !is_end(q) {
+                } else if self.mask(q) == perpendicular && !is_end(q) {
                     12
-                } else if is_end(q)
-                    && available(q, 1)
-                    && self.segments[&q] & (1 << ((d + 2) % 4)) == 0
-                {
+                } else if is_end(q) && available(q, 1) && self.mask(q) & (1 << ((d + 2) % 4)) == 0 {
                     0
                 } else {
                     continue;
@@ -505,7 +522,7 @@ impl Grid {
                 if self
                     .segments
                     .get(&p)
-                    .is_some_and(|mask| if cost == 0 { mask & (1 << d) != 0 } else { d != prev })
+                    .is_some_and(|s| if cost == 0 { s.mask & (1 << d) != 0 } else { d != prev })
                 {
                     continue;
                 }
@@ -526,7 +543,7 @@ impl Grid {
         let last = path.len() - 1;
         let (width, height) = item.natural_size(false);
         let label = (1..last)
-            .filter(|&n| matches!(self.segments.get(&path[n]), Some(5 | 10)))
+            .filter(|&n| matches!(self.mask(path[n]), 5 | 10))
             .map(|n| (path[n].0 - width / 2, path[n].1, n))
             .filter(|&(x, y, n)| {
                 let horizontal = path[n - 1].1 == y;
@@ -541,8 +558,7 @@ impl Grid {
                                 p != path[0]
                                     && p != path[last]
                                     && self.cells.get(&p).is_some_and(|v| v.0 == id)
-                                    && self.segments.get(&p)
-                                        == Some(&if horizontal { 5 } else { 10 })
+                                    && self.mask(p) == if horizontal { 5 } else { 10 }
                             } else {
                                 !self.cells.contains_key(&p)
                             }
@@ -560,36 +576,38 @@ impl Grid {
     fn edge(&mut self, id: usize, item: &Item, path: &[Point]) {
         let last = path.len() - 1;
         for (n, &p) in path.iter().enumerate() {
+            let old = self.segments.get(&p).copied().unwrap_or_default();
             let mut mask = 0;
             let mut c = if n == 0 || n == last {
                 let d = direction(path[if n == 0 { 1 } else { last - 1 }], p);
                 match item.tips[usize::from(n != 0)] {
                     0 => {
-                        mask = self
-                            .segments
-                            .get(&p)
-                            .map_or([5, 10][d % 2], |old| old | (1 << ((d + 2) % 4)));
+                        mask = if old.mask == 0 {
+                            [5, 10][d % 2]
+                        } else {
+                            old.mask | (1 << ((d + 2) % 4))
+                        };
                         item.stroke.glyph(mask)
                     }
                     t => item.stroke.tip(t, d),
                 }
             } else {
-                mask = (1 << direction(p, path[n - 1]))
-                    | (1 << direction(p, path[n + 1]))
-                    | self.segments.get(&p).copied().unwrap_or(0);
+                mask =
+                    (1 << direction(p, path[n - 1])) | (1 << direction(p, path[n + 1])) | old.mask;
                 item.stroke.glyph(mask)
             };
-            if let Some(&old) = self.segments.get(&p) {
-                let previous = self.cells[&p].1.as_ref();
+            let mut segment = Segment::new(mask, item.stroke);
+            if old.mask == 0 && !matches!(mask, 5 | 10) {
+                // A bend does not extend a straight stroke through a later junction.
+                segment.double = 0;
+                segment.heavy = 0;
+            } else if old.mask != 0 {
                 // Unicode supports single/double junctions, but not heavy/double ones.
-                let double = match previous {
-                    "═" | "╤" | "╧" | "╞" | "╡" | "╪" => old & 5,
-                    "║" | "╥" | "╨" | "╟" | "╢" | "╫" => old & 10,
-                    "╦" | "╩" | "╠" | "╣" | "╬" => old,
-                    _ => 0,
-                } | if item.stroke == Stroke::Double { mask & !old } else { 0 };
-                let heavy = if item.stroke == Stroke::Heavy { mask & !old } else { 0 }
-                    | if matches!(previous, "━" | "┃") { old } else { 0 };
+                let double = old.double | (segment.double & !old.mask);
+                let heavy = old.heavy | (segment.heavy & !old.mask);
+                segment.double = double;
+                // Only straight heavy strokes contribute weight to a later junction.
+                segment.heavy = 0;
                 c = if double != 0 {
                     match (mask, double & 5 != 0, double & 10 != 0) {
                         (15, true, false) => "╪",
@@ -621,7 +639,7 @@ impl Grid {
                 };
             }
             if mask != 0 {
-                self.segments.insert(p, mask);
+                self.segments.insert(p, segment);
             } else {
                 self.protected.insert(p);
             }
@@ -645,6 +663,27 @@ impl Grid {
             result.push('\n');
         }
         result
+    }
+}
+
+#[test]
+fn crossings_and_branches_preserve_the_existing_stroke() {
+    use Stroke::{Double, Heavy, Solid};
+    let line =
+        |a, b, stroke| Item { shape: Shape::Line(a, b), stroke, text: String::new(), tips: [0, 0] };
+    for (first, second, branch, cross) in [
+        (Solid, Heavy, "┰", "╂"),
+        (Heavy, Solid, "┯", "┿"),
+        (Solid, Double, "╥", "╫"),
+        (Double, Solid, "╤", "╪"),
+        (Double, Double, "╦", "╬"),
+    ] {
+        for (start, expected) in [(8, branch), (0, cross)] {
+            let grid =
+                Grid::render(&[line((0, 8), (16, 8), first), line((8, start), (8, 16), second)]);
+            assert_eq!(grid.error, None);
+            assert_eq!(grid.cells[&(8, 8)].1, expected);
+        }
     }
 }
 
