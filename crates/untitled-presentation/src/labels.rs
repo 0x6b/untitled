@@ -1,3 +1,5 @@
+use alloc::{format, string::String};
+
 use crate::{CursorStatus, MenuRow, Mode, RemoteStatus};
 
 pub fn menu_label(row: MenuRow) -> String {

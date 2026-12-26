@@ -1,4 +1,4 @@
-use std::ops::Range;
+use core::ops::Range;
 
 /// Which boundary to use when an offset splits a surrogate pair.
 #[derive(Clone, Copy)]

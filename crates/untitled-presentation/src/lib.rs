@@ -1,4 +1,8 @@
 //! Shared presentation state and labels, independent of Rune and the terminal.
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
 
 mod highlight;
 mod labels;

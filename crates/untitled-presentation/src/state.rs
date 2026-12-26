@@ -1,3 +1,5 @@
+use alloc::string::String;
+
 use serde::{Deserialize, Serialize};
 #[derive(Debug, PartialEq, Eq)]
 pub enum MenuRow {

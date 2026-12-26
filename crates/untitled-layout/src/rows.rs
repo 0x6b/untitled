@@ -1,8 +1,10 @@
-use std::{
+use alloc::{rc::Rc, vec::Vec};
+#[cfg(test)]
+use alloc::{string::String, vec};
+use core::{
     iter::{from_fn, once},
     ops::Range,
     ptr::eq,
-    rc::Rc,
 };
 
 use smallvec::SmallVec;

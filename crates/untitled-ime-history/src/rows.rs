@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use alloc::{collections::VecDeque, string::String};
 
 pub const LIMIT: usize = 512;
 pub const PHRASE_LIMIT: usize = 256;
