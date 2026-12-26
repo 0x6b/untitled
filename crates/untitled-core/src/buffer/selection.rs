@@ -1,4 +1,4 @@
-use std::iter::successors;
+use core::iter::successors;
 
 use tree_sitter::{Node, Parser};
 use tree_sitter_md::INLINE_LANGUAGE;

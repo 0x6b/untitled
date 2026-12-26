@@ -1,9 +1,10 @@
-use std::{
-    cell::RefCell,
-    ops,
+use alloc::{
     rc::{Rc, Weak},
+    string::String,
     sync::Arc,
+    vec::Vec,
 };
+use core::{cell::RefCell, ops};
 
 use helix_core::{
     Assoc, Range, Rope, Selection, Transaction,

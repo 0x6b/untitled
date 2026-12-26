@@ -1,3 +1,5 @@
+use alloc::{string::String, vec::Vec};
+
 use super::Buffer;
 pub struct Heading {
     pub offset: usize,

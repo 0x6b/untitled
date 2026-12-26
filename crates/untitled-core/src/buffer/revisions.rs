@@ -1,9 +1,13 @@
-use std::{
+use alloc::{
+    collections::{BTreeMap, VecDeque},
+    vec::Vec,
+};
+use core::{
     cell::{Cell, RefCell},
-    collections::{BTreeMap, HashSet, VecDeque},
     mem::replace,
 };
 
+use hashbrown::HashSet;
 use untitled_history::Revision;
 
 use super::Buffer;

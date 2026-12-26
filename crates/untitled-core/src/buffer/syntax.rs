@@ -1,3 +1,5 @@
+use alloc::vec::Vec;
+
 use helix_core::{Rope, Selection};
 use tree_sitter::{InputEdit, Point, Tree};
 use untitled_syntax::MarkdownTree;

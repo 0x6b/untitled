@@ -1,11 +1,15 @@
-use std::{
-    cell::{OnceCell, RefCell},
+use alloc::{
     collections::VecDeque,
+    rc::{Rc, Weak},
+    string::String,
+    sync::Arc,
+    vec::Vec,
+};
+use core::{
+    cell::{OnceCell, RefCell},
     hash::{Hash, Hasher},
     mem::take,
     ops::Range,
-    rc::{Rc, Weak},
-    sync::Arc,
 };
 
 use helix_core::Rope;

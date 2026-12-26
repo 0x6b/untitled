@@ -10167,6 +10167,7 @@ dependencies = [
 name = "untitled-core"
 version = "0.16.0"
 dependencies = [
+ "hashbrown 0.17.2",
  "helix-core",
  "serde",
  "smallvec",
