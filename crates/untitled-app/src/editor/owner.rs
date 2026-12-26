@@ -36,7 +36,7 @@ use std::{mem::take, sync::Weak};
 
 use blake3::{Hasher, hash};
 use files::listing_metadata;
-use untitled_search::{Hit, Literal};
+use untitled_search::{Excerpt, Literal};
 use untitled_store::Document;
 use untitled_sync::HistoryAck::Draft;
 #[cfg(test)]
@@ -583,7 +583,7 @@ impl Session {
                             }
                             return Ok(ListingResult::Page(page));
                         }
-                        let hit = Hit::matched(Path::new(&name).into(), line, excerpt, range);
+                        let hit = Excerpt::matched(excerpt, range);
                         let (preview, focus) = search_preview(&text, byte, &hit.snippet);
                         page.hits.push(RemoteHit {
                             path: name.clone(),

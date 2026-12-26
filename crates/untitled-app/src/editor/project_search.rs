@@ -19,7 +19,7 @@ use std::{
 use archive_search::{archived, conversations};
 use files::scan;
 use helix_core::Position;
-use untitled_search::{Hit, Literal};
+use untitled_search::{Excerpt, Literal};
 use untitled_store::{chat, checkpoint};
 
 use super::{
@@ -153,6 +153,19 @@ pub(super) enum Target {
 }
 
 #[derive(Clone)]
+pub(super) struct Hit {
+    pub path: Arc<Path>,
+    pub line: usize,
+    pub excerpt: Excerpt,
+}
+
+impl Hit {
+    fn matched(path: Arc<Path>, line: usize, content: &str, range: Range<usize>) -> Self {
+        Self { path, line, excerpt: Excerpt::matched(content, range) }
+    }
+}
+
+#[derive(Clone)]
 pub(super) struct Entry {
     pub hit: Hit,
     pub target: Target,
@@ -171,8 +184,8 @@ fn stale() -> Error {
 fn revalidate<'a>(hit: &Hit, literal: &Literal, text: &'a str) -> Result<(&'a str, Position)> {
     let line = text.lines().nth(hit.line).ok_or_else(stale)?;
     let range = literal.find(line).ok_or_else(stale)?;
-    let current = Hit::matched(hit.path.clone(), hit.line, line, range);
-    if current.snippet != hit.snippet {
+    let current = Excerpt::matched(line, range);
+    if current.snippet != hit.excerpt.snippet {
         return Err(stale());
     }
     Ok((line, Position::new(hit.line, current.column)))
@@ -219,7 +232,7 @@ impl Entry {
             Target::Chat(id, pos) => {
                 let title = chat::link_title(db?, *id)?;
                 let link = Uri::Chat(*id, Some(*pos)).markdown(&format!("Ed › {title}"));
-                return Ok(if quote { quoted(&link, &self.hit.snippet) } else { link });
+                return Ok(if quote { quoted(&link, &self.hit.excerpt.snippet) } else { link });
             }
             Target::Live(tab) => {
                 let index = match &tab.id {
@@ -314,11 +327,12 @@ impl Entry {
                 for item in &mut messages {
                     if item.position == *position as i64 {
                         line = text.lines().count() + 1;
-                        let matched = &self.hit.snippet[self.hit.highlight.clone()];
+                        let excerpt = &self.hit.excerpt;
+                        let matched = &excerpt.snippet[excerpt.highlight.clone()];
                         if let Some(at) = item.text.find(matched) {
                             line += item.text[..at].matches('\n').count();
                         } else if item.truncated {
-                            item.text = format!("…{}…", self.hit.snippet);
+                            item.text = format!("…{}…", excerpt.snippet);
                         }
                     }
                     let role = if item.role == chat::Role::User { "You" } else { "Ed" };
@@ -730,9 +744,7 @@ impl Search {
             hit: Hit {
                 path: PathBuf::from(h.path).into(),
                 line: h.line,
-                column: h.column,
-                snippet: h.snippet,
-                highlight: h.highlight,
+                excerpt: Excerpt { column: h.column, snippet: h.snippet, highlight: h.highlight },
             },
             target: Target::Remote(h.preview, h.focus),
         }));
@@ -912,8 +924,8 @@ mod tests {
             let mut count = 0;
             local_scan(dir.path(), "猫", &paths, &AtomicBool::new(false), |hit| {
                 assert_eq!(hit.path.as_ref(), path);
-                assert_eq!((hit.line, hit.column), (count, 2));
-                assert_eq!(&hit.snippet[hit.highlight], "猫");
+                assert_eq!((hit.line, hit.excerpt.column), (count, 2));
+                assert_eq!(&hit.excerpt.snippet[hit.excerpt.highlight], "猫");
                 count += 1;
                 count < limit
             })?;

@@ -1,19 +1,15 @@
 use std::{
     io::{Error, Result},
     ops::Range,
-    path::Path,
-    sync::Arc,
 };
 
 use grep_matcher::Matcher;
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use unicode_segmentation::UnicodeSegmentation;
 
-/// Zero-based line and grapheme column in the searched text.
 #[derive(Clone)]
-pub struct Hit {
-    pub path: Arc<Path>,
-    pub line: usize,
+pub struct Excerpt {
+    /// Zero-based grapheme column in the original line.
     pub column: usize,
     pub snippet: String,
     /// UTF-8 byte range after trimming, clipping and replacing control characters.
@@ -39,8 +35,8 @@ impl Literal {
     }
 }
 
-impl Hit {
-    pub fn matched(path: Arc<Path>, line: usize, content: &str, range: Range<usize>) -> Self {
+impl Excerpt {
+    pub fn matched(content: &str, range: Range<usize>) -> Self {
         let at = range.start;
         let column = content
             .grapheme_indices(true)
@@ -62,6 +58,6 @@ impl Hit {
                 highlight.end = snippet.len();
             }
         }
-        Self { path, line, column, snippet, highlight }
+        Self { column, snippet, highlight }
     }
 }

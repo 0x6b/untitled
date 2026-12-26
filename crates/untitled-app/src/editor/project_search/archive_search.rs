@@ -284,7 +284,7 @@ mod tests {
                     Target::Revision(doc, _) if history => assert_eq!(doc, id),
                     _ => panic!("wrong source"),
                 }
-                hits.push(hit.snippet);
+                hits.push(hit.excerpt.snippet);
                 true
             })?;
             assert_eq!(hits, [expected]);
@@ -318,7 +318,7 @@ mod tests {
             conversations(&scope, "Match", None, &cancelled, |Entry { hit, target }| {
                 let Target::Chat(id, position) = target else { panic!("wrong source") };
                 assert_eq!(id, thread.id);
-                assert_eq!(&hit.snippet[hit.highlight], "Match");
+                assert_eq!(&hit.excerpt.snippet[hit.excerpt.highlight], "Match");
                 positions.push(position);
                 positions.len() < limit
             })?;

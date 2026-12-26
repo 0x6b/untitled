@@ -15,9 +15,9 @@ use grep_searcher::{BinaryDetection, SearcherBuilder, sinks::UTF8};
 use ignore::WalkBuilder;
 #[cfg(test)]
 use tempfile::tempdir;
-use untitled_search::{Hit, Literal};
+use untitled_search::Literal;
 
-use super::Live;
+use super::{Hit, Live};
 
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
@@ -139,8 +139,9 @@ fn searches_in_path_order_with_live_text_and_a_global_limit() -> Result<()> {
     )?;
     assert_eq!(hits.len(), 1000);
     assert_eq!(hits[0].path.as_ref(), first);
-    assert_eq!((hits[0].line, hits[0].column), (0, 2));
-    assert_eq!(&hits[0].snippet[hits[0].highlight.clone()], "[猫]");
+    let excerpt = &hits[0].excerpt;
+    assert_eq!((hits[0].line, excerpt.column), (0, 2));
+    assert_eq!(&excerpt.snippet[excerpt.highlight.clone()], "[猫]");
     assert_eq!(hits[999].path.as_ref(), second);
     assert!(Arc::ptr_eq(&hits[1].path, &hits[999].path));
     assert_eq!(hits[999].line, 998);

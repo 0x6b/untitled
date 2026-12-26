@@ -1064,9 +1064,9 @@ impl Editor {
                         path: hit.path.strip_prefix(&s.root).unwrap_or(&hit.path),
                         chat: matches!(target, project_search::Target::Chat(..)),
                         line: hit.line + 1,
-                        column: hit.column + 1,
-                        snippet: &hit.snippet,
-                        highlight: hit.highlight.clone(),
+                        column: hit.excerpt.column + 1,
+                        snippet: &hit.excerpt.snippet,
+                        highlight: hit.excerpt.highlight.clone(),
                     }
                 }
                 Source::Headings { offsets, .. } => {

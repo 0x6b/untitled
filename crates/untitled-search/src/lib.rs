@@ -1,3 +1,3 @@
 mod matcher;
 
-pub use matcher::{Hit, Literal};
+pub use matcher::{Excerpt, Literal};
