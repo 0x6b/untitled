@@ -1,4 +1,4 @@
-use std::{mem::take, ops::Range, thread::spawn};
+use std::{mem::take, ops::Range};
 
 use cache::PaneColors;
 use untitled_app::editor::Editor;
@@ -30,14 +30,18 @@ impl Colors {
             self.running = Some(request);
             let mut cache = take(&mut self.colors.cache);
             let handle = workspace.handle.clone();
-            spawn(move || {
+            if rune::task::spawn("highlight", move || {
                 let spans = cache.highlight(&text, range, json);
                 handle.update(move |s, _| {
                     let pane = s.colors[p].get_mut();
                     pane.colors.cache = cache;
                     pane.colors.finish(&pane.running.take().unwrap(), spans);
                 });
-            });
+            })
+            .is_err()
+            {
+                *self = Self::default();
+            }
         }
         &self.colors.spans
     }

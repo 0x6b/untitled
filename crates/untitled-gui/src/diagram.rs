@@ -6,7 +6,6 @@ use std::{
     mem,
     path::{Path, PathBuf},
     sync::Arc,
-    thread::spawn,
 };
 
 use rune::{Key, KeyEvent, Phase, TextEdit, Tx};
@@ -236,12 +235,11 @@ impl Workspace {
             marks.offsets = Arc::default();
             return None;
         }
-        marks.running = true;
         let text = ed.buffer.snapshot();
         let document = document.to_owned();
         let db = self.file.clone();
         let handle = self.handle.clone();
-        spawn(move || {
+        marks.running = rune::task::spawn("diagram-offsets", move || {
             let offsets = Source::candidates(&text)
                 .filter_map(|(at, body)| restore(&db, &document, &body).map(|_| at))
                 .collect();
@@ -251,7 +249,11 @@ impl Workspace {
                 marks.running = false;
                 tx.instant();
             });
-        });
+        })
+        .is_ok();
+        if !marks.running {
+            marks.request = None;
+        }
         None
     }
 
