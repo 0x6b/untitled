@@ -110,7 +110,7 @@ portable-pty = "0.9"
 pulldown-cmark = { version = "0.13", default-features = false }
 regex = "1"
 regex-cursor = "0.1.5"
-reqwest = { package = "zed-reqwest", version = "=0.12.15-zed", default-features = false, features = ["rustls-tls-native-roots"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "system-proxy"] }
 rio-vt = { version = "0.5.32", default-features = false }
 rmcp = { version = "3.17.0", default-features = false, features = ["server"] }
 rquickjs = { version = "0.15", default-features = false, features = ["std"] }

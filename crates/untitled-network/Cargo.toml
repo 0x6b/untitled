@@ -11,7 +11,6 @@ test-support = []
 futures.workspace = true
 gethostname = "1"
 open.workspace = true
-rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 serde.workspace = true
 serde_json.workspace = true
 tailscale = "=0.8.1"

@@ -302,7 +302,7 @@ async fn fetch_remote(url: Url) -> Result<Vec<u8>, ThumbnailError> {
         Client::builder()
             .timeout(Duration::from_secs(10))
             .referer(false)
-            .redirect_policy(Policy::custom(|attempt| {
+            .redirect(Policy::custom(|attempt| {
                 if attempt.previous().len() < 4 && remote_allowed(attempt.url()) {
                     attempt.follow()
                 } else {

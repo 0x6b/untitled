@@ -6,7 +6,6 @@ use std::{
 
 use gethostname::gethostname;
 use open::that_detached;
-use rustls::crypto::aws_lc_rs::default_provider;
 use serde_json::{from_slice, to_vec};
 use tailscale::{AuthState, Config, Device, keys::PersistState};
 use tokio::{
@@ -42,8 +41,6 @@ impl Network {
     }
 
     fn connect(db: &impl IdentityStore, login: Login) -> Self {
-        // Both the editor's HTTP client and Tailscale use rustls with different providers.
-        let _ = default_provider().install_default();
         let mut network = Self::disconnected();
         network.start(db, login);
         network
