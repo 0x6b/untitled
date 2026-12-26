@@ -1,6 +1,5 @@
 use std::future::ready;
 
-use tokio::task::spawn_blocking;
 use untitled_sync::{Pages, Upload};
 
 use super::*;
@@ -13,7 +12,12 @@ pub(in crate::editor::remote) fn call(
     let tool = call.tool.method();
     match call.prepare.take() {
         Some(Prepare::Upload(job)) => {
-            network.history_call(&call.peer, pages, tool, async move { spawn_blocking(job).await? })
+            // Preparing an upload can commit a local checkpoint. Only the transfer
+            // belongs to the current Tailscale session.
+            let runtime = untitled_runtime::network()?;
+            network.history_call(&call.peer, pages, tool, async move {
+                runtime.spawn_blocking(job).await?
+            })
         }
         None => {
             let upload = Upload::new(call.arguments()?);

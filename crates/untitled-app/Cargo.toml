@@ -5,7 +5,7 @@ edition = "2024"
 license.workspace = true
 
 [features]
-test-support = []
+test-support = ["untitled-runtime/test-support"]
 
 [dependencies]
 base64.workspace = true
@@ -28,7 +28,6 @@ serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
 sha1.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["rt"] }
 tree-sitter.workspace = true
 unicode-segmentation.workspace = true
 untitled-core.workspace = true
@@ -38,6 +37,7 @@ untitled-ime.workspace = true
 untitled-layout.workspace = true
 untitled-network.workspace = true
 untitled-presentation.workspace = true
+untitled-runtime.workspace = true
 untitled-workspace.workspace = true
 untitled-search.workspace = true
 untitled-store.workspace = true
@@ -52,5 +52,7 @@ uuid = { workspace = true, features = ["serde"] }
 rustix.workspace = true
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["rt"] }
 untitled-network = { workspace = true, features = ["test-support"] }
+untitled-runtime = { workspace = true, features = ["test-support"] }
 untitled-store = { workspace = true, features = ["inspection"] }

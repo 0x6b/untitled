@@ -10,7 +10,6 @@ use std::{
 };
 
 use ignore::{DirEntry, WalkBuilder};
-use tokio::runtime::Builder;
 use untitled_network::{Network, ProjectReader};
 pub use untitled_store::HistoryRow;
 use untitled_store::{self as store, Document, checkpoint, invalid_graph};
@@ -161,9 +160,9 @@ impl ProjectHistory {
     pub fn scan(&self, emit: impl FnMut(Vec<(PathBuf, FileVersion)>) -> bool) -> Result<()> {
         match self {
             Self::Local(root) => project_history(project_files(root), emit),
-            Self::Remote(_, Some(reader)) => Builder::new_current_thread()
-                .build()?
-                .block_on(history::scan(reader, emit)),
+            Self::Remote(_, Some(reader)) => {
+                untitled_runtime::network()?.block_on(history::scan(reader, emit))
+            }
             Self::Remote(_, None) => Err(Error::other("Owner unavailable")),
         }
     }
@@ -177,9 +176,9 @@ impl ProjectHistory {
                     read_version(path, version)
                 }
             }
-            Self::Remote(_, Some(reader)) => Builder::new_current_thread()
-                .build()?
-                .block_on(history::read(reader, path, version, parent)),
+            Self::Remote(_, Some(reader)) => {
+                untitled_runtime::network()?.block_on(history::read(reader, path, version, parent))
+            }
             _ => Err(Error::other("Owner unavailable")),
         }
     }
@@ -191,10 +190,7 @@ impl ProjectHistory {
                 if file.document.is_empty() && !file.path.as_os_str().is_empty() =>
             {
                 let reader = reader.as_ref().ok_or_else(|| Error::other("Owner unavailable"))?;
-                Ok(Builder::new_current_thread()
-                    .build()?
-                    .block_on(reader.read_text(&file.title))?
-                    .text)
+                Ok(untitled_runtime::network()?.block_on(reader.read_text(&file.title))?.text)
             }
             _ => read(db, &file.document, checkpoint(db, &file.document)?.current),
         }
