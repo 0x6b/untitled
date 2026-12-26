@@ -11,7 +11,7 @@ use std::{
 #[cfg(test)]
 use serde_json::{Value, from_value, json};
 use untitled_network::{Event, Network, Response};
-use untitled_workspace::{Arguments, Output, arguments};
+use untitled_workspace::{Arguments, ElicitationAction, Output, arguments};
 
 mod apply;
 mod args;
@@ -819,12 +819,12 @@ impl Session {
                     }
                     (ProposalAction::Commit { message, state }, Commit | Decline | Cancel) => {
                         let decision = match command {
-                            Decline => "decline",
-                            Cancel => "cancel",
+                            Decline => ElicitationAction::Decline,
+                            Cancel => ElicitationAction::Cancel,
                             _ if self.active().buffer.dirty => {
                                 return Err(Error::other("Save and review again"));
                             }
-                            _ => "accept",
+                            _ => ElicitationAction::Accept,
                         };
                         self.request(
                             target,
@@ -833,7 +833,7 @@ impl Session {
                                 path,
                                 message: message.clone(),
                                 state: state.clone(),
-                                decision: decision.into(),
+                                decision,
                             },
                         )
                     }

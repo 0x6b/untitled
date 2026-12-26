@@ -30,6 +30,6 @@ pub use responses::{
     RemotePage, RepositoryReply, Text, VersionPage, VersionRow,
 };
 pub use review::ReviewBatch;
-pub use rmcp::model::JsonObject as Arguments;
+pub use rmcp::model::{ElicitationAction, JsonObject as Arguments};
 pub use server::{Event, Output, Requests, request, server};
 pub use untitled_sync::{HistoryPage, PageOperation};

@@ -12,7 +12,7 @@ use rmcp::{
     },
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, to_value};
+use serde_json::{Value, from_value, to_value};
 
 use crate::protocol::Answer;
 
@@ -78,15 +78,15 @@ pub(super) fn preview(input: InputRequiredResult) -> Result<CommitReview> {
 
 pub(super) fn resume(mut call: CallToolRequestParams) -> Result<CallToolRequestParams> {
     let arguments = call.arguments.as_mut().ok_or(ErrorKind::InvalidInput)?;
-    let (Some(Value::String(state)), Some(Value::String(decision))) =
+    let (Some(Value::String(state)), Some(decision @ Value::String(_))) =
         (arguments.remove("state"), arguments.remove("decision"))
     else {
         return Err(ErrorKind::InvalidInput.into());
     };
-    let answer = match decision.as_str() {
-        "accept" => Answer::Accept(Approval { approve: true }),
-        "decline" => Answer::Decline,
-        "cancel" => Answer::Cancel,
+    let answer = match from_value(decision) {
+        Ok(ElicitationAction::Accept) => Answer::Accept(Approval { approve: true }),
+        Ok(ElicitationAction::Decline) => Answer::Decline,
+        Ok(ElicitationAction::Cancel) => Answer::Cancel,
         _ => return Err(ErrorKind::InvalidInput.into()),
     };
     Ok(call

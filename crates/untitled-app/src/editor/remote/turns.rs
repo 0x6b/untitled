@@ -140,14 +140,14 @@ impl OwnerReview {
     pub fn answer(self, session: &mut Session, accept: bool) -> Result<()> {
         self.check(session)?;
         let state = self.state.ok_or_else(|| Error::other("Preview only"))?;
-        let decision = if accept { "accept" } else { "cancel" };
+        let decision = if accept { ElicitationAction::Accept } else { ElicitationAction::Cancel };
         let Args::Commit { path, message } = self.call.args else {
             return Err(Error::other("Invalid commit review"));
         };
         session.request(
             self.call.target,
             Op::AnswerCommit,
-            Args::AnswerCommit { path, message, state, decision: decision.into() },
+            Args::AnswerCommit { path, message, state, decision },
         )
     }
 }

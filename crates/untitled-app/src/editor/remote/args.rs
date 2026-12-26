@@ -90,7 +90,7 @@ pub(super) enum Args {
         path: String,
         message: String,
         state: String,
-        decision: String,
+        decision: ElicitationAction,
     },
     Create {
         path: String,
@@ -150,7 +150,7 @@ impl Args {
     }
 
     pub(super) fn approved(&self) -> bool {
-        matches!(self, Self::AnswerCommit { decision, .. } if decision == "accept")
+        matches!(self, Self::AnswerCommit { decision: ElicitationAction::Accept, .. })
     }
 
     pub(super) fn recovery(&self) -> &Recovery {
