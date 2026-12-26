@@ -15,7 +15,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::{
     Engine, Key as K, Modifiers,
     history::History,
-    shizuku::{KkcCore, MAX_LENGTH, halfwidth, to_katakana, user_dictionary::parse},
+    shizuku::{KkcCore, MAX_LENGTH, halfwidth, to_katakana, user_dictionary::for_each_entry},
 };
 
 pub const USER_DICTIONARY_TEMPLATE: &str = "\
@@ -35,14 +35,16 @@ pub const USER_DICTIONARY_TEMPLATE: &str = "\
 # すばやく\t素速く\tadverb\n";
 
 pub fn validate_user_dictionary(text: &str) -> Result<()> {
-    parse(text).map(|_| ())
+    for_each_entry(text, |_, _, _| {})
 }
 
 /// Normalized reading, spelling and part-of-speech ID for one dictionary line.
 pub fn dictionary_entry(line: &str) -> Result<Option<(String, String, usize)>> {
-    Ok(parse(line)?.into_iter().next().and_then(|(ruby, entries)| {
-        entries.first().map(|entry| (ruby, entry.word.clone(), entry.lcid))
-    }))
+    let mut entry = None;
+    for_each_entry(line, |ruby, word, cid| {
+        entry.get_or_insert_with(|| (ruby, word.to_owned(), cid));
+    })?;
+    Ok(entry)
 }
 
 pub fn with_registered_word(text: &str, reading: &str, word: &str) -> Result<Option<String>> {
@@ -52,11 +54,13 @@ pub fn with_registered_word(text: &str, reading: &str, word: &str) -> Result<Opt
     }
     let word = word.trim();
     let line = format!("{reading}\t{word}\n");
-    parse(&line)?;
-    if parse(text)?
-        .get(&to_katakana(reading))
-        .is_some_and(|entries| entries.iter().any(|e| e.word == word))
-    {
+    validate_user_dictionary(&line)?;
+    let reading = to_katakana(reading);
+    let mut duplicate = false;
+    for_each_entry(text, |ruby, spelling, _| {
+        duplicate |= ruby == reading && spelling == word;
+    })?;
+    if duplicate {
         return Ok(None);
     }
     let separator = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
@@ -1254,6 +1258,11 @@ mod tests {
         assert_eq!(noun, dictionary_entry("ガク\t学\tnoun")?);
         assert_ne!(noun, dictionary_entry("がく\t学\tgiven-name")?);
         assert!(dictionary_entry("invalid").is_err());
+        let text = "\u{feff}# words\r\nか\u{3099}く\t学\tgiven-name\r\n";
+        assert_eq!(with_registered_word(text, "がく", "学")?, None);
+        let invalid = format!("{text}\ninvalid");
+        let error = with_registered_word(&invalid, "がく", "学").unwrap_err();
+        assert!(error.to_string().contains("line 4"));
         Ok(())
     }
 

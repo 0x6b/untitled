@@ -18,8 +18,7 @@ use super::{
 
 pub type Entries = HashMap<String, Vec<Arc<Elem>>>;
 
-pub fn parse(text: &str) -> Result<Entries> {
-    let mut entries = Entries::new();
+pub fn for_each_entry(text: &str, mut visit: impl FnMut(String, &str, usize)) -> Result<()> {
     for (i, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
         if line.trim().is_empty() || line.trim_start().starts_with('#') {
             continue;
@@ -57,11 +56,19 @@ pub fn parse(text: &str) -> Result<Entries> {
         if fields.next().is_some() {
             return Err(invalid("expected two or three Tab-separated columns"));
         }
+        visit(ruby, word, cid);
+    }
+    Ok(())
+}
+
+pub fn parse(text: &str) -> Result<Entries> {
+    let mut entries = Entries::new();
+    for_each_entry(text, |ruby, word, cid| {
         let group = entries.entry(ruby.clone()).or_default();
         if !group.iter().any(|entry| entry.word == word && entry.lcid == cid) {
             // Prefer registered words while keeping their normal connection costs.
             group.push(Arc::new(Elem::new(word.into(), ruby, cid, cid, MID_GENERAL, 0.0)));
         }
-    }
+    })?;
     Ok(entries)
 }
