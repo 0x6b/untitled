@@ -20,11 +20,7 @@ use rmcp::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::to_value;
-use tokio::{
-    io::duplex,
-    join,
-    runtime::{Builder, Runtime},
-};
+use tokio::{io::duplex, join, runtime::Handle};
 use uuid::Uuid;
 
 use crate::protocol::{Answer, VERSION, client_config};
@@ -149,7 +145,7 @@ impl ServerHandler for Reviewer {
 pub struct ReviewBatch {
     client: RunningService<RoleClient, ClientConfig>,
     server: RunningService<RoleServer, Reviewer>,
-    runtime: Runtime,
+    runtime: Handle,
     state: Option<String>,
 }
 
@@ -160,7 +156,7 @@ impl ReviewBatch {
         let mut config = client_config();
         config.capabilities.elicitation =
             Some(ElicitationCapability::new().with_form(Default::default()));
-        let runtime = Builder::new_current_thread().enable_time().build()?;
+        let runtime = untitled_runtime::network()?;
         let (a, b) = duplex(8192);
         let (client, first, server) = runtime.block_on(async {
             let peer = ServerPeerInfo::new(VERSION, server.get_info().capabilities);

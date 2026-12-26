@@ -12,5 +12,9 @@ serde = { workspace = true, features = ["rc"] }
 serde_json = { workspace = true, features = ["raw_value"] }
 tokio = { workspace = true, features = ["rt", "time", "io-util", "sync", "macros"] }
 tokio-util = "0.7"
+untitled-runtime.workspace = true
 untitled-sync.workspace = true
 uuid = { workspace = true, features = ["serde"] }
+
+[dev-dependencies]
+untitled-runtime = { workspace = true, features = ["test-support"] }

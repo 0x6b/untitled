@@ -16,7 +16,7 @@ use serde_json::{from_str, value::RawValue};
 use tokio::{
     io::{DuplexStream, duplex, split},
     join, pin,
-    runtime::{Builder, Runtime},
+    runtime::Handle,
     select, spawn,
     sync::{mpsc, mpsc::Receiver, oneshot, oneshot::Sender},
 };
@@ -112,15 +112,16 @@ fn local_typed<A: Serialize, R>(
     thread_local! {
         static CONNECTION: Cell<Option<LocalConnection>> = const { Cell::new(None) };
     }
+    let runtime = untitled_runtime::network()?;
     let mut connection = match CONNECTION.take() {
-        Some(connection) => connection,
-        None => LocalConnection::new()?,
+        Some(connection) if connection.runtime == runtime.id() => connection,
+        _ => LocalConnection::new(&runtime),
     };
     // Only the acknowledgement crosses the private wire. Keep the native result
     // scoped to this call until the matching exchange has completed.
     let mut result = None;
     dispatch_local(
-        &connection.runtime,
+        &runtime,
         name,
         invoke(&connection.client, call, false),
         connection.events.recv(),
@@ -138,12 +139,11 @@ fn local_typed<A: Serialize, R>(
 struct LocalConnection {
     client: RunningService<RoleClient, ClientConfig>,
     events: Receiver<Event>,
-    runtime: Runtime,
+    runtime: tokio::runtime::Id,
 }
 
 impl LocalConnection {
-    fn new() -> Result<Self> {
-        let runtime = Builder::new_current_thread().enable_time().build()?;
+    fn new(runtime: &Handle) -> Self {
         let (tx, events) = mpsc::channel(1);
         let workspace = Workspace {
             peer: "local".into(),
@@ -152,8 +152,7 @@ impl LocalConnection {
         };
         let (a, b) = duplex(64 * 1024);
         let client = runtime.block_on(async move {
-            // serve waits for the first request. The private runtime drives both
-            // ends only during dispatch and drops the server with the client.
+            // serve waits for the first request. Dropping the client closes its duplex peer.
             spawn(async move {
                 if let Ok(server) = workspace.serve(local_wire::<RoleServer>(b)).await {
                     let _ = server.waiting().await;
@@ -161,7 +160,7 @@ impl LocalConnection {
             });
             direct_client(client_config(), local_wire::<RoleClient>(a))
         });
-        Ok(Self { client, events, runtime })
+        Self { client, events, runtime: runtime.id() }
     }
 }
 
@@ -212,7 +211,7 @@ fn local_exchange(
 ) -> Result<Reply> {
     let (a, b) = duplex(64 * 1024);
     let (tx, rx) = oneshot::channel();
-    let runtime = Builder::new_current_thread().enable_time().build()?;
+    let runtime = untitled_runtime::network()?;
     let workspace = Workspace {
         peer: "local".into(),
         requests: Arc::new(LocalRequest(Mutex::new(Some(tx)))),
@@ -230,14 +229,14 @@ fn local_exchange(
 }
 
 fn dispatch_local(
-    runtime: &Runtime,
+    runtime: &Handle,
     name: &str,
     exchange: impl Future<Output = Result<Reply>>,
     incoming: impl Future<Output = Option<Event>>,
     handle: impl FnOnce(Request) -> Result<Output>,
 ) -> Result<Reply> {
     pin!(exchange);
-    // Leave the runtime before invoking the handler: SQLite drives its own runtime.
+    // The synchronous handler may block on the DB handle or make another MCP call.
     let event = runtime.block_on(async {
         select! {
             result = &mut exchange => Err(result.err().unwrap_or_else(|| ErrorKind::InvalidData.into())),
