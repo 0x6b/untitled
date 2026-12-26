@@ -34,9 +34,9 @@ impl Diagram {
                 })
                 .side(if available < 360. { 24. } else { 30. })
                 .disabled(match action {
-                    Action::Undo => self.undo.is_empty(),
-                    Action::Redo => self.redo.is_empty(),
-                    Action::Apply => grid.error.is_some() || self.items.is_empty(),
+                    Action::Undo => !self.drawing.can_undo(),
+                    Action::Redo => !self.drawing.can_redo(),
+                    Action::Apply => grid.error.is_some() || self.drawing.items().is_empty(),
                     _ => false,
                 });
             if let Action::Tool(tool) = action {
@@ -136,7 +136,9 @@ impl Diagram {
             if selected && self.tool == Tool::Select && self.label.is_none() {
                 let edges = grid.resize_edges(*i, (x + left, y + top));
                 let cursor = match edges {
-                    (0, 0) if !matches!(self.items[*i].shape, Shape::Connector(..)) => Cursor::Move,
+                    (0, 0) if !matches!(self.drawing.items()[*i].shape, Shape::Connector(..)) => {
+                        Cursor::Move
+                    }
                     (0, 0) => Cursor::Default,
                     (0, _) => Cursor::ResizeNs,
                     (_, 0) => Cursor::ResizeEw,
@@ -147,8 +149,10 @@ impl Diagram {
                     tile = tile.cursor(cursor);
                 }
                 if edges.0 != 0 && edges.1 != 0 {
-                    let handle = if matches!(self.items[*i].shape, Shape::Node { frame: false, .. })
-                    {
+                    let handle = if matches!(
+                        self.drawing.items()[*i].shape,
+                        Shape::Node { frame: false, .. }
+                    ) {
                         el().absolute(
                             if edges.0 < 0 { 0. } else { cell - 4. },
                             if edges.1 < 0 { 0. } else { line - 4. },
@@ -259,7 +263,7 @@ impl Diagram {
                     .key("diagram-label"),
             );
         } else if let Some(i) = selected {
-            let item = &self.items[i];
+            let item = &self.drawing.items()[i];
             let label = item.text.lines().next().filter(|s| !s.is_empty()).unwrap_or("Text");
             let width = (controls_width - if stacked { 135. } else { 410. }).clamp(70., 120.);
             controls = controls.child(

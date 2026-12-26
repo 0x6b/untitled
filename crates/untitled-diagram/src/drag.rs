@@ -1,8 +1,8 @@
 use crate::{Grid, Item, Point, Shape};
 
-pub struct Drag {
-    pub before: Vec<Item>,
-    pub item: usize,
+pub(crate) struct Drag {
+    pub(crate) before: Vec<Item>,
+    pub(crate) item: usize,
     start: Point,
     motion: Motion,
 }
@@ -14,9 +14,15 @@ enum Motion {
 }
 
 impl Grid {
-    pub fn drag(&self, items: &[Item], i: usize, start: Point, selected: bool) -> Option<Drag> {
+    pub(crate) fn drag(
+        &self,
+        items: &[Item],
+        i: usize,
+        start: Point,
+        selected: bool,
+    ) -> Option<Drag> {
         let edges = if selected { self.resize_edges(i, start) } else { (0, 0) };
-        let motion = match items[i].shape {
+        let motion = match items.get(i)?.shape {
             Shape::Connector(..) => {
                 let points = self.endpoints.get(&i)?;
                 let (_, n, horizontal) = self.handles(i).into_iter().find(|h| h.0 == start)?;
@@ -48,7 +54,9 @@ impl Grid {
                 let framed = matches!(items[i].shape, Shape::Node { frame: true, .. });
                 let mut moving = vec![false; items.len()];
                 for (j, other) in items.iter().enumerate() {
-                    let Some((a, z)) = other.bounds() else { continue };
+                    let Some((a, z)) = other.bounds() else {
+                        continue;
+                    };
                     let overlay = matches!(other.shape, Shape::Node { frame: false, .. });
                     moving[j] = if let Some(((l, t), (r, b))) = bounds {
                         let contained = l <= a.0 && t <= a.1 && z.0 <= r && z.1 <= b;
@@ -68,7 +76,7 @@ impl Grid {
 
 impl Drag {
     /// Each preview uses the original coordinates, including after reversing direction.
-    pub fn update(&self, items: &mut [Item], p: Point) {
+    pub(crate) fn update(&self, items: &mut [Item], p: Point) {
         let (dx, dy) = (p.0 - self.start.0, p.1 - self.start.1);
         let shift = |q: Point| (q.0 + dx, q.1 + dy);
         let i = self.item;

@@ -12,7 +12,7 @@ use std::{
 use rune::{Key, KeyEvent, Phase, TextEdit, Tx};
 use tempfile::NamedTempFile;
 use untitled_app::editor::{DocumentId, Editor, Mode, TextVersion, is_markdown};
-use untitled_diagram::{Drag, Grid, Item, Point, Shape, Source, Stroke};
+use untitled_diagram::{Drawing, Grid, Item, Point, Shape, Source, Stroke};
 
 use crate::{
     K, Workspace,
@@ -45,15 +45,12 @@ pub(super) struct Diagram {
     source: Source,
     document: DocumentId,
     version: TextVersion,
-    items: Vec<Item>,
-    undo: Vec<Vec<Item>>,
-    redo: Vec<Vec<Item>>,
+    drawing: Drawing,
     tool: Tool,
     menu: Option<&'static str>,
     selected: Option<usize>,
     anchor: Option<Point>,
     target: Option<Point>,
-    drag: Option<Drag>,
     offset: Point,
     pub(super) label: Option<Box<Label>>,
     message: Option<&'static str>,
@@ -65,16 +62,9 @@ pub(super) struct Label {
 }
 
 impl Diagram {
-    fn record(&mut self, before: Vec<Item>) {
-        if self.items != before {
-            self.undo.push(before);
-            self.redo.clear();
-        }
-    }
-
     fn edit(&mut self, tx: &mut Tx) {
         if let Some(i) = self.selected {
-            let mut edit = TextEdit::new(self.items[i].text.clone());
+            let mut edit = TextEdit::new(self.drawing.items()[i].text.clone());
             edit.set_caret(edit.text.len());
             self.label = Some(Box::new(Label { edit, ime: FieldIme::default() }));
             tx.focus("input", false);
@@ -84,9 +74,7 @@ impl Diagram {
     fn finish_label(&mut self, tx: &mut Tx) {
         if let Some(mut label) = self.label.take() {
             if let Some(i) = self.selected {
-                let before = self.items.clone();
-                self.items[i].text = mem::take(&mut label.edit.text);
-                self.record(before);
+                self.drawing.label(i, mem::take(&mut label.edit.text));
             }
             tx.blur();
         }
@@ -94,35 +82,10 @@ impl Diagram {
 
     fn preview(&self) -> Grid {
         if let (Some(i), Some(label)) = (self.selected, &self.label) {
-            let mut items = self.items.clone();
-            items[i].text.clone_from(&label.edit.text);
-            Grid::render(&items)
+            self.drawing.preview(i, &label.edit.text)
         } else {
-            Grid::render(&self.items)
+            Grid::render(self.drawing.items())
         }
-    }
-
-    fn remove(&mut self, i: usize) {
-        let mut indices = vec![None; self.items.len()];
-        let mut next = 0;
-        for (j, index) in indices.iter_mut().enumerate() {
-            if i != j && !matches!(self.items[j].shape, Shape::Connector(a,b,..) if a==i || b==i) {
-                *index = Some(next);
-                next += 1;
-            }
-        }
-        self.selected = self.selected.and_then(|j| indices[j]);
-        let mut keep = indices.iter();
-        self.items.retain_mut(|item| {
-            if keep.next().unwrap().is_none() {
-                return false;
-            }
-            if let Shape::Connector(a, b, ..) = &mut item.shape {
-                *a = indices[*a].unwrap();
-                *b = indices[*b].unwrap();
-            }
-            true
-        });
     }
 
     fn pointer(&mut self, p: Point, phase: Phase, clicks: usize, tx: &mut Tx) {
@@ -130,24 +93,9 @@ impl Diagram {
             self.finish_label(tx);
             self.message = None;
         }
-        if let Some(drag) = &self.drag {
-            drag.update(&mut self.items, p);
+        if self.drawing.update_drag(p) {
             if phase == Phase::Up {
-                let i = drag.item;
-                let before = self.drag.take().unwrap().before;
-                let preview = self.preview();
-                if let Some(error) = preview.error {
-                    self.items = before;
-                    self.message = Some(error);
-                } else if let Shape::Connector(_, _, _, bends) = &self.items[i].shape
-                    && self.items[i] != before[i]
-                    && preview.bends(i) != *bends
-                {
-                    self.items = before;
-                    self.message = Some("No route through that position.");
-                } else {
-                    self.record(before);
-                }
+                self.message = self.drawing.finish_drag().err();
             }
             return;
         }
@@ -165,23 +113,7 @@ impl Diagram {
                 return;
             }
             let Some(i) = self.selected else { return };
-            let grid = self.preview();
-            let Some((node, Some(side))) = grid.target(p) else { return };
-            let Shape::Connector(a, b, mut sides, _) = self.items[i].shape else { return };
-            let Some(points) = grid.endpoints.get(&i) else { return };
-            let end = usize::from(node == b);
-            if node != [a, b][end] || points[end] != start || sides[end] == Some(side) {
-                return;
-            }
-            let before = self.items.clone();
-            sides[end] = Some(side);
-            self.items[i].shape = Shape::Connector(a, b, sides, Vec::new());
-            if let Some(error) = self.preview().error {
-                self.items = before;
-                self.message = Some(error);
-            } else {
-                self.record(before);
-            }
+            self.message = self.drawing.reconnect(i, start, p).err();
             return;
         }
         if phase != Phase::Down && !(phase == Phase::Up && self.anchor.is_some_and(|a| a != p)) {
@@ -198,7 +130,7 @@ impl Diagram {
                     } else if grid.endpoints.get(&i).is_some_and(|points| points.contains(&p)) {
                         self.anchor = Some(p);
                     } else {
-                        self.drag = grid.drag(&self.items, i, p, previous == Some(i));
+                        self.drawing.start_drag(&grid, i, p, previous == Some(i));
                     }
                 }
                 return;
@@ -233,23 +165,14 @@ impl Diagram {
                 }
             }
         };
-        let before = self.items.clone();
         let writing = matches!(shape, Shape::Node { .. });
-        self.items.push(Item {
-            shape,
-            stroke: Stroke::Solid,
-            text: String::new(),
-            tips: [0, usize::from(self.tool == Tool::Connect)],
-        });
-        let result = self.preview();
-        if let Some(error) = result.error {
-            self.items = before;
-            self.message = Some(error);
-            return;
+        match self.drawing.add(shape) {
+            Ok(i) => self.selected = Some(i),
+            Err(error) => {
+                self.message = Some(error);
+                return;
+            }
         }
-        result.pin(&mut self.items);
-        self.record(before);
-        self.selected = Some(self.items.len() - 1);
         self.tool = Tool::Select;
         if writing {
             self.edit(tx);
@@ -363,13 +286,10 @@ impl Workspace {
                     version,
                     tool: if items.is_empty() { Tool::Box { frame: true } } else { Tool::Select },
                     menu: None,
-                    items,
-                    undo: vec![],
-                    redo: vec![],
+                    drawing: items.into(),
                     selected: None,
                     anchor: None,
                     target: None,
-                    drag: None,
                     offset: (0, 0),
                     label: None,
                     message: None,
@@ -460,9 +380,7 @@ impl Workspace {
         };
         d.menu = None;
         d.finish_label(tx);
-        if let Some(Drag { before, .. }) = d.drag.take() {
-            d.items = before;
-        }
+        d.drawing.cancel_drag();
         d.anchor = None;
         d.target = None;
         d.message = None;
@@ -473,47 +391,25 @@ impl Workspace {
                 d.selected = None;
             }
             Action::Edit => d.edit(tx),
-            Action::Stroke(_) | Action::Tip(..) | Action::ResetRoute => {
-                let Some(i) = d.selected else { return };
-                let before = d.items.clone();
-                match action {
-                    Action::Stroke(stroke) => {
-                        d.items[i].stroke = stroke.unwrap_or_default();
-                        if let Shape::Node { frame, .. } = &mut d.items[i].shape {
-                            *frame = stroke.is_some();
-                        }
-                    }
-                    Action::Tip(n, value) => d.items[i].tips[n] = value,
-                    Action::ResetRoute => {
-                        let Shape::Connector(_, _, _, bends) = &mut d.items[i].shape else {
-                            return;
-                        };
-                        bends.clear();
-                    }
-                    _ => unreachable!(),
-                }
-                if let Some(error) = d.preview().error {
-                    d.items = before;
-                    d.message = Some(error);
-                } else {
-                    d.record(before);
-                }
+            Action::Stroke(stroke) => {
+                d.message = d.selected.and_then(|i| d.drawing.stroke(i, stroke).err());
+            }
+            Action::Tip(n, value) => {
+                d.message = d.selected.and_then(|i| d.drawing.tip(i, n, value).err());
+            }
+            Action::ResetRoute => {
+                d.message = d.selected.and_then(|i| d.drawing.reset_route(i).err());
             }
             Action::Delete => {
-                if let Some(i) = d.selected {
-                    let before = d.items.clone();
-                    d.remove(i);
-                    d.record(before);
+                if let Some(i) = d.selected.take() {
+                    d.drawing.remove(i);
                 }
             }
             Action::Undo | Action::Redo => {
-                let (from, to) = if matches!(action, Action::Undo) {
-                    (&mut d.undo, &mut d.redo)
+                if action == Action::Undo {
+                    d.drawing.undo();
                 } else {
-                    (&mut d.redo, &mut d.undo)
-                };
-                if let Some(items) = from.pop() {
-                    to.push(mem::replace(&mut d.items, items));
+                    d.drawing.redo();
                 }
                 d.selected = None;
                 d.tool = Tool::Select;
@@ -542,7 +438,8 @@ impl Workspace {
                         d.message = Some("Source changed. Cancel and reopen the diagram.");
                         return;
                     }
-                    let change = match d.source.prepare(ed.buffer.text(), &body, &d.items) {
+                    let change = match d.source.prepare(ed.buffer.text(), &body, d.drawing.items())
+                    {
                         Ok(change) => change,
                         Err(msg) => {
                             d.message = Some(msg);

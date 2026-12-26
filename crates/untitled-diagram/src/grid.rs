@@ -226,8 +226,12 @@ impl Grid {
     }
 
     pub fn render(items: &[Item]) -> Self {
+        Self::layout(items.iter())
+    }
+
+    pub(crate) fn layout<'a>(items: impl Iterator<Item = &'a Item> + Clone) -> Self {
         let mut grid = Self::default();
-        for (i, item) in items.iter().enumerate() {
+        for (i, item) in items.clone().enumerate() {
             if let Shape::Node { at: (x, y), frame, .. } = item.shape {
                 let (_, (right, bottom)) = item.bounds().unwrap();
                 if !inside((x, y)) || !inside((right, bottom)) {
@@ -236,7 +240,7 @@ impl Grid {
                 }
                 let within = |(a, b): Point| x < a && a < right && y < b && b < bottom;
                 let group = frame
-                    && items.iter().any(|other| match other.shape {
+                    && items.clone().any(|other| match other.shape {
                         Shape::Node { at, .. } => within(at) && within(other.bounds().unwrap().1),
                         Shape::Line(a, b) => within(a) || within(b),
                         _ => false,
@@ -276,7 +280,7 @@ impl Grid {
                 }
             }
         }
-        for (i, item) in items.iter().enumerate() {
+        for (i, item) in items.clone().enumerate() {
             let path = match item.shape {
                 Shape::Node { .. } => continue,
                 Shape::Connector(a, b, sides, ref bends) => {
@@ -332,7 +336,7 @@ impl Grid {
             }
         }
         // Borderless boxes mask strokes, regardless of creation order.
-        for (i, item) in items.iter().enumerate() {
+        for (i, item) in items.enumerate() {
             if let Shape::Node { at, frame: false, .. } = item.shape
                 && let Some(&(_, (r, b))) = grid.frames.get(&i)
             {
