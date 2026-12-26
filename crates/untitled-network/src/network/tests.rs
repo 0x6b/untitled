@@ -10,7 +10,7 @@ use std::{
 use serde_json::{Value, json};
 use tokio::{
     pin,
-    runtime::Builder,
+    runtime::{Builder, Handle},
     sync::{mpsc, oneshot, watch},
     task::yield_now,
     time::timeout,
@@ -140,7 +140,11 @@ fn pair_wakes_for_requests_background_and_responses_without_polling() -> Result<
     b_ready.recv_timeout(wait).unwrap();
     let Some(Event::Request { reply, .. }) = b.poll() else { panic!() };
     assert!(a.poll().is_none());
-    let job = a.background_response(|| Ok(Response::DiskChanged(true)))?;
+    let io = untitled_runtime::network()?.id();
+    let job = a.background_response(move || {
+        assert_eq!(Handle::current().id(), io);
+        Ok(Response::DiskChanged(true))
+    })?;
     assert_ne!(call, job);
     a_ready.recv_timeout(wait).unwrap();
     assert!(
@@ -231,13 +235,13 @@ fn reply_runs_outside_the_runtime_context_and_skips_closed_requests() -> Result<
     let rt = Builder::new_current_thread().build()?;
     let network = Network::disconnected();
     let (tx, rx) = oneshot::channel();
-    let reply = rt.block_on(async { Reply::new(tx, &network.waiting) });
+    let reply = Reply::new(tx, &network.waiting, rt.handle().clone());
     let caller = current().id();
     reply.run_json(move || Ok(current().id() != caller));
     assert!(matches!(rt.block_on(rx).unwrap()?, rpc::Output::Json(text) if text == "true"));
 
     let (tx, rx) = oneshot::channel();
-    let reply = rt.block_on(async { Reply::new(tx, &network.waiting) });
+    let reply = Reply::new(tx, &network.waiting, rt.handle().clone());
     drop(rx);
     let (ran, check) = oneshot::channel();
     reply.run_json(move || {
@@ -257,14 +261,14 @@ async fn editors_queue_independently_while_sharing_workers() -> Result<()> {
     for i in 0..2 * CAPACITY {
         let (tx, rx) = oneshot::channel();
         let gate = blocked.clone();
-        Reply::new(tx, &networks[i % 2].waiting).run_json(move || {
+        Reply::new(tx, &networks[i % 2].waiting, Handle::current()).run_json(move || {
             let _ = gate.lock().unwrap().recv();
             Ok(i)
         });
         replies.push(rx);
     }
     let (tx, mut rx) = oneshot::channel();
-    Reply::new(tx, &networks[0].waiting).run_json(|| Ok(()));
+    Reply::new(tx, &networks[0].waiting, Handle::current()).run_json(|| Ok(()));
     assert_eq!(rx.try_recv().unwrap().unwrap_err().to_string(), "Editor busy");
     yield_now().await;
     drop(release);
@@ -278,6 +282,8 @@ async fn editors_queue_independently_while_sharing_workers() -> Result<()> {
 async fn calls_are_bounded_correlated_and_reset_on_logout() -> Result<()> {
     let db = Identity::default();
     let mut network = Network::disconnected();
+    let (status, rx) = watch::channel(String::new());
+    network.status = rx;
     let (calls, mut rx) = mpsc::channel(CAPACITY);
     let (session, sessions) = watch::channel(None);
     network.session = sessions;
@@ -315,6 +321,7 @@ async fn calls_are_bounded_correlated_and_reset_on_logout() -> Result<()> {
     );
     let ready = wakes(&mut network);
     network.logout(&db);
+    assert!(status.is_closed());
     ready.try_recv().unwrap();
     assert_eq!(
         network.background_response(|| Ok(Response::Done)).unwrap_err().kind(),

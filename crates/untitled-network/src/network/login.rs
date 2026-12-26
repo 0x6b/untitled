@@ -1,7 +1,6 @@
 use std::{
     io::{Error, Result},
     mem::take,
-    thread,
     time::Duration,
 };
 
@@ -11,7 +10,6 @@ use rustls::crypto::aws_lc_rs::default_provider;
 use serde_json::{from_slice, to_vec};
 use tailscale::{AuthState, Config, Device, keys::PersistState};
 use tokio::{
-    runtime::Builder,
     select,
     sync::watch::{Sender, channel},
     time::{sleep, timeout},
@@ -71,6 +69,7 @@ impl Network {
 
     fn start(&mut self, db: &impl IdentityStore, login: Login) {
         let (tx, rx) = channel("Connecting to Tailscale…".into());
+        // Close the old worker's status channel before start_tailscale joins it.
         self.status = rx;
         let config = match config(db, !matches!(login, Login::Resume)) {
             Ok(Some(config)) => config,
@@ -87,17 +86,9 @@ impl Network {
         self.session = sessions;
         let worker = Worker { session, requests: self.request_channel() };
         let status = tx;
-        let launch = thread::Builder::new().name("editor-network".into()).spawn(move || {
-            // Shut down on one thread: a DERP dial must not poll its cancelled
-            // child tasks on another worker while the runtime is being dropped.
-            match Builder::new_current_thread().enable_all().build() {
-                Ok(rt) => {
-                    rt.block_on(run(&config, login, &status, &worker));
-                    rt.shutdown_timeout(Duration::from_secs(2));
-                }
-                Err(e) => {
-                    status.send_replace(e.to_string());
-                }
+        let launch = untitled_runtime::start_tailscale(move |stop| {
+            if let Err(e) = run(&config, login, &status, &worker, stop) {
+                status.send_replace(e.to_string());
             }
             drop(status);
             drop(worker.session);
@@ -118,35 +109,55 @@ pub(super) async fn retry(status: &Sender<String>, worker: &Worker, seconds: u64
     }
 }
 
-async fn run(config: &Config, mut login: Login, status: &Sender<String>, worker: &Worker) {
-    let mut seconds = 1;
-    loop {
-        status.send_replace("Connecting to Tailscale…".into());
-        worker.requests.wake.wake_by_ref();
-        let startup = select! {
-            () = status.closed() => return,
-            result = timeout(Duration::from_secs(30), Device::new(config, None)) => result,
-        };
-        if let Ok(Ok(device)) = startup {
+fn run(
+    config: &Config,
+    mut login: Login,
+    status: &Sender<String>,
+    worker: &Worker,
+    mut stop: tokio::sync::oneshot::Receiver<()>,
+) -> Result<()> {
+    let mut seconds = 0;
+    while !status.is_closed() {
+        // Even a timed-out Device::new can leave actors behind. Tear down their
+        // runtime on this thread before backoff, retaining only the login keys.
+        let rt = untitled_runtime::tailscale()?;
+        let result = rt.block_on(async {
+            if seconds != 0 {
+                select! {
+                    _ = &mut stop => return Ok(()),
+                    again = retry(status, worker, seconds) => if !again { return Ok(()); },
+                }
+            }
+            status.send_replace("Connecting to Tailscale…".into());
+            worker.requests.wake.wake_by_ref();
+            let device = select! {
+                biased;
+                _ = &mut stop => return Ok(()),
+                () = status.closed() => return Ok(()),
+                result = timeout(Duration::from_secs(30), Device::new(config, None)) => {
+                    result?.map_err(Error::other)?
+                }
+            };
             let result = select! {
+                biased;
+                _ = &mut stop => Ok(()),
                 () = status.closed() => Ok(()),
                 result = authorize(&device, &mut login, status, worker) => result,
             };
             if worker.session.borrow().is_some() {
-                seconds = 1;
+                seconds = 0;
             }
             worker.publish(None);
             device.shutdown(Some(Duration::from_secs(2))).await;
-            if result.is_ok() || status.is_closed() {
-                return;
-            }
+            result
+        });
+        rt.shutdown_timeout(Duration::from_secs(2));
+        if result.is_ok() {
+            break;
         }
-        // Browser approval can race registration (HTTP 410). Keep the same keys.
-        if !retry(status, worker, seconds).await {
-            return;
-        }
-        seconds = (seconds * 2).min(60);
+        seconds = (seconds * 2).clamp(1, 60);
     }
+    Ok(())
 }
 
 async fn authorize(

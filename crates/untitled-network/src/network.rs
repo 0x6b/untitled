@@ -11,7 +11,6 @@ use std::{
     pin::Pin,
     sync::{Arc, Mutex, Weak},
     task::{Context, Wake, Waker},
-    thread::Builder,
 };
 
 pub use login::IdentityStore;
@@ -151,31 +150,31 @@ impl Network {
         Ok(select(session))
     }
 
-    /// Schedule local blocking work on the connected network runtime. Shares
+    /// Schedule local blocking work while connected. Shares
     /// call IDs and pending capacity with `call`; completion is a Response.
     pub fn background_response(
         &mut self,
         work: impl FnOnce() -> Result<Response> + Send + 'static,
     ) -> Result<u64> {
-        let runtime = self.session.borrow().as_ref().ok_or(ErrorKind::NotConnected)?.runtime.clone();
+        self.session.borrow().as_ref().ok_or(ErrorKind::NotConnected)?;
         let waiting = self.waiting.clone();
         self.submit(|response| {
-            run_job(&runtime, waiting, response, work);
+            run_job(&untitled_runtime::network()?, waiting, response, work);
             Ok(())
         })
     }
 
-    /// Local MCP runs its own runtime and does not require a tailnet login.
+    /// Local MCP does not require a tailnet login.
     pub fn local_response(
         &mut self,
         work: impl FnOnce() -> Result<Response> + Send + 'static,
     ) -> Result<u64> {
         self.submit(|response| {
-            Builder::new().spawn(move || {
+            untitled_runtime::network()?.spawn_blocking(move || {
                 if !response.is_closed() {
                     let _ = response.send(work());
                 }
-            })?;
+            });
             Ok(())
         })
     }

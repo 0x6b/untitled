@@ -51,10 +51,10 @@ impl Network {
         name: &'static str,
         prepare: impl FnOnce() -> Result<Arguments> + Send + 'static,
     ) -> Result<u64> {
-        let (calls, runtime) = self.with_peer(peer, |s| (s.calls.clone(), s.runtime.clone()))?;
+        let calls = self.with_peer(peer, |s| s.calls.clone())?;
         let peer = peer.to_owned();
         self.submit(|response| {
-            runtime.spawn_blocking(move || {
+            untitled_runtime::network()?.spawn_blocking(move || {
                 if response.is_closed() {
                     return;
                 }

@@ -70,10 +70,14 @@ pub struct Reply {
 }
 
 impl Reply {
-    pub(super) fn new(response: oneshot::Sender<Result<Output>>, waiting: &Arc<Semaphore>) -> Self {
+    pub(super) fn new(
+        response: oneshot::Sender<Result<Output>>,
+        waiting: &Arc<Semaphore>,
+        runtime: Handle,
+    ) -> Self {
         Self {
             response,
-            runtime: Handle::current(),
+            runtime,
             waiting: waiting.clone(),
         }
     }
@@ -142,7 +146,7 @@ impl rpc::Requests for Requests {
             rpc::Event::Request { peer, request, reply } => Event::Request {
                 peer,
                 request,
-                reply: Reply::new(reply, &self.waiting),
+                reply: Reply::new(reply, &self.waiting, untitled_runtime::network()?),
             },
         };
         self.tx.try_send(event).map_err(|_| Error::other("Editor busy"))?;
