@@ -12,8 +12,8 @@ use rune::{
     el, text,
 };
 pub use shared::*;
-use shared::{IMAGE_RUNTIME, decode_clipboard, image_source, paste_image};
-use tokio::sync::Semaphore;
+use shared::{decode_clipboard, image_source, paste_image};
+use tokio::{runtime::Handle, sync::Semaphore};
 use untitled_app::{
     editor::{Editor, session::Session},
     theme::Theme,
@@ -40,7 +40,7 @@ impl Workspace {
             ed.msg = "Copy image: expected a relative PNG path or HTTPS URL".into();
             return;
         };
-        let Some(runtime) = IMAGE_RUNTIME.as_ref() else {
+        let Ok(runtime) = untitled_runtime::network() else {
             ed.msg = "Cannot load image".into();
             return;
         };
@@ -49,7 +49,7 @@ impl Workspace {
         self.images.borrow_mut().copying = Some((token.clone(), ed.buffer.document_id().clone()));
         let handle = self.handle.clone();
         runtime.spawn_blocking(move || {
-            let result = runtime.block_on(source.original()).and_then(|image| {
+            let result = Handle::current().block_on(source.original()).and_then(|image| {
                 // Use straight alpha, not Rune's premultiplied display pixels.
                 let rgba = image.into_rgba8();
                 ClipboardImage::from_rgba(rgba.width(), rgba.height(), &rgba)
@@ -188,7 +188,7 @@ impl Images {
         handle: &AppHandle<Workspace>,
     ) -> ThumbnailState {
         let (seen, state) = self.cache.entry(source.clone()).or_insert_with(|| {
-            let Some(runtime) = IMAGE_RUNTIME.as_ref() else {
+            let Ok(runtime) = untitled_runtime::network() else {
                 return (true, ThumbnailState::Failed(ThumbnailError::Code("EIO")));
             };
             let handle = handle.clone();
@@ -198,10 +198,10 @@ impl Images {
                 static LOADS: Semaphore = Semaphore::const_new(4);
                 let _permit = LOADS.acquire().await.unwrap();
                 let target = source.clone();
-                let result = runtime
-                    .spawn_blocking(move || runtime.block_on(target.load()))
-                    .await
-                    .unwrap_or(Err(ThumbnailError::Code("EIO")));
+                let result =
+                    tokio::task::spawn_blocking(move || Handle::current().block_on(target.load()))
+                        .await
+                        .unwrap_or(Err(ThumbnailError::Code("EIO")));
                 let state = match result {
                     Ok(image) => ThumbnailState::Ready(image),
                     Err(err) => ThumbnailState::Failed(err),

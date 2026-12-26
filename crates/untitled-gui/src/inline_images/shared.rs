@@ -16,10 +16,7 @@ use jiff::ZonedDateTime;
 use percent_encoding::percent_decode_str;
 use reqwest::{Client, StatusCode, Url, redirect::Policy};
 use tempfile::NamedTempFile;
-use tokio::{
-    runtime::{Builder, Runtime},
-    sync::Semaphore,
-};
+use tokio::sync::Semaphore;
 use untitled_app::editor::{
     Editor, is_markdown,
     remote::ProjectImages,
@@ -100,12 +97,8 @@ fn same_second_pastes_keep_both_png_files_beside_the_document() -> io::Result<()
 fn local_thumbnails_bound_both_file_and_decoded_size() -> io::Result<()> {
     let root = tempdir()?;
     let path = root.path().join("test.png");
-    let load = || {
-        IMAGE_RUNTIME
-            .as_ref()
-            .unwrap()
-            .block_on(ImageSource::Local(path.clone()).load())
-    };
+    let runtime = untitled_runtime::network()?;
+    let load = || runtime.block_on(ImageSource::Local(path.clone()).load());
     let cache = ImageCache::new(Arc::new(|| {}));
     let small = RgbaImage::from_pixel(3, 2, Rgba([255, 0, 0, 255]));
     small.save(&path).unwrap();
@@ -123,10 +116,7 @@ fn local_thumbnails_bound_both_file_and_decoded_size() -> io::Result<()> {
     let ready = load().unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(ready.inline.size(), (512, 64));
     assert_eq!(ready.preview(&cache).wait().unwrap(), [1024, 128]);
-    let full = IMAGE_RUNTIME
-        .as_ref()
-        .unwrap()
-        .block_on(ImageSource::Local(path.clone()).original());
+    let full = runtime.block_on(ImageSource::Local(path.clone()).original());
     assert!(matches!(full, Ok(image) if image.to_rgba8() == original));
     DynamicImage::new_rgba8(4097, 1).save(&path).unwrap();
     assert!(matches!(load(), Err(Code("EFBIG"))));
@@ -287,12 +277,7 @@ impl ImageSource {
                 (bytes, format)
             }
             ImageSource::Remote(url) => {
-                let bytes = IMAGE_RUNTIME
-                    .as_ref()
-                    .ok_or(Code("EIO"))?
-                    .spawn(fetch_remote(url))
-                    .await
-                    .map_err(|_| Code("EIO"))??;
+                let bytes = fetch_remote(url).await?;
                 let format = guess_format(&bytes).map_err(|_| Code("EINVAL"))?;
                 if !matches!(
                     format,
@@ -310,14 +295,6 @@ impl ImageSource {
 fn remote_allowed(url: &Url) -> bool {
     url.scheme() == "https" && url.username().is_empty() && url.password().is_none()
 }
-
-pub(super) static IMAGE_RUNTIME: LazyLock<Option<Runtime>> = LazyLock::new(|| {
-    Builder::new_multi_thread()
-        .worker_threads(1)
-        .enable_all()
-        .build()
-        .ok()
-});
 
 async fn fetch_remote(url: Url) -> Result<Vec<u8>, ThumbnailError> {
     static CONCURRENT: Semaphore = Semaphore::const_new(4);
