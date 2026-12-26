@@ -15,10 +15,7 @@ use image::{ImageFormat, ImageReader, Limits};
 use rune::{Image, ImageCache, Tx, task::spawn_after};
 #[cfg(test)]
 use serde_json::from_str;
-use tokio::{
-    runtime::{Builder, Runtime},
-    sync::oneshot::channel,
-};
+use tokio::{runtime::Handle, sync::oneshot::channel, task::JoinHandle};
 use untitled_app::editor::{DocumentId, Editor, GhostTextSource, Mode};
 use untitled_ghosttext::{
     Bridge, BrowserUpdate, Connection, EditorUpdate,
@@ -34,11 +31,23 @@ use super::app;
 
 #[derive(Default)]
 pub(super) struct GhostText {
-    listener: Option<(Runtime, Arc<Bridge>)>,
+    listener: Option<Listener>,
     fields: HashMap<DocumentId, GhostField>,
     reconnect: HashMap<DocumentId, Instant>,
     images: Option<ImageCache>,
     polling: bool,
+}
+
+struct Listener {
+    runtime: Handle,
+    task: JoinHandle<()>,
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        // Drop the task's Bridge even if the window never acknowledges an update.
+        self.task.abort();
+    }
 }
 
 impl GhostText {
@@ -87,10 +96,8 @@ impl Workspace {
         if self.ghosttext.listener.is_some() {
             return;
         }
-        let listener = Bridge::start().and_then(|bridge| {
-            let runtime = Builder::new_multi_thread().worker_threads(1).build()?;
-            Ok((runtime, Arc::new(bridge)))
-        });
+        let listener = untitled_runtime::network()
+            .and_then(|runtime| Bridge::start(&runtime).map(|bridge| (runtime, bridge)));
         let (runtime, bridge) = match listener {
             Ok(listener) => listener,
             Err(err) => {
@@ -99,22 +106,22 @@ impl Workspace {
                 return;
             }
         };
-        // Keep the bridge alive on the UI thread until the listener task has stopped.
-        let listener = bridge.clone();
         let handle = self.handle.clone();
-        runtime.spawn(async move {
-            while let Some(connection) = listener.accept().await {
+        let task = runtime.spawn(async move {
+            while let Some(connection) = bridge.accept().await {
                 let (tx, rx) = channel();
                 handle.update(move |v, ui| {
-                    v.connect_ghosttext(connection, ui);
-                    let _ = tx.send(());
+                    if !tx.is_closed() {
+                        v.connect_ghosttext(connection, ui);
+                        let _ = tx.send(());
+                    }
                 });
                 if rx.await.is_err() {
                     break;
                 }
             }
         });
-        self.ghosttext.listener = Some((runtime, bridge));
+        self.ghosttext.listener = Some(Listener { runtime, task });
     }
 
     fn connect_ghosttext(&mut self, connection: Connection, tx: &mut Tx) {
@@ -360,8 +367,8 @@ impl Workspace {
         let field = self.ghosttext.fields.get(editor.buffer.document_id());
         if let Some(field) = field.filter(|field| field.can_focus) {
             let outgoing = field.outgoing.clone();
-            if let Some((runtime, _)) = &self.ghosttext.listener {
-                runtime.spawn(async move {
+            if let Some(listener) = &self.ghosttext.listener {
+                listener.runtime.spawn(async move {
                     let _ = outgoing.send(EditorUpdate::Focus).await;
                 });
             }

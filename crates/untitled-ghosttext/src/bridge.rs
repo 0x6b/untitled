@@ -21,12 +21,7 @@ use axum::{
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer, ser::SerializeMap};
 use serde_json::value::RawValue;
-use tokio::{
-    net,
-    runtime::{Builder, Runtime},
-    select,
-    time::timeout,
-};
+use tokio::{net, runtime::Handle, select, time::timeout};
 use untitled_text::{Surrogate, Utf16Range};
 use url::Url;
 
@@ -174,25 +169,30 @@ pub struct Connection {
 }
 
 pub struct Bridge {
-    _runtime: Runtime,
     connections: Receiver<Connection>,
 }
 
 impl Bridge {
-    pub fn start() -> Result<Self> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, PORT))?;
+    pub fn start(runtime: &Handle) -> Result<Self> {
+        Self::listen(runtime, TcpListener::bind((Ipv4Addr::LOCALHOST, PORT))?)
+    }
+
+    fn listen(runtime: &Handle, listener: TcpListener) -> Result<Self> {
         listener.set_nonblocking(true)?;
-        let runtime = Builder::new_multi_thread().worker_threads(1).enable_all().build()?;
         let listener = {
             let _enter = runtime.enter();
             net::TcpListener::from_std(listener)?
         };
         let (accepted, connections) = bounded(8);
         runtime.spawn(async move {
-            let _ =
-                serve(listener, Router::new().route("/", get(connect)).with_state(accepted)).await;
+            // The bridge owns the only receiver. Dropping it stops both HTTP and
+            // upgraded sockets, which Axum no longer owns after the handshake.
+            let router = Router::new().route("/", get(connect)).with_state(accepted.clone());
+            let _ = serve(listener, router)
+                .with_graceful_shutdown(async move { accepted.closed().await })
+                .await;
         });
-        Ok(Self { _runtime: runtime, connections })
+        Ok(Self { connections })
     }
 
     pub async fn accept(&self) -> Option<Connection> {
@@ -239,10 +239,15 @@ async fn connect(
     upgrade
         .max_message_size(MAX_MESSAGE)
         .max_frame_size(MAX_MESSAGE)
-        .on_upgrade(move |socket| sync(socket, accepted))
+        .on_upgrade(move |socket| async move {
+            select! {
+                _ = accepted.closed() => (),
+                _ = sync(socket, &accepted) => (),
+            }
+        })
 }
 
-async fn sync(mut socket: WebSocket, accepted: Sender<Connection>) {
+async fn sync(mut socket: WebSocket, accepted: &Sender<Connection>) {
     let Ok(Some(Ok(Message::Text(message)))) =
         timeout(Duration::from_secs(10), socket.recv()).await
     else {
@@ -321,6 +326,36 @@ mod tests {
     use serde_json::{from_value, json};
 
     use super::*;
+
+    #[tokio::test]
+    async fn dropping_bridge_closes_upgraded_socket_on_live_runtime() -> Result<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let address = listener.local_addr()?;
+        let bridge = Bridge::listen(&Handle::current(), listener)?;
+        let mut socket = net::TcpStream::connect(address).await?;
+        socket
+            .write_all(
+                b"GET / HTTP/1.1\r\nHost: localhost:4001\r\nOrigin: moz-extension://test\r\n\
+                  Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
+                  Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+            )
+            .await?;
+        // A masked text frame with a zero mask and the minimal GhostText handshake.
+        socket.write_all(b"\x81\x8b\0\0\0\0{\"text\":\"\"}").await?;
+        timeout(Duration::from_secs(5), async {
+            let connection = bridge.accept().await.unwrap();
+            drop(bridge);
+            connection.outgoing.closed().await;
+            assert!(connection.incoming.recv().await.is_err());
+            let mut response = Vec::new();
+            socket.read_to_end(&mut response).await.unwrap();
+            assert!(response.starts_with(b"HTTP/1.1 101"));
+        })
+        .await?;
+        Ok(())
+    }
 
     #[test]
     fn submit_redirect_changes_only_one_path_segment() {
