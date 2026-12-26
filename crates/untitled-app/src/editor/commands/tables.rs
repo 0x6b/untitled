@@ -227,7 +227,7 @@ impl Editor {
     }
 
     fn format_table_rows(&mut self, scope: ops::Range<usize>, collapse: bool) {
-        let rows = self.table_rows(scope);
+        let rows = self.table_rows(scope.clone());
         let text = self.buffer.text();
         let formatted;
         let mut lines = if collapse {
@@ -249,7 +249,7 @@ impl Editor {
             Some(formatted.lines())
         };
         let mut output = String::new();
-        let mut copied = 0;
+        let mut copied = scope.start;
         for (range, divider) in rows {
             let row = &text[range.clone()];
             let replacement = match &mut lines {
@@ -262,11 +262,15 @@ impl Editor {
                 copied = range.end;
             }
         }
-        if copied == 0 {
+        if copied == scope.start {
             self.msg = if collapse { "No tables to collapse" } else { "Already formatted" }.into();
         } else {
-            output.push_str(&text[copied..]);
-            self.apply_format(&output);
+            output.push_str(&text[copied..scope.end]);
+            if scope == (0..text.len()) {
+                self.apply_format(&output);
+            } else {
+                self.apply_manuscript_edits(&[(scope, output)]);
+            }
             self.msg = if collapse { "Collapsed tables" } else { "Formatted table" }.into();
         }
     }
