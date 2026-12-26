@@ -3,7 +3,7 @@ use std::{collections::HashMap, fmt, sync::Arc};
 use unicode_normalization::UnicodeNormalization;
 
 use super::{
-    dict::to_katakana,
+    dict::katakana_char,
     elem::{
         CID_ADVERB, CID_COMMON_NOUN, CID_COUNTER, CID_GIVEN_NAME, CID_ORGANIZATION_NAME,
         CID_PERSON_NAME, CID_PLACE_NAME, CID_PREFIX, CID_PROPER_NOUN, CID_SUFFIX, CID_SURNAME,
@@ -31,9 +31,9 @@ impl fmt::Display for DictionaryError {
 
 impl core::error::Error for DictionaryError {}
 
-pub fn for_each_entry(
-    text: &str,
-    mut visit: impl FnMut(String, &str, usize),
+pub fn for_each_entry<'a>(
+    text: &'a str,
+    mut visit: impl FnMut(String, &'a str, usize),
 ) -> Result<(), DictionaryError> {
     for (i, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
         if line.trim().is_empty() || line.trim_start().starts_with('#') {
@@ -41,8 +41,7 @@ pub fn for_each_entry(
         }
         let invalid = |reason| DictionaryError::InvalidLine { line: i + 1, reason };
         let mut fields = line.split('\t').map(str::trim);
-        let reading = fields.next().unwrap().nfc().collect::<String>();
-        let ruby = to_katakana(&reading);
+        let ruby: String = fields.next().unwrap().nfc().map(katakana_char).collect();
         if ruby.is_empty()
             || ruby.chars().count() > MAX_LENGTH
             || !ruby.chars().all(|c| matches!(c, 'ァ'..='ヶ' | 'ー'))

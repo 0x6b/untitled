@@ -57,7 +57,7 @@ fn word_key(line: &str) -> Result<Option<String>> {
     let Some((ruby, word, cid)) = dictionary_entry(line).map_err(super::dictionary_error)? else {
         return Ok(None);
     };
-    ime::word_key(&ruby, &word, cid).map(Some)
+    ime::word_key(&ruby, word, cid).map(Some)
 }
 
 pub(super) fn read_dictionary(path: &Path) -> Result<Option<String>> {

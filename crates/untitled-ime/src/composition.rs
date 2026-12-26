@@ -38,10 +38,10 @@ pub fn validate_user_dictionary(text: &str) -> Result<(), DictionaryError> {
 }
 
 /// Normalized reading, spelling and part-of-speech ID for one dictionary line.
-pub fn dictionary_entry(line: &str) -> Result<Option<(String, String, usize)>, DictionaryError> {
+pub fn dictionary_entry(line: &str) -> Result<Option<(String, &str, usize)>, DictionaryError> {
     let mut entry = None;
     for_each_entry(line, |ruby, word, cid| {
-        entry.get_or_insert_with(|| (ruby, word.to_owned(), cid));
+        entry.get_or_insert((ruby, word, cid));
     })?;
     Ok(entry)
 }

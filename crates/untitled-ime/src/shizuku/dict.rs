@@ -64,13 +64,15 @@ pub struct Entry {
 }
 
 /// ひらがなをカタカナにする (U+3041..=U+3096 に +0x60)。`String.toKatakana()` と同じ。
+pub(super) fn katakana_char(c: char) -> char {
+    match c as u32 {
+        0x3041..=0x3096 => char::from_u32(c as u32 + 0x60).unwrap_or(c),
+        _ => c,
+    }
+}
+
 pub fn to_katakana(s: &str) -> String {
-    s.chars()
-        .map(|c| match c as u32 {
-            0x3041..=0x3096 => char::from_u32(c as u32 + 0x60).unwrap_or(c),
-            _ => c,
-        })
-        .collect()
+    s.chars().map(katakana_char).collect()
 }
 
 /// `DictionaryBuilder.escapedIdentifier`: UTF-16 コードユニットを `%04X` にして `_` でつなぎ `[]`
