@@ -1,7 +1,7 @@
-use std::{io::Read, time::Duration};
+use std::time::Duration;
 
 use jiff::ZonedDateTime;
-use reqwest::{blocking::Client, redirect::Policy};
+use reqwest::{Client, redirect::Policy};
 
 pub fn clock() -> (String, Duration) {
     let now = ZonedDateTime::now();
@@ -32,24 +32,29 @@ impl<T> From<Option<String>> for Weather<T> {
     }
 }
 
-pub fn fetch_weather() -> Option<String> {
+pub async fn fetch_weather() -> Option<String> {
     let client = Client::builder()
         .timeout(Duration::from_secs(5))
         .redirect(Policy::none())
         .build()
         .ok()?;
-    let response = client.get("https://wttr.in/?m&format=3").send().ok()?;
+    let mut response = client.get("https://wttr.in/?m&format=3").send().await.ok()?;
     if !response.status().is_success() {
         return None;
     }
-    let mut text = String::new();
-    response.take(513).read_to_string(&mut text).ok()?;
-    weather_line(&text).map(str::to_owned)
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if chunk.len() > 512 - bytes.len() {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    weather_line(str::from_utf8(&bytes).ok()?).map(str::to_owned)
 }
 
 fn weather_line(text: &str) -> Option<&str> {
     let line = text.trim();
-    if text.len() > 512 || !line.ends_with("°C") || line.chars().any(char::is_control) {
+    if !line.ends_with("°C") || line.chars().any(char::is_control) {
         return None;
     }
     if let Some((location, conditions)) = line.split_once(':')

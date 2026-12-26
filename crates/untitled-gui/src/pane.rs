@@ -4,7 +4,6 @@ use std::{
     iter::once,
     ops::Range,
     rc::Rc,
-    thread::spawn,
     time::{Duration, Instant, SystemTime},
 };
 
@@ -829,12 +828,16 @@ impl Workspace {
             cx.wake_at_wall_time(SystemTime::now() + next);
             let mut weather = self.weather.borrow_mut();
             if matches!(*weather, Weather::Idle) {
-                *weather = Weather::Fetching(());
-                let handle = self.handle.clone();
-                spawn(move || {
-                    let line = fetch_weather();
-                    handle.update(move |s, _| *s.weather.get_mut() = line.into());
-                });
+                if let Ok(runtime) = untitled_runtime::network() {
+                    *weather = Weather::Fetching(());
+                    let handle = self.handle.clone();
+                    runtime.spawn(async move {
+                        let line = fetch_weather().await;
+                        handle.update(move |s, _| *s.weather.get_mut() = line.into());
+                    });
+                } else {
+                    *weather = Weather::Unavailable;
+                }
             }
             for (i, label) in once(clock.as_str()).chain(weather.line()).enumerate() {
                 page = page.child(

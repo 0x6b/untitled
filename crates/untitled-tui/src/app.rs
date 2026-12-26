@@ -3,8 +3,7 @@ use std::{
     io::Result,
     mem::take,
     path::PathBuf,
-    sync::mpsc::channel,
-    thread::{JoinHandle, spawn},
+    sync::mpsc::{Receiver, TryRecvError, channel},
     time::{Duration, Instant},
 };
 
@@ -52,7 +51,7 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
     let (_screen, mut out) = Screen::enter()?;
     let mut renderer = Renderer::default();
     let mut title_path = None;
-    let mut weather: Weather<JoinHandle<Option<String>>> = Weather::Idle;
+    let mut weather: Weather<Receiver<Option<String>>> = Weather::Idle;
     let (tx, rx) = channel();
     let mut watch = DiskWatch::new(move |paths| {
         let _ = tx.send(paths);
@@ -101,7 +100,15 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
             renderer.draw(&mut session, &input.tab_order, &mut out, system_dark, weather.line())?;
         let clock_deadline = frame.clock_deadline;
         if clock_deadline.is_some() && matches!(weather, Weather::Idle) {
-            weather = Weather::Fetching(spawn(fetch_weather));
+            if let Ok(runtime) = untitled_runtime::network() {
+                let (send, receive) = channel();
+                runtime.spawn(async move {
+                    let _ = send.send(fetch_weather().await);
+                });
+                weather = Weather::Fetching(receive);
+            } else {
+                weather = Weather::Unavailable;
+            }
         }
         let timeout = checkpoint.timeout();
         let until = timeout
@@ -126,14 +133,17 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> Result<()> {
             if session.poll_project_search() {
                 continue 'screen;
             }
-            match weather {
-                Weather::Fetching(task) if task.is_finished() => {
-                    weather = task.join().ok().flatten().into();
-                    if weather.line().is_some() && clock_deadline.is_some() {
-                        continue 'screen;
+            if let Weather::Fetching(receive) = &weather {
+                match receive.try_recv() {
+                    Ok(line) => {
+                        weather = line.into();
+                        if weather.line().is_some() && clock_deadline.is_some() {
+                            continue 'screen;
+                        }
                     }
+                    Err(TryRecvError::Disconnected) => weather = Weather::Unavailable,
+                    Err(TryRecvError::Empty) => (),
                 }
-                _ => (),
             }
             let paths = rx.try_iter().flatten().collect();
             if refresh(&mut session.tabs, &paths, failure) {
