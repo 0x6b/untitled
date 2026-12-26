@@ -15,13 +15,11 @@ use toasty::{
     sql::Query,
     stmt::Value,
 };
-use toasty_driver_sqlite::Sqlite;
-use tokio::runtime::{Builder, Runtime};
 use url::Url;
 
 use super::{
     schema::{backup_before_workspace, migrate_wal, scalar},
-    session::run,
+    sqlite::{Guard, run},
 };
 
 #[cfg(test)]
@@ -324,7 +322,7 @@ impl ThreadRow {
 
 pub struct Store {
     db: Db,
-    runtime: Runtime,
+    runtime: Guard,
 }
 
 const REVIEWS: &str = "CREATE TABLE review_items (
@@ -419,12 +417,11 @@ const MIGRATIONS: &[&[&str]] = &[
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
-        let runtime = Builder::new_current_thread().enable_all().build()?;
-        let db = runtime.block_on(async {
+        let (db, runtime) = Guard::open(path, async |driver| {
             let mut db = Db::builder()
                 .models(models!(ThreadRow, MessageRow))
                 .max_pool_size(1)
-                .build(Sqlite::open(path))
+                .build(driver)
                 .await
                 .map_err(Error::other)?;
             let backup = path.with_file_name("chat.pre-workspace.sqlite");
@@ -1060,11 +1057,8 @@ fn read_rows(session: &Path, query: Query) -> Result<Vec<Value>> {
     let mut uri = Url::from_file_path(absolute(path(session))?)
         .map_err(|()| Error::other("Invalid chat database path"))?;
     uri.set_query(Some("mode=ro"));
-    run(async {
-        let mut db = Db::builder()
-            .build(Sqlite::open(uri.as_str()))
-            .await
-            .map_err(Error::other)?;
+    run(Path::new(uri.as_str()), async |driver| {
+        let mut db = Db::builder().build(driver).await.map_err(Error::other)?;
         query.exec(&mut db).await.map_err(Error::other)
     })
 }

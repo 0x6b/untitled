@@ -16,15 +16,13 @@ use toasty::{
     schema::Load,
     sql::{query, statement},
 };
-use toasty_driver_sqlite::Sqlite;
-use tokio::runtime::{Builder, Runtime};
 pub use untitled_ime_history::{LIMIT, PHRASE_LIMIT, Phrase, Rows};
 
-use super::schema::migrate_wal;
+use super::{schema::migrate_wal, sqlite::Guard};
 
 pub struct Store {
     db: Db,
-    runtime: Runtime,
+    runtime: Guard,
 }
 
 const CREATE: &[&str] = &[
@@ -45,34 +43,32 @@ const MIGRATIONS: &[&[&str]] = &[&[
 
 impl Store {
     pub fn open(session: &Path) -> Result<(Self, Rows)> {
-        let mut store = Self::connect(session)?;
-        let rows = store
-            .runtime
-            .block_on(async {
-                let mut tx = store.db.transaction().await?;
-                let rows = read_rows(&mut tx, [0; 3]).await?;
-                tx.commit().await?;
-                Ok::<_, toasty::Error>(rows)
-            })
-            .map_err(Error::other)?;
-        Ok((store, rows))
+        let ((db, rows), runtime) = Self::connect(session, async |mut db| {
+            let mut tx = db.transaction().await.map_err(Error::other)?;
+            let rows = read_rows(&mut tx, [0; 3]).await.map_err(Error::other)?;
+            tx.commit().await.map_err(Error::other)?;
+            Ok((db, rows))
+        })?;
+        Ok((Self { db, runtime }, rows))
     }
 
-    fn connect(session: &Path) -> Result<Self> {
+    fn connect<T>(session: &Path, work: impl AsyncFnOnce(Db) -> Result<T>) -> Result<(T, Guard)> {
         let path = session.with_file_name("ime.sqlite");
         let mut options = OpenOptions::new();
         #[cfg(unix)]
         OpenOptionsExt::mode(&mut options, 0o600);
         options.create(true).append(true).open(&path)?;
-        let runtime = Builder::new_current_thread().enable_all().build()?;
-        let db = runtime
-            .block_on(async {
-                let mut db = Db::builder().max_pool_size(1).build(Sqlite::open(&path)).await?;
-                migrate_wal(&mut db, "ime", CREATE, MIGRATIONS).await?;
-                Ok::<_, toasty::Error>(db)
-            })
-            .map_err(Error::other)?;
-        Ok(Self { db, runtime })
+        Guard::open(&path, async |driver| {
+            let mut db = Db::builder()
+                .max_pool_size(1)
+                .build(driver)
+                .await
+                .map_err(Error::other)?;
+            migrate_wal(&mut db, "ime", CREATE, MIGRATIONS)
+                .await
+                .map_err(Error::other)?;
+            work(db).await
+        })
     }
 
     /// Each phrase in a local batch represents one confirmation. A merge may
@@ -94,9 +90,8 @@ impl Store {
         session: &Path,
         reconcile: impl FnOnce(Option<&str>, Rows) -> Result<(String, Option<Rows>, T)>,
     ) -> Result<T> {
-        let mut store = Self::connect(session)?;
-        store.runtime.block_on(async {
-            let mut tx = store.db.transaction().await.map_err(Error::other)?;
+        let (value, guard) = Self::connect(session, async |mut db| {
+            let mut tx = db.transaction().await.map_err(Error::other)?;
             // Optional checkpoint, independent of the versioned learning tables.
             statement(
                 "CREATE TABLE IF NOT EXISTS ime_replica (
@@ -141,7 +136,8 @@ impl Store {
             }
             tx.commit().await.map_err(Error::other)?;
             Ok(result)
-        })
+        })?;
+        guard.finish(Ok(value))
     }
 }
 

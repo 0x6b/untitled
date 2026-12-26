@@ -10142,6 +10142,7 @@ dependencies = [
  "tower",
  "untitled-app",
  "untitled-markdown",
+ "untitled-runtime",
  "untitled-store",
  "uuid",
  "zip",
@@ -10385,15 +10386,18 @@ dependencies = [
 name = "untitled-store"
 version = "0.16.0"
 dependencies = [
+ "async-trait",
  "jiff 1.1.1",
  "serde",
  "serde_json",
  "tempfile",
  "toasty",
+ "toasty-core",
  "toasty-driver-sqlite",
  "tokio",
  "untitled-history",
  "untitled-ime-history",
+ "untitled-runtime",
  "url",
  "uuid",
 ]
@@ -10453,6 +10457,7 @@ dependencies = [
  "untitled-app",
  "untitled-markdown",
  "untitled-review",
+ "untitled-runtime",
  "untitled-store",
 ]
 

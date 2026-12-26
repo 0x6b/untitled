@@ -27,3 +27,4 @@ untitled-store.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+untitled-runtime = { workspace = true, features = ["test-support"] }

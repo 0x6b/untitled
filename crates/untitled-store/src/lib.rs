@@ -4,6 +4,7 @@ pub mod chat;
 pub mod ime;
 mod schema;
 mod session;
+mod sqlite;
 pub mod suggestions;
 
 #[cfg(feature = "inspection")]

@@ -8,14 +8,20 @@ license.workspace = true
 inspection = []
 
 [dependencies]
+async-trait = "0.1"
 jiff.workspace = true
 serde = { workspace = true, features = ["rc"] }
 serde_json = { workspace = true, features = ["raw_value"] }
 tempfile.workspace = true
 toasty.workspace = true
+toasty-core = "=0.12.0"
 toasty-driver-sqlite.workspace = true
-tokio = { workspace = true, features = ["rt"] }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 untitled-history.workspace = true
 untitled-ime-history.workspace = true
+untitled-runtime.workspace = true
 url.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+untitled-runtime = { workspace = true, features = ["test-support"] }

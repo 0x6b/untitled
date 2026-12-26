@@ -1,7 +1,6 @@
 use std::{
     collections::BTreeMap,
     fs::OpenOptions,
-    future::Future,
     io::{Error, ErrorKind, Result},
     path::{Path, PathBuf},
     sync::{
@@ -19,12 +18,14 @@ use toasty::{
     schema::Load,
     sql::{query, statement},
 };
-use toasty_driver_sqlite::Sqlite;
-use tokio::runtime::Builder;
+use toasty_core::driver::Driver;
 use untitled_history::Revision;
 use uuid::Uuid;
 
-use super::schema::{backup_before_workspace, migrate, scalar};
+use super::{
+    schema::{backup_before_workspace, migrate, scalar},
+    sqlite,
+};
 
 #[derive(Model)]
 struct Workspace {
@@ -80,10 +81,6 @@ struct Node {
     updated_at: i64,
 }
 
-pub(super) fn run<T>(future: impl Future<Output = Result<T>>) -> Result<T> {
-    Builder::new_current_thread().enable_all().build()?.block_on(future)
-}
-
 const SESSION_MIGRATIONS: &[&[&str]] = &[
     &[
         "SELECT id, state, created_at, updated_at FROM workspaces LIMIT 0",
@@ -121,24 +118,26 @@ const SESSION_MIGRATIONS: &[&[&str]] = &[
     )"],
 ];
 
-async fn connect(path: &Path) -> Result<Db> {
+fn run<T>(path: &Path, work: impl AsyncFnOnce(Db) -> Result<T>) -> Result<T> {
     if !path.try_exists()? {
         return Err(Error::new(ErrorKind::NotFound, "Session database is missing"));
     }
-    let mut db = open_database(path).await?;
-    backup_before_workspace(&mut db, &path.with_file_name("session.pre-workspace.sqlite"), 1)
-        .await?;
-    backup_before_workspace(&mut db, &path.with_file_name("session.pre-uuid.sqlite"), 3).await?;
-    migrate(&mut db, "session", &[], SESSION_MIGRATIONS)
-        .await
-        .map_err(Error::other)?;
-    Ok(db)
+    sqlite::run(path, async |driver| {
+        let mut db = open_database(driver).await?;
+        backup_before_workspace(&mut db, &path.with_file_name("session.pre-workspace.sqlite"), 1)
+            .await?;
+        backup_before_workspace(&mut db, &path.with_file_name("session.pre-uuid.sqlite"), 3).await?;
+        migrate(&mut db, "session", &[], SESSION_MIGRATIONS)
+            .await
+            .map_err(Error::other)?;
+        work(db).await
+    })
 }
 
-pub(super) async fn open_database(path: &Path) -> Result<Db> {
+pub(super) async fn open_database(driver: impl Driver) -> Result<Db> {
     Db::builder()
         .models(models!(Workspace, Document, Node, FileBinding))
-        .build(Sqlite::open(path))
+        .build(driver)
         .await
         .map_err(Error::other)
 }
@@ -252,8 +251,7 @@ fn blob_path(path: &Path) -> Result<&str> {
 
 /// List all branches without fetching document text or revision deltas.
 pub fn history_rows(database: &Path, document: &str, path: &Path) -> Result<Vec<HistoryRow>> {
-    run(async {
-        let mut db = connect(database).await?;
+    run(database, async |mut db| {
         let rows = query(
             "WITH saves AS (
                 SELECT revision, blob_id, max(saved_at) AS saved_at FROM saved_blobs
@@ -280,16 +278,14 @@ pub fn history_rows(database: &Path, document: &str, path: &Path) -> Result<Vec<
 }
 
 pub fn has_binding(database: &Path, path: &Path) -> Result<bool> {
-    run(async {
-        let mut db = connect(database).await?;
+    run(database, async |mut db| {
         Ok(file_binding(&mut db, path).await?.is_some())
     })
 }
 
 /// Opaque Tailscale state belongs to this installation, never to a workspace.
 pub fn device_identity(database: &Path) -> Result<Option<Vec<u8>>> {
-    run(async {
-        let mut db = connect(database).await?;
+    run(database, async |mut db| {
         let rows = query("SELECT state FROM device_identity WHERE id = 1")
             .exec(&mut db)
             .await
@@ -302,8 +298,7 @@ pub fn device_identity(database: &Path) -> Result<Option<Vec<u8>>> {
 }
 
 pub fn save_device_identity(database: &Path, state: Option<Vec<u8>>) -> Result<()> {
-    run(async {
-        let mut db = connect(database).await?;
+    run(database, async |mut db| {
         if let Some(state) = state {
             statement(
                 "INSERT INTO device_identity VALUES (1, ?1)
@@ -325,8 +320,7 @@ pub fn logout<W: DeserializeOwned + Serialize>(
     database: &Path,
     detach: impl FnOnce(&mut W),
 ) -> Result<()> {
-    run(async {
-        let mut db = connect(database).await?;
+    run(database, async |mut db| {
         let mut tx = db.transaction().await.map_err(Error::other)?;
         statement("DELETE FROM device_identity")
             .exec(&mut tx)
@@ -352,8 +346,7 @@ pub fn logout<W: DeserializeOwned + Serialize>(
 }
 
 pub fn revision_uuid(database: &Path, document: &str, id: i64) -> Result<Uuid> {
-    run(async {
-        let mut db = connect(database).await?;
+    run(database, async |mut db| {
         let rows = query("SELECT uuid FROM nodes WHERE document = ?1 AND id = ?2")
             .bind(document)
             .bind(id)
@@ -366,8 +359,7 @@ pub fn revision_uuid(database: &Path, document: &str, id: i64) -> Result<Uuid> {
 }
 
 pub fn revision_id(database: &Path, document: &str, uuid: Uuid) -> Result<i64> {
-    run(async {
-        let mut db = connect(database).await?;
+    run(database, async |mut db| {
         let rows = query("SELECT id FROM nodes WHERE document = ?1 AND uuid = ?2")
             .bind(document)
             .bind(uuid.as_bytes().to_vec())
@@ -379,8 +371,7 @@ pub fn revision_id(database: &Path, document: &str, uuid: Uuid) -> Result<i64> {
 }
 
 pub fn revisions(database: &Path, id: &str) -> Result<Graph> {
-    run(async {
-        let mut db = connect(database).await?;
+    run(database, async |mut db| {
         graph(&mut db, id).await
     })
 }
@@ -398,8 +389,7 @@ pub fn complete_revisions(database: &Path, id: &str, saved: i64, mut live: Graph
     if through == 0 {
         return Ok(live);
     }
-    run(async {
-        let mut db = connect(database).await?;
+    run(database, async |mut db| {
         let rows =
             Node::filter(Node::fields().document().eq(id).and(Node::fields().id().le(through)))
                 .exec(&mut db)
@@ -417,8 +407,7 @@ pub fn complete_revisions(database: &Path, id: &str, saved: i64, mut live: Graph
 /// Project checkpoint metadata in batches so listing the archive doesn't keep
 /// every document's text and disk baseline in memory at once.
 pub fn documents<T>(path: &Path, mut project: impl FnMut(Document) -> Result<T>) -> Result<Vec<T>> {
-    run(async {
-        let mut db = connect(path).await?;
+    run(path, async |mut db| {
         let mut tx = db.transaction().await.map_err(Error::other)?;
         let mut entries = Vec::new();
         let mut after = String::new();
@@ -441,8 +430,7 @@ pub fn documents<T>(path: &Path, mut project: impl FnMut(Document) -> Result<T>)
 }
 
 pub fn checkpoint(path: &Path, id: &str) -> Result<Document> {
-    run(async {
-        let mut db = connect(path).await?;
+    run(path, async |mut db| {
         Document::get_by_id(&mut db, id).await.map_err(Error::other)
     })
 }
@@ -450,8 +438,7 @@ pub fn checkpoint(path: &Path, id: &str) -> Result<Document> {
 impl Document {
     /// Check for an existing identity, including closed and unloaded documents.
     pub fn exists(path: &Path, id: &str) -> Result<bool> {
-        run(async {
-            let mut db = connect(path).await?;
+        run(path, async |mut db| {
             let rows = query("SELECT count(*) FROM documents WHERE id = ?1")
                 .bind(id)
                 .exec(&mut db)
@@ -464,8 +451,7 @@ impl Document {
 }
 
 pub fn document(path: &Path, id: &str) -> Result<(Document, Graph)> {
-    run(async {
-        let mut db = connect(path).await?;
+    run(path, async |mut db| {
         let mut tx = db.transaction().await.map_err(Error::other)?;
         let doc = Document::get_by_id(&mut tx, id).await.map_err(Error::other)?;
         let graph = graph(&mut tx, id).await?;
@@ -475,8 +461,7 @@ pub fn document(path: &Path, id: &str) -> Result<(Document, Graph)> {
 }
 
 pub fn bound_document(database: &Path, path: &Path) -> Result<Option<(Document, Graph)>> {
-    run(async {
-        let mut db = connect(database).await?;
+    run(database, async |mut db| {
         let mut tx = db.transaction().await.map_err(Error::other)?;
         let Some(binding) = file_binding(&mut tx, path).await? else { return Ok(None) };
         let doc = Document::get_by_id(&mut tx, &binding.document)
@@ -496,8 +481,7 @@ pub fn move_binding(
     to: &Path,
     relocate: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
 ) -> Result<()> {
-    run(async {
-        let mut db = connect(database).await?;
+    run(database, async |mut db| {
         let mut tx = db.transaction().await.map_err(Error::other)?;
         if file_binding(&mut tx, to).await?.is_some() {
             return Err(Error::other("Destination already has SQLite history"));
@@ -536,8 +520,7 @@ pub fn save<T: Serialize>(
     documents: Vec<Checkpoint<T>>,
     discard: Option<String>,
 ) -> Result<()> {
-    run(async {
-        let mut db = connect(path).await?;
+    run(path, async |mut db| {
         let mut tx = db.transaction().await.map_err(Error::other)?;
         let now = Timestamp::now().as_millisecond();
         for Checkpoint {
@@ -674,8 +657,7 @@ fn move_legacy_session(path: &Path) -> Result<()> {
         return Ok(());
     }
     // Under the shared editor lock, fold any WAL into the file before moving it.
-    run(async {
-        let mut db = connect(&old).await?;
+    run(&old, async |mut db| {
         let rows = query("PRAGMA journal_mode=DELETE")
             .exec(&mut db)
             .await
@@ -709,8 +691,8 @@ pub fn load<W: DeserializeOwned, T>(
     if !path.try_exists()? {
         // Publish only a complete schema. Never replace an existing database.
         let temp = NamedTempFile::new_in(path.parent().unwrap())?.into_temp_path();
-        run(async {
-            let mut db = open_database(&temp).await?;
+        sqlite::run(&temp, async |driver| {
+            let mut db = open_database(driver).await?;
             db.push_schema().await.map_err(Error::other)?;
             migrate(&mut db, "session", &[], SESSION_MIGRATIONS)
                 .await
@@ -721,8 +703,7 @@ pub fn load<W: DeserializeOwned, T>(
         temp.persist_noclobber(path).map_err(|err| err.error)?;
         return Ok(None);
     }
-    run(async {
-        let mut db = connect(path).await?;
+    run(path, async |mut db| {
         let mut tx = db.transaction().await.map_err(Error::other)?;
         let row = Workspace::filter_by_id(0)
             .first()
@@ -750,8 +731,7 @@ pub mod inspection {
     use super::*;
     /// List closed document identities. Scratch numbers are display labels only.
     pub fn closed_documents(path: &Path) -> Result<Vec<String>> {
-        run(async {
-            let mut db = connect(path).await?;
+        run(path, async |mut db| {
             let docs = Document::filter(Document::fields().closed().eq(true))
                 .exec(&mut db)
                 .await
@@ -766,8 +746,7 @@ pub mod inspection {
         canonical_file: &Path,
         revision: i64,
     ) -> Result<[(i64, i64); 4]> {
-        run(async {
-            let mut connection = connect(db).await?;
+        run(db, async |mut connection| {
             let ws = Workspace::get_by_id(&mut connection, 0).await.map_err(Error::other)?;
             let doc = Document::get_by_id(&mut connection, id).await.map_err(Error::other)?;
             let binding = file_binding(&mut connection, canonical_file).await?.unwrap();
@@ -781,8 +760,7 @@ pub mod inspection {
         })
     }
     pub fn contains(db: &Path, id: &str) -> Result<bool> {
-        run(async {
-            let mut connection = connect(db).await?;
+        run(db, async |mut connection| {
             let doc = Document::filter_by_id(id)
                 .first()
                 .exec(&mut connection)

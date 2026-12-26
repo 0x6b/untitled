@@ -19,9 +19,8 @@ use toasty::{
     schema::{Load, db::Type},
     sql::{query, statement},
 };
-use toasty_driver_sqlite::Sqlite;
 
-use super::{schema::migrate_wal, session::run};
+use super::{schema::migrate_wal, sqlite::run};
 
 pub enum Event {
     Request(Box<RawValue>),
@@ -53,10 +52,10 @@ pub fn record(session: &Path, events: Receiver<(Timestamp, Event)>) -> Result<()
     #[cfg(unix)]
     OpenOptionsExt::mode(&mut options, 0o600);
     options.create(true).append(true).open(&path)?;
-    run(async {
+    run(&path, async |driver| {
         let mut db = Db::builder()
             .max_pool_size(1)
-            .build(Sqlite::open(&path))
+            .build(driver)
             .await
             .map_err(Error::other)?;
         migrate_wal(&mut db, "suggestions", CREATE, MIGRATIONS)
@@ -126,11 +125,8 @@ fn decisions_and_usage_stay_with_their_request() {
     }
     drop(tx);
     record(&dir.path().join("session.sqlite"), rx).unwrap();
-    run(async {
-        let mut db = Db::builder()
-            .build(Sqlite::open(dir.path().join("suggestions.sqlite")))
-            .await
-            .map_err(Error::other)?;
+    run(&dir.path().join("suggestions.sqlite"), async |driver| {
+        let mut db = Db::builder().build(driver).await.map_err(Error::other)?;
         let rows = query(
             "SELECT id FROM suggestions WHERE decided_at IS NOT NULL AND (
                 (id=1 AND model='actual' AND reasoning_effort='none' AND outcome='accepted'

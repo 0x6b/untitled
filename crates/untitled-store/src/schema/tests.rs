@@ -14,14 +14,11 @@ use super::scalar;
 use crate::history_rows;
 #[cfg(test)]
 use crate::suggestions::record;
-use crate::{
-    chat, ime, load,
-    session::{open_database, run},
-};
+use crate::{chat, ime, load, session::open_database, sqlite::run};
 
 fn sql(path: &Path, statements: &[&str]) -> Result<i64> {
-    run(async {
-        let mut db = open_database(path).await?;
+    run(path, async |driver| {
+        let mut db = open_database(driver).await?;
         let (&last, setup) = statements.split_last().unwrap();
         for &statement in setup {
             query(statement).exec(&mut db).await.unwrap();
@@ -51,6 +48,15 @@ fn stores_adopt_unversioned_data_and_refuse_newer_versions() -> Result<()> {
             _ => unreachable!(),
         };
         open()?;
+        // For this test there are no other users of the file. Once the last
+        // SQLite connection closes, neither WAL sidecar should remain.
+        let assert_closed = || {
+            for suffix in ["-wal", "-shm"] {
+                let sidecar = path.with_file_name(format!("{name}.sqlite{suffix}"));
+                assert!(!sidecar.try_exists().unwrap(), "{} is still open", sidecar.display());
+            }
+        };
+        assert_closed();
         let version = match name {
             "session" => 5,
             "chat" => 11,
@@ -111,9 +117,11 @@ fn stores_adopt_unversioned_data_and_refuse_newer_versions() -> Result<()> {
         open()?;
         assert_eq!(sql(&path, &["PRAGMA user_version"])?, version);
         assert_eq!(sql(&path, &[check])?, 1);
-        sql(&path, &["PRAGMA user_version=99", "PRAGMA user_version"])?;
+        sql(&path, &["PRAGMA journal_mode=WAL", "PRAGMA user_version=99", "PRAGMA user_version"])?;
+        assert_closed();
         let before = fs::read(&path)?;
         assert!(open().unwrap_err().to_string().contains("version 99"));
+        assert_closed();
         assert_eq!(fs::read(&path)?, before);
     }
     Ok(())
@@ -278,8 +286,8 @@ fn legacy_move_recovers_committed_rows_from_wal() -> Result<()> {
     let source = dir.path().join("source.sqlite");
     let db = dir.path().join("session.sqlite");
     session(&source)?;
-    run(async {
-        let mut conn = open_database(&source).await?;
+    run(&source, async |driver| {
+        let mut conn = open_database(driver).await?;
         for sql in [
             "DROP TABLE device_identity",
             "DROP TABLE saved_blobs",
