@@ -1,12 +1,6 @@
 mod project;
 
-use std::{
-    borrow::Cow,
-    fmt::Write as _,
-    io::{ErrorKind, Result},
-    ops::Range,
-    thread::spawn,
-};
+use std::{borrow::Cow, fmt::Write as _, io::{ErrorKind, Result}, ops::Range};
 
 pub use project::ProjectReview;
 use rune::{
@@ -16,7 +10,6 @@ use rune::{
     text::{RichLayoutOptions, measure_line_metrics_with},
 };
 use rune_kit::{Kit, ScrollBar, SidebarHeader};
-use tokio::runtime::Builder;
 use unicode_segmentation::UnicodeSegmentation;
 use untitled_app::editor::{Editor, named::GuiCommand};
 use untitled_assistant::ed::decide_review;
@@ -253,6 +246,13 @@ impl Workspace {
             editor.msg = "Finish reviewing Ed’s proposals before running :lint".into();
             return;
         }
+        let runtime = match untitled_runtime::network() {
+            Ok(runtime) => runtime,
+            Err(err) => {
+                editor.msg = format!("Cannot start lint: {err}");
+                return;
+            }
+        };
         let text = editor.buffer.snapshot();
         let review = Review::start(&mut editor.buffer);
         let selection = editor.external_selection();
@@ -264,12 +264,11 @@ impl Workspace {
             self.toggle_terminal();
         }
         let handle = self.handle.clone();
-        spawn(move || {
+        runtime.spawn(async move {
             if token.strong_count() == 0 {
                 return;
             }
-            let (text, result) =
-                Builder::new_current_thread().build().unwrap().block_on(lint(text));
+            let (text, result) = lint(text).await;
             handle.update(move |s, tx| {
                 if let Some(review) =
                     s.reviews.get_mut().values_mut().find(|r| r.token().ptr_eq(&token))

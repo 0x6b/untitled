@@ -11,7 +11,6 @@ use std::{
 
 use async_channel::{Sender, bounded};
 use textlint_v8::{LintMessage, Textlint};
-use tokio::runtime::Builder;
 use untitled_review::{Finding, Graphemes, ProjectEdits};
 
 type Result = result::Result<Vec<Finding>, String>;
@@ -69,7 +68,9 @@ pub fn lint_project(
     files: impl Iterator<Item = (PathBuf, Option<Arc<String>>)>,
     run: &Weak<()>,
 ) -> (Vec<ProjectEdits<Finding>>, usize) {
-    let runtime = Builder::new_current_thread().build().unwrap();
+    let Ok(runtime) = untitled_runtime::network() else {
+        return (Vec::new(), files.count());
+    };
     let mut results = Vec::new();
     let mut skipped = 0;
     for (path, text) in files {

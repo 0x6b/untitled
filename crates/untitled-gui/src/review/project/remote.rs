@@ -1,7 +1,6 @@
-use std::{io::Result, thread::spawn};
+use std::io::Result;
 
 use rune::AppHandle;
-use tokio::runtime::Builder;
 use untitled_app::editor::{TextVersion, remote::manuscripts::Manuscripts};
 use untitled_review::Finding;
 
@@ -30,7 +29,7 @@ impl Scan {
     }
 
     pub(super) fn run(mut self, run: &Weak<()>) -> Result<(Results, Option<(Manuscripts, Bases)>)> {
-        let runtime = Builder::new_current_thread().build()?;
+        let runtime = untitled_runtime::network()?;
         let mut bases = Bases::new();
         let names = runtime.block_on(self.reader.files())?;
         let files = names.into_iter().take_while(|_| run.strong_count() != 0).map(|name| {
@@ -110,6 +109,13 @@ impl RemoteLint {
                 // Fetch the current history only when visiting a closed manuscript. Never
                 // install a stale snapshot or overwrite a tab opened during the request.
                 let ed = session.active();
+                let runtime = match untitled_runtime::network() {
+                    Ok(runtime) => runtime,
+                    Err(err) => {
+                        ed.msg = format!("Cannot check manuscript: {err}");
+                        return;
+                    }
+                };
                 let token = Arc::new(());
                 let run = Arc::downgrade(&token);
                 self.visit = Some((
@@ -124,10 +130,8 @@ impl RemoteLint {
                 let reader = self.reader.clone();
                 let handle = self.handle.clone();
                 ed.msg = format!("Checking {path} with owner…");
-                spawn(move || {
-                    let result = Builder::new_current_thread()
-                        .build()
-                        .and_then(|rt| rt.block_on(reader.read(&path)));
+                runtime.spawn(async move {
+                    let result = reader.read(&path).await;
                     handle.update(move |s, tx| {
                         if run.strong_count() == 0 {
                             return;

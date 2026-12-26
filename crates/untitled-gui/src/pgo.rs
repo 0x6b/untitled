@@ -6,7 +6,6 @@ use std::{
 
 use rune::{Env, Key, KeyEvent, Mods, Runtime, WheelEvent};
 use tempfile::tempdir;
-use tokio::runtime::Builder;
 
 use super::{Session, Workspace, app, textlint::lint};
 
@@ -56,7 +55,7 @@ pub(super) fn train() -> io::Result<()> {
     press(&mut rt, Key::Escape);
     assert!(rt.find("editor").is_some());
 
-    let runtime = Builder::new_current_thread().build()?;
+    let runtime = untitled_runtime::network()?;
     let (text, findings) =
         runtime.block_on(lint("三回試します。\n\n次に四回試します。\n".repeat(8).into()));
     assert!(!findings.map_err(io::Error::other)?.is_empty());
