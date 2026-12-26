@@ -661,6 +661,8 @@ fn remote_files_keep_edits_follow_links_and_read_images_from_owner() -> Result<(
     a.open_destination("../a%20b.md#%E7%8C%AB")?;
     exchange(&mut a, &mut b, &mut net);
     assert_eq!(a.active().buffer.head, 5);
+    a.open_destination("a%20b.md#")?;
+    assert_eq!(a.active().buffer.head, 0);
     a.open_destination("./notes/other.md")?;
     assert_eq!(a.active().buffer.text(), "local edits");
     assert_eq!(a.active().persistent_document_id(), Some(id.as_str()));

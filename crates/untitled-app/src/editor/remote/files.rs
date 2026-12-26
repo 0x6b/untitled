@@ -1,12 +1,10 @@
 use std::{
-    borrow::Cow,
     hash::{Hash, Hasher},
     sync::Arc,
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use owner::{valid_path, visible_name};
-use percent_encoding::percent_decode_str;
 use untitled_network::ImageReader;
 pub use untitled_workspace::ExplorerMetadata;
 use untitled_workspace::ExplorerTree;
@@ -302,22 +300,13 @@ impl Session {
         self.request(target, Op::Read, Args::read(path, Open::Lines(first, last)))
     }
 
-    pub(in crate::editor) fn remote_link(&mut self, raw: &str) -> Result<()> {
-        let (path, fragment) = raw.split_once('#').map_or((raw, None), |(p, f)| (p, Some(f)));
-        let decode = |s: &str| {
-            percent_decode_str(s)
-                .decode_utf8()
-                .map(Cow::into_owned)
-                .map_err(Error::other)
-        };
-        let fragment = fragment.map(decode).transpose()?;
-        if path.is_empty() {
-            return self
-                .active()
-                .jump_to_fragment(fragment.as_deref().unwrap_or_default());
-        }
-        let binding = self.active().context.remote.as_ref().unwrap().clone();
-        let path = relative(&binding.path, &decode(path)?)?;
+    pub(in crate::editor) fn remote_link(
+        &mut self,
+        path: &str,
+        fragment: Option<String>,
+    ) -> Result<()> {
+        let binding = self.tabs[self.panes.active()].context.remote.as_ref().unwrap();
+        let path = relative(&binding.path, path)?;
         if !valid_path(&path) {
             return Err(Error::other("Expected a remote Markdown file"));
         }
@@ -333,7 +322,11 @@ impl Session {
             }
             return Ok(());
         }
-        self.request(binding.workspace, Op::Read, Args::read(&path, Open::Fragment(fragment)))
+        self.request(
+            binding.workspace.clone(),
+            Op::Read,
+            Args::read(&path, Open::Fragment(fragment)),
+        )
     }
 
     pub(super) fn remote_file_command(&mut self, command: Builtin, path: &str) -> Result<()> {

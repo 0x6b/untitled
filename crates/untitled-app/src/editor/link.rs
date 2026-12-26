@@ -5,7 +5,7 @@ use std::{
     collections::HashSet,
     env::current_dir,
     io::{Error, ErrorKind, Result},
-    path::{Path, PathBuf, absolute},
+    path::{Path, absolute},
 };
 
 use helix_core::{Rope, Selection};
@@ -113,63 +113,8 @@ fn heading_at(text: &str, fragment: &str) -> Option<usize> {
     None
 }
 
-enum Target {
-    Here(String),
-    Text(PathBuf, Option<String>),
-    External(String),
-    Attachment(PathBuf),
-}
-
-fn parse_target(raw: &str, source: &Path) -> Result<Target> {
-    if raw.starts_with("//") {
-        return Ok(Target::External(format!("https:{raw}")));
-    }
-    if !Path::new(raw).is_absolute()
-        && let Some((scheme, _)) = raw.split_once(':')
-        && scheme.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
-        && scheme
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
-    {
-        return if ["http", "https", "mailto"]
-            .iter()
-            .any(|s| scheme.eq_ignore_ascii_case(s))
-        {
-            Ok(Target::External(raw.to_owned()))
-        } else {
-            Err(Error::new(ErrorKind::Unsupported, format!("Unsupported link scheme: {scheme}")))
-        };
-    }
-    let (path, fragment) = raw.split_once('#').map_or((raw, None), |(p, f)| (p, Some(f)));
-    let decode = |s: &str| {
-        percent_decode_str(s)
-            .decode_utf8()
-            .map(Cow::into_owned)
-            .map_err(Error::other)
-    };
-    let fragment = fragment.filter(|f| !f.is_empty()).map(decode).transpose()?;
-    if path.is_empty() {
-        return Ok(Target::Here(fragment.unwrap_or_default()));
-    }
-    let path = PathBuf::from(decode(path)?);
-    let path = if path.is_absolute() {
-        path
-    } else if let Some(parent) = source.parent().filter(|p| p.is_absolute()) {
-        parent.join(path)
-    } else {
-        current_dir()?.join(path)
-    };
-    Ok(
-        if path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| ["md", "txt"].iter().any(|ext| e.eq_ignore_ascii_case(ext)))
-        {
-            Target::Text(path, fragment)
-        } else {
-            Target::Attachment(path)
-        },
-    )
+fn decode(value: &str) -> Result<Cow<'_, str>> {
+    percent_decode_str(value).decode_utf8().map_err(Error::other)
 }
 
 impl Editor {
@@ -337,7 +282,17 @@ impl Session {
     }
 
     pub fn open_destination(&mut self, raw: &str) -> Result<Outcome> {
-        if self.active().context.remote.is_some() {
+        let remote = self.active().context.remote.is_some();
+        if raw.starts_with("//") {
+            return Ok(Outcome::OpenExternal(format!("https:{raw}").into()));
+        }
+        let scheme = raw.split_once(':').map(|(s, _)| s);
+        if scheme
+            .is_some_and(|s| ["http", "https", "mailto"].iter().any(|v| s.eq_ignore_ascii_case(v)))
+        {
+            return Ok(Outcome::OpenExternal(raw.into()));
+        }
+        if remote {
             // Never interpret an owner's paths or file URIs on this machine.
             if raw.starts_with("untitled:") {
                 let uri = raw.parse()?;
@@ -359,44 +314,55 @@ impl Session {
                     _ => return Err(Error::other("Link outside the current project")),
                 }
             }
-            if raw.starts_with("//")
-                || raw.split_once(':').is_some_and(|(s, _)| {
-                    ["http", "https", "mailto"]
-                        .iter()
-                        .any(|scheme| s.eq_ignore_ascii_case(scheme))
-                })
-            {
-                let url = if raw.starts_with("//") { format!("https:{raw}") } else { raw.into() };
-                return Ok(Outcome::OpenExternal(url.into()));
-            }
-            self.remote_link(raw)?;
-            return Ok(Outcome::Done);
-        }
-        if raw.starts_with("untitled:") || raw.starts_with("file:") {
+        } else if raw.starts_with("untitled:") || raw.starts_with("file:") {
             return self.open_uri(raw.parse()?);
+        } else if !Path::new(raw).is_absolute()
+            && let Some(scheme) = scheme
+            && scheme.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+            && scheme.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                format!("Unsupported link scheme: {scheme}"),
+            ));
         }
-        let active = self.active();
-        match parse_target(raw, &active.path)? {
-            Target::Here(fragment) => active.jump_to_fragment(&fragment).map(|()| Outcome::Done),
-            Target::Text(path, fragment) => {
-                let path = path.canonicalize()?;
-                if !path.is_file() {
-                    return Err(Error::new(
-                        ErrorKind::InvalidInput,
-                        "Link does not point to a file",
-                    ));
-                }
-                self.add(Some(path))?;
-                if let Some(fragment) = fragment {
-                    self.active().jump_to_fragment(&fragment)?;
-                }
-                Ok(Outcome::Done)
-            }
-            Target::External(url) => Ok(Outcome::OpenExternal(url.into())),
-            Target::Attachment(path) => {
-                Ok(Outcome::OpenExternal(path.canonicalize()?.into_os_string()))
-            }
+        // Split before decoding: %23 belongs to the path, not the fragment.
+        let (path, fragment) = raw.split_once('#').map_or((raw, None), |(p, f)| (p, Some(f)));
+        let fragment = fragment.map(decode).transpose()?;
+        let path = decode(path)?;
+        if path.is_empty() {
+            self.active().jump_to_fragment(fragment.as_deref().unwrap_or_default())?;
+        } else if remote {
+            self.remote_link(&path, fragment.map(Cow::into_owned))?;
+        } else {
+            return self.local_link(Path::new(path.as_ref()), fragment.as_deref());
         }
+        Ok(Outcome::Done)
+    }
+
+    fn local_link(&mut self, path: &Path, fragment: Option<&str>) -> Result<Outcome> {
+        let path = if path.is_absolute() {
+            path.to_owned()
+        } else if let Some(parent) = self.active().path.parent().filter(|p| p.is_absolute()) {
+            parent.join(path)
+        } else {
+            current_dir()?.join(path)
+        };
+        let text = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("txt"));
+        let path = path.canonicalize()?;
+        if !text {
+            return Ok(Outcome::OpenExternal(path.into_os_string()));
+        }
+        if !path.is_file() {
+            return Err(Error::new(ErrorKind::InvalidInput, "Link does not point to a file"));
+        }
+        self.add(Some(path))?;
+        if let Some(fragment) = fragment.filter(|f| !f.is_empty()) {
+            self.active().jump_to_fragment(fragment)?;
+        }
+        Ok(Outcome::Done)
     }
 
     pub(super) fn open_uri(&mut self, uri: Uri) -> Result<Outcome> {
@@ -593,11 +559,24 @@ fn link_target_routing_distinguishes_attachments_from_text_and_urls() -> Result<
     let (raw, image) = e.link_at(4).unwrap();
     assert!(image);
     assert_eq!(raw, "assets/diagram%20v2.svg");
+    write(&source, text)?;
+    let attachment = dir.path().join("assets/diagram v2.svg");
+    std::fs::create_dir(attachment.parent().unwrap())?;
+    write(&attachment, "")?;
+    let mut session =
+        Session::open_locked(&dir.path().join("session.sqlite"), vec![source], |_| {})?;
     assert!(
-        matches!(parse_target(&raw, &source)?, Target::Attachment(path) if path == dir.path().join("assets/diagram v2.svg"))
+        matches!(session.open_destination(&raw)?, Outcome::OpenExternal(path) if path == attachment.canonicalize()?.as_os_str())
     );
     assert_eq!(e.link_at(text.find("not").unwrap()), None);
-    assert!(matches!(parse_target("https://example.com/story.md", &source)?, Target::External(_)));
-    assert!(parse_target("javascript:alert(1)", &source).is_err());
+    assert!(
+        matches!(session.open_destination("//example.com/story.md")?, Outcome::OpenExternal(url) if url == "https://example.com/story.md")
+    );
+    assert!(session.open_destination("javascript:alert(1)").is_err());
+    write(dir.path().join("a#b.md"), "text\n# 猫\n")?;
+    session.open_destination("a%23b.md#%E7%8C%AB")?;
+    assert_eq!(session.active().buffer.head(), 5);
+    session.open_destination("a%23b.md#")?;
+    assert_eq!(session.active().buffer.head(), 5);
     Ok(())
 }
