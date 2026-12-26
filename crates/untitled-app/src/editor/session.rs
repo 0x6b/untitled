@@ -1925,7 +1925,6 @@ fn save_test_editor(dir: &Path, path: Option<&Path>) -> Result<Editor> {
 
 #[test]
 fn json_save_preserves_source_and_explicit_format_is_undoable() -> Result<()> {
-    let dir = tempdir()?;
     for (name, original, formatted) in [
         (
             "data.json",
@@ -1937,7 +1936,18 @@ fn json_save_preserves_source_and_explicit_format_is_undoable() -> Result<()> {
             "{\n// 日本語Rust\n\"active\":true\n}\n",
             "{\n  // 日本語Rust\n  \"active\": true\n}\n",
         ),
+        (
+            "package.json",
+            "{\"dependencies\":{\"z\":\"1\",\"a\":\"2\"},\"name\":\"demo\"}\n",
+            "{ \"name\": \"demo\", \"dependencies\": { \"a\": \"2\", \"z\": \"1\" } }\n",
+        ),
+        (
+            "Package.JSON",
+            "{\"dependencies\":{\"z\":\"1\",\"a\":\"2\"},\"name\":\"demo\"}\n",
+            "{ \"dependencies\": { \"z\": \"1\", \"a\": \"2\" }, \"name\": \"demo\" }\n",
+        ),
     ] {
+        let dir = tempdir()?;
         let path = dir.path().join(name);
         let mut e = save_test_editor(dir.path(), None)?;
         e.clipboard_paste(original.into());

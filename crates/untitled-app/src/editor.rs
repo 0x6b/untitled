@@ -34,9 +34,19 @@ use std::{
     sync::Arc,
 };
 
+fn json_format(path: &Path) -> Option<Format> {
+    let ext = path.extension()?;
+    if ext.eq_ignore_ascii_case("jsonc") {
+        Some(Format::Jsonc)
+    } else if ext.eq_ignore_ascii_case("json") {
+        Some(if path.file_name()? == "package.json" { Format::PackageJson } else { Format::Json })
+    } else {
+        None
+    }
+}
+
 pub fn is_json(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("json") || ext.eq_ignore_ascii_case("jsonc"))
+    json_format(path).is_some()
 }
 
 pub fn is_markdown(path: &Path) -> bool {
@@ -64,6 +74,7 @@ use remote::image::{Label, Paste};
 use revision_sqlite::Journal;
 use serde::{Deserialize, Serialize, Serializer};
 use unicode_segmentation::UnicodeSegmentation;
+use untitled_format::Format;
 pub use untitled_history::InputOrigin;
 use untitled_history::{HistoryDirection, Revision, Spans};
 use untitled_ime::{Engine, JapaneseInput};

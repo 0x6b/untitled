@@ -26,7 +26,7 @@ impl Editor {
         } else if is_json(path) {
             None
         } else {
-            self.formatted_markdown(false)?
+            self.formatted_for_save()?
         };
         if let Some(output) = &mut formatted
             && source.ends_with('\n')

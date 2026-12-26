@@ -499,7 +499,7 @@ impl Menu {
         }
         menu.separator()
             .item(item("Format", "Space m", |s, _| {
-                s.session.get_mut().active().format_buffer(false);
+                s.session.get_mut().active().format_buffer();
             }))
             .item(item("Toggle Preview", "Space v", |s, tx| s.toggle(Panel::Preview, tx)))
     }

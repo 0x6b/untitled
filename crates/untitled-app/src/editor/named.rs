@@ -697,7 +697,8 @@ impl Editor {
     pub(super) fn buffer_builtin(&mut self, command: Builtin, arg: &str) -> Outcome {
         use Builtin::*;
         match command {
-            Format | FormatAll => self.format_buffer(command == FormatAll),
+            Format => self.format_buffer(),
+            FormatAll => self.format_buffer_with(untitled_format::Format::MarkdownWithTables),
             Line => match arg.parse::<NonZeroUsize>() {
                 Ok(n) => self.navigation_action(Action::GotoLine, &mut Vec::new(), n.get(), false),
                 Err(_) => self.msg = "Use :goto N (starting at 1)".into(),

@@ -40,9 +40,6 @@ use link::paste_destination;
 use named::ClipboardRequest;
 use regex_cursor::{engines::meta::Regex, regex_automata::util::syntax::Config};
 use session::user_dictionary_path;
-use untitled_format::markdown;
-
-use super::is_json;
 
 // Helix's Markdown language config uses two-column tabs and a two-space indent.
 const MARKDOWN_TAB_WIDTH: usize = 2;
@@ -405,27 +402,31 @@ impl Editor {
             self.buffer.store_selection(&doc, &sel.replace(index, range));
         }
     }
-    pub fn format_buffer(&mut self, include_tables: bool) {
-        let json = is_json(&self.path);
-        let output = if json {
-            untitled_format::json(&self.path, self.buffer.text())
-        } else {
-            self.formatted_markdown(include_tables)
-        };
-        match output {
+    pub fn format_buffer(&mut self) {
+        self.format_buffer_with(Format::Markdown);
+    }
+    pub(super) fn format_buffer_with(&mut self, markdown: Format) {
+        let json = json_format(&self.path);
+        match self.formatted(json.unwrap_or(markdown)) {
             Ok(Some(output)) => {
                 self.apply_format(&output);
-                self.msg = if json { "Formatted JSON" } else { "Formatted Markdown" }.into();
+                self.msg =
+                    if json.is_some() { "Formatted JSON" } else { "Formatted Markdown" }.into();
             }
             Ok(None) => self.msg = "Already formatted".into(),
-            Err(e) => self.msg = e.to_string(),
+            Err(e) => self.msg = e,
         }
     }
-    pub fn formatted_markdown(&self, include_tables: bool) -> Result<Option<String>> {
-        if user_dictionary_path().is_ok_and(|path| path == self.path) {
+    pub(super) fn formatted_for_save(&self) -> Result<Option<String>> {
+        self.formatted(Format::Markdown).map_err(io::Error::other)
+    }
+    fn formatted(&self, format: Format) -> std::result::Result<Option<String>, String> {
+        if matches!(format, Format::Markdown | Format::MarkdownWithTables)
+            && user_dictionary_path().is_ok_and(|path| path == self.path)
+        {
             return Ok(None);
         }
-        markdown(self.buffer.text(), include_tables)
+        format.apply(self.buffer.text())
     }
     pub fn apply_format(&mut self, output: &str) {
         let doc = self.buffer.document();
@@ -792,7 +793,7 @@ impl Editor {
             self.msg.clear();
             match PrefixCommand::bound(Pending::Space, k) {
                 Some(PrefixCommand::Editor(command)) => self.run_space(command, clipboard),
-                Some(PrefixCommand::Builtin(Builtin::Format)) => self.format_buffer(false),
+                Some(PrefixCommand::Builtin(Builtin::Format)) => self.format_buffer(),
                 _ => (),
             }
             return true;

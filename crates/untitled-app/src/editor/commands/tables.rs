@@ -238,11 +238,11 @@ impl Editor {
                 .map(|(r, _)| &text[r.clone()])
                 .collect::<Vec<_>>()
                 .join("\n");
-            formatted = match markdown(&table, true) {
+            formatted = match Format::MarkdownWithTables.apply(&table) {
                 Ok(Some(output)) if output.lines().count() == rows.len() => output,
                 Ok(_) => return,
                 Err(e) => {
-                    self.msg = e.to_string();
+                    self.msg = e;
                     return;
                 }
             };
