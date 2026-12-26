@@ -1,5 +1,5 @@
 use std::{
-    thread::{JoinHandle, sleep, spawn},
+    thread::{JoinHandle, spawn},
     time::Instant,
 };
 
@@ -42,10 +42,8 @@ impl Workspace {
         if self.checkpoint.saving || !self.checkpoint.schedule.is_pending() {
             return;
         }
-        self.checkpoint.saving = true;
         let handle = self.handle.clone();
-        spawn(move || {
-            sleep(CheckpointSchedule::INTERVAL);
+        let timer = rune::task::spawn_after("checkpoint", CheckpointSchedule::INTERVAL, move || {
             handle.update_if(|s, _| {
                 let Some(save) = s.checkpoint.schedule.prepare_due(s.session.get_mut(), &s.file)
                 else {
@@ -83,5 +81,9 @@ impl Workspace {
                 false
             });
         });
+        match timer {
+            Ok(()) => self.checkpoint.saving = true,
+            Err(e) => self.session.get_mut().checkpoint_failed(&e, failure),
+        }
     }
 }

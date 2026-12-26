@@ -1,7 +1,4 @@
-use std::{
-    thread::{sleep, spawn},
-    time::Duration,
-};
+use std::time::Duration;
 
 use rune::{El, Key, KeyEvent, Mods, TextHighlight, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SidebarHeader};
@@ -21,16 +18,15 @@ impl Workspace {
         if self.searching || !self.session.get_mut().project_search_running() {
             return;
         }
-        self.searching = true;
         let handle = self.handle.clone();
-        spawn(move || {
-            sleep(Duration::from_millis(25));
+        self.searching = rune::task::spawn_after("project-search", Duration::from_millis(25), move || {
             handle.update(|s, tx| {
                 s.searching = false;
                 s.session.get_mut().poll_project_search();
                 s.changed(tx);
             });
-        });
+        })
+        .is_ok();
     }
 }
 
