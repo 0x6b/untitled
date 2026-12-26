@@ -4,7 +4,7 @@ use reqwest::Url;
 use serde::Serialize;
 
 use crate::responses::{
-    Annotation, Output, Part, RESPONSES, Reply, api_key, chat_model, output_text, post,
+    Annotation, Output, Part, RESPONSES, Reply, api_key, chat_model, output_text, post_json,
 };
 
 #[derive(Serialize)]
@@ -86,8 +86,8 @@ fn report(response: &Reply) -> Result<Report, &'static str> {
 
 pub fn search(query: &str) -> Result<Report, String> {
     let key = api_key("Ed")?;
-    let reply = post(RESPONSES, key.trim(), &request(query), Duration::from_secs(90))?;
-    report(&reply.json().map_err(|_| "Invalid web search response.")?).map_err(String::from)
+    let reply = post_json(RESPONSES, key.trim(), &request(query), Duration::from_secs(90))?;
+    report(&reply).map_err(String::from)
 }
 
 #[cfg(test)]

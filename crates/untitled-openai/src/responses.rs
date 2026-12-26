@@ -10,14 +10,12 @@ use std::{
     time::Duration,
 };
 
-use reqwest::{
-    Error,
-    blocking::{Client, Response},
-    redirect::Policy,
-};
-use serde::{Deserialize, Serialize};
+use futures::TryStreamExt;
+use reqwest::{Client, Error, Response, redirect::Policy};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, from_str, value::RawValue};
 use tiktoken::pricing::{Provider, get_model};
+use tokio_util::io::{StreamReader, SyncIoBridge};
 
 pub(super) const RESPONSES: &str = "https://api.openai.com/v1/responses";
 pub(super) const DEFAULT_MODEL: &str = "gpt-6.1-terra";
@@ -174,8 +172,13 @@ pub fn chat(
         if !delta("") {
             return Err("Stopped".into());
         }
-        let response = post(RESPONSES, key.trim(), &request, Duration::from_secs(60))?;
-        let (output, tokens) = read_chat(BufReader::new(response), &mut delta)?;
+        let runtime = untitled_runtime::network().map_err(|e| e.to_string())?;
+        let response =
+            runtime.block_on(post(RESPONSES, key.trim(), &request, Duration::from_secs(60)))?;
+        // Keep Ed's callbacks and tools outside Tokio. Only reads enter the runtime.
+        let stream = StreamReader::new(response.bytes_stream().map_err(io::Error::other));
+        let reader = SyncIoBridge::new_with_handle(stream, runtime);
+        let (output, tokens) = read_chat(BufReader::new(reader), &mut delta)?;
         if !delta("") {
             return Err("Stopped".into());
         }
@@ -333,8 +336,7 @@ pub fn structured_chat(
 ) -> Result<String, String> {
     let key = api_key("Ed")?;
     let body = structured_request(messages, instructions, format);
-    let reply = post(RESPONSES, key.trim(), &body, Duration::from_secs(60))?;
-    let response = reply.json().map_err(|_| "OpenAI returned an invalid response.")?;
+    let response = post_json(RESPONSES, key.trim(), &body, Duration::from_secs(60))?;
     output_text(&response).map_err(String::from)
 }
 
@@ -438,7 +440,23 @@ pub(super) fn api_key(feature: &str) -> Result<String, String> {
         .ok_or_else(|| format!("Set OPENAI_API_KEY before launching Untitled to use {feature}."))
 }
 
-pub(super) fn post(
+pub(super) fn post_json<T: DeserializeOwned>(
+    url: &str,
+    key: &str,
+    body: &impl Serialize,
+    timeout: Duration,
+) -> Result<T, String> {
+    let runtime = untitled_runtime::network().map_err(|e| e.to_string())?;
+    runtime.block_on(async {
+        post(url, key, body, timeout)
+            .await?
+            .json()
+            .await
+            .map_err(|_| "OpenAI returned an invalid response.".into())
+    })
+}
+
+async fn post(
     url: &str,
     key: &str,
     body: &impl Serialize,
@@ -454,6 +472,7 @@ pub(super) fn post(
         .bearer_auth(key)
         .json(body)
         .send()
+        .await
         .map_err(|error| {
             if error.is_timeout() {
                 "The OpenAI request timed out."

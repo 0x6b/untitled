@@ -7,7 +7,7 @@ use serde_json::{
 };
 
 use super::responses::{
-    DEFAULT_MODEL, RESPONSES, Reasoning, Reply, Role, Text, api_key, model, output_text, post,
+    DEFAULT_MODEL, RESPONSES, Reasoning, Reply, Role, Text, api_key, model, output_text, post_json,
 };
 
 const LUNA: &str = "gpt-6-luna";
@@ -187,9 +187,7 @@ pub fn suggest(body: &RawValue, prefix: &str, suffix: &str) -> Suggestion {
     let mut response = None;
     let insertion = (|| {
         let key = api_key("NES")?;
-        let reply = post(RESPONSES, key.trim(), &body, Duration::from_secs(8))?;
-        let json: Box<RawValue> =
-            reply.json().map_err(|_| "OpenAI returned an invalid response.")?;
+        let json: Box<RawValue> = post_json(RESPONSES, key.trim(), &body, Duration::from_secs(8))?;
         decode(response.insert(json).get(), prefix, suffix)
     })();
     Suggestion {

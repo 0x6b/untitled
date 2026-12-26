@@ -5,7 +5,10 @@ edition = "2024"
 license.workspace = true
 
 [dependencies]
-reqwest = { workspace = true, features = ["blocking", "json"] }
+futures.workspace = true
+reqwest = { workspace = true, features = ["json", "stream"] }
 serde = { workspace = true, features = ["rc"] }
 serde_json = { workspace = true, features = ["raw_value"] }
 tiktoken.workspace = true
+tokio-util = { version = "0.7", features = ["io-util"] }
+untitled-runtime.workspace = true

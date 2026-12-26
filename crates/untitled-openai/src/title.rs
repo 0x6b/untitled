@@ -4,7 +4,7 @@ use serde::Serialize;
 use serde_json::to_string;
 
 use super::responses::{
-    DEFAULT_MODEL, Message, RESPONSES, Reply, api_key, model, output_text, post,
+    DEFAULT_MODEL, Message, RESPONSES, Reply, api_key, model, output_text, post_json,
 };
 
 #[derive(Serialize)]
@@ -41,8 +41,8 @@ fn decode(response: &Reply) -> Option<String> {
 pub fn suggest_title(current: Option<&str>, messages: &[Message]) -> Option<String> {
     let key = api_key("Ed").ok()?;
     let body = request(current, messages);
-    let reply = post(RESPONSES, key.trim(), &body, Duration::from_secs(30)).ok()?;
-    decode(&reply.json().ok()?)
+    let reply = post_json(RESPONSES, key.trim(), &body, Duration::from_secs(30)).ok()?;
+    decode(&reply)
 }
 
 #[test]
