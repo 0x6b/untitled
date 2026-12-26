@@ -5,6 +5,7 @@ edition = "2024"
 license.workspace = true
 
 [dependencies]
+dprint-core.workspace = true
 dprint-plugin-json.workspace = true
 dprint-plugin-markdown-ja.workspace = true
 serde_json.workspace = true

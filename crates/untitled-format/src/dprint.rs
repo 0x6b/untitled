@@ -3,6 +3,7 @@ use std::{
     path::Path,
 };
 
+use dprint_core::configuration::NewLineKind;
 use dprint_plugin_json::{FormatMemory, configuration, format_text};
 use dprint_plugin_markdown_ja::configuration::{ConfigurationBuilder, TextWrap};
 use serde_json::{Value, from_str};
@@ -15,6 +16,7 @@ pub fn json(path: &Path, text: &str) -> Result<Option<String>> {
 
 pub fn markdown(text: &str, include_tables: bool) -> Result<Option<String>> {
     let config = ConfigurationBuilder::new()
+        .new_line_kind(NewLineKind::Auto)
         .text_wrap(TextWrap::Never)
         .skip_table_formatting(!include_tables)
         .build();

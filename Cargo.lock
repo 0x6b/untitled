@@ -10196,6 +10196,7 @@ dependencies = [
 name = "untitled-format"
 version = "0.16.0"
 dependencies = [
+ "dprint-core 0.67.4",
  "dprint-plugin-json",
  "dprint-plugin-markdown-ja",
  "serde_json",
