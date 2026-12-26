@@ -1093,7 +1093,7 @@ impl Session {
         }
         let current = disk(path)?;
         let text = current.as_deref().map_or(USER_DICTIONARY_TEMPLATE, String::as_str);
-        let updated = with_registered_word(text, reading, spelling)?;
+        let updated = with_registered_word(text, reading, spelling).map_err(ime::dictionary_error)?;
         if let Some(updated) = &updated {
             create_dir_all(path.parent().unwrap())?;
             persist_document(path, updated, current.as_deref())?;

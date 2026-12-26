@@ -14,3 +14,4 @@ pub use composition::{
 pub use engine::{Engine, UserDictionary};
 pub use history::History;
 pub use key::{Key, Modifiers};
+pub use shizuku::user_dictionary::DictionaryError;

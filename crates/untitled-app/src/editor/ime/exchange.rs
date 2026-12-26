@@ -38,7 +38,7 @@ pub(super) fn exchange(
             remote,
         )?;
         if let Some(output) = changes.as_ref().and_then(|c| c.dictionary.as_deref()) {
-            validate_user_dictionary(output)?;
+            validate_user_dictionary(output).map_err(super::dictionary_error)?;
             create_dir_all(path.parent().unwrap())?;
             let mut temp = NamedTempFile::new_in(path.parent().unwrap())?;
             temp.write_all(output.as_bytes())?;
@@ -54,7 +54,9 @@ pub(super) fn exchange(
 }
 
 fn word_key(line: &str) -> Result<Option<String>> {
-    let Some((ruby, word, cid)) = dictionary_entry(line)? else { return Ok(None) };
+    let Some((ruby, word, cid)) = dictionary_entry(line).map_err(super::dictionary_error)? else {
+        return Ok(None);
+    };
     ime::word_key(&ruby, &word, cid).map(Some)
 }
 

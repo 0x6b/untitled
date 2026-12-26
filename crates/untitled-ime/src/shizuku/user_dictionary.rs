@@ -1,8 +1,4 @@
-use std::{
-    collections::HashMap,
-    io::{Error, ErrorKind, Result},
-    sync::Arc,
-};
+use std::{collections::HashMap, fmt, sync::Arc};
 
 use unicode_normalization::UnicodeNormalization;
 
@@ -18,14 +14,32 @@ use super::{
 
 pub type Entries = HashMap<String, Vec<Arc<Elem>>>;
 
-pub fn for_each_entry(text: &str, mut visit: impl FnMut(String, &str, usize)) -> Result<()> {
+#[derive(Debug)]
+pub enum DictionaryError {
+    InvalidLine { line: usize, reason: &'static str },
+    InvalidWord,
+}
+
+impl fmt::Display for DictionaryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidLine { line, reason } => write!(f, "User dictionary line {line}: {reason}"),
+            Self::InvalidWord => f.write_str("Expected a kana reading and a single-line spelling"),
+        }
+    }
+}
+
+impl core::error::Error for DictionaryError {}
+
+pub fn for_each_entry(
+    text: &str,
+    mut visit: impl FnMut(String, &str, usize),
+) -> Result<(), DictionaryError> {
     for (i, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
         if line.trim().is_empty() || line.trim_start().starts_with('#') {
             continue;
         }
-        let invalid = |reason| {
-            Error::new(ErrorKind::InvalidData, format!("User dictionary line {}: {reason}", i + 1))
-        };
+        let invalid = |reason| DictionaryError::InvalidLine { line: i + 1, reason };
         let mut fields = line.split('\t').map(str::trim);
         let reading = fields.next().unwrap().nfc().collect::<String>();
         let ruby = to_katakana(&reading);
@@ -61,7 +75,7 @@ pub fn for_each_entry(text: &str, mut visit: impl FnMut(String, &str, usize)) ->
     Ok(())
 }
 
-pub fn parse(text: &str) -> Result<Entries> {
+pub fn parse(text: &str) -> Result<Entries, DictionaryError> {
     let mut entries = Entries::new();
     for_each_entry(text, |ruby, word, cid| {
         let group = entries.entry(ruby.clone()).or_default();

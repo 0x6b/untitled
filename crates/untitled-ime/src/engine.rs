@@ -1,6 +1,5 @@
-use std::io::Result;
-
 use crate::{
+    DictionaryError,
     history::History,
     shizuku::{
         KkcCore,
@@ -12,7 +11,7 @@ use crate::{
 pub struct UserDictionary(Entries);
 
 impl UserDictionary {
-    pub fn parse(text: &str) -> Result<Self> {
+    pub fn parse(text: &str) -> Result<Self, DictionaryError> {
         parse(text).map(Self)
     }
 }
@@ -26,7 +25,7 @@ pub struct Engine {
 
 impl Engine {
     /// Replace all user entries, keeping the current dictionary if parsing fails.
-    pub fn replace_dictionary(&mut self, text: &str) -> Result<()> {
+    pub fn replace_dictionary(&mut self, text: &str) -> Result<(), DictionaryError> {
         self.install_dictionary(UserDictionary::parse(text)?);
         Ok(())
     }

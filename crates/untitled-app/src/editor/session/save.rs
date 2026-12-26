@@ -21,7 +21,7 @@ impl Editor {
     pub(in crate::editor) fn text_for_save(&self, path: &Path) -> Result<Option<String>> {
         let source = self.buffer.text();
         let mut formatted = if user_dictionary_path().is_ok_and(|dictionary| dictionary == path) {
-            validate_user_dictionary(source)?;
+            validate_user_dictionary(source).map_err(ime::dictionary_error)?;
             None
         } else if is_json(path) {
             None

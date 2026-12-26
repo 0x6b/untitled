@@ -2,7 +2,6 @@ use std::{
     array::from_fn,
     borrow::Cow,
     cmp::Reverse,
-    io::{Error, Result},
     iter::once,
     mem::take,
     ops::Range,
@@ -13,7 +12,7 @@ use jiff::{ToSpan, civil::Date};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
-    Engine, Key as K, Modifiers,
+    DictionaryError, Engine, Key as K, Modifiers,
     history::History,
     shizuku::{KkcCore, MAX_LENGTH, halfwidth, to_katakana, user_dictionary::for_each_entry},
 };
@@ -34,12 +33,12 @@ pub const USER_DICTIONARY_TEMPLATE: &str = "\
 # さいとう\t齋藤\tsurname\n\
 # すばやく\t素速く\tadverb\n";
 
-pub fn validate_user_dictionary(text: &str) -> Result<()> {
+pub fn validate_user_dictionary(text: &str) -> Result<(), DictionaryError> {
     for_each_entry(text, |_, _, _| {})
 }
 
 /// Normalized reading, spelling and part-of-speech ID for one dictionary line.
-pub fn dictionary_entry(line: &str) -> Result<Option<(String, String, usize)>> {
+pub fn dictionary_entry(line: &str) -> Result<Option<(String, String, usize)>, DictionaryError> {
     let mut entry = None;
     for_each_entry(line, |ruby, word, cid| {
         entry.get_or_insert_with(|| (ruby, word.to_owned(), cid));
@@ -47,10 +46,13 @@ pub fn dictionary_entry(line: &str) -> Result<Option<(String, String, usize)>> {
     Ok(entry)
 }
 
-pub fn with_registered_word(text: &str, reading: &str, word: &str) -> Result<Option<String>> {
-    let invalid = || Error::other("Expected a kana reading and a single-line spelling");
+pub fn with_registered_word(
+    text: &str,
+    reading: &str,
+    word: &str,
+) -> Result<Option<String>, DictionaryError> {
     if !is_kana_reading(reading) || word.trim().is_empty() || word.chars().any(char::is_control) {
-        return Err(invalid());
+        return Err(DictionaryError::InvalidWord);
     }
     let word = word.trim();
     let line = format!("{reading}\t{word}\n");
@@ -1252,7 +1254,7 @@ mod tests {
     }
 
     #[test]
-    fn dictionary_identity_normalizes_readings_and_preserves_part_of_speech() -> Result<()> {
+    fn dictionary_identity_uses_normalized_reading_and_part_of_speech() -> Result<(), DictionaryError> {
         assert_eq!(dictionary_entry("# comment")?, None);
         let noun = dictionary_entry("か\u{3099}く\t学")?;
         assert_eq!(noun, dictionary_entry("ガク\t学\tnoun")?);
@@ -1262,12 +1264,12 @@ mod tests {
         assert_eq!(with_registered_word(text, "がく", "学")?, None);
         let invalid = format!("{text}\ninvalid");
         let error = with_registered_word(&invalid, "がく", "学").unwrap_err();
-        assert!(error.to_string().contains("line 4"));
+        assert!(matches!(error, DictionaryError::InvalidLine { line: 4, .. }));
         Ok(())
     }
 
     #[test]
-    fn user_dictionary_reloads_words_used_inside_sentences() -> Result<()> {
+    fn user_dictionary_reloads_words_used_inside_sentences() -> Result<(), DictionaryError> {
         let mut engine = Engine::default();
         let sentence = "このふぉーくをつかう";
         let live = |engine: &mut Engine, reading: &str| {
@@ -1357,7 +1359,7 @@ mod tests {
     }
 
     #[test]
-    fn user_dictionary_connects_prefixes_and_suffixes_to_words() -> Result<()> {
+    fn user_dictionary_connects_prefixes_and_suffixes_to_words() -> Result<(), DictionaryError> {
         let mut engine = Engine::default();
         engine.replace_dictionary("み\t未了-\tprefix\nたち\t組々\tsuffix\n")?;
         for (reading, expected) in [("みしょり", "未了-処理"), ("かいしゃたち", "会社組々")]

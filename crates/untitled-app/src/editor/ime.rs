@@ -1,14 +1,14 @@
 //! The session owns conversion state. Only the writer touches durable learning
 //! after startup; network jobs wait on the writer, never on the editor.
 use std::{
-    io::{Error, Result},
+    io::{Error, ErrorKind, Result},
     path::{Path, PathBuf},
     sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     thread::{JoinHandle, spawn},
     time::Duration,
 };
 
-use untitled_ime::{Engine, History, UserDictionary};
+use untitled_ime::{DictionaryError, Engine, History, UserDictionary};
 use untitled_store::ime::{LIMIT, PHRASE_LIMIT, Rows, Store};
 use untitled_sync::ime::Snapshot;
 
@@ -18,6 +18,13 @@ use super::session::Session;
 mod exchange;
 #[cfg(test)]
 mod tests;
+
+pub(super) fn dictionary_error(error: DictionaryError) -> Error {
+    match error {
+        DictionaryError::InvalidLine { .. } => Error::new(ErrorKind::InvalidData, error),
+        DictionaryError::InvalidWord => Error::other(error),
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Input {
@@ -70,7 +77,7 @@ impl Input {
     }
 
     pub fn replace_dictionary(&mut self, text: &str) -> Result<()> {
-        self.engine.replace_dictionary(text)?;
+        self.engine.replace_dictionary(text).map_err(dictionary_error)?;
         self.dictionary_version += 1;
         if let Some(writer) = &self.writer {
             let _ = writer.jobs.send(Job::Dictionary(self.dictionary_version));
