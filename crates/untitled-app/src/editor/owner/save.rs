@@ -3,6 +3,7 @@
 use std::{ops::Range, sync::Arc};
 
 use tempfile::NamedTempFile;
+use untitled_sync::Snapshot;
 use untitled_workspace::Save;
 
 use super::*;

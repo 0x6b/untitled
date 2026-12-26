@@ -70,8 +70,9 @@ mod tests {
         let before = receiver.scratch_snapshot()?;
         let server = sender.network.pages.clone();
         let client = Pages::default();
-        let Some(Snapshot::Paged(manifest)) =
-            sender.scratch_response("A".into(), receiver.scratch_request()?()?)?()?
+        let delta = sender.scratch_response(receiver.scratch_request()?()?)?()?;
+        let json = server.snapshot_json("A", delta)?;
+        let Snapshot::Paged(manifest) = serde_json::from_str::<Snapshot<ScratchReply>>(&json)?
         else {
             panic!("expected a paged delta");
         };

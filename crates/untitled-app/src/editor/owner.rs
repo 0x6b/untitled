@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde::Serialize;
 #[cfg(test)]
 use serde_json::{Value, json, to_value};
-use untitled_sync::{History, HistoryAck, Snapshot};
+use untitled_sync::{History, HistoryAck};
 use untitled_workspace::Request;
 
 use super::{
@@ -719,8 +719,7 @@ impl Session {
         &mut self,
         args: ReadRequest,
         peer: Option<&str>,
-    ) -> Result<impl FnOnce() -> Result<Option<Snapshot<ReadResult>>> + Send + 'static + use<>>
-    {
+    ) -> Result<impl FnOnce() -> Result<Option<ReadResult>> + Send + 'static + use<>> {
         let root = self.document_root(&args.project)?;
         self.with_owner_project(&root, |s| s.prepare_read(&root, args, peer))
     }
@@ -730,8 +729,7 @@ impl Session {
         root: &Path,
         args: ReadRequest,
         peer: Option<&str>,
-    ) -> Result<impl FnOnce() -> Result<Option<Snapshot<ReadResult>>> + Send + 'static + use<>>
-    {
+    ) -> Result<impl FnOnce() -> Result<Option<ReadResult>> + Send + 'static + use<>> {
         let name = args.path.as_str();
         self.select_owner_document(root, name)?;
         let editor = self.active();
@@ -751,23 +749,16 @@ impl Session {
             .map(|p| self.read_receipt(p, &args.project, name, &current))
             .transpose()?
             .flatten();
-        let transfer = peer.map(|p| (self.network.pages.clone(), p.to_owned()));
         Ok(move || {
             if skip {
                 return Ok(None);
             }
-            let result = ReadResult {
+            Ok(Some(ReadResult {
                 text,
                 base: current,
                 history: history.map(|h| h()).transpose()?,
                 receipt,
-            };
-            if let Some((pages, peer)) = transfer
-                && result.history.is_some()
-            {
-                return pages.snapshot(&peer, result).map(Some);
-            }
-            Ok(Some(Snapshot::Inline(result)))
+            }))
         })
     }
 }

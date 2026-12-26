@@ -158,9 +158,8 @@ impl Session {
                 text_only: None,
                 preview: None,
             };
-            let Some(Snapshot::Inline(result)) = self.prepare_read(root, read, None)?()? else {
-                unreachable!("An unconditional local read is always inline");
-            };
+            let result = self.prepare_read(root, read, None)?()?
+                .expect("An unconditional read always returns the document");
             return Ok(FileResult::Created(result));
         };
         self.add(Some(saved_file(root, source)?))?;

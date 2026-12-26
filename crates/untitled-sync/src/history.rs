@@ -13,7 +13,7 @@ use blake3::{Hash, Hasher};
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, de, de::DeserializeOwned};
 use serde_json::{Map, Value, from_reader, from_str, to_value, to_writer, value::RawValue};
-use tempfile::{SpooledTempFile, spooled_tempfile};
+use tempfile::{SpooledData, SpooledTempFile, spooled_tempfile};
 use tokio::task::spawn_blocking;
 
 type Arguments = Map<String, Value>;
@@ -230,12 +230,16 @@ impl Pages {
         Ok(to_value(self.publish_pages(peer, spool))?)
     }
 
-    pub fn snapshot<T: Serialize>(&self, peer: &str, snapshot: T) -> Result<Snapshot<T>> {
+    /// Return the wire representation without serializing an inline history twice.
+    pub fn snapshot_json(&self, peer: &str, snapshot: impl Serialize) -> Result<String> {
         let spool = Spool::encode(&snapshot)?;
         if spool.len <= PAGE_BYTES {
-            return Ok(Snapshot::Inline(snapshot));
+            let SpooledData::InMemory(buffer) = spool.file.into_inner() else {
+                return Err(INVALID.into());
+            };
+            return String::from_utf8(buffer.into_inner()).map_err(Error::other);
         }
-        Ok(Snapshot::Paged(self.publish_pages(peer, spool)))
+        Ok(serde_json::to_string(&self.publish_pages(peer, spool))?)
     }
 
     fn publish_pages(&self, peer: &str, spool: Spool) -> Transfer {
@@ -528,12 +532,13 @@ mod tests {
         let mut snapshot = Snapshot {
             history: "a".repeat(PAGE_BYTES as usize - overhead),
         };
-        let inline = to_string(&server.snapshot("peer", &snapshot)?)?;
+        let inline = server.snapshot_json("peer", &snapshot)?;
+        assert_eq!(inline, to_string(&snapshot)?);
         assert!(
             matches!(serde_json::from_str::<super::Snapshot<Snapshot>>(&inline)?, super::Snapshot::Inline(s) if s == snapshot)
         );
         snapshot.history.push_str("春の原稿");
-        let manifest = json!(server.snapshot("peer", &snapshot)?);
+        let manifest: Value = from_str(&server.snapshot_json("peer", &snapshot)?)?;
         assert_eq!(manifest, server.publish("peer", json!(snapshot))?);
         let decoded: Snapshot = Pages::default()
             .download_pages("server", manifest, |digest, offset| {

@@ -122,7 +122,7 @@ impl Pending {
                         checkpoint()?;
                         // A failed transfer cannot undo an already durable receipt.
                         Ok(Response::Published(
-                            pages.snapshot(&peer, response).and_then(Output::json),
+                            pages.snapshot_json(&peer, response).map(Output::Json),
                         ))
                     })
                 });

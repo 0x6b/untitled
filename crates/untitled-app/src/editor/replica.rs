@@ -12,7 +12,7 @@ use untitled_store::{Document, checkpoint, invalid_graph, revisions};
 use untitled_sync::{
     Drafts, History, Joined, ScratchReply,
     ScratchReply::{Changed, Delta},
-    Snapshot, path_to,
+    path_to,
 };
 use untitled_workspace::Scratch as ScratchRequest;
 use uuid::{Uuid, Variant};
@@ -321,11 +321,8 @@ impl Session {
 
     pub(super) fn scratch_response(
         &self,
-        peer: String,
         args: ScratchRequest,
-    ) -> Result<impl FnOnce() -> Result<Option<Snapshot<ScratchReply>>> + Send + 'static + use<>>
-    {
-        let pages = self.network.pages.clone();
+    ) -> Result<impl FnOnce() -> Result<Option<ScratchReply>> + Send + 'static + use<>> {
         let drafts = self.prepare_drafts()?;
         Ok(move || {
             let mut snapshot = drafts()?;
@@ -337,7 +334,7 @@ impl Session {
                 return Ok(None);
             }
             if inventory.is_none() && !snapshot.drafts.is_empty() {
-                return Ok(Some(Snapshot::Inline(Changed { changed: true })));
+                return Ok(Some(Changed { changed: true }));
             }
             if let Some(mut inventory) = inventory {
                 for (id, history) in &mut snapshot.drafts {
@@ -347,7 +344,7 @@ impl Session {
                 }
                 snapshot.drafts.retain(|_, h| h.node_ids().len() != 0);
             }
-            pages.snapshot(&peer, Delta { digest, drafts: snapshot }).map(Some)
+            Ok(Some(Delta { digest, drafts: snapshot }))
         })
     }
 
@@ -664,16 +661,16 @@ mod tests {
         a.add(None)?;
         a.active().replace(0, 0, "base");
         let id = a.active().persistent_document_id().unwrap().to_owned();
-        let first = to_value(a.scratch_response("B".into(), b.scratch_request()?()?)?()?)?;
+        let first = to_value(a.scratch_response(b.scratch_request()?()?)?()?)?;
         assert!(b.merge_scratch(first["drafts"].clone())?);
         a.active().replace(0, 4, "left");
         b.active().replace(0, 4, "right");
         let poll = serde_json::json!({"known":first["digest"]});
         assert_eq!(
-            to_value(a.scratch_response("B".into(), from_value(poll)?)?()?)?,
+            to_value(a.scratch_response(from_value(poll)?)?()?)?,
             serde_json::json!({"changed":true})
         );
-        let delta = to_value(a.scratch_response("B".into(), b.scratch_request()?()?)?()?)?;
+        let delta = to_value(a.scratch_response(b.scratch_request()?()?)?()?)?;
         let history = &delta["drafts"]["drafts"][&id];
         assert_eq!(history["nodes"].as_array().unwrap().len(), 1);
         assert_eq!(history["shared"].as_array().unwrap().len(), 1);
@@ -681,9 +678,9 @@ mod tests {
         assert_eq!(b.active().buffer.text(), "right");
         assert_eq!(b.active().history_snapshot()?.node_ids().len(), 3);
         let poll = serde_json::json!({"known":delta["digest"]});
-        assert!(a.scratch_response("B".into(), from_value(poll)?)?()?.is_none());
+        assert!(a.scratch_response(from_value(poll)?)?()?.is_none());
         assert_eq!(
-            to_value(a.scratch_response("B".into(), b.scratch_request()?()?)?()?)?["drafts"]["drafts"],
+            to_value(a.scratch_response(b.scratch_request()?()?)?()?)?["drafts"]["drafts"],
             serde_json::json!({})
         );
         Ok(())

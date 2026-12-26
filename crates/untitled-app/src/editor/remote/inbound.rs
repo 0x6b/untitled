@@ -25,6 +25,21 @@ fn run<T: Serialize>(reply: Reply, job: Result<impl FnOnce() -> Result<T> + Send
 }
 
 impl Session {
+    fn reply_snapshot<T: Serialize>(
+        &self,
+        peer: String,
+        reply: Reply,
+        job: Result<impl FnOnce() -> Result<T> + Send + 'static>,
+    ) {
+        match job {
+            Ok(job) => {
+                let pages = self.network.pages.clone();
+                reply.run(move || pages.snapshot_json(&peer, job()?).map(Output::Json));
+            }
+            Err(e) => reply.send(Err(e)),
+        }
+    }
+
     pub(super) fn handle_request(
         &mut self,
         network: &mut Network,
@@ -63,7 +78,7 @@ impl Session {
                 let pages = self.network.pages.clone();
                 reply.run_json(move || pages.serve_page(&peer, args));
             }
-            Request::Scratch(args) => run(reply, self.scratch_response(peer, args)),
+            Request::Scratch(args) => self.reply_snapshot(peer, reply, self.scratch_response(args)),
             Request::EdSettings(args) => run(reply, self.ed_exchange().map(|(dir, exchange)| {
                 move || {
                     let (settings, _, _) = exchange(&dir, None)?;
@@ -127,8 +142,7 @@ impl Session {
                 let draft = args.draft_text.is_some();
                 let result = self.owner_history(args);
                 let changed = draft && result.is_ok();
-                let pages = self.network.pages.clone();
-                reply.run_json(move || pages.snapshot(&peer, result?));
+                self.reply_snapshot(peer, reply, Ok(move || result));
                 return changed;
             }
         }
@@ -216,7 +230,13 @@ impl Session {
     }
 
     pub(super) fn dispatch_read(&mut self, args: ReadRequest, peer: &str, reply: Reply) {
-        run(reply, self.prepare_owner_read(args, Some(peer)));
+        let text_only = args.text_only == Some(true);
+        let job = self.prepare_owner_read(args, Some(peer));
+        if text_only {
+            run(reply, job);
+        } else {
+            self.reply_snapshot(peer.to_owned(), reply, job);
+        }
     }
 
     // Only the saving peer may confirm a write, and only while the owner still
