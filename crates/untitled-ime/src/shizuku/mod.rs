@@ -47,7 +47,7 @@ impl Default for KkcCore {
     fn default() -> Self {
         Self {
             dict: LazyCell::new(|| {
-                Dictionary::open_default().expect("valid embedded Shizuku dictionary")
+                Dictionary::new().expect("valid embedded Shizuku dictionary")
             }),
             cache: LookupCache::default(),
             entries: Entries::default(),

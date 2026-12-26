@@ -539,7 +539,7 @@ mod tests {
 
     #[test]
     fn empty_lattice_result_returns_only_additional_candidates() {
-        let dict = Dictionary::open_default().unwrap();
+        let dict = Dictionary::new().unwrap();
         // ノードが無い (EOS に繋がらない) ラティス
         let mut cache = LookupCache::new();
         let l = Lattice::build(&dict, &mut cache, &[], &Default::default()).run(&dict, 9, None);

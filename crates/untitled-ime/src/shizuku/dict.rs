@@ -1,10 +1,10 @@
-//! 辞書ディレクトリ (`dictionary/`) の遅延読み込みと検索。
+//! 組み込み辞書の遅延展開と検索。
 //!
 //! レイアウト:
 //! - `louds/charID.chid`            文字 -> 文字 ID (行内の位置)。未知は 255
 //! - `louds/[XXXX].louds` `.loudschars2`  先頭 1 文字ごとのトライ
 //! - `louds/[XXXX]{shard}.loudstxt3`      ノード n は shard `n >> 11`、スロット `n & 2047`
-//! - `cb/{lcid}.binary`             品詞連接コスト (疎な行)
+//! - `cb/{rcid}.binary`             品詞連接コスト (疎な行)
 //! - `mm.binary`                    意味連接コスト (502 x 502 の f32)
 #![forbid(unsafe_code)]
 
@@ -13,9 +13,8 @@ use std::{
     collections::HashMap,
     error::Error,
     fmt,
-    fmt::{Debug, Display, Formatter},
-    io::{self, Read},
-    path::{Path, PathBuf},
+    fmt::{Display, Formatter},
+    io::Read,
     sync::{Arc, LazyLock},
 };
 
@@ -35,27 +34,16 @@ const UNKNOWN_CHAR_ID: u8 = 255;
 
 #[derive(Debug)]
 pub enum DictError {
-    /// 辞書ディレクトリが見つからない / 不完全
-    NotFound(String),
-    Io {
-        path: PathBuf,
-        source: io::Error,
-    },
-    Corrupt {
-        path: PathBuf,
-        reason: String,
-    },
+    Missing(&'static str),
+    Corrupt { name: String, reason: String },
 }
 
 impl Display for DictError {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
-            DictError::NotFound(msg) => write!(f, "辞書が見つかりません: {msg}"),
-            DictError::Io { path, source } => {
-                write!(f, "辞書の読み込みに失敗しました ({}): {source}", path.display())
-            }
-            DictError::Corrupt { path, reason } => {
-                write!(f, "辞書の形式が不正です ({}): {reason}", path.display())
+            DictError::Missing(name) => write!(f, "組み込み辞書に {name} がありません"),
+            DictError::Corrupt { name, reason } => {
+                write!(f, "辞書の形式が不正です ({name}): {reason}")
             }
         }
     }
@@ -97,31 +85,35 @@ pub fn escaped_identifier(id: &str) -> String {
     }
 }
 
-// Each record is a path and an independently compressed original file. Index
-// once, then inflate only the files requested by Shizuku's existing caches.
-static FILES: LazyLock<HashMap<&str, &[u8]>> = LazyLock::new(|| {
+// Index the archive once and decompress each record on demand.
+static RECORDS: LazyLock<HashMap<&str, &[u8]>> = LazyLock::new(|| {
     let mut archive = &include_bytes!("../../assets/shizuku.dict")[..];
-    let mut files = HashMap::new();
+    let mut records = HashMap::new();
     while !archive.is_empty() {
         let name_len = usize::from(le_u16(archive, 0));
         let data_len = le_u32(archive, 2) as usize;
         let (name, rest) = archive[6..].split_at(name_len);
         let (data, rest) = rest.split_at(data_len);
-        files.insert(std::str::from_utf8(name).unwrap(), data);
+        records.insert(std::str::from_utf8(name).unwrap(), data);
         archive = rest;
     }
-    files
+    records
 });
 
-fn read_file_optional(path: &Path) -> Result<Option<Vec<u8>>, DictError> {
-    let Some(data) = path.to_str().and_then(|name| FILES.get(name)) else {
+fn decompress(name: &str) -> Result<Option<Vec<u8>>, DictError> {
+    let Some(&data) = RECORDS.get(name) else {
         return Ok(None);
     };
     let mut bytes = Vec::new();
-    GzDecoder::new(*data)
-        .read_to_end(&mut bytes)
-        .map_err(|source| DictError::Io { path: path.to_path_buf(), source })?;
+    GzDecoder::new(data).read_to_end(&mut bytes).map_err(|e| DictError::Corrupt {
+        name: name.into(),
+        reason: format!("展開に失敗しました: {e}"),
+    })?;
     Ok(Some(bytes))
+}
+
+fn required(name: &'static str) -> Result<Vec<u8>, DictError> {
+    decompress(name)?.ok_or(DictError::Missing(name))
 }
 
 fn le_u16(b: &[u8], at: usize) -> u16 {
@@ -136,27 +128,27 @@ fn le_f32(b: &[u8], at: usize) -> f32 {
     f32::from_bits(le_u32(b, at))
 }
 
-/// 1 つの `.loudstxt3` ファイル。
+/// 1 つの `.loudstxt3` レコード。
 #[derive(Debug)]
 pub struct Shard {
     bytes: Vec<u8>,
-    path: PathBuf,
+    name: String,
     slot_count: usize,
 }
 
 impl Shard {
-    pub fn from_bytes(bytes: Vec<u8>, path: PathBuf) -> Result<Self, DictError> {
+    pub fn from_bytes(bytes: Vec<u8>, name: String) -> Result<Self, DictError> {
         if bytes.len() < 2 {
-            return Err(DictError::Corrupt { path, reason: "ヘッダが短すぎます".into() });
+            return Err(DictError::Corrupt { name, reason: "ヘッダが短すぎます".into() });
         }
         let slot_count = le_u16(&bytes, 0) as usize;
         if bytes.len() < 2 + slot_count * 4 {
             return Err(DictError::Corrupt {
-                path,
+                name,
                 reason: "オフセット表が途中で切れています".into(),
             });
         }
-        Ok(Self { bytes, path, slot_count })
+        Ok(Self { bytes, name, slot_count })
     }
 
     /// スロット `idx` のエントリ。範囲外のスロットは空。
@@ -179,7 +171,7 @@ impl Shard {
     }
 
     fn corrupt(&self, reason: String) -> DictError {
-        DictError::Corrupt { path: self.path.clone(), reason }
+        DictError::Corrupt { name: self.name.clone(), reason }
     }
 
     /// `u16 行数` + 行 x 10 byte (`u16 lcid, u16 rcid, u16 mid, f32 value`) + UTF-8
@@ -227,9 +219,8 @@ impl Shard {
 
 type CachedShards = HashMap<(char, usize), Option<Arc<Shard>>>;
 
-/// 辞書。ファイルは必要になったときに読み込む (単一スレッド前提。`RefCell` を使う)。
+/// 変換に必要なレコードを展開して保持する。
 pub struct Dictionary {
-    dir: PathBuf,
     char_ids: HashMap<char, u8>,
     mm: Vec<f32>,
     tries: RefCell<HashMap<char, Option<Arc<Louds>>>>,
@@ -237,50 +228,34 @@ pub struct Dictionary {
     cc_rows: Vec<OnceCell<Option<Box<[f32]>>>>,
 }
 
-impl Debug for Dictionary {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Dictionary")
-            .field("dir", &self.dir)
-            .finish_non_exhaustive()
-    }
-}
-
 impl Dictionary {
-    pub fn open_default() -> Result<Self, DictError> {
-        Self::open(Path::new(""))
-    }
-
-    /// `charID.chid` と `mm.binary` だけを読み、残りは遅延読み込み。
-    pub fn open(dir: &Path) -> Result<Self, DictError> {
-        let chid_path = dir.join("louds/charID.chid");
-        let Some(chid) = read_file_optional(&chid_path)? else {
-            return Err(DictError::NotFound(format!("{} がありません", chid_path.display())));
-        };
-        let chid = String::from_utf8(chid)
-            .map_err(|e| DictError::Corrupt { path: chid_path.clone(), reason: e.to_string() })?;
+    /// 初期化時には `charID.chid` と `mm.binary` だけを展開する。
+    pub fn new() -> Result<Self, DictError> {
+        const CHID: &str = "louds/charID.chid";
+        const MM: &str = "mm.binary";
+        let chid = String::from_utf8(required(CHID)?)
+            .map_err(|e| DictError::Corrupt { name: CHID.into(), reason: e.to_string() })?;
         let mut char_ids = HashMap::new();
         for (i, c) in chid.chars().enumerate() {
             let id = u8::try_from(i)
                 .ok()
                 .filter(|&id| id != UNKNOWN_CHAR_ID)
                 .ok_or_else(|| DictError::Corrupt {
-                    path: chid_path.clone(),
+                    name: CHID.into(),
                     reason: "文字が 255 個以上あります".into(),
                 })?;
             if char_ids.insert(c, id).is_some() {
                 return Err(DictError::Corrupt {
-                    path: chid_path,
+                    name: CHID.into(),
                     reason: format!("文字 {c:?} が重複しています"),
                 });
             }
         }
 
-        let mm_path = dir.join("mm.binary");
-        let mm_bytes = read_file_optional(&mm_path)?
-            .ok_or_else(|| DictError::NotFound(format!("{} がありません", mm_path.display())))?;
+        let mm_bytes = required(MM)?;
         if mm_bytes.len() % 4 != 0 || mm_bytes.len() / 4 < MID_COUNT * MID_COUNT {
             return Err(DictError::Corrupt {
-                path: mm_path,
+                name: MM.into(),
                 reason: format!("サイズが不正です ({} bytes)", mm_bytes.len()),
             });
         }
@@ -292,7 +267,6 @@ impl Dictionary {
             .collect();
 
         Ok(Self {
-            dir: dir.to_path_buf(),
             char_ids,
             mm,
             tries: RefCell::new(HashMap::new()),
@@ -301,28 +275,22 @@ impl Dictionary {
         })
     }
 
-    #[cfg(test)]
-    pub fn dir(&self) -> &Path {
-        &self.dir
-    }
-
     /// 文字 ID。未知の文字は 255。
     pub fn char_id(&self, c: char) -> u8 {
         self.char_ids.get(&c).copied().unwrap_or(UNKNOWN_CHAR_ID)
     }
 
-    /// `first` で始まる語のトライ。その文字のファイルが無ければ `None`。
+    /// `first` で始まる語のトライ。その文字のレコードがなければ `None`。
     pub fn trie(&self, first: char) -> Result<Option<Arc<Louds>>, DictError> {
         if let Some(t) = self.tries.borrow().get(&first) {
             return Ok(t.clone());
         }
         let id = escaped_identifier(&first.to_string());
-        let louds_path = self.dir.join(format!("louds/{id}.louds"));
-        let chars_path = self.dir.join(format!("louds/{id}.loudschars2"));
-        let loaded = match (read_file_optional(&louds_path)?, read_file_optional(&chars_path)?) {
+        let name = format!("louds/{id}.louds");
+        let chars = format!("louds/{id}.loudschars2");
+        let loaded = match (decompress(&name)?, decompress(&chars)?) {
             (Some(l), Some(c)) => Some(Arc::new(
-                Louds::from_bytes(&l, c)
-                    .map_err(|reason| DictError::Corrupt { path: louds_path, reason })?,
+                Louds::from_bytes(&l, c).map_err(|reason| DictError::Corrupt { name, reason })?,
             )),
             _ => None,
         };
@@ -330,15 +298,15 @@ impl Dictionary {
         Ok(loaded)
     }
 
-    /// `first` のトライのノード `shard_index` 番目の shard ファイル。無ければ `None`。
+    /// `first` のトライの `shard_index` 番目のレコード。なければ `None`。
     pub fn shard(&self, first: char, shard_index: usize) -> Result<Option<Arc<Shard>>, DictError> {
         if let Some(s) = self.shards.borrow().get(&(first, shard_index)) {
             return Ok(s.clone());
         }
         let id = escaped_identifier(&first.to_string());
-        let path = self.dir.join(format!("louds/{id}{shard_index}.loudstxt3"));
-        let loaded = match read_file_optional(&path)? {
-            Some(b) => Some(Arc::new(Shard::from_bytes(b, path)?)),
+        let name = format!("louds/{id}{shard_index}.loudstxt3");
+        let loaded = match decompress(&name)? {
+            Some(b) => Some(Arc::new(Shard::from_bytes(b, name)?)),
             None => None,
         };
         self.shards.borrow_mut().insert((first, shard_index), loaded.clone());
@@ -399,8 +367,8 @@ impl Dictionary {
     /// `cb/{rcid}.binary` = (i32 key, f32 value) の並び。最初が key -1
     /// の行既定値、残りが疎な上書き。
     fn load_cc_row(&self, rcid: usize) -> Result<Option<Box<[f32]>>, DictError> {
-        let path = self.dir.join(format!("cb/{rcid}.binary"));
-        let Some(bytes) = read_file_optional(&path)? else {
+        let name = format!("cb/{rcid}.binary");
+        let Some(bytes) = decompress(&name)? else {
             return Ok(None);
         };
         if bytes.is_empty() {
@@ -408,11 +376,11 @@ impl Dictionary {
         }
         if bytes.len() % 8 != 0 {
             return Err(DictError::Corrupt {
-                path,
+                name,
                 reason: format!("サイズが 8 の倍数ではありません ({} bytes)", bytes.len()),
             });
         }
-        Ok(Some(parse_cc_row(&bytes).map_err(|reason| DictError::Corrupt { path, reason })?))
+        Ok(Some(parse_cc_row(&bytes).map_err(|reason| DictError::Corrupt { name, reason })?))
     }
 
     /// 意味連接コスト。どちらかが 500 なら 0。
@@ -451,7 +419,7 @@ mod tests {
     use super::*;
 
     fn dict() -> Dictionary {
-        Dictionary::open_default().expect("辞書を開けること")
+        Dictionary::new().expect("辞書を初期化できること")
     }
 
     #[test]
@@ -498,7 +466,7 @@ mod tests {
         file.extend(12u32.to_le_bytes());
         file.extend([0, 0]);
         file.extend(&b);
-        let shard = Shard::from_bytes(file, PathBuf::from("test.loudstxt3")).unwrap();
+        let shard = Shard::from_bytes(file, "test.loudstxt3".into()).unwrap();
         assert_eq!(shard.slot(0).unwrap(), vec![]);
         let e = shard.slot(1).unwrap();
         assert_eq!(e.len(), 2);
@@ -517,7 +485,7 @@ mod tests {
         let mut file = vec![1, 0];
         file.extend(6u32.to_le_bytes());
         file.extend(&b);
-        let shard = Shard::from_bytes(file, PathBuf::from("bad.loudstxt3")).unwrap();
+        let shard = Shard::from_bytes(file, "bad.loudstxt3".into()).unwrap();
         assert!(matches!(shard.slot(0), Err(DictError::Corrupt { .. })));
     }
 
@@ -541,8 +509,7 @@ mod tests {
         assert_eq!(d.cc(CID_COUNT, 0), -25.0);
         assert_eq!(d.cc(0, CID_COUNT), -25.0);
         // 実データ: 行ファイルの既定値と疎な値に一致する
-        let path = d.dir().join("cb/5.binary");
-        let bytes = read_file_optional(&path).unwrap().unwrap();
+        let bytes = required("cb/5.binary").unwrap();
         let expect = parse_cc_row(&bytes).unwrap();
         for latter in [0usize, 1, 5, 1288, CID_COUNT - 1] {
             assert_eq!(d.cc(5, latter).to_bits(), expect[latter].to_bits());
@@ -552,7 +519,7 @@ mod tests {
     #[test]
     fn mm_indexing_and_sentinel() {
         let d = dict();
-        let bytes = read_file_optional(&d.dir().join("mm.binary")).unwrap().unwrap();
+        let bytes = required("mm.binary").unwrap();
         let at = |f: usize, l: usize| f32::from_bits(le_u32(&bytes, (f * MID_COUNT + l) * 4));
         assert_eq!(d.mm(3, 7).to_bits(), at(3, 7).to_bits());
         assert_eq!(d.mm(7, 3).to_bits(), at(7, 3).to_bits());
@@ -577,8 +544,8 @@ mod tests {
     }
 
     #[test]
-    fn missing_dictionary_is_an_error_not_a_panic() {
-        let r = Dictionary::open(Path::new("/nonexistent/shizuku"));
-        assert!(matches!(r, Err(DictError::NotFound(_))));
+    fn missing_record_is_only_an_error_when_required() {
+        assert!(decompress("missing").unwrap().is_none());
+        assert!(matches!(required("missing"), Err(DictError::Missing("missing"))));
     }
 }

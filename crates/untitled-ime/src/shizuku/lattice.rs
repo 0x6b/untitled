@@ -429,7 +429,7 @@ mod tests {
 
     #[test]
     fn node_cache_matches_direct_lookup_with_and_without_frequent_eviction() {
-        let dict = Dictionary::open_default().unwrap();
+        let dict = Dictionary::new().unwrap();
         let corpus = include_str!("fixtures/kkc_corpus.txt");
         let readings: Vec<&str> = corpus
             .lines()
@@ -479,7 +479,7 @@ mod tests {
 
     #[test]
     fn insertion_keeps_descending_order_and_caps_at_n_best() {
-        let dict = Dictionary::open_default().unwrap();
+        let dict = Dictionary::new().unwrap();
         // 3 通りの先頭ノード -> 末尾ノード。CC は辞書の値を使うが、全部同じ品詞なので差は同じ。
         let defs = [
             (0, 1, elem("あ", "ア", 1288, 1288, 501, -5.0)),
@@ -498,7 +498,7 @@ mod tests {
 
     #[test]
     fn equal_values_are_inserted_after_existing_ones() {
-        let dict = Dictionary::open_default().unwrap();
+        let dict = Dictionary::new().unwrap();
         let defs = [
             (0, 1, elem("A", "ア", 1288, 1288, 501, -3.0)),
             (0, 1, elem("B", "ア", 1288, 1288, 501, -3.0)),
@@ -531,7 +531,7 @@ mod tests {
 
     #[test]
     fn removed_nodes_are_neither_expanded_nor_reached() {
-        let dict = Dictionary::open_default().unwrap();
+        let dict = Dictionary::new().unwrap();
         // 値 -20 は threshold (-17) 以下で除かれる
         let defs = [
             (0, 1, elem("悪", "ア", 1288, 1288, 501, -20.0)),
@@ -547,7 +547,7 @@ mod tests {
 
     #[test]
     fn head_nodes_add_bos_connection_cost_but_others_do_not() {
-        let dict = Dictionary::open_default().unwrap();
+        let dict = Dictionary::new().unwrap();
         let defs = [(0, 1, elem("あ", "ア", 1288, 1288, 501, -5.0))];
         let ScoredLattice(l) = manual(1, &defs).run(&dict, 9, None);
         let expect = 0.0 + -5.0 + dict.cc(0, 1288);
@@ -556,7 +556,7 @@ mod tests {
 
     #[test]
     fn clause_data_splits_at_content_word_boundaries_and_tracks_mid() {
-        let dict = Dictionary::open_default().unwrap();
+        let dict = Dictionary::new().unwrap();
         // 内容語 (1288) + 助詞 (200: 後置) + 内容語 (1288)
         let defs = [
             (0, 1, elem("今日", "キョウ", 1288, 1288, 10, -5.0)),
