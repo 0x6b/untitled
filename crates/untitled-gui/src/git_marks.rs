@@ -5,7 +5,6 @@ use std::{
     ops::Range,
     path::PathBuf,
     sync::Arc,
-    thread::{sleep, spawn},
     time::Duration,
 };
 
@@ -17,6 +16,7 @@ use untitled_app::editor::{
     repository::{Baseline, Status},
     session::{Session, WorkspaceId},
 };
+use untitled_host::runtime_log::failure;
 
 use crate::{Workspace, review::change_colors};
 
@@ -47,7 +47,7 @@ impl Workspace {
         let files = if self.panels.files { self.browser.git_paths() } else { Vec::new() };
         let markers = self.session.get_mut().repository_markers(files);
         let handle = self.handle.clone();
-        spawn(move || {
+        if let Err(e) = rune::task::spawn("git-status", move || {
             let next = markers();
             handle.update_if(move |s, tx| {
                 if s.git.files == next {
@@ -57,12 +57,17 @@ impl Workspace {
                 tx.instant();
                 true
             });
-            sleep(Duration::from_secs(2));
-            handle.update_if(|s, _| {
-                s.poll_git();
-                false
-            });
-        });
+            if let Err(e) = rune::task::spawn_after("git-poll", Duration::from_secs(2), move || {
+                handle.update_if(|s, _| {
+                    s.poll_git();
+                    false
+                });
+            }) {
+                failure("git.poll_failed", &e);
+            }
+        }) {
+            failure("git.status_failed", &e);
+        }
     }
 
     pub fn git_rows(&self, p: usize, session: &Session) -> Option<Arc<Rows>> {
@@ -88,10 +93,9 @@ impl Workspace {
         pane.request = Some((version.clone(), base.clone()));
         pane.hovered = None;
         pane.preview = None;
-        pane.running = true;
         let buffer = ed.buffer.snapshot();
         let handle = self.handle.clone();
-        spawn(move || {
+        pane.running = rune::task::spawn("git-diff", move || {
             let head = match &base {
                 Base::Repository(b) => b.head.as_str(),
                 Base::Builtin(text) => text,
@@ -103,7 +107,11 @@ impl Workspace {
                 pane.running = false;
                 tx.instant();
             });
-        });
+        })
+        .is_ok();
+        if !pane.running {
+            pane.request = None;
+        }
         None
     }
 
@@ -288,7 +296,7 @@ fn gutter_reverts_only_the_previewed_change() {
             break point;
         }
         assert!(Instant::now() < deadline);
-        sleep(Duration::from_millis(5));
+        std::thread::sleep(Duration::from_millis(5));
     };
     rt.pointer_move(x, y);
     rt.frame(0.3);
