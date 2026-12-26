@@ -19,7 +19,7 @@ use untitled_workspace::Request;
 
 use super::{
     Editor, is_markdown,
-    project_search::{PAGE, RemoteHit, RemotePage},
+    project_search::{PAGE, RemoteHit, RemotePage, compile_literal},
     remote::{DraftBase, ExplorerMetadata, Listing},
     session::{FileOperation, Session, WorkspaceId},
 };
@@ -36,7 +36,7 @@ use std::{mem::take, sync::Weak};
 
 use blake3::{Hasher, hash};
 use files::listing_metadata;
-use untitled_search::{Excerpt, Literal};
+use untitled_search::Excerpt;
 use untitled_store::Document;
 use untitled_sync::HistoryAck::Draft;
 #[cfg(test)]
@@ -528,7 +528,7 @@ impl Session {
                 }
                 return Ok(ListingResult::Rows(files.into_keys().collect()));
             };
-            let literal = offset.map(|_| Literal::new(&query)).transpose()?;
+            let literal = offset.map(|_| compile_literal(&query)).transpose()?;
             let lower = query.to_lowercase();
             let mut page = RemotePage::default();
             let mut hits = Vec::new();

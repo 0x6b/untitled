@@ -181,6 +181,10 @@ fn stale() -> Error {
     Error::other("Match changed; search again")
 }
 
+pub(super) fn compile_literal(query: &str) -> Result<Literal> {
+    Literal::new(query).map_err(Error::other)
+}
+
 fn revalidate<'a>(hit: &Hit, literal: &Literal, text: &'a str) -> Result<(&'a str, Position)> {
     let line = text.lines().nth(hit.line).ok_or_else(stale)?;
     let range = literal.find(line).ok_or_else(stale)?;
@@ -214,7 +218,7 @@ impl Entry {
                         session.tabs.iter().position(|e| e.remote_file_path() == Some(name))
                     {
                         let e = &session.tabs[i];
-                        revalidate(&self.hit, &Literal::new(&query)?, e.buffer.text())?;
+                        revalidate(&self.hit, &compile_literal(&query)?, e.buffer.text())?;
                         if !quote || e.can_permalink() {
                             uri = session.tab_uri(i, true)?;
                         }
@@ -292,7 +296,7 @@ impl Entry {
                 (uri, editor.path, Arc::new(text))
             }
         };
-        let (content, _) = revalidate(&self.hit, &Literal::new(&query)?, &text)?;
+        let (content, _) = revalidate(&self.hit, &compile_literal(&query)?, &text)?;
         let line = self.hit.line + 1;
         let name = path.file_name().map(|s| s.to_string_lossy());
         let label = document_label(name.as_deref(), &text, Some(line));
@@ -351,7 +355,7 @@ impl Entry {
     }
 
     pub fn open(self, session: &mut Session, query: &str) -> Result<()> {
-        let literal = Literal::new(query)?;
+        let literal = compile_literal(query)?;
         let locate = |text: &str| revalidate(&self.hit, &literal, text).map(|(_, pos)| pos);
         let mut open_document = |id: &str| {
             if let Some(tab) = session.all_tabs().find(|e| e.persistent_document_id() == Some(id)) {
@@ -470,7 +474,7 @@ impl Previous {
         {
             return Err(stale());
         }
-        revalidate(&entry.hit, &Literal::new(&self.query)?, text).map(|(_, pos)| pos)
+        revalidate(&entry.hit, &compile_literal(&self.query)?, text).map(|(_, pos)| pos)
     }
 }
 
@@ -612,7 +616,7 @@ impl Search {
                 .collect();
             let q = query.to_owned();
             workers.spawn(SearchSource::Tabs, move |stop, send| {
-                let literal = Literal::new(&q)?;
+                let literal = compile_literal(&q)?;
                 for (label, tab) in tabs {
                     for (line, l) in tab.text.lines().enumerate() {
                         if stop.load(Relaxed) {

@@ -1,7 +1,5 @@
-use std::{
-    io::{Error, Result},
-    ops::Range,
-};
+use alloc::string::String;
+use core::ops::Range;
 
 use grep_matcher::Matcher;
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
@@ -19,13 +17,8 @@ pub struct Excerpt {
 pub struct Literal(RegexMatcher);
 
 impl Literal {
-    pub fn new(query: &str) -> Result<Self> {
-        RegexMatcherBuilder::new()
-            .fixed_strings(true)
-            .case_smart(true)
-            .build(query)
-            .map(Self)
-            .map_err(Error::other)
+    pub fn new(query: &str) -> Result<Self, grep_regex::Error> {
+        RegexMatcherBuilder::new().fixed_strings(true).case_smart(true).build(query).map(Self)
     }
     pub fn regex(&self) -> &RegexMatcher {
         &self.0

@@ -8,14 +8,13 @@ use std::{
 
 use hashbrown::{HashMap, hash_map::EntryRef};
 use ignore::WalkBuilder;
-use untitled_search::Literal;
 use untitled_store::{
     self as store,
     chat::{path, search},
     checkpoint,
 };
 
-use super::{Entry, Scope, Target};
+use super::{Entry, Scope, Target, compile_literal};
 use crate::editor::{
     archive,
     archive::{Kind, describe, visit},
@@ -82,7 +81,7 @@ pub(super) fn archived(
     cancelled: &AtomicBool,
     mut send: impl FnMut(Entry) -> bool,
 ) -> Result<()> {
-    let literal = Literal::new(query)?;
+    let literal = compile_literal(query)?;
     for id in documents(scope, history, !history && scope.all_scratch, cancelled)? {
         if cancelled.load(Relaxed) {
             break;

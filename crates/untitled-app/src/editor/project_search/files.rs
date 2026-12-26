@@ -15,9 +15,8 @@ use grep_searcher::{BinaryDetection, SearcherBuilder, sinks::UTF8};
 use ignore::WalkBuilder;
 #[cfg(test)]
 use tempfile::tempdir;
-use untitled_search::Literal;
 
-use super::{Hit, Live};
+use super::{Hit, Live, compile_literal};
 
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
@@ -28,7 +27,7 @@ pub(super) fn scan(
     cancelled: &AtomicBool,
     mut send: impl FnMut(Hit) -> bool,
 ) -> Result<()> {
-    let matcher = Literal::new(query)?;
+    let matcher = compile_literal(query)?;
     let mut searcher = SearcherBuilder::new()
         .line_number(true)
         .binary_detection(BinaryDetection::quit(0))
