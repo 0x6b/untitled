@@ -36,6 +36,7 @@ enum Action {
     Edit,
     Stroke(Option<Stroke>),
     Tip(usize, usize),
+    ResetRoute,
     Delete,
     Undo,
     Redo,
@@ -64,6 +65,13 @@ struct Drag {
     edges: Point,
     before: Vec<Item>,
     followers: Vec<usize>,
+    segment: Option<Segment>,
+}
+
+struct Segment {
+    bends: Vec<Point>,
+    index: usize,
+    horizontal: bool,
 }
 
 pub(super) struct Label {
@@ -113,7 +121,7 @@ impl Diagram {
         let mut indices = vec![None; self.items.len()];
         let mut next = 0;
         for (j, index) in indices.iter_mut().enumerate() {
-            if i != j && !matches!(self.items[j].shape, Shape::Connector(a,b,_) if a==i || b==i) {
+            if i != j && !matches!(self.items[j].shape, Shape::Connector(a,b,..) if a==i || b==i) {
                 *index = Some(next);
                 next += 1;
             }
@@ -124,7 +132,7 @@ impl Diagram {
             if keep.next().unwrap().is_none() {
                 return false;
             }
-            if let Shape::Connector(a, b, _) = &mut item.shape {
+            if let Shape::Connector(a, b, ..) = &mut item.shape {
                 *a = indices[*a].unwrap();
                 *b = indices[*b].unwrap();
             }
@@ -137,7 +145,7 @@ impl Diagram {
             self.finish_label(tx);
             self.message = None;
         }
-        if let Some(Drag { start, edges, before, followers }) = &self.drag {
+        if let Some(Drag { start, edges, before, followers, segment }) = &self.drag {
             let shift = |q: Point| (q.0 + p.0 - start.0, q.1 + p.1 - start.1);
             let i = self.selected.unwrap();
             for &j in followers {
@@ -152,6 +160,17 @@ impl Diagram {
                         let ((l, t), (r, b)) = before[i].bounds().unwrap();
                         let inside = |(x, y): Point| l <= x && x <= r && t <= y && y <= b;
                         for (old, new) in before.iter().zip(&mut self.items) {
+                            if let Shape::Connector(a, b, sides, ref bends) = old.shape
+                                && !bends.is_empty()
+                                && [a, b].iter().all(|&id| id == i || followers.contains(&id))
+                            {
+                                new.shape = Shape::Connector(
+                                    a,
+                                    b,
+                                    sides,
+                                    bends.iter().copied().map(shift).collect(),
+                                );
+                            }
                             if let Shape::Line(a, b) = old.shape {
                                 new.shape = Shape::Line(
                                     if inside(a) { shift(a) } else { a },
@@ -179,13 +198,32 @@ impl Diagram {
                     Shape::Node { at, frame, min }
                 }
                 Shape::Line(a, b) => Shape::Line(shift(a), shift(b)),
-                Shape::Connector(..) => unreachable!(),
+                Shape::Connector(a, b, sides, _) => {
+                    let segment = segment.as_ref().unwrap();
+                    let delta = if segment.horizontal { p.1 - start.1 } else { p.0 - start.0 };
+                    if delta == 0 {
+                        before[i].shape.clone()
+                    } else {
+                        let mut bends = segment.bends.clone();
+                        for q in &mut bends[segment.index..segment.index + 2] {
+                            if segment.horizontal { q.1 += delta } else { q.0 += delta }
+                        }
+                        Shape::Connector(a, b, sides, bends)
+                    }
+                }
             };
             if phase == Phase::Up {
                 let before = self.drag.take().unwrap().before;
-                if let Some(error) = self.preview().error {
+                let preview = self.preview();
+                if let Some(error) = preview.error {
                     self.items = before;
                     self.message = Some(error);
+                } else if let Shape::Connector(_, _, _, bends) = &self.items[i].shape
+                    && self.items[i] != before[i]
+                    && preview.bends(i) != *bends
+                {
+                    self.items = before;
+                    self.message = Some("No route through that position.");
                 } else {
                     self.record(before);
                 }
@@ -208,15 +246,15 @@ impl Diagram {
             let Some(i) = self.selected else { return };
             let grid = self.preview();
             let Some((node, Some(side))) = grid.target(p) else { return };
-            let Shape::Connector(a, b, mut sides) = self.items[i].shape else { return };
+            let Shape::Connector(a, b, mut sides, _) = self.items[i].shape else { return };
             let Some(points) = grid.endpoints.get(&i) else { return };
             let end = usize::from(node == b);
-            if node != [a, b][end] || points[end] != start {
+            if node != [a, b][end] || points[end] != start || sides[end] == Some(side) {
                 return;
             }
             let before = self.items.clone();
             sides[end] = Some(side);
-            self.items[i].shape = Shape::Connector(a, b, sides);
+            self.items[i].shape = Shape::Connector(a, b, sides, Vec::new());
             if let Some(error) = self.preview().error {
                 self.items = before;
                 self.message = Some(error);
@@ -239,6 +277,33 @@ impl Diagram {
                     } else if let Some(points) = grid.endpoints.get(&i) {
                         if points.contains(&p) {
                             self.anchor = Some(p);
+                        } else if let Some((_, n, horizontal)) =
+                            grid.handles(i).into_iter().find(|h| h.0 == p)
+                        {
+                            let mut bends = grid.bends(i);
+                            let stub = |a: Point, b: Point| {
+                                let inset = |v: i32| v.signum() * (v.abs() / 4).max(1);
+                                (a.0 + inset(b.0 - a.0), a.1 + inset(b.1 - a.1))
+                            };
+                            let first = bends.first().copied().unwrap_or(points[1]);
+                            if n == bends.len() {
+                                let q = stub(points[1], bends.last().copied().unwrap_or(points[0]));
+                                bends.extend([q, q]);
+                            }
+                            let index = if n == 0 {
+                                let q = stub(points[0], first);
+                                bends.splice(0..0, [q, q]);
+                                1
+                            } else {
+                                n - 1
+                            };
+                            self.drag = Some(Drag {
+                                start: p,
+                                edges: (0, 0),
+                                before: self.items.clone(),
+                                followers: Vec::new(),
+                                segment: Some(Segment { bends, index, horizontal }),
+                            });
                         }
                     } else if !matches!(self.items[i].shape, Shape::Connector(..)) {
                         let edges =
@@ -272,8 +337,13 @@ impl Diagram {
                                 }
                             }
                         }
-                        self.drag =
-                            Some(Drag { start: p, edges, before: self.items.clone(), followers });
+                        self.drag = Some(Drag {
+                            start: p,
+                            edges,
+                            before: self.items.clone(),
+                            followers,
+                            segment: None,
+                        });
                     }
                 }
                 return;
@@ -302,7 +372,7 @@ impl Diagram {
                     if i == j {
                         return;
                     }
-                    Shape::Connector(i, j, [from, to])
+                    Shape::Connector(i, j, [from, to], Vec::new())
                 } else {
                     Shape::Line(a, p)
                 }
@@ -457,6 +527,7 @@ impl Workspace {
                 "a" => Action::Tool(Tool::Connect),
                 "l" => Action::Tool(Tool::Line),
                 "i" => Action::Edit,
+                "r" => Action::ResetRoute,
                 "u" => Action::Undo,
                 "U" => Action::Redo,
                 "d" => Action::Delete,
@@ -487,7 +558,7 @@ impl Workspace {
                 d.selected = None;
             }
             Action::Edit => d.edit(tx),
-            Action::Stroke(_) | Action::Tip(..) => {
+            Action::Stroke(_) | Action::Tip(..) | Action::ResetRoute => {
                 let Some(i) = d.selected else { return };
                 let before = d.items.clone();
                 match action {
@@ -498,6 +569,12 @@ impl Workspace {
                         }
                     }
                     Action::Tip(n, value) => d.items[i].tips[n] = value,
+                    Action::ResetRoute => {
+                        let Shape::Connector(_, _, _, bends) = &mut d.items[i].shape else {
+                            return;
+                        };
+                        bends.clear();
+                    }
                     _ => unreachable!(),
                 }
                 if let Some(error) = d.preview().error {

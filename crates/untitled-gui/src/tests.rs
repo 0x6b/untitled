@@ -1766,6 +1766,27 @@ fn diagram_round_trips_labels_and_refuses_to_overwrite_manual_edits() {
     choose(&mut rt, "Connect");
     click(&mut rt, 120., 150.);
     click(&mut rt, 425., 150.);
+    // Offset a straight connector, then move just the first vertical segment.
+    let drag = |rt: &mut Runtime<Workspace>, handle, dx, dy| {
+        let (x, y) = rt.find(handle).unwrap();
+        rt.pointer_down(x, y);
+        rt.frame(0.02);
+        rt.pointer_move(x + dx, y + dy);
+        rt.frame(0.02);
+        rt.pointer_up(x + dx, y + dy);
+        rt.frame(0.1);
+    };
+    drag(&mut rt, "bend-0", 0., 90.);
+    let (left, top) = rt.find("bend-1").unwrap();
+    let right = rt.find("bend-3").unwrap();
+    drag(&mut rt, "bend-1", 32., 10.);
+    let moved = rt.find("bend-1").unwrap();
+    assert!(moved.0 > left && moved.1 == top);
+    assert_eq!(rt.find("bend-3"), Some(right));
+    drag(&mut rt, "bend-1", 650., 0.);
+    assert_eq!(rt.find("bend-1"), Some(moved));
+    key(&mut rt, Key::Text("r".into()));
+    assert!(rt.find("bend-0").is_some() && rt.find("bend-1").is_none());
     choose(&mut rt, "Start-trigger");
     choose(&mut rt, "Start-Diamond");
     choose(&mut rt, "End-trigger");
