@@ -6,16 +6,14 @@ use std::{
     io::{Error, Result},
     path::{Path, PathBuf},
     slice::from_mut,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering::Relaxed},
-    },
+    sync::{Arc, mpsc::channel},
 };
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::from_slice;
 use sha1::{Digest, Sha1};
+use untitled_core::RevisionCommit;
 #[cfg(test)]
 use untitled_store::inspection::closed_documents;
 use untitled_store::{
@@ -47,7 +45,13 @@ struct PreparedTab {
     generation: u64,
     view: Arc<CheckpointView>,
     position: TabPosition,
-    committed: Arc<AtomicBool>,
+    pending: Option<PendingCommit>,
+}
+
+struct PendingCommit {
+    ticket: u64,
+    revisions: RevisionCommit,
+    blobs: usize,
 }
 
 pub(super) struct Journal {
@@ -56,24 +60,23 @@ pub(super) struct Journal {
     disk: i64,
     disk_undo_len: usize,
     prepared: RefCell<Option<PreparedTab>>,
-    pending_blobs: Arc<Mutex<Vec<Arc<store::SavedBlob>>>>,
+    pending_blobs: RefCell<Vec<Arc<store::SavedBlob>>>,
 }
 impl Journal {
-    // A speculative save must not mutate the live branch queues or capture
-    // PreparedTab's UI-only identity. The SQLite watermark remains shared.
+    // A speculative branch must never receive the original tab's acknowledgements.
     pub(super) fn save_snapshot(&self) -> impl FnOnce() -> Self + Send + 'static + use<> {
         let database = self.database.clone();
         let document = self.document.clone();
         let disk = self.disk;
         let disk_undo_len = self.disk_undo_len;
-        let pending_blobs = self.pending_blobs.lock().unwrap().clone();
+        let pending_blobs = self.pending_blobs.clone();
         move || Self {
             database,
             document,
             disk,
             disk_undo_len,
             prepared: RefCell::default(),
-            pending_blobs: Arc::new(Mutex::new(pending_blobs)),
+            pending_blobs,
         }
     }
 
@@ -94,7 +97,7 @@ impl Journal {
             .chain_update(bytes)
             .finalize()
             .into();
-        self.pending_blobs.lock().unwrap().push(Arc::new(store::SavedBlob {
+        self.pending_blobs.borrow_mut().push(Arc::new(store::SavedBlob {
             revision: self.disk,
             path: path.to_owned(),
             saved_at: Timestamp::now().as_millisecond(),
@@ -111,20 +114,8 @@ impl Journal {
 
     pub(super) fn fork(&self, buffer: &Buffer) -> Result<(Self, Revisions)> {
         // The command checkpoints the source first, including branches outside live Undo.
-        let mut revisions = store::revisions(&self.database, &self.document)?;
-        for revision in buffer.undo.iter().chain(&buffer.redo) {
-            revisions.remove(&revision.ids.0);
-        }
-        let state = buffer.revisions.as_ref().unwrap();
-        Ok((
-            Self::new(&self.database),
-            Revisions {
-                current: state.current,
-                last: state.last,
-                discarded: Arc::new(Mutex::new(revisions.into_values().collect())),
-                ..Default::default()
-            },
-        ))
+        let graph = store::revisions(&self.database, &self.document)?;
+        Ok((Self::new(&self.database), buffer.fork_revisions(graph)))
     }
 
     pub(super) fn scratch(database: &Path, document: Uuid) -> Self {
@@ -138,15 +129,7 @@ impl Journal {
         &self,
         buffer: &Buffer,
     ) -> impl FnOnce() -> Result<Graph> + Send + 'static + use<> {
-        // An autosave drains discarded only after committing. Read that queue
-        // first so a concurrent commit cannot hide a branch from both reads.
-        let state = buffer.revisions.as_ref().unwrap();
-        let discarded = state.discarded.lock().unwrap();
-        let mut live = Vec::with_capacity(discarded.len() + buffer.undo.len() + buffer.redo.len());
-        live.extend_from_slice(&discarded);
-        let saved = state.saved.load(Relaxed);
-        drop(discarded);
-        live.extend(buffer.undo.iter().chain(&buffer.redo).cloned());
+        let (saved, live) = buffer.revision_snapshot();
         let database = self.database.clone();
         let document = self.document.clone();
         move || {
@@ -231,12 +214,35 @@ impl<'a> ClosedTab<'a> {
     }
 }
 
+impl Session {
+    /// Apply successful writes on the editor thread, independently of network replies.
+    pub fn apply_checkpoint_commits(&self) {
+        let Some((_, commits)) = self.checkpoint_commits.get() else { return };
+        for ticket in commits.try_iter() {
+            for editor in self.all_tabs() {
+                let Some(journal) = &editor.journal else { continue };
+                let mut prepared = journal.prepared.borrow_mut();
+                // A newer snapshot includes the whole unacknowledged prefix. A replaced
+                // or reopened tab has no pending ticket from its predecessor.
+                if let Some(tab) = prepared.as_mut()
+                    && let Some(commit) = tab.pending.take_if(|c| c.ticket == ticket)
+                {
+                    editor.buffer.revisions.as_ref().unwrap().commit_checkpoint(commit.revisions);
+                    journal.pending_blobs.borrow_mut().drain(..commit.blobs);
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn save_session(
     session: &Session,
     path: &Path,
     closed: Option<ClosedTab<'_>>,
 ) -> Result<()> {
-    prepare_session(session, path, closed)?()
+    let result = prepare_session(session, path, closed)?();
+    session.apply_checkpoint_commits();
+    result
 }
 
 pub(super) fn prepare_session(
@@ -247,6 +253,7 @@ pub(super) fn prepare_session(
     if session.sqlite_history.as_deref() != Some(path) {
         return Err(Error::other("Checkpoint to the same SQLite path used by Session::restore"));
     }
+    session.apply_checkpoint_commits();
     let (closed, discard) = match closed {
         Some(ClosedTab::Archive(editor)) => (Some(editor), None),
         Some(ClosedTab::Discard(id)) => (None, Some(id.to_owned())),
@@ -274,9 +281,10 @@ pub(super) fn prepare_session(
             w.tabs.clear();
         }
     }
-    let committed = Arc::new(AtomicBool::new(false));
-    let mut archived = Vec::new();
-    let mut written = Vec::new();
+    let (sequence, writer) = &session.sqlite_writer;
+    let ticket = sequence.get() + 1;
+    sequence.set(ticket);
+    let completed = session.checkpoint_commits.get_or_init(channel).0.clone();
     let documents = documents
         .into_iter()
         .enumerate()
@@ -288,7 +296,7 @@ pub(super) fn prepare_session(
             let mut prepared = j.prepared.borrow_mut();
             if !closed
                 && let Some(previous) = prepared.as_ref()
-                && previous.committed.load(Relaxed)
+                && previous.pending.is_none()
                 && &previous.version == b.text_version()
                 && previous.generation == r.generation
                 && previous.view == state.view
@@ -301,37 +309,21 @@ pub(super) fn prepare_session(
                 return None;
             }
             // An in-flight document may still fail or be superseded by this save.
+            let (revisions, commit) = b.checkpoint_revisions();
+            let saved_blobs = j.pending_blobs.borrow().clone();
             *prepared = (!closed).then(|| PreparedTab {
                 version: b.text_version().clone(),
                 generation: r.generation,
                 view: state.view.clone(),
                 position: state.position.clone(),
-                committed: committed.clone(),
+                pending: Some(PendingCommit { ticket, revisions: commit, blobs: saved_blobs.len() }),
             });
-            let discarded = r.discarded.lock().unwrap();
-            let saved = r.saved.load(Relaxed);
-            if let Some(through) = discarded.iter().map(|r| r.ids.0).max() {
-                archived.push((r.discarded.clone(), through));
-            }
-            let saved_blobs = j.pending_blobs.lock().unwrap().clone();
-            if let Some(last) = saved_blobs.last() {
-                written.push((j.pending_blobs.clone(), last.clone()));
-            }
-            let revisions = b
-                .undo
-                .iter()
-                .chain(&b.redo)
-                .chain(discarded.iter())
-                .filter(|r| r.ids.0 >= saved)
-                .cloned()
-                .collect::<Vec<_>>();
             Some(Checkpoint {
                 document: j.document.clone(),
                 current: r.current,
                 disk: j.disk,
                 disk_undo_len: j.disk_undo_len,
                 last: r.last,
-                watermark: r.saved.clone(),
                 active_tip: b.redo.front().map_or(r.current, |r| r.ids.0),
                 undo_len: b.undo.len(),
                 closed,
@@ -343,12 +335,8 @@ pub(super) fn prepare_session(
         })
         .collect::<Vec<_>>();
     let path = path.to_owned();
-    let (sequence, writer) = &session.sqlite_writer;
-    let ticket = sequence.get() + 1;
-    sequence.set(ticket);
     let writer = writer.clone();
-    // The ticket identifies this one immutable snapshot. Keep native paths,
-    // shared text and commit watermarks in the worker rather than copying them into JSON.
+    // Keep native paths and shared text in the worker rather than copying them into JSON.
     let checkpoint = move || -> Result<()> {
         let mut latest = writer
             .lock()
@@ -359,20 +347,7 @@ pub(super) fn prepare_session(
         // A late autosave must not overwrite a newer close, quit, or save-as checkpoint.
         *latest = ticket;
         save(&path, &workspace, documents, discard)?;
-        // Discarded revisions are sealed, including the full initial file. The
-        // newest live group may still grow and be discarded during this write.
-        for (discarded, through) in archived {
-            discarded.lock().unwrap().retain(|r| r.ids.0 > through);
-        }
-        // Saves can revisit older revisions. Drain only this snapshot's prefix,
-        // unless an overlapping checkpoint already committed it.
-        for (pending, last) in written {
-            let mut pending = pending.lock().unwrap();
-            if let Some(end) = pending.iter().position(|entry| Arc::ptr_eq(entry, &last)) {
-                pending.drain(..=end);
-            }
-        }
-        committed.store(true, Relaxed);
+        let _ = completed.send(ticket);
         Ok(())
     };
     Ok(move || {
@@ -440,7 +415,7 @@ impl Editor {
                 generation: 0,
                 view: state.view,
                 position: state.position,
-                committed: Arc::new(AtomicBool::new(true)),
+                pending: None,
             }
         });
         self.journal = Some(Journal {

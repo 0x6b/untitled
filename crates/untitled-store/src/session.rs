@@ -3,10 +3,7 @@ use std::{
     fs::OpenOptions,
     io::{Error, ErrorKind, Result},
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicI64, Ordering::Relaxed},
-    },
+    sync::Arc,
 };
 
 use jiff::Timestamp;
@@ -224,7 +221,6 @@ pub struct Checkpoint<T> {
     pub disk: i64,
     pub disk_undo_len: usize,
     pub last: i64,
-    pub watermark: Arc<AtomicI64>,
     pub active_tip: i64,
     pub undo_len: usize,
     pub closed: bool,
@@ -529,7 +525,6 @@ pub fn save<T: Serialize>(
             disk,
             disk_undo_len,
             last,
-            watermark: _,
             active_tip,
             undo_len,
             closed,
@@ -650,11 +645,7 @@ pub fn save<T: Serialize>(
             .await
             .map_err(Error::other)?;
         tx.commit().await.map_err(Error::other)
-    })?;
-    for Checkpoint { last, watermark, .. } in documents {
-        watermark.store(last, Relaxed);
-    }
-    Ok(())
+    })
 }
 
 fn move_legacy_session(path: &Path) -> Result<()> {

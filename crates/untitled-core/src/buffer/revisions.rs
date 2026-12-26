@@ -1,11 +1,7 @@
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, HashSet, VecDeque},
     mem::replace,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicI64, Ordering::Relaxed},
-    },
 };
 
 use untitled_history::Revision;
@@ -23,24 +19,63 @@ impl Buffer {
     ) {
         self.undo = undo;
         self.redo = redo;
-        self.revisions = Some(Revisions {
-            current,
-            last,
-            saved: Arc::new(AtomicI64::new(last)),
+        self.revisions =
+            Some(Revisions { current, last, saved: Cell::new(last), ..Default::default() });
+    }
+
+    /// A new document inherits the whole graph but none of the source's acknowledgements.
+    pub fn fork_revisions(&self, mut graph: BTreeMap<i64, Revision>) -> Revisions {
+        for revision in self.undo.iter().chain(&self.redo) {
+            graph.remove(&revision.ids.0);
+        }
+        let state = self.revisions.as_ref().unwrap();
+        Revisions {
+            current: state.current,
+            last: state.last,
+            discarded: RefCell::new(graph.into_values().collect()),
             ..Default::default()
-        });
+        }
+    }
+
+    /// Fill gaps in this snapshot only up to the last acknowledged checkpoint.
+    pub fn revision_snapshot(&self) -> (i64, Vec<Revision>) {
+        let state = self.revisions.as_ref().unwrap();
+        let discarded = state.discarded.borrow();
+        let mut live = Vec::with_capacity(discarded.len() + self.undo.len() + self.redo.len());
+        live.extend_from_slice(&discarded);
+        live.extend(self.undo.iter().chain(&self.redo).cloned());
+        (state.saved.get(), live)
+    }
+
+    pub fn checkpoint_revisions(&self) -> (Vec<Revision>, RevisionCommit) {
+        let state = self.revisions.as_ref().unwrap();
+        let saved = state.saved.get();
+        let revisions = self
+            .undo
+            .iter()
+            .chain(&self.redo)
+            .chain(state.discarded.borrow().iter())
+            .filter(|r| r.ids.0 >= saved)
+            .cloned()
+            .collect();
+        (revisions, RevisionCommit { last: state.last, generation: state.generation })
     }
 }
 
+pub struct RevisionCommit {
+    last: i64,
+    generation: u64,
+}
+
 /// The live branch and its acknowledgement from the last completed checkpoint.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Revisions {
     pub current: i64,
     pub last: i64,
     // A published Insert group must not grow under an already shared UUID.
     pub published: Cell<i64>,
-    pub saved: Arc<AtomicI64>,
-    pub discarded: Arc<Mutex<Vec<Revision>>>,
+    saved: Cell<i64>,
+    discarded: RefCell<Vec<Revision>>,
     pub generation: u64,
 }
 
@@ -50,29 +85,27 @@ impl Revisions {
         (self.last, replace(&mut self.current, self.last))
     }
 
-    // Speculation shares acknowledgements, never the live branch queue.
-    pub fn snapshot(&self) -> Self {
-        Self {
-            current: self.current,
-            last: self.last,
-            published: self.published.clone(),
-            saved: self.saved.clone(),
-            discarded: Arc::new(Mutex::new(self.discarded.lock().unwrap().clone())),
-            generation: self.generation,
+    pub fn commit_checkpoint(&self, commit: RevisionCommit) {
+        self.saved.set(self.saved.get().max(commit.last));
+        let mut discarded = self.discarded.borrow_mut();
+        if self.generation == commit.generation {
+            discarded.clear();
+        } else {
+            // The newest group can grow and leave Undo while the write is in flight.
+            discarded.retain(|r| r.ids.0 >= commit.last);
         }
     }
 
     pub fn replace_branch(&mut self, last: i64, inactive: BTreeMap<i64, Revision>) {
         self.invalidate_checkpoint();
         self.last = last;
-        let saved = self.saved.load(Relaxed);
-        *self.discarded.lock().unwrap() =
-            inactive.into_values().filter(|r| r.ids.0 >= saved).collect();
+        let saved = self.saved.get();
+        *self.discarded.get_mut() = inactive.into_values().filter(|r| r.ids.0 >= saved).collect();
     }
 
     pub fn import(&mut self, last: i64, archived: Vec<Revision>, redo: &VecDeque<Revision>) {
         self.invalidate_checkpoint();
-        let mut discarded = self.discarded.lock().unwrap();
+        let discarded = self.discarded.get_mut();
         // A branch received before a checkpoint can later become part of the
         // live stack. Save those revisions only once.
         if !discarded.is_empty() && redo.iter().any(|r| r.ids.0 <= self.last) {
@@ -90,8 +123,8 @@ impl Revisions {
     pub fn retain(&mut self, revision: Revision) {
         self.invalidate_checkpoint();
         // The last checkpoint's newest group can still have grown in Insert mode.
-        if revision.ids.0 >= self.saved.load(Relaxed) {
-            self.discarded.lock().unwrap().push(revision);
+        if revision.ids.0 >= self.saved.get() {
+            self.discarded.get_mut().push(revision);
         }
     }
 }

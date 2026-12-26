@@ -53,6 +53,7 @@ impl Checkpoint {
                 .unwrap()
                 .join()
                 .unwrap_or_else(|_| Err(Error::other("Checkpoint worker stopped")));
+            session.apply_checkpoint_commits();
             if let Err(err) = result {
                 session.checkpoint_failed(&err, failure);
             }

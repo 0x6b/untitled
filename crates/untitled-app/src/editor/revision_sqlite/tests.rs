@@ -491,6 +491,35 @@ fn checkpoint_keeps_a_group_extended_and_discarded_during_the_write() -> Result<
 }
 
 #[test]
+fn overlapping_checkpoints_preserve_branches_before_and_after_acknowledgement() -> Result<()> {
+    let dir = tempdir()?;
+    let db = dir.path().join("branches.sqlite");
+    let mut session = Session::restore(&db)?;
+    session.add(None)?;
+    let id = document_id(session.active()).unwrap().to_owned();
+    keys(session.active(), "i猫");
+    let first = session.prepare_sqlite_checkpoint(&db)?;
+    keys(session.active(), "犬\x1bui鳥");
+    let second = session.prepare_sqlite_checkpoint(&db)?;
+    first()?;
+    second()?;
+    assert_eq!(recover_revision(&db, &id, 1)?, "猫犬");
+    assert_eq!(recover_revision(&db, &id, 2)?, "鳥");
+
+    // Neither completion has reached the editor. Grow the second group and branch again.
+    keys(session.active(), "魚\x1bui月\x1b");
+    let before = session.active().revision_snapshot()?;
+    session.apply_checkpoint_commits();
+    assert_eq!(session.active().buffer.revision_snapshot().0, 2);
+    assert_eq!(session.active().revision_snapshot()?, before);
+    session.persist(&db)?;
+    assert_eq!(recover_revision(&db, &id, 2)?, "鳥魚");
+    assert_eq!(recover_revision(&db, &id, 3)?, "月");
+    assert_eq!(Session::restore(&db)?.active().revision_snapshot()?, before);
+    Ok(())
+}
+
+#[test]
 fn recovery_keeps_revisions_evicted_from_live_undo() -> Result<()> {
     let dir = tempdir()?;
     let db = dir.path().join("eviction.sqlite");

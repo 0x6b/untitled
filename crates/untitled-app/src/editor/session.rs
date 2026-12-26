@@ -40,9 +40,12 @@ use std::ffi;
 #[cfg(test)]
 use std::time;
 use std::{
-    cell::Cell,
+    cell::{Cell, OnceCell},
     collections::{BTreeMap, HashMap},
-    sync::Mutex,
+    sync::{
+        Mutex,
+        mpsc::{Receiver, Sender},
+    },
 };
 
 pub use checkpoint::CheckpointSchedule;
@@ -579,6 +582,8 @@ pub struct Session<T = Editor> {
     pub(super) sqlite_history: Option<PathBuf>,
     #[serde(skip)]
     pub(super) sqlite_writer: (Cell<u64>, Arc<Mutex<u64>>),
+    #[serde(skip)]
+    pub(super) checkpoint_commits: OnceCell<(Sender<u64>, Receiver<u64>)>,
 }
 
 #[derive(Default, Serialize)]
@@ -794,6 +799,7 @@ impl<T> Session<T> {
             previous_search: None,
             sqlite_history: self.sqlite_history.clone(),
             sqlite_writer: Default::default(),
+            checkpoint_commits: Default::default(),
         }
     }
 }

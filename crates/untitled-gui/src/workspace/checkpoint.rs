@@ -60,6 +60,7 @@ impl Workspace {
                 s.checkpoint.worker = Some(spawn(move || {
                     let result = save.and_then(|write| write());
                     handle.update_if(move |s, _| {
+                        s.session.get_mut().apply_checkpoint_commits();
                         s.finish_checkpoint();
                         if let Err(e) = result {
                             s.session.get_mut().checkpoint_failed(&e, failure);

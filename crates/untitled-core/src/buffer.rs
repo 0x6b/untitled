@@ -22,7 +22,7 @@ mod selection;
 mod syntax;
 pub use document::{Buffer, DocumentId, TextVersion};
 pub use headings::Heading;
-pub use revisions::Revisions;
+pub use revisions::{RevisionCommit, Revisions};
 pub use syntax::Markdown;
 use untitled_history::{HistoryDirection, InputOrigin, Revision, Spans};
 

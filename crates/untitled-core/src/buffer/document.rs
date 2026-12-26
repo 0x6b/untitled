@@ -103,7 +103,7 @@ impl Buffer {
 
     /// Only editing state crosses threads. Each copy builds its own syntax and layout caches.
     pub fn worker_copy(&self) -> impl FnOnce() -> Self + Send + 'static + use<> {
-        let revisions = self.revisions.as_ref().map(Revisions::snapshot);
+        let revisions = self.revisions.clone();
         let text = self.snapshot();
         let baseline = self.baseline.clone();
         let undo = self.undo.clone();

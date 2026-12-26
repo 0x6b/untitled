@@ -523,6 +523,7 @@ impl Session {
     }
 
     pub fn poll_network(&mut self, network: &mut Network) -> bool {
+        self.apply_checkpoint_commits();
         if let Some(ime) = &mut self.ime {
             ime.poll();
         }
