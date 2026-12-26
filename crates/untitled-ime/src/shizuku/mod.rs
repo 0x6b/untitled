@@ -154,15 +154,15 @@ impl KkcCore {
                 words = end;
             }
         }
-        let mut candidates: Vec<String> = ranked
-            .into_iter()
-            .map(|c| c.text.chars().map(halfwidth).collect())
-            .collect();
-        for literal in [reading.to_owned(), katakana] {
-            candidates.push(literal.chars().map(halfwidth).collect());
+        let mut candidates = Vec::with_capacity(ranked.len() + 2);
+        for mut text in ranked.into_iter().map(|c| c.text).chain([reading.to_owned(), katakana]) {
+            if text.chars().any(|c| halfwidth(c) != c) {
+                text = text.chars().map(halfwidth).collect();
+            }
+            if !candidates.contains(&text) {
+                candidates.push(text);
+            }
         }
-        let mut seen = HashSet::new();
-        candidates.retain(|candidate| seen.insert(candidate.clone()));
         (candidates, clauses)
     }
 }
