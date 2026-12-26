@@ -7,7 +7,7 @@ mod matching;
 pub(super) mod newline;
 mod tables;
 mod tasks;
-pub use matching::MatchKey;
+pub(super) use matching::MatchKey;
 mod search;
 mod shell;
 use std::{
@@ -1148,13 +1148,13 @@ impl Editor {
             e.interaction.input =
                 if extend { InputState::Select(n) } else { InputState::Normal(n) };
         };
-        if let Pending::Match(pending) = nav.pending
+        if let Pending::Match(MatchState(pending)) = nav.pending
             && !matches!(pending, MatchKey::Menu | MatchKey::Paragraph(_))
         {
             let doc = self.buffer.document();
             let sel = self.buffer.selection(&doc);
             if let Some(next) = self.match_key(doc, sel, pending, k, nav.count.max(1), extend) {
-                wait(self, Pending::Match(next), nav.count);
+                wait(self, Pending::Match(MatchState(next)), nav.count);
             }
             return;
         }
@@ -1186,19 +1186,16 @@ impl Editor {
             return;
         }
         if plain && matches!(k, K::Char('[' | ']')) {
-            wait(
-                self,
-                Pending::Match(MatchKey::Paragraph(if k == K::Char(']') {
-                    Direction::Forward
-                } else {
-                    Direction::Backward
-                })),
-                nav.count,
-            );
+            let pending = if k == K::Char(']') {
+                Pending::NEXT_PARAGRAPH
+            } else {
+                Pending::PREV_PARAGRAPH
+            };
+            wait(self, pending, nav.count);
             return;
         }
         if plain && k == K::Char('m') {
-            wait(self, Pending::Match(MatchKey::Menu), nav.count);
+            wait(self, Pending::MATCH_MENU, nav.count);
             return;
         }
         if plain && k == K::Char('g') {
@@ -1223,9 +1220,9 @@ impl Editor {
         let binding = match nav.pending {
             Pending::Goto => Binding::Goto(k),
             Pending::View => Binding::View(k),
-            Pending::Match(MatchKey::Menu) => Binding::Match(k),
-            Pending::Match(MatchKey::Paragraph(Direction::Forward)) => Binding::Next(k),
-            Pending::Match(MatchKey::Paragraph(Direction::Backward)) => Binding::Prev(k),
+            Pending::MATCH_MENU => Binding::Match(k),
+            Pending::NEXT_PARAGRAPH => Binding::Next(k),
+            Pending::PREV_PARAGRAPH => Binding::Prev(k),
             Pending::None if k != K::Char('G') || nav.count > 0 => nav.normal_binding(k),
             _ => return,
         };
@@ -1691,7 +1688,7 @@ impl Editor {
                     ),
                 };
                 *self.navigation().unwrap() =
-                    Navigation { pending: Pending::Match(pending), count };
+                    Navigation { pending: Pending::Match(MatchState(pending)), count };
                 return;
             }
             GotoNextParagraph | GotoPrevParagraph => {

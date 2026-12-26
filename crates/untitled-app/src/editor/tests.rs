@@ -84,7 +84,11 @@ fn key_help_tracks_nested_match_prefixes_and_unbound_instructions() {
     assert_eq!(inside.prefix, ["m", "i"]);
     assert_eq!(inside.title, "Select inside");
     assert_eq!(inside.hints().last().unwrap().keys, ["<char>"]);
-    let replace = Pending::Match(MatchKey::With('(')).key_help().unwrap();
+    e.key(K::Esc);
+    for c in "mr(".chars() {
+        e.key(K::Char(c));
+    }
+    let replace = e.pending().key_help().unwrap();
     assert_eq!(replace.prefix, ["m", "r"]);
     let hints = replace.hints();
     assert!(hints[0].keys.is_empty());

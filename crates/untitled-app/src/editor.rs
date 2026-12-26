@@ -80,11 +80,15 @@ pub enum Pending {
     Goto,
     View,
     Replace,
-    Match(MatchKey),
+    Match(MatchState),
     Space,
     Window,
     Reload,
 }
+
+/// Opaque command state. Use `Pending::key_help` for the available keys.
+#[derive(Clone, Copy, PartialEq)]
+pub struct MatchState(MatchKey);
 
 #[derive(Clone, Copy)]
 pub struct KeyHelp {
@@ -102,25 +106,31 @@ pub struct KeyHint {
 }
 
 impl Pending {
+    const MATCH_MENU: Self = Self::Match(MatchState(MatchKey::Menu));
+    const NEXT_PARAGRAPH: Self =
+        Self::Match(MatchState(MatchKey::Paragraph(movement::Direction::Forward)));
+    const PREV_PARAGRAPH: Self =
+        Self::Match(MatchState(MatchKey::Paragraph(movement::Direction::Backward)));
+
     pub fn key_help(self) -> Option<KeyHelp> {
         let (prefix, title): (&[&str], _) = match self {
             Self::Space => (&["Space"], "Commands"),
             Self::Window => (&["Ctrl-w"], "Window"),
             Self::Goto => (&["g"], "Go to"),
             Self::View => (&["z"], "View"),
-            Self::Match(MatchKey::Menu) => (&["m"], "Match"),
-            Self::Match(MatchKey::Object(textobject::TextObject::Inside)) => {
+            Self::MATCH_MENU => (&["m"], "Match"),
+            Self::NEXT_PARAGRAPH => (&["]"], "Paragraph"),
+            Self::PREV_PARAGRAPH => (&["["], "Paragraph"),
+            Self::Match(MatchState(MatchKey::Object(textobject::TextObject::Inside))) => {
                 (&["m", "i"], "Select inside")
             }
-            Self::Match(MatchKey::Object(textobject::TextObject::Around)) => {
+            Self::Match(MatchState(MatchKey::Object(textobject::TextObject::Around))) => {
                 (&["m", "a"], "Select around")
             }
-            Self::Match(MatchKey::Add) => (&["m", "s"], "Add surround"),
-            Self::Match(MatchKey::Delete) => (&["m", "d"], "Delete surround"),
-            Self::Match(MatchKey::Replace | MatchKey::With(_)) => (&["m", "r"], "Replace surround"),
-            Self::Match(MatchKey::Paragraph(movement::Direction::Forward)) => (&["]"], "Paragraph"),
-            Self::Match(MatchKey::Paragraph(movement::Direction::Backward)) => {
-                (&["["], "Paragraph")
+            Self::Match(MatchState(MatchKey::Add)) => (&["m", "s"], "Add surround"),
+            Self::Match(MatchState(MatchKey::Delete)) => (&["m", "d"], "Delete surround"),
+            Self::Match(MatchState(MatchKey::Replace | MatchKey::With(_))) => {
+                (&["m", "r"], "Replace surround")
             }
             _ => return None,
         };
@@ -156,20 +166,16 @@ impl KeyHelp {
                 (GotoWindowBottom, "Screen bottom"),
             ],
             Pending::View => &[(AlignViewCenter, "Center cursor line")],
-            Pending::Match(MatchKey::Menu) => &[
+            Pending::MATCH_MENU => &[
                 (SelectTextobjectInner, "Select inside"),
                 (SelectTextobjectAround, "Select around"),
                 (SurroundAdd, "Add surround"),
                 (SurroundDelete, "Delete surround"),
                 (SurroundReplace, "Replace surround"),
             ],
-            Pending::Match(MatchKey::Paragraph(movement::Direction::Forward)) => {
-                &[(GotoNextParagraph, "Paragraph")]
-            }
-            Pending::Match(MatchKey::Paragraph(movement::Direction::Backward)) => {
-                &[(GotoPrevParagraph, "Paragraph")]
-            }
-            Pending::Match(MatchKey::Object(_)) => {
+            Pending::NEXT_PARAGRAPH => &[(GotoNextParagraph, "Paragraph")],
+            Pending::PREV_PARAGRAPH => &[(GotoPrevParagraph, "Paragraph")],
+            Pending::Match(MatchState(MatchKey::Object(_))) => {
                 return [
                     ("w", "Word"),
                     ("W", "WORD"),
@@ -186,11 +192,13 @@ impl KeyHelp {
                 })
                 .collect();
             }
-            Pending::Match(MatchKey::Add) => return instruction("Type the surround character"),
-            Pending::Match(MatchKey::Delete | MatchKey::Replace) => {
+            Pending::Match(MatchState(MatchKey::Add)) => {
+                return instruction("Type the surround character");
+            }
+            Pending::Match(MatchState(MatchKey::Delete | MatchKey::Replace)) => {
                 return instruction("Type the existing surround (m for closest)");
             }
-            Pending::Match(MatchKey::With(_)) => {
+            Pending::Match(MatchState(MatchKey::With(_))) => {
                 return instruction("Type the new surround character");
             }
             _ => &[],
@@ -202,19 +210,13 @@ impl KeyHelp {
                 .filter_map(|b| match (self.pending, b) {
                     (Pending::Goto, Binding::Goto(k))
                     | (Pending::View, Binding::View(k))
-                    | (Pending::Match(MatchKey::Menu), Binding::Match(k))
-                    | (
-                        Pending::Match(MatchKey::Paragraph(movement::Direction::Forward)),
-                        Binding::Next(k),
-                    )
-                    | (
-                        Pending::Match(MatchKey::Paragraph(movement::Direction::Backward)),
-                        Binding::Prev(k),
-                    ) => Some(k.to_string()),
+                    | (Pending::MATCH_MENU, Binding::Match(k))
+                    | (Pending::NEXT_PARAGRAPH, Binding::Next(k))
+                    | (Pending::PREV_PARAGRAPH, Binding::Prev(k)) => Some(k.to_string()),
                     _ => None,
                 })
                 .collect();
-            let submenu = self.pending == Pending::Match(MatchKey::Menu);
+            let submenu = self.pending == Pending::MATCH_MENU;
             KeyHint { keys, description, submenu, command: None }
         };
         actions
@@ -528,7 +530,7 @@ impl Editor {
         }
         let limit = rows.min(8);
         let prompt = match self.pending() {
-            Pending::Match(MatchKey::Find(_, _)) => MenuRow::FindCharacter,
+            Pending::Match(MatchState(MatchKey::Find(..))) => MenuRow::FindCharacter,
             Pending::Replace => MenuRow::ReplaceCharacter,
             _ => {
                 return self

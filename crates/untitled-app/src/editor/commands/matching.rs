@@ -11,7 +11,7 @@ use helix_core::{
 use super::*;
 
 #[derive(Copy, Clone, PartialEq)]
-pub enum MatchKey {
+pub(in crate::editor) enum MatchKey {
     Paragraph(Direction),
     Find(Direction, bool),
     Menu,
