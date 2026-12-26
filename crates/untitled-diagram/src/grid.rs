@@ -39,7 +39,7 @@ impl Stroke {
         ]
     }
 
-    pub fn tip(self, tip: usize, direction: usize) -> &'static str {
+    fn tip(self, tip: usize, direction: usize) -> &'static str {
         match tip {
             0 => self.glyph([5, 10][direction % 2]),
             1 => ["▶", "▼", "◀", "▲"][direction],
@@ -93,13 +93,13 @@ pub struct Item {
 }
 
 impl Item {
-    pub fn bounds(&self) -> Option<(Point, Point)> {
+    pub(crate) fn bounds(&self) -> Option<(Point, Point)> {
         let Shape::Node { at, frame, min, .. } = self.shape else { return None };
         let (w, h) = self.natural_size(frame);
         Some((at, (at.0.saturating_add(w.max(min.0) - 1), at.1.saturating_add(h.max(min.1) - 1))))
     }
 
-    pub fn natural_size(&self, frame: bool) -> Point {
+    pub(crate) fn natural_size(&self, frame: bool) -> Point {
         let mut w = 1;
         let mut h = 0;
         for line in self.text.split('\n') {
@@ -207,7 +207,7 @@ impl Grid {
         handles
     }
 
-    pub fn overlaps_line(&self, i: usize, (l, t): Point, (r, b): Point) -> bool {
+    pub(crate) fn overlaps_line(&self, i: usize, (l, t): Point, (r, b): Point) -> bool {
         self.paths.get(&i).is_some_and(|path| {
             path.iter().any(|&(x, y)| (l..=r).contains(&x) && (t..=b).contains(&y))
         })

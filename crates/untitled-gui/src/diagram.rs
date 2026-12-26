@@ -12,7 +12,7 @@ use std::{
 use rune::{Key, KeyEvent, Phase, TextEdit, Tx};
 use tempfile::NamedTempFile;
 use untitled_app::editor::{DocumentId, Editor, Mode, TextVersion, is_markdown};
-use untitled_diagram::{Grid, Item, Point, Shape, Source, Stroke};
+use untitled_diagram::{Drag, Grid, Item, Point, Shape, Source, Stroke};
 
 use crate::{
     K, Workspace,
@@ -57,20 +57,6 @@ pub(super) struct Diagram {
     offset: Point,
     pub(super) label: Option<Box<Label>>,
     message: Option<&'static str>,
-}
-
-struct Drag {
-    start: Point,
-    edges: Point,
-    before: Vec<Item>,
-    followers: Vec<usize>,
-    segment: Option<Segment>,
-}
-
-struct Segment {
-    bends: Vec<Point>,
-    index: usize,
-    horizontal: bool,
 }
 
 pub(super) struct Label {
@@ -144,74 +130,10 @@ impl Diagram {
             self.finish_label(tx);
             self.message = None;
         }
-        if let Some(Drag { start, edges, before, followers, segment }) = &self.drag {
-            let shift = |q: Point| (q.0 + p.0 - start.0, q.1 + p.1 - start.1);
-            let i = self.selected.unwrap();
-            for &j in followers {
-                if let Shape::Node { at, .. } = &mut self.items[j].shape {
-                    *at = shift(before[j].bounds().unwrap().0);
-                }
-            }
-            self.items[i].shape = match before[i].shape {
-                Shape::Node { mut at, frame, mut min } => {
-                    if *edges == (0, 0) {
-                        at = shift(at);
-                        let ((l, t), (r, b)) = before[i].bounds().unwrap();
-                        let inside = |(x, y): Point| l <= x && x <= r && t <= y && y <= b;
-                        for (old, new) in before.iter().zip(&mut self.items) {
-                            if let Shape::Connector(a, b, sides, ref bends) = old.shape
-                                && !bends.is_empty()
-                                && [a, b].iter().all(|&id| id == i || followers.contains(&id))
-                            {
-                                new.shape = Shape::Connector(
-                                    a,
-                                    b,
-                                    sides,
-                                    bends.iter().copied().map(shift).collect(),
-                                );
-                            }
-                            if let Shape::Line(a, b) = old.shape {
-                                new.shape = Shape::Line(
-                                    if inside(a) { shift(a) } else { a },
-                                    if inside(b) { shift(b) } else { b },
-                                );
-                            }
-                        }
-                    } else {
-                        let resize =
-                            |origin: &mut i32, floor: &mut i32, fit: i32, edge: i32, delta: i32| {
-                                if edge == 0 || delta == 0 {
-                                    return;
-                                }
-                                let old = fit.max(*floor);
-                                let size = (old + edge * delta).max(fit);
-                                if edge < 0 {
-                                    *origin += old - size;
-                                }
-                                *floor = if size == fit { 0 } else { size };
-                            };
-                        let (w, h) = before[i].natural_size(frame);
-                        resize(&mut at.0, &mut min.0, w, edges.0, p.0 - start.0);
-                        resize(&mut at.1, &mut min.1, h, edges.1, p.1 - start.1);
-                    }
-                    Shape::Node { at, frame, min }
-                }
-                Shape::Line(a, b) => Shape::Line(shift(a), shift(b)),
-                Shape::Connector(a, b, sides, _) => {
-                    let segment = segment.as_ref().unwrap();
-                    let delta = if segment.horizontal { p.1 - start.1 } else { p.0 - start.0 };
-                    if delta == 0 {
-                        before[i].shape.clone()
-                    } else {
-                        let mut bends = segment.bends.clone();
-                        for q in &mut bends[segment.index..segment.index + 2] {
-                            if segment.horizontal { q.1 += delta } else { q.0 += delta }
-                        }
-                        Shape::Connector(a, b, sides, bends)
-                    }
-                }
-            };
+        if let Some(drag) = &self.drag {
+            drag.update(&mut self.items, p);
             if phase == Phase::Up {
+                let i = drag.item;
                 let before = self.drag.take().unwrap().before;
                 let preview = self.preview();
                 if let Some(error) = preview.error {
@@ -273,76 +195,10 @@ impl Diagram {
                 if let Some(i) = self.selected {
                     if clicks >= 2 {
                         self.edit(tx);
-                    } else if let Some(points) = grid.endpoints.get(&i) {
-                        if points.contains(&p) {
-                            self.anchor = Some(p);
-                        } else if let Some((_, n, horizontal)) =
-                            grid.handles(i).into_iter().find(|h| h.0 == p)
-                        {
-                            let mut bends = grid.bends(i);
-                            let stub = |a: Point, b: Point| {
-                                let inset = |v: i32| v.signum() * (v.abs() / 4).max(1);
-                                (a.0 + inset(b.0 - a.0), a.1 + inset(b.1 - a.1))
-                            };
-                            let first = bends.first().copied().unwrap_or(points[1]);
-                            if n == bends.len() {
-                                let q = stub(points[1], bends.last().copied().unwrap_or(points[0]));
-                                bends.extend([q, q]);
-                            }
-                            let index = if n == 0 {
-                                let q = stub(points[0], first);
-                                bends.splice(0..0, [q, q]);
-                                1
-                            } else {
-                                n - 1
-                            };
-                            self.drag = Some(Drag {
-                                start: p,
-                                edges: (0, 0),
-                                before: self.items.clone(),
-                                followers: Vec::new(),
-                                segment: Some(Segment { bends, index, horizontal }),
-                            });
-                        }
-                    } else if !matches!(self.items[i].shape, Shape::Connector(..)) {
-                        let edges =
-                            if previous == Some(i) { grid.resize_edges(i, p) } else { (0, 0) };
-                        // Freeze the set before moving. Crossing another box cannot pick it up.
-                        let mut followers = Vec::new();
-                        if edges == (0, 0) {
-                            for (j, other) in self.items.iter().enumerate() {
-                                let Some((a, z)) = other.bounds() else { continue };
-                                if i == j {
-                                    continue;
-                                }
-                                let overlay =
-                                    matches!(other.shape, Shape::Node { frame: false, .. });
-                                let follows = if let Some(((l, t), (r, b))) = self.items[i].bounds()
-                                {
-                                    let contained = l <= a.0 && t <= a.1 && z.0 <= r && z.1 <= b;
-                                    let overlaps = a.0 <= r && a.1 <= b && z.0 >= l && z.1 >= t;
-                                    contained
-                                        || overlaps
-                                            && overlay
-                                            && matches!(
-                                                self.items[i].shape,
-                                                Shape::Node { frame: true, .. }
-                                            )
-                                } else {
-                                    overlay && grid.overlaps_line(i, a, z)
-                                };
-                                if follows {
-                                    followers.push(j);
-                                }
-                            }
-                        }
-                        self.drag = Some(Drag {
-                            start: p,
-                            edges,
-                            before: self.items.clone(),
-                            followers,
-                            segment: None,
-                        });
+                    } else if grid.endpoints.get(&i).is_some_and(|points| points.contains(&p)) {
+                        self.anchor = Some(p);
+                    } else {
+                        self.drag = grid.drag(&self.items, i, p, previous == Some(i));
                     }
                 }
                 return;
