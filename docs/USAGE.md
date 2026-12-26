@@ -714,7 +714,7 @@ Use **Line** to join two fixed points. Start or end a line on an existing stroke
 
 Select a box and drag a side, bottom edge or corner to set its minimum size. The box grows to fit its own text and shrinks back to that minimum. Drag an edge inward until it fits the text to restore automatic sizing on that axis. A label entered directly on a connector follows its route as it changes, keeping clear of bends and endpoints.
 
-**Apply** writes a plain `text` code block as one undo step. **Cancel** leaves the document alone. Run `:edit-diagram` inside the block to reopen it. The desktop app caches the shapes and labels locally under `diagrams` beside `session.sqlite`. If you change the block by hand or open it without matching local data, it remains editable as plain text.
+**Apply** writes a plain `text` code block as one undo step. **Cancel** leaves the document alone. In Normal mode, click the **Edit diagram** icon in the gutter beside the opening fence or run `:edit-diagram` inside the block to reopen it. The desktop app caches the shapes and labels locally under `diagrams` beside `session.sqlite`. If you change the block by hand or open it without matching local data, the icon disappears and the block remains editable as plain text.
 
 Press <kbd>Space</kbd> <kbd>v</kbd> or run `:toggle-preview` to switch the center between source and preview at the current reading position. Each tab remembers its own view. Explorer, Outline and Ed stay independent. In either view, use <kbd>Alt</kbd>+<kbd>N</kbd> / <kbd>Alt</kbd>+<kbd>P</kbd> to visit the next or previous proposal and <kbd>Alt</kbd>+<kbd>A</kbd> / <kbd>Alt</kbd>+<kbd>D</kbd> to accept or decline it.
 
