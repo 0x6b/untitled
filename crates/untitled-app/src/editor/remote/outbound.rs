@@ -42,6 +42,16 @@ impl Session {
         self.request_for(target, tool, args, path, None)
     }
 
+    fn request_editor(&mut self, leaving: Option<&DocumentId>) -> Result<&Editor> {
+        match leaving {
+            Some(id) => self
+                .all_tabs()
+                .find(|e| e.buffer.document_id() == id)
+                .ok_or_else(|| Error::other("Document closed")),
+            None => Ok(self.active()),
+        }
+    }
+
     pub(super) fn request_for(
         &mut self,
         target: WorkspaceId,
@@ -63,44 +73,12 @@ impl Session {
             _ => return Err(Error::other("Choose a remote project")),
         };
         // Ed continuations belong to the originating turn, even with no active tab.
-        let mut draft = None;
-        let mut original = None;
-        let mut text = None;
-        let (source, revision, history) = if let Args::Ed(ed) = &mut args {
+        let (source, revision) = if let Args::Ed(ed) = &mut args {
             ed.file.project.project.clone_from(&project);
-            (None, None, None)
+            (None, None)
         } else {
-            let ed = if let Some(id) = leaving {
-                self.all_tabs()
-                    .find(|e| e.buffer.document_id() == id)
-                    .ok_or_else(|| Error::other("Document closed"))?
-            } else {
-                self.active()
-            };
-            let history = if let Args::Save { base, .. } = &args {
-                text = Some(ed.buffer.snapshot());
-                ed.context
-                    .remote
-                    .as_ref()
-                    .map(|binding| {
-                        if base.is_some() {
-                            return ed.prepare_revision_snapshot(binding.shared.clone());
-                        }
-                        if binding.is_draft() && binding.workspace == target {
-                            draft = Some(DraftBase {
-                                path: binding.path.clone(),
-                                base: binding.base.clone(),
-                            });
-                        } else {
-                            original = Some(binding.path.clone());
-                        }
-                        ed.prepare_revision_snapshot(Vec::new())
-                    })
-                    .transpose()?
-            } else {
-                None
-            };
-            (ed.persistent_document_id().map(str::to_owned), ed.current_revision(), history)
+            let ed = self.request_editor(leaving)?;
+            (ed.persistent_document_id().map(str::to_owned), ed.current_revision())
         };
         if self
             .network
@@ -151,6 +129,31 @@ impl Session {
                 })))
             }
         } else if matches!(tool, Op::Save | Op::Create | Op::Move) || args.approved() {
+            // Preparing history seals the undo group. Only accepted saves may do so.
+            let mut draft = None;
+            let mut original = None;
+            let mut text = None;
+            let mut history = None;
+            if let Args::Save { base, .. } = &args {
+                let ed = self.request_editor(leaving)?;
+                text = Some(ed.buffer.snapshot());
+                if let Some(binding) = &ed.context.remote {
+                    let known = if base.is_some() {
+                        binding.shared.clone()
+                    } else {
+                        if binding.is_draft() && binding.workspace == target {
+                            draft = Some(DraftBase {
+                                path: binding.path.clone(),
+                                base: binding.base.clone(),
+                            });
+                        } else {
+                            original = Some(binding.path.clone());
+                        }
+                        Vec::new()
+                    };
+                    history = Some(ed.prepare_revision_snapshot(known)?);
+                }
+            }
             let db = self
                 .sqlite_history
                 .as_deref()

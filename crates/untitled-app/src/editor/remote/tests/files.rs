@@ -587,6 +587,11 @@ fn focus_saves_the_departing_document_and_coalesces_only_confirmed_writes() -> R
     assert_eq!(fs::read_to_string(root.join("second.md"))?, "");
     assert_eq!(a.explorer_active_path(), Some("second.md"));
     assert!(sync_on_focus(&mut a, true, |_, e| panic!("{e}")).changed);
+    a.active().replace(0, 0, "new ");
+    assert!(!a.active().buffer.published());
+    a.builtin(Builtin::Write, "");
+    assert!(a.active().msg.contains("Request already in progress"), "{}", a.active().msg);
+    assert!(!a.active().buffer.published());
     exchange(&mut a, &mut b, &mut net);
     assert_eq!(fs::read_to_string(root.join("second.md"))?, "two\n");
     write(&file, "outside\n")?;
