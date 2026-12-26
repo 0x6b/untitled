@@ -47,6 +47,7 @@ fn main() -> Result<()> {
     register_assistant(handle);
     untitled_app::editor::remote::register_ed_sync(untitled_assistant::definitions::sync::exchange);
     let _guard = lock_editor()?;
+    let _runtimes = untitled_runtime::Runtimes::start()?;
     if args.logout {
         return headless::logout();
     }

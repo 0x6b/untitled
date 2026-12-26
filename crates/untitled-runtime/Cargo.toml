@@ -1,0 +1,11 @@
+[package]
+name = "untitled-runtime"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "time", "sync"] }

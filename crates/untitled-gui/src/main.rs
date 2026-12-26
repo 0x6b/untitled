@@ -74,6 +74,7 @@ fn main() -> Result<()> {
         }
         result => result?,
     };
+    let _runtimes = untitled_runtime::Runtimes::start()?;
     log.run("untitled.started", || {
         let (endpoint, requests) = Endpoint::create()?;
         let _registration = endpoint.publish(&file.with_file_name("gui.endpoint"))?;

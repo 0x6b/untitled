@@ -21,3 +21,7 @@ untitled-host.workspace = true
 untitled-layout.workspace = true
 untitled-network.workspace = true
 untitled-presentation.workspace = true
+untitled-runtime.workspace = true
+
+[dev-dependencies]
+untitled-runtime = { workspace = true, features = ["test-support"] }

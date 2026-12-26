@@ -80,6 +80,7 @@ pub(super) fn startup() -> Result<Option<(LogOptions, Vec<PathBuf>)>> {
         #[cfg(windows)]
         attach_console();
         let _guard = lock_editor()?;
+        let _runtimes = untitled_runtime::Runtimes::start()?;
         logout()?;
         return Ok(None);
     }
@@ -93,6 +94,7 @@ pub(super) fn startup() -> Result<Option<(LogOptions, Vec<PathBuf>)>> {
     if args.pgo_train {
         #[cfg(windows)]
         attach_console();
+        let _runtimes = untitled_runtime::Runtimes::start()?;
         train()?;
         return Ok(None);
     }
@@ -117,6 +119,7 @@ pub(super) fn startup() -> Result<Option<(LogOptions, Vec<PathBuf>)>> {
         #[cfg(windows)]
         attach_console();
         let _guard = lock_editor()?;
+        let _runtimes = untitled_runtime::Runtimes::start()?;
         args.log
             .run("untitled.headless", || run(args.headless, args.login, debug))?;
         return Ok(None);
