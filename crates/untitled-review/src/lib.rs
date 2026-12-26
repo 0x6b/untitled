@@ -4,5 +4,7 @@ mod session;
 #[cfg(test)]
 mod tests;
 
-pub use model::{ChangeSet, Finding, GraphemeRange, Graphemes, ProjectEdits, Proposal, changes};
+pub use model::{
+    ChangeSet, Finding, GraphemeRange, Graphemes, ProjectEdits, Proposal, Utf16Endpoints, changes,
+};
 pub use session::{Decision, Fix, Preview, Review, Status};

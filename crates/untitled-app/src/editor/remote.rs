@@ -20,7 +20,7 @@ mod changes;
 mod commits;
 pub(super) mod conflict;
 mod files;
-pub mod history;
+pub(super) mod history;
 pub(super) mod image;
 mod inbound;
 pub mod manuscripts;

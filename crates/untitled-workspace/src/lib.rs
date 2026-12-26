@@ -22,7 +22,7 @@ pub use ed::{
 pub use local::{TurnTools, local_assistant, local_document, local_ed, local_read};
 pub use requests::{
     ClientOs, Commit, CommitDecision, CommitStatus, CreateFile, Draft as DraftBase, Ed, EdClient,
-    EdRequest, File, Files, History, LocalHistory, LocalSave, MoveFile, PasteImage, Project,
+    EdRequest, EdSettings, File, Files, History, LocalHistory, LocalSave, MoveFile, PasteImage, Project,
     Read as ReadRequest, Request, Review, Revision, Save, Scratch, Search, Versions,
 };
 pub use responses::{

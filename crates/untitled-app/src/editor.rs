@@ -18,7 +18,7 @@ pub mod presentation;
 mod project_search;
 mod prompt;
 pub mod remote;
-pub mod replica;
+mod replica;
 pub mod repository;
 mod revision_sqlite;
 
@@ -53,6 +53,7 @@ use commands::{MatchKey, image::PastedImage};
 use completion::Completion;
 use crossterm::event::{KeyCode as K, KeyModifiers};
 use helix_core::{movement, textobject};
+pub use japanese::InlineDisplay;
 use japanese::PreviousCommit;
 use named::{Builtin, PrefixCommand};
 use picker::Picker;

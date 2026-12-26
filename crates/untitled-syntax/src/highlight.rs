@@ -271,7 +271,7 @@ pub fn highlight_scopes(text: &str, visible: Range<usize>) -> Vec<(Range<usize>,
     highlight_file_scopes(text, visible, false)
 }
 
-pub fn highlight_file_scopes(
+pub(super) fn highlight_file_scopes(
     text: &str,
     visible: Range<usize>,
     json: bool,
