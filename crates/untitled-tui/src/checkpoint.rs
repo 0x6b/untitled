@@ -14,6 +14,14 @@ pub(crate) struct Checkpoint {
     schedule: CheckpointSchedule,
 }
 
+impl Drop for Checkpoint {
+    fn drop(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
 impl Checkpoint {
     pub(crate) fn new() -> Self {
         let mut checkpoint = Self::default();

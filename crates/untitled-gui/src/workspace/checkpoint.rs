@@ -1,5 +1,5 @@
 use std::{
-    thread::{sleep, spawn},
+    thread::{JoinHandle, sleep, spawn},
     time::Instant,
 };
 
@@ -12,7 +12,17 @@ use super::Workspace;
 pub(super) struct Checkpoint {
     schedule: CheckpointSchedule,
     saving: bool,
+    worker: Option<JoinHandle<()>>,
     stamp: Option<(TextVersion, bool)>,
+}
+
+impl Drop for Checkpoint {
+    fn drop(&mut self) {
+        // The write must finish before main stops MCP and the database.
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
 }
 
 impl Workspace {
@@ -49,7 +59,7 @@ impl Workspace {
                         let buffer = &session.active().buffer;
                         (buffer.text_version().clone(), buffer.is_dirty())
                     });
-                spawn(move || {
+                s.checkpoint.worker = Some(spawn(move || {
                     let result = save.and_then(|write| write());
                     handle.update_if(move |s, _| {
                         s.finish_checkpoint();
@@ -69,7 +79,7 @@ impl Workspace {
                         }
                         false
                     });
-                });
+                }));
                 false
             });
         });
