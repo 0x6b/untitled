@@ -10,6 +10,28 @@ use std::{
 
 use untitled_history::Revision;
 
+use super::Buffer;
+
+impl Buffer {
+    /// Both stacks belong to the same completed checkpoint, even after undo.
+    pub fn restore_history(
+        &mut self,
+        undo: VecDeque<Revision>,
+        redo: VecDeque<Revision>,
+        current: i64,
+        last: i64,
+    ) {
+        self.undo = undo;
+        self.redo = redo;
+        self.revisions = Some(Revisions {
+            current,
+            last,
+            saved: Arc::new(AtomicI64::new(last)),
+            ..Default::default()
+        });
+    }
+}
+
 /// The live branch and its acknowledgement from the last completed checkpoint.
 #[derive(Default)]
 pub struct Revisions {
@@ -61,7 +83,7 @@ impl Revisions {
         discarded.extend(archived);
     }
 
-    pub fn invalidate_checkpoint(&mut self) {
+    pub(super) fn invalidate_checkpoint(&mut self) {
         self.generation += 1;
     }
 

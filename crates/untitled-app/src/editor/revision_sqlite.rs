@@ -8,7 +8,7 @@ use std::{
     slice::from_mut,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicI64, Ordering::Relaxed},
+        atomic::{AtomicBool, Ordering::Relaxed},
     },
 };
 
@@ -431,8 +431,7 @@ impl Editor {
             tip = revision.ids.1;
             redo.push_back(revision);
         }
-        self.buffer.undo = undo;
-        self.buffer.redo = redo;
+        self.buffer.restore_history(undo, redo, doc.current, doc.last);
         // Reopening an archived tab must clear its closed flag even without edits.
         let prepared = (!doc.closed).then(|| {
             let state = CheckpointKind::Sqlite.capture(self);
@@ -443,12 +442,6 @@ impl Editor {
                 position: state.position,
                 committed: Arc::new(AtomicBool::new(true)),
             }
-        });
-        self.buffer.revisions = Some(Revisions {
-            current: doc.current,
-            last: doc.last,
-            saved: Arc::new(AtomicI64::new(doc.last)),
-            ..Default::default()
         });
         self.journal = Some(Journal {
             database: database.to_owned(),

@@ -743,7 +743,7 @@ impl Session {
     }
     // Capture only durable fields. Text and undo bodies share immutable Arcs;
     // The picker and the display index never leave the UI thread.
-    pub fn stage_checkpoint(
+    fn stage_checkpoint(
         &self,
         path: PathBuf,
     ) -> impl FnOnce() -> Result<NamedTempFile> + Send + use<> {
@@ -1040,7 +1040,7 @@ impl Session {
         }
         atomic(path, self)
     }
-    pub fn prepare_sqlite_checkpoint(
+    pub(super) fn prepare_sqlite_checkpoint(
         &self,
         path: &Path,
     ) -> Result<impl FnOnce() -> Result<()> + Send + use<>> {
