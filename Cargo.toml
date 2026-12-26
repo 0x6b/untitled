@@ -3,6 +3,7 @@ members = [
     "crates/untitled-backup",
     "crates/untitled-app",
     "crates/untitled-core",
+    "crates/untitled-diagram",
     "crates/untitled-presentation",
     "crates/untitled-host",
     "crates/untitled-tui",
@@ -47,6 +48,7 @@ untitled-assistant = { path = "crates/untitled-assistant" }
 untitled-backup = { path = "crates/untitled-backup" }
 untitled-app = { path = "crates/untitled-app" }
 untitled-core = { path = "crates/untitled-core" }
+untitled-diagram = { path = "crates/untitled-diagram" }
 untitled-format = { path = "crates/untitled-format" }
 untitled-ghosttext = { path = "crates/untitled-ghosttext" }
 untitled-history = { path = "crates/untitled-history" }

@@ -8,9 +8,9 @@ use serde::{Deserialize, Serialize};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-pub(super) type Point = (i32, i32);
-pub(super) const SIZE: Point = (160, 96);
-pub(super) const TIPS: [(&str, &str); 6] = [
+pub type Point = (i32, i32);
+pub const SIZE: Point = (160, 96);
+pub const TIPS: [(&str, &str); 6] = [
     ("None", ""),
     ("Arrow", ""),
     ("Circle", "○"),
@@ -21,7 +21,7 @@ pub(super) const TIPS: [(&str, &str); 6] = [
 const STEP: [Point; 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
-pub(super) enum Stroke {
+pub enum Stroke {
     #[default]
     Solid,
     Rounded,
@@ -71,7 +71,7 @@ impl Stroke {
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
-pub(super) enum Shape {
+pub enum Shape {
     Node {
         at: Point,
         frame: bool,
@@ -84,7 +84,7 @@ pub(super) enum Shape {
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
-pub(super) struct Item {
+pub struct Item {
     pub shape: Shape,
     #[serde(default)]
     pub stroke: Stroke,
@@ -111,7 +111,7 @@ impl Item {
 }
 
 #[derive(Default)]
-pub(super) struct Grid {
+pub struct Grid {
     // Wide graphemes occupy one leading cell and one empty continuation cell.
     pub cells: BTreeMap<Point, (usize, Cow<'static, str>)>,
     frames: BTreeMap<usize, (Point, Point)>,

@@ -1,0 +1,13 @@
+[package]
+name = "untitled-diagram"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+
+[dependencies]
+pulldown-cmark.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+unicode-segmentation.workspace = true
+unicode-width.workspace = true
+untitled-markdown.workspace = true

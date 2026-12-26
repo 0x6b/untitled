@@ -1,5 +1,3 @@
-mod grid;
-mod source;
 mod view;
 
 use std::{
@@ -13,12 +11,9 @@ use std::{
 
 use rune::{Key, KeyEvent, Phase, TextEdit, Tx};
 use tempfile::NamedTempFile;
-use untitled_app::editor::{Editor, TextVersion, is_markdown};
+use untitled_app::editor::{DocumentId, Editor, Mode, TextVersion, is_markdown};
+use untitled_diagram::{Grid, Item, Point, Shape, Source, Stroke};
 
-use self::{
-    grid::{Grid, Item, Point, Shape, Stroke, TIPS},
-    source::Source,
-};
 use crate::{
     K, Workspace,
     input::{FieldIme, key_code, modifiers},
@@ -48,6 +43,8 @@ enum Action {
 
 pub(super) struct Diagram {
     source: Source,
+    document: DocumentId,
+    version: TextVersion,
     items: Vec<Item>,
     undo: Vec<Vec<Item>>,
     redo: Vec<Vec<Item>>,
@@ -434,13 +431,16 @@ fn save_cache(path: &Path, data: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+fn editable(ed: &Editor) -> bool {
+    !ed.reading
+        && ed.mode() == Mode::Normal
+        && !ed.has_japanese_preedit()
+        && (ed.path.as_os_str().is_empty() || is_markdown(&ed.path))
+}
+
 impl Workspace {
     pub(super) fn diagram_offsets(&self, p: usize, ed: &Editor) -> Option<Arc<Vec<usize>>> {
-        if ed.reading
-            || ed.mode() != crate::Mode::Normal
-            || ed.has_japanese_preedit()
-            || !ed.path.as_os_str().is_empty() && !is_markdown(&ed.path)
-        {
+        if !editable(ed) {
             return None;
         }
         let document = ed.persistent_document_id()?;
@@ -482,7 +482,12 @@ impl Workspace {
             return;
         }
         let ed = session.active();
-        let opened = Source::open(ed).and_then(|(source, body)| {
+        if !editable(ed) || ed.buffer.spans.ranges.len() > 1 {
+            ed.msg = "Use a single cursor in Markdown source.".into();
+            tx.instant();
+            return;
+        }
+        let opened = Source::open(ed.buffer.text(), ed.buffer.head()).and_then(|(source, body)| {
             let Some(body) = body else { return Ok((source, Vec::new())) };
             let items = ed
                 .persistent_document_id()
@@ -493,9 +498,13 @@ impl Workspace {
         match opened {
             Err(msg) => ed.msg = msg.into(),
             Ok((source, items)) => {
+                let document = ed.buffer.document_id().clone();
+                let version = ed.buffer.text_version().clone();
                 self.focus_editor(tx);
                 self.diagram = Some(Diagram {
                     source,
+                    document,
+                    version,
                     tool: if items.is_empty() { Tool::Box { frame: true } } else { Tool::Select },
                     menu: None,
                     items,
@@ -669,7 +678,15 @@ impl Workspace {
                         return;
                     }
                     let ed = session.active();
-                    let change = match d.source.prepare(ed, &body, &d.items) {
+                    if ed.buffer.document_id() != &d.document
+                        || ed.buffer.text_version() != &d.version
+                        || ed.mode() != Mode::Normal
+                        || ed.reading
+                    {
+                        d.message = Some("Source changed. Cancel and reopen the diagram.");
+                        return;
+                    }
+                    let change = match d.source.prepare(ed.buffer.text(), &body, &d.items) {
                         Ok(change) => change,
                         Err(msg) => {
                             d.message = Some(msg);

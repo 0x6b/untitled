@@ -10164,6 +10164,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "untitled-diagram"
+version = "0.16.0"
+dependencies = [
+ "pulldown-cmark 0.13.6",
+ "serde",
+ "serde_json",
+ "unicode-segmentation",
+ "unicode-width 0.2.3",
+ "untitled-markdown",
+]
+
+[[package]]
 name = "untitled-format"
 version = "0.16.0"
 dependencies = [
@@ -10209,7 +10221,6 @@ dependencies = [
  "objc2-app-kit",
  "percent-encoding",
  "portable-pty",
- "pulldown-cmark 0.13.6",
  "rio-vt",
  "rune",
  "rune-kit",
@@ -10225,6 +10236,7 @@ dependencies = [
  "untitled-app",
  "untitled-assistant",
  "untitled-backup",
+ "untitled-diagram",
  "untitled-ghosttext",
  "untitled-host",
  "untitled-layout",

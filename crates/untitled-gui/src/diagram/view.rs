@@ -4,8 +4,9 @@ use rune_kit::{
     MenuItem, Placement, TextArea,
 };
 use unicode_width::UnicodeWidthStr;
+use untitled_diagram::{SIZE, Shape, Stroke, TIPS};
 
-use super::{Action, Diagram, Shape, Stroke, TIPS, Tool, grid::SIZE};
+use super::{Action, Diagram, Tool};
 use crate::{
     Workspace,
     icons::{CHECK, CLOSE, CONNECT, DELETE, LINE, POINTER, RECTANGLE, REDO, UNDO},
