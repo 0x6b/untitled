@@ -526,29 +526,88 @@ impl Document {
     }
 }
 
-macro_rules! tools {
-    (reads($doc:ident, $request:ident, $page:ident) { $( $read:ident($input:ty) $(-> $output:ty)? $(=> $source:expr)?, )* }
-     actions { $( $action:ident($args:ty) $(=> $label:literal)?, )* }) => {
-        pub fn tools(selected: bool) -> Vec<Tool> {
-            let mut tools = vec![
-                definition!(read_vcs_diff(NoArgs), selected),
-                definition!(propose_multi_file_edits(ProposeMultiFileEdits), false),
-                definition!(run_javascript(Javascript), selected),
-                definition!(read_javascript_api(Reference), selected),
-                definition!(search(Search), selected),
-                $(definition!($read($input) $(-> $output)?, selected),)*
-                $(definition!($action($args), selected),)*
-            ];
-            if !selected {
-                tools.retain(|tool| tool.name != "read_selection");
+pub fn tools(selected: bool) -> Vec<Tool> {
+    catalog(selected, None)
+}
+
+enum Access {
+    Manuscript,
+    Selection,
+    Editor,
+    Network,
+    Research,
+    Project,
+    FileRead,
+    MultiFile,
+    FileOperations,
+}
+
+pub(super) fn catalog(selected: bool, doc: Option<&Document>) -> Vec<Tool> {
+    use Access::*;
+    let editor = doc.is_none_or(|d| !d.manuscript_only);
+    let project = doc.is_none_or(|d| d.project.is_some());
+    let mut tools = Vec::new();
+    register(|access, build| {
+        let available = match access {
+            Manuscript => true,
+            Selection => selected,
+            Editor | Research => editor,
+            Network => editor && doc.is_none_or(|d| d.network.is_some()),
+            Project | FileRead => project,
+            MultiFile => project && (editor || !selected),
+            FileOperations => project && editor,
+        };
+        if !available {
+            return;
+        }
+        let mut tool = build(selected);
+        if doc.is_some()
+            && let Some(description) = &mut tool.description
+        {
+            let scope = match (access, editor) {
+                (FileRead, false) => {
+                    "Only the active manuscript includes unsaved edits. Other files come from disk."
+                }
+                (FileRead, true) => "Open tabs include unsaved text at send time.",
+                (MultiFile, false) => {
+                    "Use saved Markdown files only, up to 100 edits per turn across all batches. Review combines each file's edits into one decision. `{proposed:count}` counts files in this batch."
+                }
+                (MultiFile, true) => {
+                    "Submit up to 100 edits per call. Group edits only when they must be accepted together. `{proposed:count}` counts pending change sets in this batch."
+                }
+                _ => "",
+            };
+            if !scope.is_empty() {
+                *description = format!("{description} {scope}").into();
             }
-            tools
+        }
+        tools.push(tool);
+    });
+    tools
+}
+
+macro_rules! tools {
+    (reads($doc:ident, $request:ident, $page:ident) { $( $access:ident $read:ident($input:ty) $(-> $output:ty)? $(=> $source:expr)?, )* }
+     actions { $( $required:ident $action:ident($args:ty) $(=> $label:literal)?, )* }) => {
+        fn register(mut add: impl FnMut(Access, fn(bool) -> Tool)) {
+            use Access::*;
+            add(Editor, |s| definition!(read_vcs_diff(NoArgs), s));
+            add(MultiFile, |_| definition!(propose_multi_file_edits(ProposeMultiFileEdits), false));
+            add(Editor, |s| definition!(run_javascript(Javascript), s));
+            add(Editor, |s| definition!(read_javascript_api(Reference), s));
+            add(Editor, |s| definition!(search(Search), s));
+            $(add($access, |s| definition!($read($input) $(-> $output)?, s));)*
+            $(add($required, |s| definition!($action($args), s));)*
         }
 
         impl Document {
             pub fn is_read(name: &str) -> bool {
                 // This allowlist controls both child tool discovery and execution.
-                !matches!(name, "list_research" | "read_research" | "read_network_status") && matches!(name, "search" | $(stringify!($read))|*)
+                match name {
+                    "search" => true,
+                    $(stringify!($read) => !matches!(Access::$access, Access::Research | Access::Network),)*
+                    _ => false,
+                }
             }
 
             fn execute(
@@ -619,43 +678,43 @@ macro_rules! tools {
 
 tools! {
     reads(doc, args, page) {
-        read_network_status(NoArgs) -> NetworkReport,
-        read_document(ReadDocument) -> TextPage => {
-            if args.document_id.is_some() && args.document_id.as_deref() != doc.current_id() {
+        Network read_network_status(NoArgs) -> NetworkReport,
+        Manuscript read_document(ReadDocument) -> TextPage => {
+            if args.document_id.is_some() && args.document_id != doc.current {
                 "other tabs"
             } else {
                 "tab text"
             }
         },
-        read_uri(ReadUri) => {
+        Editor read_uri(ReadUri) => {
             if args.uri.starts_with("file:") { "Project file" } else { args.uri.as_str() }
         },
-        search_project(SearchProject) -> Page<ProjectFile> => "project search",
-        read_project_file(ReadProjectFile) -> ProjectPage => args.path.as_str(),
-        read_selection(Cursor) -> SelectionPage => "selection",
-        get_outline(GetOutline) -> Outline => "outline",
-        find(Find) -> Matches => "matches",
-        list_documents(Cursor) -> Page<DocumentInfo> => "history",
-        search_history(SearchHistory) -> Page<HistoryHit> => "history",
-        list_revisions(ListRevisions) -> Page<RevisionInfo> => "history",
-        read_revision(ReadRevision) -> TextPage => "history",
-        diff_revisions(DiffRevisions) -> RevisionDiff => "history",
-        search_conversations(SearchConversations) -> Page<ConversationHit> => {
+        Project search_project(SearchProject) -> Page<ProjectFile> => "project search",
+        FileRead read_project_file(ReadProjectFile) -> ProjectPage => args.path.as_str(),
+        Selection read_selection(Cursor) -> SelectionPage => "selection",
+        Manuscript get_outline(GetOutline) -> Outline => "outline",
+        Manuscript find(Find) -> Matches => "matches",
+        Editor list_documents(Cursor) -> Page<DocumentInfo> => "history",
+        Editor search_history(SearchHistory) -> Page<HistoryHit> => "history",
+        Editor list_revisions(ListRevisions) -> Page<RevisionInfo> => "history",
+        Editor read_revision(ReadRevision) -> TextPage => "history",
+        Editor diff_revisions(DiffRevisions) -> RevisionDiff => "history",
+        Editor search_conversations(SearchConversations) -> Page<ConversationHit> => {
             if matches!(args.scope, Scope::Lineage) { "chat & Review history" } else { "past chats" }
         },
-        read_conversation(ReadConversation) -> ConversationPage => {
+        Editor read_conversation(ReadConversation) -> ConversationPage => {
             if args.lineage == Some(true) { "chat & Review history" } else { "past chats" }
         },
-        list_research(Cursor) -> Page<ResearchInfo> => "research history",
-        read_research(ReadResearch) -> ResearchReport => page.task.as_str(),
+        Research list_research(Cursor) -> Page<ResearchInfo> => "research history",
+        Research read_research(ReadResearch) -> ResearchReport => page.task.as_str(),
     }
     actions {
-        propose_commit(CommitMessage),
-        propose_file_operations(ProposeFileOperations),
-        propose_edits(ProposeEdits),
-        create_scratch(CreateScratch),
-        restore_revision(RestoreRevision) => "history",
-        open_document(OpenDocument) => "history",
+        Editor propose_commit(CommitMessage),
+        FileOperations propose_file_operations(ProposeFileOperations),
+        Manuscript propose_edits(ProposeEdits),
+        Editor create_scratch(CreateScratch),
+        Editor restore_revision(RestoreRevision) => "history",
+        Editor open_document(OpenDocument) => "history",
     }
 }
 
@@ -701,6 +760,9 @@ mod tests {
                 .contains("in the current tab"))
         );
         assert!(!unselected.iter().any(|t| t.name == "read_selection"));
+        for denied in ["read_network_status", "read_research", "list_research", "propose_edits"] {
+            assert!(!Document::is_read(denied), "{denied}");
+        }
     }
 
     #[test]

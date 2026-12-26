@@ -146,7 +146,7 @@ pub(super) struct Tab {
 pub struct Document {
     active: Tab,
     pub(super) network: Option<NetworkReport>,
-    manuscript_only: bool,
+    pub(super) manuscript_only: bool,
     path: PathBuf,
     pub(super) tabs: BTreeMap<String, Tab>,
     pub(super) project: Option<Project>,
@@ -231,59 +231,7 @@ impl Document {
     }
 
     pub fn tools(&self) -> Vec<Tool> {
-        let mut tools = tools::tools(self.selected);
-        if self.network.is_none() {
-            tools.retain(|tool| tool.name != "read_network_status");
-        }
-        if self.manuscript_only {
-            tools.retain(|tool| {
-                matches!(
-                    tool.name.as_ref(),
-                    "read_document"
-                        | "read_selection"
-                        | "get_outline"
-                        | "find"
-                        | "search_project"
-                        | "read_project_file"
-                        | "propose_edits"
-                ) || (!self.selected && tool.name == "propose_multi_file_edits")
-            });
-        }
-        if self.project.is_none() {
-            tools.retain(|tool| {
-                !matches!(
-                    tool.name.as_ref(),
-                    "search_project"
-                        | "read_project_file"
-                        | "propose_multi_file_edits"
-                        | "propose_file_operations"
-                )
-            });
-        } else {
-            for tool in &mut tools {
-                let scope = match (tool.name.as_ref(), self.manuscript_only) {
-                    ("read_project_file", true) => {
-                        "Only the active manuscript includes unsaved edits. Other files come from disk."
-                    }
-                    ("read_project_file", false) => "Open tabs include unsaved text at send time.",
-                    ("propose_multi_file_edits", true) => {
-                        "Use saved Markdown files only, up to 100 edits per turn across all batches. Review combines each file's edits into one decision. `{proposed:count}` counts files in this batch."
-                    }
-                    ("propose_multi_file_edits", false) => {
-                        "Submit up to 100 edits per call. Group edits only when they must be accepted together. `{proposed:count}` counts pending change sets in this batch."
-                    }
-                    _ => continue,
-                };
-                if let Some(description) = &mut tool.description {
-                    *description = format!("{description} {scope}").into();
-                }
-            }
-        }
-        tools
-    }
-
-    pub fn current_id(&self) -> Option<&str> {
-        self.current.as_deref()
+        tools::catalog(self.selected, Some(self))
     }
 
     pub fn with_network_report(mut self, report: NetworkReport) -> Self {
