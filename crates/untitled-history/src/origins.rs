@@ -1,8 +1,7 @@
-use std::{
-    ops::Range,
-    sync::{Arc, OnceLock},
-};
+use alloc::{sync::Arc, vec::Vec};
+use core::ops::Range;
 
+use once_cell::sync::OnceCell;
 use untitled_text::ByteEdit;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,7 +15,7 @@ pub enum InputOrigin {
 #[derive(Default)]
 pub struct Origins {
     ranges: Vec<(Range<usize>, InputOrigin)>,
-    percent: OnceLock<Option<usize>>,
+    percent: OnceCell<Option<usize>>,
 }
 
 impl Origins {

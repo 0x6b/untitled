@@ -10184,6 +10184,7 @@ dependencies = [
 name = "untitled-diagram"
 version = "0.16.0"
 dependencies = [
+ "hashbrown 0.17.2",
  "pulldown-cmark 0.13.6",
  "serde",
  "serde_json",
@@ -10277,6 +10278,7 @@ name = "untitled-history"
 version = "0.16.0"
 dependencies = [
  "helix-core",
+ "once_cell",
  "serde",
  "smallvec",
  "untitled-text",
@@ -10330,6 +10332,8 @@ name = "untitled-markdown"
 version = "0.16.0"
 dependencies = [
  "ammonia",
+ "hashbrown 0.17.2",
+ "once_cell",
  "pulldown-cmark 0.13.6",
  "regex",
  "serde_json",

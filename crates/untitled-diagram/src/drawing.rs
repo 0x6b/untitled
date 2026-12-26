@@ -1,4 +1,5 @@
-use std::mem;
+use alloc::{borrow::ToOwned, string::String, vec, vec::Vec};
+use core::mem;
 
 use crate::{Grid, Item, Point, Shape, Stroke, TIPS, drag::Drag};
 

@@ -1,4 +1,5 @@
-use std::{iter::from_fn, mem::swap, sync::Arc};
+use alloc::{borrow::ToOwned, string::String, sync::Arc, vec, vec::Vec};
+use core::{iter::from_fn, mem::swap};
 
 use helix_core::{Assoc, ChangeSet, Range, Rope, Selection};
 use serde::{Deserialize, Serialize};

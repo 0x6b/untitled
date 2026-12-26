@@ -1,5 +1,7 @@
-use std::{collections::HashSet, fmt::Write};
+use alloc::{borrow::ToOwned, format, string::String, vec, vec::Vec};
+use core::fmt::Write;
 
+use hashbrown::HashSet;
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag};
 use serde_json::to_string;
 use serde_yaml_ng::{Mapping, Value, from_str};

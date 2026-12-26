@@ -1,3 +1,7 @@
+#[cfg(test)]
+use alloc::string::String;
+use alloc::{vec, vec::Vec};
+
 use crate::{Grid, Item, Point, Shape};
 
 pub(crate) struct Drag {

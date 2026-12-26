@@ -1,4 +1,5 @@
-use std::{borrow::Cow, ops::Range};
+use alloc::{borrow::Cow, format, string::String, vec::Vec};
+use core::ops::Range;
 
 use pulldown_cmark::{Event, Parser, Tag};
 use untitled_markdown::{front_matter_end, markdown_options};

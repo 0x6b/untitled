@@ -1,6 +1,13 @@
-use std::{borrow::Cow, sync::LazyLock};
+#[cfg(test)]
+use alloc::vec::Vec;
+use alloc::{
+    borrow::Cow,
+    format,
+    string::{String, ToString},
+};
 
 use ammonia::Builder;
+use once_cell::sync::Lazy;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd, html::push_html};
 use regex::{Captures, Regex};
 
@@ -12,7 +19,7 @@ use crate::{alert_title, preview};
 
 // GFM displays filtered tags literally. Drop authored inputs before the Markdown
 // renderer adds task checkboxes. The sanitizer still checks the complete HTML.
-static TAGFILTER: LazyLock<Regex> = LazyLock::new(|| {
+static TAGFILTER: Lazy<Regex> = Lazy::new(|| {
     Regex::new(
         r#"(?ix)
         <(/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?:\s|/?>))
@@ -22,7 +29,7 @@ static TAGFILTER: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-static PREVIEW: LazyLock<Builder> = LazyLock::new(|| {
+static PREVIEW: Lazy<Builder> = Lazy::new(|| {
     let mut builder = Builder::default();
     builder
         .tags(
