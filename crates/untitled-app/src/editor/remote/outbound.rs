@@ -128,120 +128,110 @@ impl Session {
                     .map(Response::Review)
                 })))
             }
-        } else if matches!(tool, Op::Save | Op::Create | Op::Move) || args.approved() {
-            // Preparing history seals the undo group. Only accepted saves may do so.
-            let mut draft = None;
-            let mut original = None;
-            let mut text = None;
-            let mut history = None;
-            if let Args::Save { base, .. } = &args {
-                let ed = self.request_editor(leaving)?;
-                text = Some(ed.buffer.snapshot());
-                if let Some(binding) = &ed.context.remote {
-                    let known = if base.is_some() {
-                        binding.shared.clone()
-                    } else {
-                        if binding.is_draft() && binding.workspace == target {
-                            draft = Some(DraftBase {
-                                path: binding.path.clone(),
-                                base: binding.base.clone(),
-                            });
-                        } else {
-                            original = Some(binding.path.clone());
-                        }
-                        Vec::new()
-                    };
-                    history = Some(ed.prepare_revision_snapshot(known)?);
-                }
-            }
-            let db = self
-                .sqlite_history
-                .as_deref()
-                .ok_or_else(|| Error::other("Session unavailable"))?;
-            let write = match &args {
-                Args::AnswerCommit { .. } => WriteKind::AnswerCommit,
-                Args::Create { .. } => WriteKind::Create,
-                Args::Move { base, destination, .. } => WriteKind::Move {
-                    base: base.clone(),
-                    destination: destination.clone(),
-                },
-                Args::Save { base, .. } => WriteKind::Save {
-                    base: base.clone(),
-                    original,
-                    draft: draft.clone(),
-                    digest: hash(text.as_ref().unwrap().as_bytes()).to_string(),
-                },
-                _ => unreachable!(),
-            };
-            let receipt = if let Args::AnswerCommit { state, .. } = &args {
-                digest(state)
-            } else {
-                Uuid::now_v7().to_string()
-            };
-            let recovery = Recovery {
-                project: project.clone(),
-                path: args.path().into(),
-                receipt: receipt.clone(),
-                write,
-            };
-            self.operations.pending.push(Intent {
-                target: target.clone(),
-                source: source.clone(),
-                revision,
-                args: recovery.clone(),
-            });
-            let checkpoint = match self.prepare_sqlite_checkpoint(db) {
-                Ok(job) => job,
-                Err(e) => {
-                    self.operations.pending.pop();
-                    return Err(e);
-                }
-            };
-            let input = if tool == Op::AnswerCommit {
-                args.clone()
-            } else {
-                let close = matches!(args, Args::Save { close: true, .. });
-                replace(&mut args, Args::Pending { recovery, close })
-            };
-            let payload = move || {
-                #[derive(Serialize)]
-                struct Write {
-                    project: String,
-                    #[serde(flatten)]
-                    input: Args,
-                    #[serde(skip_serializing_if = "Option::is_none")]
-                    receipt: Option<String>,
-                    #[serde(skip_serializing_if = "Option::is_none")]
-                    text: Option<Arc<String>>,
-                    #[serde(skip_serializing_if = "Option::is_none")]
-                    draft: Option<DraftBase>,
-                }
-                arguments(Write {
-                    project,
-                    input,
-                    receipt: (tool != Op::AnswerCommit).then_some(receipt),
-                    text,
-                    draft,
-                })
-            };
-            if tool == Op::Save {
-                Some(Prepare::Upload(Box::new(move || {
-                    let mut upload = Upload::new(payload()?);
-                    if let Some(history) = history {
-                        upload = upload.with_history(history()?)?;
-                    }
-                    checkpoint()?;
-                    Ok(upload)
-                })))
-            } else {
-                Some(Prepare::Payload(Box::new(move || {
-                    let args = payload()?;
-                    checkpoint()?;
-                    Ok(args)
-                })))
-            }
         } else {
-            None
+            let checkpoint = |session: &mut Session, args: &mut Args, write, receipt: String| {
+                let db = session
+                    .sqlite_history
+                    .as_deref()
+                    .ok_or_else(|| Error::other("Session unavailable"))?;
+                let recovery =
+                    Recovery { project: project.clone(), path: args.path().into(), receipt, write };
+                let input = if args.approved() {
+                    args.clone()
+                } else {
+                    let close = matches!(args, Args::Save { close: true, .. });
+                    replace(args, Args::Pending { recovery: recovery.clone(), close })
+                };
+                session.operations.pending.push(Intent {
+                    target: target.clone(),
+                    source: source.clone(),
+                    revision,
+                    args: recovery,
+                });
+                match session.prepare_sqlite_checkpoint(db) {
+                    Ok(job) => Ok((input, job)),
+                    Err(e) => {
+                        session.operations.pending.pop();
+                        Err(e)
+                    }
+                }
+            };
+            match &args {
+                Args::Save { base, .. } => {
+                    // Preparing history seals the undo group. Only accepted saves may do so.
+                    let ed = self.request_editor(leaving)?;
+                    let text = ed.buffer.snapshot();
+                    let (original, draft, history) = match &ed.context.remote {
+                        None => (None, None, None),
+                        Some(b) if base.is_some() => {
+                            (None, None, Some(ed.prepare_revision_snapshot(b.shared.clone())?))
+                        }
+                        Some(b) => {
+                            let history = Some(ed.prepare_revision_snapshot(Vec::new())?);
+                            if b.is_draft() && b.workspace == target {
+                                let draft =
+                                    DraftBase { path: b.path.clone(), base: b.base.clone() };
+                                (None, Some(draft), history)
+                            } else {
+                                (Some(b.path.clone()), None, history)
+                            }
+                        }
+                    };
+                    let write = WriteKind::Save {
+                        base: base.clone(),
+                        original,
+                        draft: draft.clone(),
+                        digest: hash(text.as_bytes()).to_string(),
+                    };
+                    let receipt = Uuid::now_v7().to_string();
+                    let (input, persist) = checkpoint(self, &mut args, write, receipt.clone())?;
+                    Some(Prepare::Upload(Box::new(move || {
+                        #[derive(Serialize)]
+                        struct Save {
+                            project: String,
+                            #[serde(flatten)]
+                            input: Args,
+                            receipt: String,
+                            text: Arc<String>,
+                            #[serde(skip_serializing_if = "Option::is_none")]
+                            draft: Option<DraftBase>,
+                        }
+                        let mut upload =
+                            Upload::new(arguments(Save { project, input, receipt, text, draft })?);
+                        if let Some(history) = history {
+                            upload = upload.with_history(history()?)?;
+                        }
+                        persist()?;
+                        Ok(upload)
+                    })))
+                }
+                Args::Create { .. } | Args::Move { .. } => {
+                    let write = if let Args::Move { base, destination, .. } = &args {
+                        WriteKind::Move { base: base.clone(), destination: destination.clone() }
+                    } else {
+                        WriteKind::Create
+                    };
+                    let receipt = Uuid::now_v7().to_string();
+                    let (input, persist) = checkpoint(self, &mut args, write, receipt.clone())?;
+                    Some(Prepare::Payload(Box::new(move || {
+                        let mut payload = arguments(ProjectInput { project: &project, input })?;
+                        payload.insert("receipt".into(), receipt.into());
+                        persist()?;
+                        Ok(payload)
+                    })))
+                }
+                Args::AnswerCommit { state, .. } if args.approved() => {
+                    let receipt = digest(state);
+                    let (input, persist) =
+                        checkpoint(self, &mut args, WriteKind::AnswerCommit, receipt)?;
+                    Some(Prepare::Payload(Box::new(move || {
+                        let payload = arguments(ProjectInput { project: &project, input })?;
+                        persist()?;
+                        Ok(payload)
+                    })))
+                }
+                _ => None,
+            }
         };
         if leaving.is_none()
             && !args
@@ -250,15 +240,7 @@ impl Session {
         {
             self.active().msg = format!("Waiting for owner: {}…", tool.name());
         }
-        self.network.queue.push_front(Call {
-            peer,
-            tool,
-            args,
-            prepare,
-            target,
-            source,
-            revision,
-        });
+        self.network.queue.push_front(Call { peer, tool, args, prepare, target, source, revision });
         Ok(())
     }
 }
