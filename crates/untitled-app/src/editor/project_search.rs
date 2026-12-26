@@ -23,7 +23,7 @@ use untitled_search::{Hit, Literal};
 use untitled_store::{chat, checkpoint};
 
 use super::{
-    PickerStatus,
+    Editor, PickerStatus,
     archive::{check_editor, read},
     revision_sqlite::decode_editor,
     session::{Session, WorkspaceId},
@@ -53,12 +53,28 @@ pub(super) struct RemoteSearch {
     more: bool,
 }
 
+pub(super) struct Live {
+    id: Option<String>,
+    index: usize,
+    text: Arc<String>,
+}
+
+impl Live {
+    fn snapshot(index: usize, editor: &Editor) -> Arc<Self> {
+        Arc::new(Self {
+            id: editor.persistent_document_id().map(str::to_owned),
+            index,
+            text: editor.buffer.snapshot(),
+        })
+    }
+}
+
 // Keep the scan cursor and live buffers private to one picker. Each MCP call
 // pulls one bounded page; closing the picker releases a blocked scanner.
 fn local_scan(
     root: &Path,
     query: &str,
-    paths: &HashMap<PathBuf, Arc<String>>,
+    paths: &HashMap<PathBuf, Arc<Live>>,
     stop: &AtomicBool,
     mut send: impl FnMut(Hit) -> bool,
 ) -> Result<()> {
@@ -130,7 +146,7 @@ struct Scope {
 pub(super) enum Target {
     File,
     Remote(String, usize),
-    Live(Option<String>, usize, Arc<String>),
+    Live(Arc<Live>),
     Closed(String),
     Revision(String, i64),
     Chat(i64, usize),
@@ -205,21 +221,21 @@ impl Entry {
                 let link = Uri::Chat(*id, Some(*pos)).markdown(&format!("Ed › {title}"));
                 return Ok(if quote { quoted(&link, &self.hit.snippet) } else { link });
             }
-            Target::Live(id, index, snapshot) => {
-                let index = match id {
+            Target::Live(tab) => {
+                let index = match &tab.id {
                     Some(id) => session
                         .all_tabs()
                         .position(|ed| ed.persistent_document_id() == Some(id))
                         .ok_or_else(stale)?,
-                    None => *index,
+                    None => tab.index,
                 };
                 let ed = session.all_tabs().nth(index).ok_or_else(stale)?;
-                if ed.buffer.text() != snapshot.as_str() {
+                if ed.buffer.text() != tab.text.as_str() {
                     return Err(stale());
                 }
                 let path = ed.path.clone();
                 let uri = session.tab_uri(index, permanent && (!quote || ed.can_permalink()))?;
-                (uri, path, snapshot.clone())
+                (uri, path, tab.text.clone())
             }
             Target::File => {
                 let path = self.hit.path.as_ref();
@@ -287,7 +303,7 @@ impl Entry {
     fn preview(&self, db: &Path) -> Result<Preview> {
         let text = match &self.target {
             Target::Remote(..) => unreachable!("remote pages include previews"),
-            Target::Live(_, _, text) => text.clone(),
+            Target::Live(tab) => tab.text.clone(),
             Target::File => Arc::new(read_to_string(&self.hit.path)?),
             Target::Closed(id) => decode_editor(&checkpoint(db, id)?.state)?.buffer.snapshot(),
             Target::Revision(id, rev) => Arc::new(read(db, id, *rev)?),
@@ -323,6 +339,13 @@ impl Entry {
     pub fn open(self, session: &mut Session, query: &str) -> Result<()> {
         let literal = Literal::new(query)?;
         let locate = |text: &str| revalidate(&self.hit, &literal, text).map(|(_, pos)| pos);
+        let mut open_document = |id: &str| {
+            if let Some(tab) = session.all_tabs().find(|e| e.persistent_document_id() == Some(id)) {
+                locate(tab.buffer.text())?;
+            }
+            session.follow_document(id)?;
+            session.open_archived(id)
+        };
         match self.target {
             Target::Remote(..) => {
                 return session.remote_read(
@@ -340,24 +363,17 @@ impl Entry {
                 }
                 session.add(Some(path.to_owned()))?;
             }
-            Target::Live(Some(id), _, _) | Target::Closed(id) => {
-                if let Some(tab) =
-                    session.all_tabs().find(|e| e.persistent_document_id() == Some(&id))
-                {
-                    locate(tab.buffer.text())?;
-                }
-                session.follow_document(&id)?;
-                session.open_archived(&id)?;
-            }
-            Target::Live(None, index, text) => {
-                if !session
-                    .tabs
-                    .get(index)
-                    .is_some_and(|e| Arc::ptr_eq(&text, e.buffer.shared_text()))
-                {
+            Target::Closed(id) => open_document(&id)?,
+            Target::Live(tab) => {
+                if let Some(id) = &tab.id {
+                    open_document(id)?;
+                } else if session.tabs.get(tab.index).is_some_and(|e| {
+                    Arc::ptr_eq(&tab.text, e.buffer.shared_text())
+                }) {
+                    session.panes.select(tab.index);
+                } else {
                     return Err(stale());
                 }
-                session.panes.select(index);
             }
             Target::Revision(id, revision) => {
                 let text =
@@ -526,7 +542,6 @@ impl Search {
         let scratch = matches!(self.filter, All | Scratch | AllScratch);
         let mut live = vec![];
         let mut paths = HashMap::new();
-        let mut indices = HashMap::new();
         let mut open = HashMap::new();
         for (i, e) in session.tabs.iter().enumerate() {
             if check_editor(e).is_err() {
@@ -537,13 +552,13 @@ impl Search {
             {
                 open.insert(id.to_owned(), e.buffer.snapshot());
             }
-            if !e.path.as_os_str().is_empty() && files {
-                paths.insert(e.path.clone(), e.buffer.snapshot());
-                indices.insert(e.path.clone(), (i, e.persistent_document_id().map(str::to_owned)));
-            }
-            if (e.path.as_os_str().is_empty() && scratch)
-                || (!e.path.as_os_str().is_empty() && files && !e.path.starts_with(&self.root))
-            {
+            if e.path.as_os_str().is_empty() {
+                if scratch {
+                    live.push((session.workspace_name(), i, e));
+                }
+            } else if files && e.path.starts_with(&self.root) {
+                paths.insert(e.path.clone(), Live::snapshot(i, e));
+            } else if files {
                 live.push((session.workspace_name(), i, e));
             }
         }
@@ -578,21 +593,21 @@ impl Search {
                     } else {
                         e.path.as_path().into()
                     };
-                    (label, e.persistent_document_id().map(str::to_owned), i, e.buffer.snapshot())
+                    (label, Live::snapshot(i, e))
                 })
                 .collect();
             let q = query.to_owned();
             workers.spawn(SearchSource::Tabs, move |stop, send| {
                 let literal = Literal::new(&q)?;
-                for (label, id, i, text) in tabs {
-                    for (line, l) in text.lines().enumerate() {
+                for (label, tab) in tabs {
+                    for (line, l) in tab.text.lines().enumerate() {
                         if stop.load(Relaxed) {
                             return Ok(());
                         }
                         if let Some(at) = literal.find(l)
                             && !send(Entry {
                                 hit: Hit::matched(label.clone(), line, l, at),
-                                target: Target::Live(id.clone(), i, text.clone()),
+                                target: Target::Live(tab.clone()),
                             })
                         {
                             return Ok(());
@@ -608,12 +623,7 @@ impl Search {
             workers.spawn(SearchSource::Files, move |stop, send| {
                 local_scan(&root, &q, &paths, stop, |hit| {
                     let path = hit.path.as_ref();
-                    let target = if let Some(text) = paths.get(path) {
-                        let (index, id) = &indices[path];
-                        Target::Live(id.clone(), *index, text.clone())
-                    } else {
-                        Target::File
-                    };
+                    let target = paths.get(path).cloned().map_or(Target::File, Target::Live);
                     send(Entry { hit, target })
                 })
             });
@@ -896,7 +906,8 @@ mod tests {
         let dir = tempdir()?;
         let path = dir.path().join("原稿.md");
         write(&path, "stale")?;
-        let paths = HashMap::from([(path.clone(), Arc::new("春の猫\n".repeat(257)))]);
+        let tab = Live { id: None, index: 0, text: Arc::new("春の猫\n".repeat(257)) };
+        let paths = HashMap::from([(path.clone(), Arc::new(tab))]);
         for limit in [1, 257] {
             let mut count = 0;
             local_scan(dir.path(), "猫", &paths, &AtomicBool::new(false), |hit| {
@@ -1066,8 +1077,8 @@ mod tests {
         let mut search = Search::new(PathBuf::new());
         search.query("rain");
         let text = Arc::new(String::from("rain"));
-        let entry =
-            Entry::matched("note".into(), Target::Live(None, 0, text.clone()), 0, "rain", 0..4);
+        let tab = Live { id: None, index: 0, text: text.clone() };
+        let entry = Entry::matched("note".into(), Target::Live(Arc::new(tab)), 0, "rain", 0..4);
         let mut s = Session::default();
         s.add(None)?;
         s.active().buffer.restore_text(text);
