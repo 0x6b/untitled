@@ -599,6 +599,9 @@ impl Workspace {
                 );
             }
             if c.line_start && margin > 0 {
+                let right = left - cw;
+                // Both gutter glyphs have about 14 px of visible ink in a 16 px box.
+                let icon_center = right - 7.;
                 if let Some(rows) = &git {
                     let source = original.at(byte);
                     if source.line_start
@@ -615,12 +618,11 @@ impl Workspace {
                                 kit,
                                 m,
                                 ligatures,
-                                (width - SCROLL_WIDTH, height, y),
+                                (width - SCROLL_WIDTH, height, icon_center, y),
                             );
                         }
                     }
                 }
-                let right = left - cw;
                 let style =
                     theme[if c.line == caret.line { "ui.linenr.selected" } else { "ui.linenr" }];
                 let color = Color::srgb(style.fg.unwrap());
@@ -647,7 +649,7 @@ impl Workspace {
                             })
                             .build(kit)
                             .key(format!("diagram-mark-{p}-{byte}"))
-                            .absolute(right - side, y),
+                            .absolute(icon_center - side / 2., y),
                     );
                 } else {
                     let number = c.number(caret.line).to_string();

@@ -60,10 +60,13 @@ pub(super) fn card(
     kit: &Kit,
     m: Metrics,
     ligatures: bool,
-    (width, height, y): (f32, f32, f32),
+    (width, height, icon_center, y): (f32, f32, f32, f32),
 ) -> Option<El> {
     let change = rows.get(at)?;
-    let rail = 28.;
+    let left = 13.;
+    let button = 28.;
+    let x = (icon_center - left - button / 2.).max(2.);
+    let rail = x + button - 2.;
     let (red, green) = change_colors(kit);
     let ink = Color::srgb(m.theme["ui.text"].fg.unwrap());
     let sides = [(&change.before, "-", red), (&change.after, "+", green)];
@@ -104,7 +107,7 @@ pub(super) fn card(
         }
     }
     let w = longest as f32 * m.cell + 12. + rail;
-    let h = (lines.len() as f32 * m.line + 8.).max(rail);
+    let h = (lines.len() as f32 * m.line + 8.).max(button);
     let top = (y - 4.).min(height - h - 4.).max(4.);
     let revert = IconButton::new(&REVERT)
         .label("Revert Change")
@@ -126,9 +129,9 @@ pub(super) fn card(
             tx.instant();
         })
         .child(
-            el().size(rail, rail)
+            el().size(button, button)
                 .center()
-                .absolute(2., (y + m.line / 2. - top - rail / 2.).clamp(0., h - rail))
+                .absolute(x, (y + m.line / 2. - top - button / 2.).clamp(0., h - button))
                 .child(revert),
         );
     for (i, (line, color)) in lines.into_iter().enumerate() {
@@ -139,7 +142,7 @@ pub(super) fn card(
                 .child(line.absolute(2., 0.)),
         );
     }
-    Some(raised(kit, card, kit.radius.md).absolute(13., top))
+    Some(raised(kit, card, kit.radius.md).absolute(left, top))
 }
 
 #[test]
