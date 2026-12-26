@@ -127,7 +127,7 @@ impl Diagram {
                 .absolute(x as f32 * cell, y as f32 * line)
                 .size(cell * g.width() as f32, line)
                 .child(
-                    text(g.clone())
+                    text(g.as_ref())
                         .font(m.grid_font(m.mono().lh(line)))
                         .color(ink)
                         .absolute(0., 0.),

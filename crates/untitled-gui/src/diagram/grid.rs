@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap},
 };
@@ -112,7 +113,7 @@ impl Item {
 #[derive(Default)]
 pub(super) struct Grid {
     // Wide graphemes occupy one leading cell and one empty continuation cell.
-    pub cells: BTreeMap<Point, (usize, String)>,
+    pub cells: BTreeMap<Point, (usize, Cow<'static, str>)>,
     frames: BTreeMap<usize, (Point, Point)>,
     pub ports: BTreeMap<usize, [Point; 4]>,
     pub endpoints: BTreeMap<usize, [Point; 2]>,
@@ -368,12 +369,13 @@ impl Grid {
                 self.error = Some("Remove control or standalone zero-width characters.");
                 return;
             }
-            self.cells.insert((x, y), (id, g.into()));
+            let glyph = if g == " " { Cow::Borrowed(" ") } else { Cow::Owned(g.to_owned()) };
+            self.cells.insert((x, y), (id, glyph));
             for n in 0..width {
                 self.segments.remove(&(x + n, y));
             }
             for n in 1..width {
-                self.cells.insert((x + n, y), (id, String::new()));
+                self.cells.insert((x + n, y), (id, "".into()));
             }
             x += width;
         }
@@ -574,7 +576,7 @@ impl Grid {
                 item.stroke.glyph(mask)
             };
             if let Some(&old) = self.segments.get(&p) {
-                let previous = self.cells[&p].1.as_str();
+                let previous = self.cells[&p].1.as_ref();
                 // Unicode supports single/double junctions, but not heavy/double ones.
                 let double = match previous {
                     "═" | "╤" | "╧" | "╞" | "╡" | "╪" => old & 5,
@@ -624,22 +626,35 @@ impl Grid {
     }
 
     pub fn source(&self) -> String {
-        let Some(left) = self.cells.keys().map(|p| p.0).min() else {
+        let Some(&(left, _)) = self.cells.keys().next() else {
             return String::new();
         };
+        let &(right, _) = self.cells.keys().next_back().unwrap();
         let top = self.cells.keys().map(|p| p.1).min().unwrap();
         let bottom = self.cells.keys().map(|p| p.1).max().unwrap();
         let mut result = String::new();
         for y in top..=bottom {
-            let mut line = String::new();
-            for x in left..SIZE.0 {
-                line.push_str(self.cells.get(&(x, y)).map_or(" ", |(_, s)| s.as_str()));
+            for x in left..=right {
+                result.push_str(self.cells.get(&(x, y)).map_or(" ", |(_, s)| s.as_ref()));
             }
-            result.push_str(line.trim_end_matches(' '));
+            result.truncate(result.trim_end_matches(' ').len());
             result.push('\n');
         }
         result
     }
+}
+
+#[test]
+fn source_preserves_wide_labels_blank_rows_and_relative_indentation() {
+    let label = |at, text: &str| Item {
+        shape: Shape::Node { at, frame: false, min: (0, 0) },
+        stroke: Stroke::Solid,
+        text: text.into(),
+        tips: [0; 2],
+    };
+    let grid = Grid::render(&[label((8, 2), "猫a"), label((5, 4), "e\u{301}")]);
+    assert_eq!(grid.error, None);
+    assert_eq!(grid.source(), "    猫a\n\n e\u{301}\n");
 }
 
 #[test]
