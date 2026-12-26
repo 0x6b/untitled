@@ -291,6 +291,7 @@ impl Diagram {
                     let sample = match current {
                         Action::Tip(0, tip) => format!(" {}", item.stroke.tip(tip, 2)),
                         Action::Tip(_, tip) => format!("{} ", item.stroke.tip(tip, 0)),
+                        Action::Stroke(Some(Stroke::Rounded)) if line => "╭╮".into(),
                         Action::Stroke(Some(stroke)) if line => stroke.horizontal().repeat(2),
                         _ => sample.clone(),
                     };
@@ -343,13 +344,19 @@ impl Diagram {
                 };
             let mut styles: Vec<_> = [
                 ("Solid", Stroke::Solid),
+                ("Rounded", Stroke::Rounded),
                 ("Heavy", Stroke::Heavy),
                 ("Double", Stroke::Double),
                 ("Dashed", Stroke::Dashed),
             ]
             .into_iter()
             .map(|(label, stroke)| {
-                (label, stroke.horizontal().repeat(3), Action::Stroke(Some(stroke)))
+                let sample = if stroke == Stroke::Rounded {
+                    "╭─╮".into()
+                } else {
+                    stroke.horizontal().repeat(3)
+                };
+                (label, sample, Action::Stroke(Some(stroke)))
             })
             .collect();
             if let Shape::Node { frame, .. } = item.shape {
