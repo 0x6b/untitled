@@ -40,9 +40,12 @@ use serde_json::to_string;
 use tempfile::tempdir;
 use tokio::{
     net,
-    runtime::{Builder, Runtime},
-    sync::watch::{Receiver, Sender, channel},
-    task::spawn_blocking,
+    runtime::Handle,
+    sync::{
+        oneshot,
+        watch::{Receiver, Sender, channel},
+    },
+    task::{JoinHandle, spawn_blocking},
     time::sleep,
 };
 use tokio_stream::{StreamExt, wrappers::WatchStream};
@@ -66,6 +69,7 @@ struct Page {
     document: PathBuf,
     project: Option<ProjectImages>,
     html: Receiver<Arc<String>>,
+    closed: Receiver<()>,
 }
 
 type Pages = Arc<Mutex<HashMap<String, Page>>>;
@@ -115,11 +119,11 @@ fn local_image(document: &std::path::Path, name: &str) -> Option<(&'static str, 
 }
 
 async fn image(State(pages): State<Pages>, Path((id, name)): Path<(String, String)>) -> Response {
-    let Some((document, project)) = pages
+    let Some((document, project, mut closed)) = pages
         .lock()
         .unwrap()
         .get(&id)
-        .map(|page| (page.document.clone(), page.project.clone()))
+        .map(|page| (page.document.clone(), page.project.clone(), page.closed.clone()))
     else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -130,12 +134,12 @@ async fn image(State(pages): State<Pages>, Path((id, name)): Path<(String, Strin
         else {
             return StatusCode::NOT_FOUND.into_response();
         };
-        project
-            .read(&name)
-            .await
-            .ok()
-            .filter(|bytes| guess_format(bytes).ok() == Some(format))
-            .map(|bytes| (format.to_mime_type(), bytes))
+        tokio::select! {
+            _ = closed.changed() => None,
+            result = project.read(&name) => result.ok()
+                .filter(|bytes| guess_format(bytes).ok() == Some(format))
+                .map(|bytes| (format.to_mime_type(), bytes)),
+        }
     } else {
         spawn_blocking(move || local_image(&document, &name))
             .await
@@ -172,14 +176,15 @@ async fn events(State(pages): State<Pages>, Path(id): Path<String>) -> Response 
 struct Server {
     port: u16,
     pages: Pages,
-    runtime: Runtime,
+    runtime: Handle,
+    _shutdown: oneshot::Sender<()>,
 }
 impl Server {
     fn start() -> Result<Self> {
+        let runtime = untitled_runtime::network()?;
         let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = socket.local_addr()?.port();
         socket.set_nonblocking(true)?;
-        let runtime = Builder::new_multi_thread().worker_threads(1).enable_all().build()?;
         let pages = Pages::default();
         let router = Router::new()
             .route(
@@ -194,10 +199,15 @@ impl Server {
             let _enter = runtime.enter();
             net::TcpListener::from_std(socket)?
         };
+        let (shutdown, stopped) = oneshot::channel();
         runtime.spawn(async move {
-            let _ = serve(listener, router).await;
+            let _ = serve(listener, router)
+                .with_graceful_shutdown(async move {
+                    let _ = stopped.await;
+                })
+                .await;
         });
-        Ok(Self { port, pages, runtime })
+        Ok(Self { port, pages, runtime, _shutdown: shutdown })
     }
 }
 
@@ -207,6 +217,15 @@ struct Preview {
     id: String,
     url: String,
     source: Sender<Mutex<Option<Arc<String>>>>,
+    renderer: JoinHandle<()>,
+    _close: Sender<()>,
+}
+
+impl Drop for Preview {
+    fn drop(&mut self) {
+        // Drop the HTML sender to end SSE streams even during a blocking render.
+        self.renderer.abort();
+    }
 }
 
 #[derive(Default)]
@@ -613,15 +632,17 @@ impl Previews {
         let url = format!("http://127.0.0.1:{}/{id}/", server.port);
         let (source, mut text) = channel(Mutex::new(Some(editor.buffer.snapshot())));
         let (output, rx) = channel(Arc::default());
+        let (close, closed) = channel(());
         server.pages.lock().unwrap().insert(
             id.clone(),
             Page {
                 document: editor.path.clone(),
                 project: editor.project_images(),
                 html: rx,
+                closed,
             },
         );
-        server.runtime.spawn(async move {
+        let renderer = server.runtime.spawn(async move {
             loop {
                 // Take the pending snapshot so an idle preview doesn't force the next
                 // edit to copy the entire manuscript. Only this renderer consumes it.
@@ -644,6 +665,8 @@ impl Previews {
                 id,
                 url: url.clone(),
                 source,
+                renderer,
+                _close: close,
             },
         );
         Ok(url)
@@ -675,10 +698,8 @@ impl Previews {
             }
             live
         });
-        if self.tabs.is_empty()
-            && let Some(server) = self.server.take()
-        {
-            server.runtime.shutdown_background();
+        if self.tabs.is_empty() {
+            self.server = None;
         }
     }
 }
@@ -702,7 +723,7 @@ fn preview_serves_only_local_images_for_live_documents() -> Result<()> {
     let url = Url::parse(&previews.open(&editors[0])?).unwrap();
     let other = previews.open(&editors[1])?;
     let client = Client::builder().no_proxy().build().unwrap();
-    let runtime = Builder::new_current_thread().enable_all().build()?;
+    let runtime = untitled_runtime::network()?;
     let get = |path: &str| runtime.block_on(client.get(url.join(path).unwrap()).send()).unwrap();
     let src = "./images/猫%201.png";
     let page = get("");
@@ -728,6 +749,27 @@ fn preview_serves_only_local_images_for_live_documents() -> Result<()> {
 }
 
 #[test]
+fn closing_preview_window_ends_live_events_without_stopping_other_windows() -> Result<()> {
+    let mut window = Previews::default();
+    let mut other = Previews::default();
+    let url = window.open(&Editor::default())?;
+    let other_url = other.open(&Editor::default())?;
+    let client = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    untitled_runtime::network()?.block_on(async {
+        let events = client.get(format!("{url}events")).send().await.unwrap();
+        assert_eq!(events.status(), StatusCode::OK);
+        drop(window);
+        events.bytes().await.unwrap();
+        assert_eq!(client.get(other_url).send().await.unwrap().status(), StatusCode::OK);
+    });
+    Ok(())
+}
+
+#[test]
 fn previews_follow_documents_across_edits_reordering_and_close() -> Result<()> {
     let mut previews = Previews::default();
     let mut editors = [Editor::default(), Editor::default()];
@@ -738,7 +780,7 @@ fn previews_follow_documents_across_edits_reordering_and_close() -> Result<()> {
     let server = previews.server.as_ref().unwrap();
     let id = &previews.tabs[editors[1].buffer.document_id()].id;
     let mut html = server.pages.lock().unwrap()[id].html.clone();
-    let runtime = Builder::new_current_thread().enable_time().build()?;
+    let runtime = untitled_runtime::network()?;
     for title in ["猫", "犬"] {
         editors[1].replace(0, editors[1].buffer.text().len(), title);
         previews.sync(&editors);
