@@ -529,7 +529,7 @@ pub fn save<T: Serialize>(
             disk,
             disk_undo_len,
             last,
-            watermark,
+            watermark: _,
             active_tip,
             undo_len,
             closed,
@@ -539,7 +539,13 @@ pub fn save<T: Serialize>(
             saved_blobs,
         } in &documents
         {
-            let saved = watermark.load(Relaxed);
+            // An earlier checkpoint may have committed since this snapshot was prepared.
+            let rows = query("SELECT coalesce((SELECT last FROM documents WHERE id = ?1), 0)")
+                .bind(document)
+                .exec(&mut tx)
+                .await
+                .map_err(Error::other)?;
+            let saved: i64 = scalar(rows).map_err(Error::other)?;
             let mut new = Vec::new();
             let mut update = None;
             for r in revisions {
