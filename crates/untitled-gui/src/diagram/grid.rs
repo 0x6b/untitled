@@ -23,6 +23,7 @@ const STEP: [Point; 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 pub(super) enum Stroke {
     #[default]
     Solid,
+    Rounded,
     Heavy,
     Double,
     Dashed,
@@ -44,6 +45,10 @@ impl Stroke {
     // Bits follow STEP: right, down, left, up.
     fn glyph(self, mask: u8) -> &'static str {
         match (self, mask) {
+            (Self::Rounded, 3) => "╭",
+            (Self::Rounded, 6) => "╮",
+            (Self::Rounded, 9) => "╰",
+            (Self::Rounded, 12) => "╯",
             (Self::Dashed, 5) => "╌",
             (Self::Dashed, 10) => "╎",
             (Self::Double, _) => {

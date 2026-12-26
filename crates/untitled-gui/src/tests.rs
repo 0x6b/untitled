@@ -1777,6 +1777,11 @@ fn diagram_round_trips_labels_and_refuses_to_overwrite_manual_edits() {
         rt.frame(0.1);
     };
     drag(&mut rt, "bend-0", 0., 90.);
+    choose(&mut rt, "Line style-trigger");
+    choose(&mut rt, "Line style-Rounded");
+    for corner in ["╭", "╮", "╰", "╯"] {
+        assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(corner)));
+    }
     let (left, top) = rt.find("bend-1").unwrap();
     let right = rt.find("bend-3").unwrap();
     drag(&mut rt, "bend-1", 32., 10.);
