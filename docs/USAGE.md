@@ -700,7 +700,7 @@ With a single cursor, paste starts Insert mode inside `[]`. Type alt text and pr
 
 In either frontend, `:format-table` and `:collapse-table` affect only the table at the cursor. `:copy-image-path`, `:copy-link-address` and `:copy-code-block` copy plain text at the source cursor. Copying code omits the fences. On desktop, `:copy-image` copies the image itself. In the preview, the button or menu targets the clicked block or link instead.
 
-On desktop, run `:edit-diagram` in Markdown source to insert a diagram on a blank line or after the current line. Click to place a box, type its text and press <kbd>Esc</kbd> to finish. <kbd>Enter</kbd> adds a line. Select any box, line or connector and click its label in the toolbar (or press <kbd>i</kbd>) to add, edit or clear the text. Click the stroke sample to choose solid `───`, rounded `╭─╮`, heavy `━━━`, double `═══` or dashed `╌╌╌`. Rounded strokes change only box corners and bends, leaving straight segments and junctions unchanged. The faint solid line removes the border. Press <kbd>t</kbd> to place a borderless box directly.
+On desktop, run `:edit-diagram` in Markdown source to insert a diagram on a blank line or after the current line. Click to place a box, type its text and press <kbd>Esc</kbd> to finish. <kbd>Enter</kbd> adds a line. Select any box, line or connector and click its label in the toolbar (or press <kbd>i</kbd>) to add, edit or clear the text. Click the stepped line to choose a solid, rounded, heavy, double or dashed stroke. Rounded strokes change only box corners and bends, leaving straight segments and junctions unchanged. The faint solid line removes the border. Press <kbd>t</kbd> to place a borderless box directly.
 
 Press <kbd>F2</kbd> in the toolbar field to toggle the built-in Japanese IME. Space converts the reading. Enter confirms a conversion before it inserts a newline.
 
@@ -710,7 +710,7 @@ Use **Connect** to drag between the circles at the middle of two sides, or click
 
 Select a connector and drag a square handle to move a vertical segment left or right, or a horizontal segment up or down. Dragging the middle of a straight connector adds a detour. The circles stay attached to the boxes. Press <kbd>r</kbd> to restore automatic routing. Moving a box into the path allows the connector to route around it.
 
-Use **Line** to join two fixed points. Start or end a line on an existing stroke to create a branch. Select a line or connector to see its preview in the toolbar, for example `○──▶`. Click either end to choose its symbol, or the middle to choose the stroke.
+Use **Line** to join two fixed points. Start or end a line on an existing stroke to create a branch. Select a line or connector to see its preview in the toolbar. Click the upper left or lower right end to choose its symbol, or the middle to choose the stroke.
 
 Select a box and drag a side, bottom edge or corner to set its minimum size. The box grows to fit its own text and shrinks back to that minimum. Drag an edge inward until it fits the text to restore automatic sizing on that axis. A label entered directly on a connector follows its route as it changes, keeping clear of bends and endpoints.
 

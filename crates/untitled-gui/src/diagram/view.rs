@@ -274,34 +274,46 @@ impl Diagram {
                     .size(width, 28.)
                     .key("Edit text"),
             );
-            let font = m.grid_font(m.mono().lh(20.));
-            // Two 8-point cells per icon, independent of the canvas zoom.
-            let icon_font = rune::TextStyle::new(14., 400.).mono().tracking(8. - 14. * 0.6).lh(20.);
+            let line = !matches!(item.shape, Shape::Node { .. });
+            let font = rune::TextStyle::new(14., 400.).mono().tracking(8. - 14. * 0.6).lh(12.);
             let faint = ButtonSkin::for_variant(k, ButtonVariant::Ghost).disabled_opacity;
-            let swatch = move |sample: String, action, ink: Color| {
+            let stroke = item.stroke;
+            let tips = if line { item.tips } else { [0; 2] };
+            let swatch = move |action, ink: Color| {
+                let mut tips = tips;
+                let stroke = match action {
+                    Action::Stroke(style) => style.unwrap_or_default(),
+                    Action::Tip(n, tip) => {
+                        tips[n] = tip;
+                        stroke
+                    }
+                    _ => unreachable!(),
+                };
+                let [top, bottom] = stroke.sample(tips);
                 let ink = if action == Action::Stroke(None) { ink.alpha(faint) } else { ink };
-                text(sample).font(font).color(ink)
+                el().size(48., 24.)
+                    .child(text(top).font(font).color(ink).absolute(4., 0.))
+                    .child(text(bottom).font(font).color(ink).absolute(20., 12.))
             };
             let mut picker =
-                |name: &'static str, current: Action, choices: Vec<(&str, String, Action)>| {
+                |name: &'static str, current: Action, choices: Vec<(&str, Action)>| {
                     let open = self.menu == Some(name);
-                    let &(label, ref sample, _) = choices.iter().find(|c| c.2 == current).unwrap();
+                    let &(label, _) = choices.iter().find(|c| c.1 == current).unwrap();
                     let help = format!("{name}: {label}");
-                    let line = !matches!(item.shape, Shape::Node { .. });
-                    let sample = match current {
-                        Action::Tip(0, tip) => format!(" {}", item.stroke.tip(tip, 2)),
-                        Action::Tip(_, tip) => format!("{} ", item.stroke.tip(tip, 0)),
-                        Action::Stroke(Some(Stroke::Rounded)) if line => "╭╮".into(),
-                        Action::Stroke(Some(stroke)) if line => stroke.horizontal().repeat(2),
-                        _ => sample.clone(),
-                    };
                     let mut trigger = Button::new(help)
                         .help(name)
                         .label_with(move |_, ink| {
+                            let sample = swatch(current, ink);
                             if line {
-                                text(sample).font(icon_font).color(ink)
+                                // Three independently clickable slices of one continuous stroke.
+                                let offset = match current {
+                                    Action::Tip(0, _) => 0.,
+                                    Action::Tip(_, _) => 32.,
+                                    _ => 16.,
+                                };
+                                el().size(16., 24.).clip_soft(0.).child(sample.absolute(-offset, 0.))
                             } else {
-                                swatch(sample, current, ink)
+                                sample
                             }
                         })
                         .variant(ButtonVariant::Ghost)
@@ -328,11 +340,11 @@ impl Diagram {
                             }
                         });
                     if open {
-                        for (label, sample, action) in choices {
+                        for (label, action) in choices {
                             let entry = MenuItem::new("")
                                 .a11y_label(label)
                                 .key(format!("{name}-{label}"))
-                                .lead(swatch(sample, action, k.c.text_base))
+                                .lead(swatch(action, k.c.text_base))
                                 .radio(action == current)
                                 .on_select_tx(move |s: &mut Workspace, tx| {
                                     s.diagram_action(action, tx)
@@ -350,21 +362,10 @@ impl Diagram {
                 ("Dashed", Stroke::Dashed),
             ]
             .into_iter()
-            .map(|(label, stroke)| {
-                let sample = if stroke == Stroke::Rounded {
-                    "╭─╮".into()
-                } else {
-                    stroke.horizontal().repeat(3)
-                };
-                (label, sample, Action::Stroke(Some(stroke)))
-            })
+            .map(|(label, stroke)| (label, Action::Stroke(Some(stroke))))
             .collect();
             if let Shape::Node { frame, .. } = item.shape {
-                styles.push((
-                    "No border",
-                    Stroke::Solid.horizontal().repeat(3),
-                    Action::Stroke(None),
-                ));
+                styles.push(("No border", Action::Stroke(None)));
                 controls = controls.child(picker(
                     "Border",
                     Action::Stroke(frame.then_some(item.stroke)),
@@ -372,17 +373,9 @@ impl Diagram {
                 ));
             } else {
                 let tips = |n| {
-                    let line = item.stroke.horizontal();
                     TIPS.into_iter()
                         .enumerate()
-                        .map(|(t, (label, _))| {
-                            let sample = if n == 0 {
-                                format!("{}{line}", item.stroke.tip(t, 2))
-                            } else {
-                                format!("{line}{}", item.stroke.tip(t, 0))
-                            };
-                            (label, sample, Action::Tip(n, t))
-                        })
+                        .map(|(t, (label, _))| (label, Action::Tip(n, t)))
                         .collect()
                 };
                 controls = controls.child(

@@ -30,8 +30,12 @@ pub(super) enum Stroke {
 }
 
 impl Stroke {
-    pub fn horizontal(self) -> &'static str {
-        self.glyph(5)
+    pub fn sample(self, [start, end]: [usize; 2]) -> [String; 2] {
+        let line = self.glyph(5);
+        [
+            format!("{}{line}{}", self.tip(start, 2), self.glyph(6)),
+            format!("{}{line}{}", self.glyph(9), self.tip(end, 0)),
+        ]
     }
 
     pub fn tip(self, tip: usize, direction: usize) -> &'static str {
