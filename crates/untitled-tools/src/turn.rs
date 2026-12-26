@@ -17,14 +17,14 @@ use serde_json::{Value, json};
 use unicode_segmentation::GraphemeCursor;
 use untitled_app::{
     editor::{
-        DocumentId, Editor, TrackedRanges,
+        DocumentId, Editor, ProjectEdits, TrackedRanges,
         archive::{Kind, describe},
         remote::NetworkReport,
         session::{FileOperation, Session},
     },
     uri::Uri,
 };
-use untitled_review::{ChangeSet, ProjectEdits};
+use untitled_review::ChangeSet;
 
 use super::{
     history::{ConversationHit, ConversationPage, HistoryHit},
@@ -172,7 +172,7 @@ pub enum Action {
     ShowSearch(String),
     CommitMessage(String),
     Edits { edits: Vec<ProposedEdit>, reasons: Vec<String> },
-    ProjectEdits(Vec<ProjectEdits>),
+    ProjectEdits(Vec<ProjectEdits<ChangeSet>>),
     FileOperation(FileOperation),
     Scratch(String),
     Open(String),

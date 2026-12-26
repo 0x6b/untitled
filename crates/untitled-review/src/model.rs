@@ -1,4 +1,5 @@
-use std::{ops::Range, path::PathBuf, sync::Arc};
+use alloc::{string::String, vec::Vec};
+use core::ops::Range;
 
 use imara_diff::{Algorithm, Diff, InternedInput};
 use unicode_segmentation::UnicodeSegmentation;
@@ -7,13 +8,6 @@ use unicode_segmentation::UnicodeSegmentation;
 pub struct ChangeSet {
     pub reason: String,
     pub edits: Vec<(Range<usize>, String)>,
-}
-
-#[derive(Clone)]
-pub struct ProjectEdits<C = ChangeSet> {
-    pub path: PathBuf,
-    pub text: Arc<String>,
-    pub changes: Vec<C>,
 }
 
 #[derive(Clone)]

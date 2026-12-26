@@ -10,9 +10,9 @@ use std::{
     thread::spawn,
 };
 
-use untitled_app::editor::{DocumentId, Editor, Mode, session::Session};
+use untitled_app::editor::{DocumentId, Editor, Mode, ProjectEdits, session::Session};
 use untitled_assistant::ed::{project_markdown, valid_project_file};
-use untitled_review::{ProjectEdits, Proposal};
+use untitled_review::Proposal;
 
 use super::{Review, cancel_form, open_form};
 use crate::{Workspace, failure, sync, textlint::lint_project};
@@ -703,7 +703,7 @@ mod tests {
         assert_eq!(fs::read_to_string(root.join("c.md")).unwrap(), "");
     }
 
-    fn proposal(root: &Path, name: &str, at: usize) -> ProjectEdits {
+    fn proposal(root: &Path, name: &str, at: usize) -> ProjectEdits<ChangeSet> {
         ProjectEdits {
             path: root.join(name),
             text: Arc::new("abcdefgh\n".into()),

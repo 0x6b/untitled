@@ -1,3 +1,5 @@
+use alloc::{borrow::ToOwned, vec, vec::Vec};
+
 use crossterm::event::KeyCode;
 use untitled_app::editor::Editor;
 

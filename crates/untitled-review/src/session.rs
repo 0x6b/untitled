@@ -1,10 +1,14 @@
 mod decisions;
 
-use std::{
-    ops::Range,
+use alloc::{
+    borrow::ToOwned,
     rc::Rc,
+    string::String,
     sync::{Arc, Weak},
+    vec,
+    vec::Vec,
 };
+use core::ops::Range;
 
 pub use decisions::Decision;
 use untitled_core::{Buffer, DocumentId, TrackedRanges};

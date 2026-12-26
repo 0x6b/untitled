@@ -12,8 +12,8 @@ use std::{
 use blake3::hash;
 use dirs::config_dir;
 use serde_json::{from_str, to_string};
-use untitled_app::editor::remote::manuscripts::Manuscripts;
-use untitled_review::{ChangeSet, ProjectEdits};
+use untitled_app::editor::{ProjectEdits, remote::manuscripts::Manuscripts};
+use untitled_review::ChangeSet;
 use untitled_store::chat::{self, Decision, Message, Role, Store, Thread};
 use untitled_workspace::{
     Ed, EdFileReview, EdPartialReview, EdReply, EdRequest, EdSuggestion, EdUpdate,
@@ -84,7 +84,7 @@ fn suggestion(change: ChangeSet) -> EdSuggestion {
 }
 
 impl Proposals {
-    fn project(&mut self, root: &Path, batch: Vec<ProjectEdits>) -> ToolResult<Receipt> {
+    fn project(&mut self, root: &Path, batch: Vec<ProjectEdits<ChangeSet>>) -> ToolResult<Receipt> {
         let count = batch.len();
         let edits = self.files.values().map(|(_, c)| c.edits.len()).sum::<usize>()
             + batch

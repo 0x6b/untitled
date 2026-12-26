@@ -11,7 +11,8 @@ use std::{
 
 use async_channel::{Sender, bounded};
 use textlint_v8::{LintMessage, Textlint};
-use untitled_review::{Finding, Graphemes, ProjectEdits};
+use untitled_app::editor::ProjectEdits;
+use untitled_review::{Finding, Graphemes};
 
 type Result = result::Result<Vec<Finding>, String>;
 type Request = (Arc<String>, Sender<(Arc<String>, Result)>);

@@ -73,6 +73,14 @@ use untitled_presentation::MenuRow::{Candidate, Registration};
 pub use untitled_presentation::{CursorStatus, MenuRow, Mode};
 use uuid::Uuid;
 
+/// Changes proposed against one version of a project file.
+#[derive(Clone)]
+pub struct ProjectEdits<C> {
+    pub path: PathBuf,
+    pub text: Arc<String>,
+    pub changes: Vec<C>,
+}
+
 #[derive(Default, Copy, Clone, PartialEq)]
 pub enum Pending {
     #[default]

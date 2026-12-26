@@ -13,8 +13,11 @@ use std::{
 use ignore::{DirEntry, WalkBuilder};
 use schemars::JsonSchema;
 use serde::Serialize;
-use untitled_app::{editor::is_markdown, uri::Uri};
-use untitled_review::ProjectEdits;
+use untitled_app::{
+    editor::{ProjectEdits, is_markdown},
+    uri::Uri,
+};
+use untitled_review::ChangeSet;
 
 use super::{
     Action, Document, Receipt, ToolResult,
@@ -227,7 +230,7 @@ impl Document {
 
     pub(super) fn submit_project(
         &mut self,
-        batch: Vec<ProjectEdits>,
+        batch: Vec<ProjectEdits<ChangeSet>>,
         apply: impl FnOnce(Action) -> ToolResult<Receipt>,
     ) -> ToolResult<Receipt> {
         let review = &mut self.project.as_mut().ok_or("No active Project")?.review;
