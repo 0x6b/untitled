@@ -16,7 +16,7 @@ use std::{
         Arc,
         mpsc::{Sender, channel},
     },
-    thread::{sleep, spawn},
+    thread::spawn,
     time::Duration,
 };
 
@@ -220,7 +220,7 @@ impl Workspace {
         let ticket = Arc::downgrade(&h.lookup);
         let drafts = session.project_drafts();
         let (db, handle) = (self.file.clone(), self.handle.clone());
-        spawn(move || {
+        if let Err(e) = rune::task::spawn("local-history", move || {
             let result = (|| -> io::Result<_> {
                 let mut rows = Vec::new();
                 let files = project.files(&db, &drafts)?;
@@ -253,7 +253,10 @@ impl Workspace {
                 s.refresh_history_rows();
                 true
             });
-        });
+        }) {
+            h.checkpoint = None;
+            h.local_error = Some(format!("Local: {e}"));
+        }
     }
 
     pub(super) fn pin_history(&mut self) {
@@ -377,7 +380,7 @@ impl Workspace {
         h.action_pending = true;
         let ticket = Arc::downgrade(&h.render);
         let (db, handle) = (self.file.clone(), self.handle.clone());
-        spawn(move || {
+        if let Err(e) = rune::task::spawn("restore-history", move || {
             let result = read(&db, &document, revision);
             handle.update_if(move |s, tx| {
                 if ticket.upgrade().is_none() {
@@ -405,7 +408,10 @@ impl Workspace {
                 }
                 true
             });
-        });
+        }) {
+            h.action_pending = false;
+            editor.msg = format!("History: {e}");
+        }
     }
 
     fn history_content(&mut self, open: bool) {
@@ -454,10 +460,8 @@ impl Workspace {
         let (path, db, handle) = (file.path.clone(), self.file.clone(), self.handle.clone());
         h.action_pending = open;
         let ticket = Arc::downgrade(&h.render);
-        spawn(move || {
-            if !open {
-                sleep(Duration::from_millis(50));
-            }
+        let delay = if open { Duration::ZERO } else { Duration::from_millis(50) };
+        if let Err(e) = rune::task::spawn_after("history-preview", delay, move || {
             if ticket.upgrade().is_none() {
                 return;
             }
@@ -514,7 +518,10 @@ impl Workspace {
                 }
                 true
             });
-        });
+        }) {
+            h.action_pending = false;
+            h.content = Some(Err(e.to_string()));
+        }
     }
 }
 
