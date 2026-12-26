@@ -167,7 +167,7 @@ impl Session {
                     e.apply_format(text);
                 }
                 if let Some(path) = path {
-                    if let Some(formatted) = e.formatted_markdown(false)? {
+                    if let Some(formatted) = e.text_for_save(&path)? {
                         e.apply_format(&formatted);
                     }
                     check_text(e.buffer.text())?;
@@ -328,6 +328,21 @@ mod tests {
         sync["path"] = json!(draft_id(s.active()).unwrap());
         assert!(s.serve_project("history", &sync).is_err());
         assert_eq!(s.active().buffer.text(), "private\n");
+        Ok(())
+    }
+
+    #[test]
+    fn remote_save_returns_the_written_text_even_when_formatting_is_disabled() -> Result<()> {
+        let dir = temp_project()?;
+        let root = dir.path();
+        let mut s = Session::open_locked(&root.join("owner.sqlite"), vec![root.into()], |_| {})?;
+        let text = "<!-- dprint-ignore-file -->\r\n日本語Rust";
+        let args = json!({"project":project_id(root), "path":"page.md", "base":null, "text":text});
+        let saved = s.serve_project("save", &args)?;
+        let expected = format!("{text}\r\n");
+        assert_eq!(saved["text"], expected);
+        assert_eq!(s.active().buffer.text(), expected);
+        assert_eq!(fs::read_to_string(root.join("page.md"))?, expected);
         Ok(())
     }
 
