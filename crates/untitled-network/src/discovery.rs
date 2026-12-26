@@ -249,14 +249,14 @@ async fn discover(
                 .join(", ")
         };
         status.send_replace(format!("{} · {others}", label(local)));
-        worker.publish(Session {
+        worker.publish(Some(Session {
             peers: probes
                 .into_iter()
                 .filter_map(|(id, label, failure)| failure.is_none().then_some((id, label)))
                 .collect(),
-            calls: Some(calls.clone()),
-            runtime: Some(Handle::current()),
-        });
+            calls: calls.clone(),
+            runtime: Handle::current(),
+        }));
         sleep(Duration::from_secs(10)).await;
     }
 }

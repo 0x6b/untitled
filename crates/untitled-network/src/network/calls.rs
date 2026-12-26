@@ -51,9 +51,8 @@ impl Network {
         name: &'static str,
         prepare: impl FnOnce() -> Result<Arguments> + Send + 'static,
     ) -> Result<u64> {
-        let calls = self.sender(peer)?;
+        let (calls, runtime) = self.with_peer(peer, |s| (s.calls.clone(), s.runtime.clone()))?;
         let peer = peer.to_owned();
-        let runtime = self.session.borrow().runtime.clone().ok_or(ErrorKind::NotConnected)?;
         self.submit(|response| {
             runtime.spawn_blocking(move || {
                 if response.is_closed() {
@@ -85,7 +84,7 @@ impl Network {
         request: Outbound,
         route: fn(Sender<Response>) -> Destination,
     ) -> Result<u64> {
-        let calls = self.sender(peer)?;
+        let calls = self.with_peer(peer, |s| s.calls.clone())?;
         self.submit(|response| {
             calls
                 .try_send(Call {

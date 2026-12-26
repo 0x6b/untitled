@@ -18,10 +18,7 @@ use tokio::{
 };
 
 use super::Network;
-use crate::{
-    discovery::listen,
-    session::{Session, Worker},
-};
+use crate::{discovery::listen, session::Worker};
 
 /// Accessed synchronously before the network worker starts and after it detaches.
 pub trait IdentityStore {
@@ -86,7 +83,7 @@ impl Network {
                 return;
             }
         };
-        let (session, sessions) = channel(Session::default());
+        let (session, sessions) = channel(None);
         self.session = sessions;
         let worker = Worker { session, requests: self.request_channel() };
         let status = tx;
@@ -135,10 +132,10 @@ async fn run(config: &Config, mut login: Login, status: &Sender<String>, worker:
                 () = status.closed() => Ok(()),
                 result = authorize(&device, &mut login, status, worker) => result,
             };
-            if worker.session.borrow().calls.is_some() {
+            if worker.session.borrow().is_some() {
                 seconds = 1;
             }
-            worker.publish(Session::default());
+            worker.publish(None);
             device.shutdown(Some(Duration::from_secs(2))).await;
             if result.is_ok() || status.is_closed() {
                 return;

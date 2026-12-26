@@ -33,11 +33,11 @@ impl Network {
             let routes = routes.clone();
             let (calls, mut jobs) = mpsc::channel::<Call>(CAPACITY);
             let rt = Builder::new_current_thread().enable_all().build().unwrap();
-            let (session, mut state) = watch::channel(Session {
+            let (session, mut state) = watch::channel(Some(Session {
                 peers: peers.iter().map(|&p| (p.into(), p.into())).collect(),
-                calls: Some(calls),
-                runtime: Some(rt.handle().clone()),
-            });
+                calls,
+                runtime: rt.handle().clone(),
+            }));
             state.mark_changed();
             network.session = state;
             network.status = watch::channel(format!("{id} · {}", peers.join(", "))).1;

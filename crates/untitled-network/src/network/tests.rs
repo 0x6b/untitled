@@ -61,7 +61,7 @@ async fn logout_interrupts_reconnect_even_at_the_backoff_limit() {
     let mut network = Network::disconnected();
     let (status, rx) = watch::channel(String::new());
     network.status = rx;
-    let (session, rx) = watch::channel(Session::default());
+    let (session, rx) = watch::channel(None);
     network.session = rx;
     let worker = Worker { session, requests: network.request_channel() };
     let ready = wakes(&mut network);
@@ -186,18 +186,27 @@ fn search_pages_are_typed_but_cancellation_and_plain_search_are_payloads() -> Re
     Ok(())
 }
 
-#[test]
-fn discovery_wakes_even_unchanged_and_replaces_callback_without_leaking() {
+#[tokio::test]
+async fn discovery_wakes_even_unchanged_and_replaces_callback_without_leaking() {
     let mut network = Network::disconnected();
-    let (session, rx) = watch::channel(Session::default());
+    let (session, rx) = watch::channel(None);
     network.session = rx;
     let worker = Worker { session, requests: network.request_channel() };
-    let cycle = || {
-        worker.publish(Session {
-            peers: vec![("a".into(), "label".into())],
-            ..Session::default()
-        })
+    let (calls, _rx) = mpsc::channel(CAPACITY);
+    let publish = |peers| {
+        worker.publish(Some(Session {
+            peers,
+            calls: calls.clone(),
+            runtime: tokio::runtime::Handle::current(),
+        }))
     };
+    publish(Vec::new());
+    assert_eq!(network.connection(), Connection::LookingForPeers);
+    assert!(network.poll().is_none());
+    worker.publish(None);
+    assert_eq!(network.connection(), Connection::Connecting);
+    assert!(network.poll().is_none());
+    let cycle = || publish(vec![("a".into(), "label".into())]);
     cycle();
     let first = wakes(&mut network);
     assert!(matches!(network.poll(), Some(Event::Peers(_))));
@@ -206,7 +215,7 @@ fn discovery_wakes_even_unchanged_and_replaces_callback_without_leaking() {
     assert!(network.poll().is_none());
     let second = wakes(&mut network);
     assert_eq!(first.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected));
-    worker.publish(Session::default());
+    worker.publish(None);
     second.try_recv().unwrap();
     assert!(matches!(network.poll(), Some(Event::Peers(p)) if p.is_empty()));
     cycle();
@@ -265,19 +274,19 @@ async fn editors_queue_independently_while_sharing_workers() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn calls_are_bounded_correlated_and_reset_on_logout() -> Result<()> {
+#[tokio::test]
+async fn calls_are_bounded_correlated_and_reset_on_logout() -> Result<()> {
     let db = Identity::default();
     let mut network = Network::disconnected();
     let (calls, mut rx) = mpsc::channel(CAPACITY);
-    let (session, sessions) = watch::channel(Session::default());
+    let (session, sessions) = watch::channel(None);
     network.session = sessions;
     let peers = vec![("node-a".into(), "display".into())];
-    session.send_replace(Session {
+    session.send_replace(Some(Session {
         peers: peers.clone(),
-        calls: Some(calls),
-        runtime: None,
-    });
+        calls,
+        runtime: tokio::runtime::Handle::current(),
+    }));
     assert!(matches!(network.poll(), Some(Event::Peers(snapshot)) if snapshot == peers));
     assert!(network.call("display", "read", rpc::Arguments::new()).is_err());
     assert!(network.call("node-a", "unknown", rpc::Arguments::new()).is_err());

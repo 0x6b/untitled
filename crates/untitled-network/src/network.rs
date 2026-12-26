@@ -24,7 +24,7 @@ use tokio::{
 use crate::{
     Event, Response,
     events::{Requests, run_job},
-    exchange::{Call, Sender},
+    exchange::Sender,
     session::{CAPACITY, Session},
 };
 
@@ -58,7 +58,7 @@ pub enum Connection {
 /// The editor owns the only receiver. Dropping it cancels registration and listening.
 pub struct Network {
     status: watch::Receiver<String>,
-    session: watch::Receiver<Session>,
+    session: watch::Receiver<Option<Session>>,
     requests: mpsc::Receiver<Event>,
     waiting: Arc<Semaphore>,
     pending: Vec<(u64, oneshot::Receiver<Result<Response>>)>,
@@ -79,7 +79,7 @@ impl Network {
     }
 
     fn disconnected() -> Self {
-        let mut session = watch::channel(Session::default()).1;
+        let mut session = watch::channel(None).1;
         session.mark_changed();
         let callback = Arc::new(Mutex::new(None));
         Self {
@@ -110,7 +110,8 @@ impl Network {
     /// Nonblocking. Discard requests whose session or reply deadline has expired.
     pub fn poll(&mut self) -> Option<Event> {
         if self.session.borrow().has_changed() {
-            return Some(Event::Peers(self.session.borrow_and_update().peers.clone()));
+            let session = self.session.borrow_and_update();
+            return Some(Event::Peers(session.as_ref().map_or_else(Vec::new, |s| s.peers.clone())));
         }
         if let Some(event) = self.poll_response() {
             return Some(event);
@@ -140,13 +141,14 @@ impl Network {
         None
     }
 
-    fn sender(&self, peer: &str) -> Result<mpsc::Sender<Call>> {
+    // Take all handles for one operation from the same login, even during reconnect.
+    fn with_peer<T>(&self, peer: &str, select: impl FnOnce(&Session) -> T) -> Result<T> {
         let session = self.session.borrow();
-        let calls = session.calls.clone().ok_or(ErrorKind::NotConnected)?;
+        let session = session.as_ref().ok_or(ErrorKind::NotConnected)?;
         if !session.peers.iter().any(|(id, _)| id == peer) {
             return Err(ErrorKind::NotFound.into());
         }
-        Ok(calls)
+        Ok(select(session))
     }
 
     /// Schedule local blocking work on the connected network runtime. Shares
@@ -155,7 +157,7 @@ impl Network {
         &mut self,
         work: impl FnOnce() -> Result<Response> + Send + 'static,
     ) -> Result<u64> {
-        let runtime = self.session.borrow().runtime.clone().ok_or(ErrorKind::NotConnected)?;
+        let runtime = self.session.borrow().as_ref().ok_or(ErrorKind::NotConnected)?.runtime.clone();
         let waiting = self.waiting.clone();
         self.submit(|response| {
             run_job(&runtime, waiting, response, work);
@@ -213,12 +215,12 @@ impl Network {
         let session = self.session.borrow();
         if self.session.has_changed().is_err() {
             (Connection::Off, 0)
-        } else if session.calls.is_none() {
-            (Connection::Connecting, 0)
-        } else if session.peers.is_empty() {
-            (Connection::LookingForPeers, 0)
         } else {
-            (Connection::Connected, session.peers.len())
+            match session.as_ref() {
+                None => (Connection::Connecting, 0),
+                Some(s) if s.peers.is_empty() => (Connection::LookingForPeers, 0),
+                Some(s) => (Connection::Connected, s.peers.len()),
+            }
         }
     }
 }

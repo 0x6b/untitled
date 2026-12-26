@@ -171,9 +171,11 @@ impl Network {
         tool: &'static str,
         prepare: F,
     ) -> Result<u64> {
-        let channel = self.image_reader(peer).ok_or(ErrorKind::NotConnected)?;
+        let (channel, runtime) = self
+            .with_peer(peer, |s| (s.calls.downgrade(), s.runtime.clone()))
+            .map_err(|_| ErrorKind::NotConnected)?;
+        let channel = ImageReader(channel, Arc::downgrade(&self.callback));
         let peer = peer.to_owned();
-        let runtime = self.session.borrow().runtime.clone().ok_or(ErrorKind::NotConnected)?;
         self.submit(|mut response| {
             runtime.spawn(async move {
                 let exchange = async {
@@ -214,7 +216,8 @@ impl Network {
     }
 
     pub fn image_reader(&self, peer: &str) -> Option<ImageReader> {
-        Some(ImageReader(self.sender(peer).ok()?.downgrade(), Arc::downgrade(&self.callback)))
+        let calls = self.with_peer(peer, |s| s.calls.downgrade()).ok()?;
+        Some(ImageReader(calls, Arc::downgrade(&self.callback)))
     }
 
     pub fn project_reader(&self, peer: &str, project: &str) -> Option<ProjectReader> {
